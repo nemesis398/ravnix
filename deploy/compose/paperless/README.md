@@ -37,6 +37,15 @@ provider, the hardening below, and that every required variable stops
 `docker compose` with a message. It also runs the exporter's loop against
 stubs.
 
+The consumer reads barcodes. A page with a PATCH T barcode (the default
+separator string `PATCHT`) splits a scanned stack into two documents and is
+dropped; print the separator sheet on both sides, or a duplex scan leaves its
+blank back as the first page of the next document. A barcode `ASN00042`
+gives the document that archive serial number. `PAPERLESS_IGNORE_DATES` in
+`.env` lists dates the date parser skips, such as a birth date that every
+payslip carries in its head and that the parser would otherwise take for the
+document's date.
+
 ### Running as the Paperless account, with no capabilities
 
 Every service runs as `PAPERLESS_UID:PAPERLESS_GID`, the NAS account that

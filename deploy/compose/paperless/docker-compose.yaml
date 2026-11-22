@@ -54,6 +54,10 @@
 #                                 port listens on
 #   PAPERLESS_PORT                optional: the port on that address
 #                                 (default 8010; restic has 8000)
+#   PAPERLESS_IGNORE_DATES        optional: dates the date parser skips,
+#                                 comma-separated, day first as
+#                                 PAPERLESS_DATE_ORDER's default DMY reads
+#                                 them (default none)
 #   PAPERLESS_DATA_DIR            the shared folder, such as /volume1/paperless,
 #                                 with data/, media/, export/, consume/, db/
 #                                 and redis/ in it, all PAPERLESS_UID's
@@ -129,6 +133,14 @@ services:
       PAPERLESS_FILENAME_FORMAT: "{{ owner_username }}/{{ created_year }}/{{ correspondent }}/{{ created }} {{ title }}"
       PAPERLESS_CONSUMER_RECURSIVE: "true"
       PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS: "false"
+      # A scanned stack splits at a PATCH T sheet (the default separator
+      # string, PATCHT), and a barcode ASN00042 on a page gives the document
+      # that archive serial number, so a kept original is found in its binder.
+      PAPERLESS_CONSUMER_ENABLE_BARCODES: "true"
+      PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE: "true"
+      # Dates that stand in a document's head without being its date, such
+      # as a birth date on every payslip; empty skips none.
+      PAPERLESS_IGNORE_DATES: "${PAPERLESS_IGNORE_DATES:-}"
       # OIDC through Authelia, as the Paperless-ngx docs show it
       # (configuration.md, PAPERLESS_SOCIALACCOUNT_PROVIDERS and
       # PAPERLESS_SOCIAL_ACCOUNT_DEFAULT_GROUPS; advanced_usage.md, "OpenID

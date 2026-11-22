@@ -12,7 +12,8 @@
 # - the settings of the design: OCR deu+eng with no extra languages (they
 #   would install packages at every start), the filename format, the
 #   recursive consumer without folder tags, the time zone, and the URLs
-#   from .env;
+#   from .env; separator and ASN barcodes read, and the dates the date
+#   parser skips from .env, empty when .env has none;
 # - OIDC through Authelia: the provider JSON names `authelia`, client
 #   `paperless`, the server and the secret from .env, PKCE (for the
 #   provider and the app) with client_secret_basic, and `groups` in the
@@ -76,6 +77,9 @@ let
     PAPERLESS_SOCIAL_AUTO_SIGNUP = "true";
     PAPERLESS_ACCOUNT_ALLOW_SIGNUPS = "false";
     PAPERLESS_SOCIAL_ACCOUNT_DEFAULT_GROUPS = "family";
+    PAPERLESS_CONSUMER_ENABLE_BARCODES = "true";
+    PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE = "true";
+    PAPERLESS_IGNORE_DATES = "\${PAPERLESS_IGNORE_DATES:-}";
   };
   # What the exporter needs to reach the database, and nothing of OIDC.
   exporterEnv = {
@@ -268,6 +272,8 @@ pkgs.runCommand "deploy-paperless-compose"
         fail "the resolved port is $(r '.services.webserver.ports[0]')"
       [ "$(r '.services."archive-copy".pull_policy')" = never ] ||
         fail "compose reads archive-copy's pull_policy as $(r '.services."archive-copy".pull_policy')"
+      [ "$(r '.services.webserver.environment.PAPERLESS_IGNORE_DATES')" = "" ] ||
+        fail "without PAPERLESS_IGNORE_DATES in .env the webserver gets $(r '.services.webserver.environment.PAPERLESS_IGNORE_DATES')"
       r '.services.webserver.environment.PAPERLESS_SOCIALACCOUNT_PROVIDERS' > resolved-providers.json
       [ "$(jq -r '.openid_connect.APPS[0] | "\(.secret) \(.settings.server_url)"' resolved-providers.json)" = \
         "test-client-secret https://auth.example.org" ] || fail "the resolved provider JSON is $(cat resolved-providers.json)"
@@ -288,6 +294,12 @@ pkgs.runCommand "deploy-paperless-compose"
         fail "docker-compose config without $var does not say to set it"
       fi
     done
+
+    # The dates to skip reach the webserver as .env gives them.
+    { cat full.env; printf 'PAPERLESS_IGNORE_DATES=01.01.2000\n'; } > project/.env
+    got=$(docker-compose --project-directory project -f project/docker-compose.yaml config --format json |
+      jq -r '.services.webserver.environment.PAPERLESS_IGNORE_DATES')
+    [ "$got" = 01.01.2000 ] || fail "with PAPERLESS_IGNORE_DATES=01.01.2000 the webserver gets $got"
 
     # The exporter's loop, against stubs.
     if [ -s exporter-resolved.sh ]; then
