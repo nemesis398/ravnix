@@ -12,6 +12,7 @@ description: >-
   optional footer(s), flags breaking changes, scopes and trailers, and checks the
   message's factual claims against the actual diff before accepting them.
 ---
+<!-- frozen 2026-11-22: the source is github.com/nemesis398/conventional-commits -->
 
 # Conventional Commits
 

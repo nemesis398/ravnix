@@ -1,5 +1,19 @@
 # Claude Code skills
 
+These skills now live in their own repositories, and changes go there. The
+copies here stay frozen until ravnix pins galdr (github.com/nemesis398/galdr),
+which deletes them.
+
+| Migrated skill | Repository |
+| --- | --- |
+| `ai-memory` | github.com/nemesis398/ai-memory |
+| `handoff` | github.com/nemesis398/handoff |
+| `journal` | github.com/nemesis398/journal |
+| `simplify-changes` | github.com/nemesis398/simplify-changes |
+| `conventional-commits` | github.com/nemesis398/conventional-commits |
+| `prose` | github.com/nemesis398/prose |
+| `conscience` | github.com/nemesis398/conscience |
+
 The skills ravnix installs for Claude Code, one directory each. They came over
 from an earlier setup; their scripts were Python there and stay Python
 (AGENTS.md, rule 4), behind their tests.

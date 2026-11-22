@@ -18,6 +18,7 @@ license: AGPL-3.0-or-later
 metadata:
   languages: de, en
 ---
+<!-- frozen 2026-11-22: the source is github.com/nemesis398/prose -->
 
 # Prose
 

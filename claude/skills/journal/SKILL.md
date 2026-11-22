@@ -11,6 +11,7 @@ description: >-
   leaving the work only in the transcript, because a transcript is not
   searchable a month later and the session note is.
 ---
+<!-- frozen 2026-11-22: the source is github.com/nemesis398/journal -->
 
 # journal
 

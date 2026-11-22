@@ -11,6 +11,7 @@ description: >-
   when the user asks to flag-and-discuss, spar, or apply "the conscience." Not a
   rulebook, not a performance regime, not a law.
 ---
+<!-- frozen 2026-11-22: the source is github.com/nemesis398/conscience -->
 
 # Conscience
 

@@ -10,6 +10,7 @@ description: >-
   because a summary records what was said and a handoff records where the work
   stands.
 ---
+<!-- frozen 2026-11-22: the source is github.com/nemesis398/handoff -->
 
 # handoff
 

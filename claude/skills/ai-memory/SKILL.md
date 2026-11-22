@@ -10,6 +10,7 @@ description: >-
   tests a memory has to pass, the better homes to try first, and the format
   that the hooks and the lint read.
 ---
+<!-- frozen 2026-11-22: the source is github.com/nemesis398/ai-memory -->
 
 # ai-memory
 

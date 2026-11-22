@@ -14,6 +14,7 @@ description: >-
   only: it does not hunt for bugs or security holes, so use `/code-review` when
   correctness is the question.
 ---
+<!-- frozen 2026-11-22: the source is github.com/nemesis398/simplify-changes -->
 
 # Simplify changes
 
