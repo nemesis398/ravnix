@@ -41,7 +41,11 @@ The consumer reads barcodes. A page with a PATCH T barcode (the default
 separator string `PATCHT`) splits a scanned stack into two documents and is
 dropped; print the separator sheet on both sides, or a duplex scan leaves its
 blank back as the first page of the next document. A barcode `ASN00042`
-gives the document that archive serial number. `PAPERLESS_IGNORE_DATES` in
+gives the document that archive serial number. On any page but a file's
+first, an ASN barcode also starts a new document there and keeps the page
+(Paperless 3.3.4, `barcodes.py`), so the sticker belongs on the document's
+first page, and a stack of numbered papers needs no separator sheets between
+them. `PAPERLESS_IGNORE_DATES` in
 `.env` lists dates the date parser skips, such as a birth date that every
 payslip carries in its head and that the parser would otherwise take for the
 document's date.

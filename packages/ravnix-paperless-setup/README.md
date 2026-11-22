@@ -91,7 +91,7 @@ subtest fails and the grant can be weighed again. The family therefore does
 not see a failed consumption in the UI; the admin does, and the file stays in
 the inbox.
 
-Also not granted: notes, custom fields, share links, users and groups (the
+Also not granted: notes, adding or changing custom fields, share links, users and groups (the
 dialog that shares one document by hand needs to list users and groups).
 
 ## Limits

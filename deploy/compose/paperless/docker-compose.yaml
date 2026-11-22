@@ -136,6 +136,9 @@ services:
       # A scanned stack splits at a PATCH T sheet (the default separator
       # string, PATCHT), and a barcode ASN00042 on a page gives the document
       # that archive serial number, so a kept original is found in its binder.
+      # An ASN barcode on any page but a file's first also starts a new
+      # document there and keeps the page, so the sticker belongs on the
+      # document's first page.
       PAPERLESS_CONSUMER_ENABLE_BARCODES: "true"
       PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE: "true"
       # Dates that stand in a document's head without being its date, such
