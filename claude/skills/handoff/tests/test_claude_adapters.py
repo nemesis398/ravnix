@@ -979,8 +979,8 @@ class TestStopRemindsTheUserAndDoesNotReInvokeTheModel(unittest.TestCase):
         # already uses for reaching the brain in-process.
         os.environ["HANDOFF_STATE_ROOT"] = self.env["HANDOFF_STATE_ROOT"]
         self.addCleanup(os.environ.pop, "HANDOFF_STATE_ROOT", None)
-        _common.hs.write_pointer("s1", {"identifier": "TOOLS-12"})
-        self.assertIn("TOOLS-12", json.loads(self.drive(450_000).stdout)["systemMessage"])
+        _common.hs.write_pointer("s1", {"identifier": "PROJ-12"})
+        self.assertIn("PROJ-12", json.loads(self.drive(450_000).stdout)["systemMessage"])
 
 
 class _HangingGateway:
@@ -1105,12 +1105,12 @@ class TestPrecompactNamesTheStream(unittest.TestCase):
     def test_the_raw_text_names_the_active_stream(self):
         os.environ["HANDOFF_STATE_ROOT"] = self.env["HANDOFF_STATE_ROOT"]
         self.addCleanup(os.environ.pop, "HANDOFF_STATE_ROOT", None)
-        _common.hs.write_pointer("s1", {"identifier": "TOOLS-12"})
+        _common.hs.write_pointer("s1", {"identifier": "PROJ-12"})
         done = subprocess.run(
             [sys.executable, str(ADAPTERS / "precompact.py")],
             input=json.dumps({"session_id": "s1", "cwd": self.repo}),
             capture_output=True, text=True, env=self.env)
-        self.assertIn("TOOLS-12", done.stdout)
+        self.assertIn("PROJ-12", done.stdout)
 
     def test_with_no_stream_it_says_there_is_nothing_to_come_back_to(self):
         done = subprocess.run(
@@ -1221,7 +1221,7 @@ class TestSessionStartLooksFurtherOnlyWhenItMust(unittest.TestCase):
 
     def test_an_empty_board_with_a_stream_already_claimed_never_sweeps(self):
         from _common import hs
-        hs.write_pointer("s1", {"identifier": "TOOLS-11",
+        hs.write_pointer("s1", {"identifier": "PROJ-11",
                                            "workspace": "personal",
                                            "project_id": "u-tools",
                                            "parent_id": "p1"})
@@ -1238,7 +1238,7 @@ class TestSessionStartLooksFurtherOnlyWhenItMust(unittest.TestCase):
 
 
 class TestTheReminderIsVisibleWithoutTouchingTheModel(unittest.TestCase):
-    """TOOLS-18 failed on 2026-08-25, and not on the half anyone worried about.
+    """PROJ-18 failed on 2026-08-25, and not on the half anyone worried about.
 
     The reminder fired at 200k and again at 300k, the model correctly ignored
     both, and the user could not find either line afterwards. A one-line
@@ -1260,9 +1260,9 @@ class TestTheReminderIsVisibleWithoutTouchingTheModel(unittest.TestCase):
 
     def test_the_notification_names_the_token_count_and_the_stream(self):
         import stop
-        joined = " ".join(stop.notify_argv("hard", 312000, ", on TOOLS-11", "/compact"))
+        joined = " ".join(stop.notify_argv("hard", 312000, ", on PROJ-11", "/compact"))
         self.assertIn("312,000", joined)
-        self.assertIn("TOOLS-11", joined)
+        self.assertIn("PROJ-11", joined)
         self.assertIn("/compact", joined)
 
     def test_a_hard_reminder_is_critical_and_a_soft_one_is_not(self):
@@ -1319,7 +1319,7 @@ class TestTheSuiteCannotPopNotifications(unittest.TestCase):
 
 
 class TestAClearedSessionIsAFreshStartThatDoesNotLie(unittest.TestCase):
-    """TOOLS-25's second half, and it is a different defect from its first.
+    """PROJ-25's second half, and it is a different defect from its first.
 
     `/clear` mints a NEW session id, so the pointer written by the session
     before it is never found. Verified 2026-08-25: the cleared session was
@@ -1366,7 +1366,7 @@ class TestAClearedSessionIsAFreshStartThatDoesNotLie(unittest.TestCase):
 
     def _claim(self, session):
         from _common import hs
-        hs.write_pointer(session, {"identifier": "TOOLS-11", "workspace": "personal",
+        hs.write_pointer(session, {"identifier": "PROJ-11", "workspace": "personal",
                                    "project_id": "u-tools", "parent_id": "p1"})
 
     def test_a_compacted_session_still_gets_its_handoff(self):
@@ -1390,7 +1390,7 @@ class TestAClearedSessionIsAFreshStartThatDoesNotLie(unittest.TestCase):
     def test_a_cleared_session_names_the_stream_instead_of_denying_it(self):
         self._claim("old-session")
         text = self._run("new-session", "clear")
-        self.assertIn("TOOLS-11", text)
+        self.assertIn("PROJ-11", text)
         self.assertNotIn("No stream claimed", text)
 
     def test_a_genuinely_unclaimed_board_still_says_so(self):

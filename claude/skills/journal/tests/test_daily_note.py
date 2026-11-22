@@ -352,10 +352,10 @@ class TestSplice(unittest.TestCase):
                            out.index("### Claude Code"))
 
     def test_new_area_is_appended_inside_capture(self):
-        out, what = dn.splice(FULL, "Junior Academy", "\U0001f3eb Module", "Body.")
+        out, what = dn.splice(FULL, "Example Area", "\U0001f3eb Module", "Body.")
         self.assertEqual(what, "appended")
-        self.assertIn("### Junior Academy", out)
-        self.assertLess(out.index("### Junior Academy"),
+        self.assertIn("### Example Area", out)
+        self.assertLess(out.index("### Example Area"),
                         out.index("## \U0001f5d2️ Logbook"))
 
     def test_same_title_extends_rather_than_repeating_the_heading(self):

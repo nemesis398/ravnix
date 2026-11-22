@@ -229,7 +229,7 @@ def pointer_file(session: str) -> Path:
 
     The session id is already unique and the project is recorded in the
     pointer's contents, so the directory contributed nothing to identity except
-    a way to miss. TOOLS-25.
+    a way to miss. PROJ-25.
     """
     return state_root() / STREAMS_DIR / f"{session or 'unknown'}.pointer.json"
 

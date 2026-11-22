@@ -419,7 +419,7 @@ class TestNewestCommentIsOrderedInRealTime(unittest.TestCase):
 class TestNewestCommentIsTheNewestHandoff(unittest.TestCase):
     """A later comment that is not a handoff must not stand in for one.
 
-    On 2026-10-17 a correction was posted to TOOLS-77 two minutes after its
+    On 2026-10-17 a correction was posted to PROJ-77 two minutes after its
     handoff, and a compaction would have resumed from the correction alone.
     """
 

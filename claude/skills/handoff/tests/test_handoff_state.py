@@ -390,7 +390,7 @@ class TestCli(TempState):
         # shared "unknown" file in the real state root. For claim that means
         # two sessions overwriting each other's stream.
         code, _ = self.run_cli("claim", "--project", "u-tools",
-                               "--identifier", "TOOLS-1")
+                               "--identifier", "PROJ-1")
         self.assertEqual(code, 2)
 
     def test_release_without_session_is_rejected(self):
@@ -716,24 +716,24 @@ class TestPerSessionPointer(unittest.TestCase):
         hs.write_pointer("s1", {"workspace": "personal",
                                            "project_id": "u-tools",
                                            "parent_id": "i-1",
-                                           "identifier": "TOOLS-12"})
-        self.assertEqual(hs.read_pointer("s1")["identifier"], "TOOLS-12")
+                                           "identifier": "PROJ-12"})
+        self.assertEqual(hs.read_pointer("s1")["identifier"], "PROJ-12")
 
     def test_two_sessions_in_one_directory_hold_different_streams(self):
-        hs.write_pointer("s1", {"identifier": "TOOLS-12"})
-        hs.write_pointer("s2", {"identifier": "VAULT-3"})
-        self.assertEqual(hs.read_pointer("s1")["identifier"], "TOOLS-12")
-        self.assertEqual(hs.read_pointer("s2")["identifier"], "VAULT-3")
+        hs.write_pointer("s1", {"identifier": "PROJ-12"})
+        hs.write_pointer("s2", {"identifier": "NOTES-3"})
+        self.assertEqual(hs.read_pointer("s1")["identifier"], "PROJ-12")
+        self.assertEqual(hs.read_pointer("s2")["identifier"], "NOTES-3")
 
     def test_clearing_one_session_leaves_the_other(self):
-        hs.write_pointer("s1", {"identifier": "TOOLS-12"})
-        hs.write_pointer("s2", {"identifier": "VAULT-3"})
+        hs.write_pointer("s1", {"identifier": "PROJ-12"})
+        hs.write_pointer("s2", {"identifier": "NOTES-3"})
         hs.clear_pointer("s1")
         self.assertEqual(hs.read_pointer("s1"), {})
-        self.assertEqual(hs.read_pointer("s2")["identifier"], "VAULT-3")
+        self.assertEqual(hs.read_pointer("s2")["identifier"], "NOTES-3")
 
     def test_a_claim_is_visible_from_the_projects_other_directory(self):
-        """The test TOOLS-25 names as the one that does not exist.
+        """The test PROJ-25 names as the one that does not exist.
 
         TOOLS declares both ~/Sync/dotfiles and ~/src/tools. One
         session claiming in one of them must be readable from the other, or a
@@ -743,9 +743,9 @@ class TestPerSessionPointer(unittest.TestCase):
         """
         other = str(Path(self._tmp.name) / "second-declared-dir")
         os.makedirs(other)
-        hs.write_pointer("s1", {"identifier": "TOOLS-11"})
+        hs.write_pointer("s1", {"identifier": "PROJ-11"})
         self.assertEqual(
-            hs.read_pointer("s1").get("identifier"), "TOOLS-11")
+            hs.read_pointer("s1").get("identifier"), "PROJ-11")
 
     def test_a_claim_is_visible_from_a_subdirectory_of_the_same_tree(self):
         """repo_key falls back to the literal path outside a git repo, and
@@ -753,9 +753,9 @@ class TestPerSessionPointer(unittest.TestCase):
         its own key and its own empty pointer."""
         sub = str(Path(self.repo) / "scripts")
         os.makedirs(sub)
-        hs.write_pointer("s1", {"identifier": "TOOLS-11"})
+        hs.write_pointer("s1", {"identifier": "PROJ-11"})
         self.assertEqual(
-            hs.read_pointer("s1").get("identifier"), "TOOLS-11")
+            hs.read_pointer("s1").get("identifier"), "PROJ-11")
 
 
 class TestSiblingProjects(TempState):
