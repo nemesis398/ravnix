@@ -37,7 +37,7 @@ against Paperless in a NixOS VM, with four inboxes, and drops PDFs into them.
 
 | Object | Shape |
 | --- | --- |
-| group `--family-group` | view, add and change on documents, tags, correspondents, document types, storage paths, saved views and UI settings; no other permission |
+| group `--family-group` | view, add and change on documents, tags, correspondents, document types, storage paths, saved views and UI settings; view on custom fields; no other permission |
 | user `--household` | inactive, not staff, not superuser, no group, no permission of its own, made without a password |
 | workflow `ravnix: fallback owner` | order 0; trigger *Consumption Started*, source the consume folder, path `ROOT/*`; action: owner `--fallback-owner`, no grant |
 | workflow `ravnix: owner NAME` | order 1; the same trigger with path `ROOT/NAME/*`; action: owner NAME, nobody else |
@@ -72,6 +72,14 @@ decides that. On top of the design the group has view, add and change on *UI
 settings*: Paperless's documentation says that a user of the web UI needs at
 least view on them, and without it the UI's settings call answers 403. A user
 reads and writes only their own settings (the VM test checks that).
+
+On *custom fields* the group has view alone. A field's name is shared by
+every account on the instance, so seven accounts adding fields would clutter
+one list that all of them see; the admin adds the fields, and a member fills
+in their values on their own documents. View is what a member needs for that:
+the VM test checks that a member lists the fields, fills one in on their own
+document, cannot add one, and cannot find another member's document through a
+custom-field query.
 
 The group does **not** have view on *tasks* (`view_paperlesstask`, the list of
 consumptions and their failures). In Paperless 3.3.4 a user who is not staff

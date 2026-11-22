@@ -63,6 +63,10 @@ permissions=()
 for model in document tag correspondent documenttype storagepath savedview uisettings; do
 	permissions+=("view_$model" "add_$model" "change_$model")
 done
+# Custom fields: view alone. A field's name is shared by every account, so
+# only the admin adds one, and a member fills in its values on their own
+# documents (README.md, "Why these permissions").
+permissions+=(view_customfield)
 
 say() { printf '%s: %s\n' "$prog" "$*" >&2; }
 usage() {
@@ -211,7 +215,7 @@ else
 	group_id=$(jq '.id' <<<"$existing")
 	if [[ $(jq -c '.permissions | sort' <<<"$existing") != "$want_perms" ]]; then
 		api PATCH "/api/groups/$group_id/" "$(jq -nc --argjson p "$want_perms" '{permissions: $p}')"
-		changed "set the permissions of the group $group back to view, add and change on the seven models (it had: $(jq -r '.permissions | sort | join(", ")' <<<"$existing"))"
+		changed "set the permissions of the group $group back to view, add and change on the seven models and view on custom fields (it had: $(jq -r '.permissions | sort | join(", ")' <<<"$existing"))"
 	fi
 fi
 

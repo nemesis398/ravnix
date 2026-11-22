@@ -98,10 +98,11 @@ let
         { printf '%%PDF-1.4\n'; head -c 4096 /dev/zero | tr '\0' x; } >"$out/corrupt.pdf"
       '';
 
-  # The group's permissions: the design's six models, and the UI settings,
-  # which the web UI needs (the user's own settings only).
+  # The group's permissions: the design's six models, the UI settings,
+  # which the web UI needs (the user's own settings only), and view alone on
+  # custom fields, whose names every account shares, so only the admin adds one.
   familyPermissions =
-    lib.concatMap
+    (lib.concatMap
       (
         m:
         map (a: "${a}_${m}") [
@@ -118,7 +119,9 @@ let
         "storagepath"
         "savedview"
         "uisettings"
-      ];
+      ]
+    )
+    ++ [ "view_customfield" ];
 in
 pkgs.testers.runNixOSTest {
   name = "services-paperless";
@@ -171,6 +174,7 @@ pkgs.testers.runNixOSTest {
     import json
     import shlex
     import time
+    import urllib.parse
 
     URL = "http://127.0.0.1:28981"
     CONSUME = "${consume}"
@@ -507,6 +511,18 @@ pkgs.testers.runNixOSTest {
         assert settings.get("dark_mode", {}).get("enabled") == "true", settings
         # One user's settings are not another's.
         assert api(bob, "GET", "/api/ui_settings/")["settings"].get("dark_mode", {}).get("enabled") != "true"
+
+    with subtest("custom-fields: a member sees and fills fields, cannot make one, cannot find another's"):
+        field = api(admin, "POST", "/api/custom_fields/", body={"name": "Amount", "data_type": "monetary"}, expect=201)
+        assert "Amount" in [f["name"] for f in results(api(alice, "GET", "/api/custom_fields/"))]
+        api(alice, "POST", "/api/custom_fields/", body={"name": "Mine", "data_type": "string"}, expect=403)
+        api(alice, "PATCH", f"/api/documents/{alice_doc}/",
+            body={"custom_fields": [{"field": field["id"], "value": "EUR12.50"}]})
+        filled = api(alice, "GET", f"/api/documents/{alice_doc}/")["custom_fields"]
+        assert [(f["field"], f["value"]) for f in filled] == [(field["id"], "EUR12.50")], filled
+        query = urllib.parse.quote(json.dumps(["Amount", "exists", True]))
+        assert alice_doc in [d["id"] for d in results(api(alice, "GET", f"/api/documents/?custom_field_query={query}"))]
+        assert alice_doc not in [d["id"] for d in results(api(bob, "GET", f"/api/documents/?custom_field_query={query}"))]
 
     with subtest("household: a PDF in haushalt/ is visible and editable for both"):
         machine.succeed(q("cp", f"{FIX}/haushalt.pdf", f"{CONSUME}/haushalt/haushalt.pdf"))
