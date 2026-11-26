@@ -28,6 +28,9 @@
 # and one git at a time with the delivery service (a run may fail on git's
 # index.lock, or take what the service has staged).
 #
+# vault.commit, the command galdr's leaves run to commit a note, is
+# vault-commit on both shapes, again as a default.
+#
 # For the skills: commit with vault-commit, never with git commit. On the
 # laptop name the files (no folder, no commit of what is staged), and read
 # exit 1 as "the server did not answer, ask again later": nothing queues
@@ -53,6 +56,9 @@ in
 {
   config = lib.mkIf (shape != null) {
     ravnix.claude.skillValues.vault = {
+      # What galdr's leaves (journal, ai-memory) run to commit a note,
+      # `COMMAND MESSAGE PATH...`: vault-commit on both shapes.
+      commit = lib.mkDefault "vault-commit";
       commitVia = lib.mkDefault "ravnix-link";
       repositoryHere = lib.mkDefault (shape == "server");
     };
