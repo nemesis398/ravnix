@@ -25,6 +25,13 @@
 #   - obsidian, pinned at a commit: its own version and `+<the first seven
 #     characters of the commit>`.
 #
+# A plugin may need programs that its own installer downloads into the plugin
+# folder, which the read-only store copy cannot take: those are built here
+# and placed where the plugin looks (`programs`). prose's skill runs
+# ${CLAUDE_SKILL_DIR}/bin/prose-check, which /prose:setup would fetch; it is
+# built from the galdr-prose input (packages/prose-check), at the version of
+# its plugin.json.
+#
 # A plugin galdr adds that has no input here, or a source of a kind this
 # file does not know, fails the evaluation by name.
 #
@@ -55,6 +62,14 @@ let
       input = "obsidian-skills";
       subdir = "plugins/obsidian";
     };
+  };
+
+  # The programs each plugin gets, by plugin name: their path in the plugin
+  # and the file that goes there.
+  programs = {
+    prose."skills/prose/bin/prose-check" = lib.getExe (
+      pkgs.callPackage ../packages/prose-check { proseSrc = inputs.galdr-prose; }
+    );
   };
 
   # One plugin: where its files come from, and its entry as it is written.
@@ -102,6 +117,7 @@ let
     {
       inherit (p) name;
       inherit (from) dir version;
+      programs = programs.${p.name} or { };
       entry = p // {
         source = "./plugins/${p.name}";
         inherit (from) version;
@@ -135,5 +151,10 @@ pkgs.runCommand "galdr-marketplace"
       fi
       jq --arg v ${lib.escapeShellArg p.version} '.version = $v' "$pj" >plugin.json
       mv plugin.json "$pj"
+      ${lib.concatStrings (
+        lib.mapAttrsToList (path: file: ''
+          install -Dm755 ${lib.escapeShellArg file} "$out/plugins/${p.name}/"${lib.escapeShellArg path}
+        '') p.programs
+      )}
     '') plugins}
   ''

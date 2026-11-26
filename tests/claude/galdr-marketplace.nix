@@ -12,7 +12,9 @@
 # `+<the first 7 of its locked commit>`. A leaf whose plugin.json disagrees
 # with its tag fails the build. `claude plugin validate` runs on the output
 # too, and must not warn that an entry's version is ignored: it reads only
-# the local files and needs no network, so it runs in the sandbox.
+# the local files and needs no network, so it runs in the sandbox. The prose
+# plugin holds the checker its skill runs, skills/prose/bin/prose-check,
+# built from its input: it runs, and --rules and --version need no network.
 {
   self,
   inputs,
@@ -91,7 +93,29 @@ pkgs.runCommand "claude-galdr-marketplace"
       check "$name: its plugin.json's version is its pin ($own, want $want)" $?
     done
 
-    mkdir home
+    # The prose skill runs ''${CLAUDE_SKILL_DIR}/bin/prose-check, which the
+    # store copy must hold, since /prose:setup cannot download into it.
+    # --rules reads only the config file and --version nothing, so neither
+    # needs the network.
+    pc=${out}/plugins/prose/skills/prose/bin/prose-check
+    [ -f "$pc" ] && [ -x "$pc" ]
+    check "prose: skills/prose/bin/prose-check is in the marketplace and executable" $?
+    mkdir -p home cfg/prose
+    HOME=$PWD/home XDG_CONFIG_HOME=$PWD/cfg "$pc" --rules >rules.out 2>rules.err
+    rc=$?
+    cat rules.out rules.err
+    [ "$rc" = 0 ] && grep -q '^No language rule is set' rules.out
+    check "prose: prose-check --rules without a config prints that no rule is set (exit $rc)" $?
+    echo '{"languageRule": "Write in English, for engineers."}' >cfg/prose/config.json
+    HOME=$PWD/home XDG_CONFIG_HOME=$PWD/cfg "$pc" --rules >rules.out 2>rules.err
+    rc=$?
+    [ "$rc" = 0 ] && grep -qx 'Write in English, for engineers.' rules.out
+    check "prose: prose-check --rules prints the configured language rule (exit $rc)" $?
+    want=$(jq -r .prose <<<"$expected")
+    got=$(HOME=$PWD/home "$pc" --version 2>&1)
+    [ "$got" = "prose-check $want" ]
+    check "prose: prose-check --version is its pin ($got, want $want)" $?
+
     HOME=$PWD/home ${lib.getExe self.packages.${system}.claude-code} plugin validate ${out} >validate.log 2>&1
     rc=$?
     cat validate.log
