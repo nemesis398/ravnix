@@ -1,8 +1,10 @@
 # The security key for git, used from the server: git and ssh on muninn sign
 # in to the git hosts with the key handles of a dedicated agent on huginn,
-# whose socket the main connection forwards. Every signature still takes a
-# touch on the security key at the laptop, so the server can use the key
-# only while someone is there to touch it. The values are ravnix.skAgent
+# whose socket the main connection forwards. Every signature takes an Allow
+# in a popup on the laptop that names the key, then a touch on the security
+# key, so the server can use the key only while someone is there to answer.
+# A key whose use is "sudo" is loaded the same way; ssh offers it to no git
+# host, and the server's sudo asks for it (modules/glue/sk-sudo.nix). The values are ravnix.skAgent
 # (modules/options/sk-agent.nix); which end a host is comes from
 # ravnix.shape, and a host does nothing for an end it is not.
 #
@@ -20,6 +22,37 @@
 # another key is left out, and the unit fails naming it, while the agent keeps
 # the others. A socket left behind by an agent that was killed is removed
 # before the next one starts, since ssh-agent will not bind over it.
+#
+# Every key is loaded with confirm (ssh-add -c), so before each signature
+# the agent runs its SSH_ASKPASS, ravnix-tap-ask's askpass
+# (tools/ravnix-tap-ask), with SSH_ASKPASS_PROMPT=confirm and one argument,
+# and signs only when it exits 0 and prints nothing or "yes" (readpass.c,
+# ask_permission). SSH_ASKPASS_REQUIRE=force, since without it ssh-agent
+# runs no askpass while neither DISPLAY nor WAYLAND_DISPLAY is set, and
+# refuses; the popup finds the session itself. The argument is ssh-agent's
+# own text (ssh-agent.c, confirm_key):
+#
+#   Allow use of key COMMENT?
+#   Key fingerprint SHA256:....
+#
+# with a third line only for a key loaded with a destination (ssh-add -h),
+# which these are not. COMMENT is the comment the key was loaded with, which
+# ssh-add takes from the file it reads (its name, if the file has none) and
+# has no option to replace. So the loader gives each key its label there:
+# it copies the handle into a directory of its own in $XDG_RUNTIME_DIR
+# (mode 700), sets the copy's comment to the label (ssh-keygen -c), loads
+# the copy and removes it; the handle itself is never written. A
+# certificate beside a handle (HANDLE-cert.pub) is not loaded with it.
+# SSH_ASKPASS is a program that ssh-agent runs with the prompt alone, so it
+# is a two-line script that execs `ravnix-tap-ask askpass`; exec keeps the
+# popup the process that ssh-agent ends with SIGTERM when it is done with it.
+#
+# For a key that wants a touch, ssh-agent also runs the same askpass while
+# it waits for the touch, as a notice that it ends itself: with
+# SSH_ASKPASS_PROMPT=none and "Confirm user presence for key TYPE SHA256:..."
+# (readpass.c, notify_start, as forced as the confirm). What the askpass
+# shows for that is ravnix-tap-ask's to decide; its answer counts for
+# nothing.
 #
 # The forward is not made here. The main connection (modules/glue/
 # terminal.nix, Task 5.2) forwards ravnix.skAgent.socket as it forwards
@@ -43,9 +76,10 @@
 #   - IdentityAgent is the forwarded socket, at /run/user/%i (the path the
 #     forward writes, also where XDG_RUNTIME_DIR is unset), so neither
 #     SSH_AUTH_SOCK (rbw's agent) nor any other agent is asked;
-#     IdentitiesOnly and an IdentityFile for each listed public half make
-#     ssh offer those keys and no other the agent holds, and none of the
-#     server's default key files (~/.ssh/id_*); only publickey
+#     IdentitiesOnly and an IdentityFile for the public half of each listed
+#     key whose use is "git" make ssh offer those keys and no other the
+#     agent holds (a sudo key is never offered to a git host), and none of
+#     the server's default key files (~/.ssh/id_*); only publickey
 #     authentication is tried, so nothing asks for a password.
 #   - A Match exec runs sk-agent-check before ssh connects, and only for
 #     those hosts. While the laptop's agent is not there, it says why, naming
@@ -61,9 +95,9 @@
 #     message: no socket; a socket nobody answers on; no answer in time (a
 #     laptop asleep or offline, or an agent busy with another signature:
 #     ssh-agent answers one request at a time, and a security key's
-#     signature holds it until the touch); an agent with no key, or a
-#     locked one; a forward with no agent behind it (sk-agent not running);
-#     an agent with none of the listed keys.
+#     signature holds it until the popup's answer and the touch); an agent
+#     with no key, or a locked one; a forward with no agent behind it
+#     (sk-agent not running); an agent with none of the listed git keys.
 #
 # What still gets past both blocks, since ssh matches the name it was given
 # and no other:
@@ -98,9 +132,12 @@
 # "The vault and the keys" in modules/workbench/README.md.
 #
 # Left as it is: the rest of ssh's configuration, and every other host. What
-# a signature needs, a touch, is asked for by the key's light alone: the
-# agent on the laptop has no terminal to print ssh's "Confirm user presence"
-# line on, so git on the server waits quietly until the key is touched.
+# a signature needs is asked for on the laptop, not on the server: first the
+# popup, which names the key by its label (a git push and a sudo on the
+# server look the same to the agent, so the label is what tells them apart),
+# then, after Allow, the touch, which the key's light asks for. Meanwhile
+# git on the server waits quietly; after Deny its ssh fails with "Permission
+# denied (publickey)", as the agent refused the signature.
 {
   config,
   lib,
@@ -119,7 +156,12 @@ let
   # comment: its type and its base64.
   bare = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
   listed = map (k: bare k.publicKey) cfg.keys;
+  # The keys ssh on the server offers the git hosts: a sudo key is not one.
+  gitKeys = lib.filter (k: k.use == "git") cfg.keys;
+  gitListed = map (k: bare k.publicKey) gitKeys;
   isSecurityKey = k: lib.hasPrefix "sk-" k.publicKey;
+
+  labels = pkgs.writeText "sk-agent-labels" (lib.concatLines (map (k: k.label) cfg.keys));
 
   load = pkgs.writeShellApplication {
     name = "sk-agent-load";
@@ -134,6 +176,8 @@ let
       export SSH_ASKPASS_REQUIRE=never
       handles=(${lib.escapeShellArgs (map (k: k.handle) cfg.keys)})
       publics=(${lib.escapeShellArgs listed})
+      # One label a line, as a label is one line: words, whatever they hold.
+      mapfile -t labels <${labels}
 
       say() { printf 'sk-agent-keys: %s\n' "$*" >&2; }
 
@@ -158,6 +202,10 @@ let
         exit 1
       fi
 
+      # Where each handle is copied to be given its label, the user's alone.
+      copies=$(mktemp -d "''${sock%/*}/sk-agent-load.XXXXXX")
+      trap 'rm -rf "$copies"' EXIT
+
       failed=0
       for i in "''${!handles[@]}"; do
         handle=''${handles[i]}
@@ -177,10 +225,18 @@ let
           failed=1
           continue
         fi
-        if ! ssh-add -q "$handle" </dev/null; then
+        copy=$copies/$i
+        if ! install -m 600 "$handle" "$copy" ||
+          ! ssh-keygen -q -c -C "''${labels[i]}" -P "" -f "$copy" </dev/null >/dev/null; then
+          say "$handle could not be given its label in a copy, so it is not loaded"
+          failed=1
+          continue
+        fi
+        if ! ssh-add -q -c "$copy" </dev/null; then
           say "ssh-add did not load $handle"
           failed=1
         fi
+        rm -f "$copy" "$copy.pub"
       done
       exit "$failed"
     '';
@@ -195,7 +251,7 @@ let
     text = ''
       sock=$1
       host=$2
-      listed=(${lib.escapeShellArgs listed})
+      listed=(${lib.escapeShellArgs gitListed})
 
       refuse() {
         printf 'sk-agent: ssh to %s needs the security key at the laptop, huginn, and %s\n' "$host" "$1" >&2
@@ -218,7 +274,7 @@ let
         *) refuse "the forward is up, and no agent answers behind it: sk-agent is not running on huginn. On huginn, systemctl --user status sk-agent says why." ;;
         esac
         ;;
-      124 | 137) refuse "huginn does not answer at $sock within 3 s: it is asleep or offline, or its agent is waiting for a touch for another signature." ;;
+      124 | 137) refuse "huginn does not answer at $sock within 3 s: it is asleep or offline, or its agent is waiting for its popup or a touch for another signature." ;;
       *) refuse "huginn is not connected: nothing answers at $sock, the connection that forwarded it is gone. Open the main terminal on huginn, then try again." ;;
       esac
 
@@ -227,14 +283,20 @@ let
           [ "$type $key" != "$want" ] || exit 0
         done
       done <<<"$held"
-      refuse "huginn's agent holds none of the keys of ravnix.skAgent.keys. On huginn, systemctl --user restart sk-agent loads them again."
+      refuse "huginn's agent holds none of the keys of ravnix.skAgent.keys for git. On huginn, systemctl --user restart sk-agent loads them again."
     '';
   };
+
+  # ssh-agent runs SSH_ASKPASS with the prompt as its one argument, so the
+  # subcommand needs a program of its own.
+  askpass = pkgs.writeShellScript "sk-agent-askpass" ''
+    exec ${lib.getExe' pkgs.ravnix.ravnix-tap-ask "ravnix-tap-ask"} askpass "$@"
+  '';
 
   socketOnServer = "/run/user/%i/${cfg.socket}";
   identityFiles = lib.imap0 (
     i: k: pkgs.writeText "sk-agent-key-${toString i}.pub" "${k.publicKey}\n"
-  ) cfg.keys;
+  ) gitKeys;
   sshConfig = pkgs.writeText "sk-agent-ssh-config" (
     lib.concatLines (
       [
@@ -283,6 +345,12 @@ in
               # bind over it.
               ExecStartPre = "${pkgs.coreutils}/bin/rm -f %t/${cfg.socket}";
               ExecStart = "${openssh}/bin/ssh-agent -D -P none -a %t/${cfg.socket}";
+              # The popup before each signature, also with no display in
+              # the unit's environment.
+              Environment = [
+                "SSH_ASKPASS=${askpass}"
+                "SSH_ASKPASS_REQUIRE=force"
+              ];
               Restart = "always";
               RestartSec = 1;
             };
@@ -315,8 +383,8 @@ in
     (lib.mkIf server {
       assertions = [
         {
-          assertion = cfg.keys != [ ];
-          message = "ravnix.skAgent.hosts lists git hosts, and ravnix.skAgent.keys is empty: ssh on the server offers those hosts the keys listed there and no other, so with none it cannot sign in to them. List the security key's handles, or leave ravnix.skAgent.hosts empty.";
+          assertion = gitKeys != [ ];
+          message = "ravnix.skAgent.hosts lists git hosts, and ravnix.skAgent.keys has no key whose use is \"git\": ssh on the server offers those hosts the git keys listed there and no other, so with none it cannot sign in to them. List the security key's handles for git, or leave ravnix.skAgent.hosts empty.";
         }
       ];
 

@@ -5,7 +5,10 @@
 # the configuration for the git hosts first in the user's ~/.ssh/config,
 # before anything another module adds there. A host with no values does
 # nothing at either end; a server with git hosts and no keys is refused by
-# name; a key that is not a security key's gets a warning that names it.
+# name, and so is one whose keys are all for sudo; a key that is not a
+# security key's gets a warning that names it. The laptop's agent runs
+# ravnix-tap-ask's askpass for every signature (SSH_ASKPASS, forced), and the
+# server offers the git hosts the keys whose use is "git" and no other.
 # tests/glue/sk-agent.nix runs all of it.
 {
   self,
@@ -57,6 +60,23 @@ let
     ];
   };
 
+  # A git key and a sudo key, as a server with both lists them.
+  mixed = use: {
+    ravnix.skAgent.keys = lib.mkForce (
+      [
+        {
+          handle = "/home/${user}/.ssh/keys/sudo-sk";
+          publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tSudoKeyExampleOnly sudo";
+          use = "sudo";
+        }
+      ]
+      ++ lib.optional (use == "both") {
+        handle = "/home/${user}/.ssh/keys/git-sk";
+        publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tGitKeyExampleOnly git";
+      }
+    );
+  };
+
   laptop = buildLaptop [ ];
   laptopNone = buildLaptop [ none ];
   server = build [ self.nixosModules.server ];
@@ -64,6 +84,14 @@ let
   serverNoKeys = build [
     self.nixosModules.server
     { ravnix.skAgent.keys = lib.mkForce [ ]; }
+  ];
+  serverMixed = build [
+    self.nixosModules.server
+    (mixed "both")
+  ];
+  serverSudoOnly = build [
+    self.nixosModules.server
+    (mixed "sudo")
   ];
   # The warnings of a host, without the helper's mkForce [ ], which hides
   # them.
@@ -99,6 +127,8 @@ let
   # home-manager keeps a directive as a list of its values.
   agentStart = lib.concatStringsSep " " (lib.toList (agent.Service.ExecStart or [ ]));
   loader = (units laptop).sk-agent-keys or { };
+  agentEnv = lib.toList (agent.Service.Environment or [ ]);
+  askpassOf = lib.findFirst (lib.hasPrefix "SSH_ASKPASS=") "SSH_ASKPASS=" agentEnv;
 
   check = cond: msg: lib.optional (!cond) msg;
   failures =
@@ -121,7 +151,14 @@ let
     ++ check (lib.any (lib.hasInfix "ravnix.skAgent.keys") (failedOf serverNoKeys))
       "a server with git hosts and no keys is not refused by ravnix.skAgent.keys"
     ++ check (lib.any (lib.hasPrefix "ravnix.skAgent.keys[0].publicKey is an ssh-ed25519 key") serverPlain.config.warnings)
-      "a plain key in ravnix.skAgent.keys gets no warning that names it";
+      "a plain key in ravnix.skAgent.keys gets no warning that names it"
+    ++ check (lib.elem "SSH_ASKPASS_REQUIRE=force" agentEnv)
+      "sk-agent does not force its askpass, so with no display it refuses every key it must confirm: ${toString agentEnv}"
+    ++ check (lib.hasPrefix "SSH_ASKPASS=/nix/store/" askpassOf) "sk-agent has no askpass of its own: ${toString agentEnv}"
+    ++ check (includesOurs serverMixed) "a server with a git key and a sudo key does not include the sk-agent configuration"
+    ++ check (failedOf serverMixed == [ ]) "a server with a git key and a sudo key fails: ${lib.concatStringsSep "; " (failedOf serverMixed)}"
+    ++ check (lib.any (lib.hasInfix "use") (failedOf serverSudoOnly))
+      "a server with git hosts and only a sudo key is not refused: ssh could offer the git hosts no key";
 in
 pkgs.runCommand "glue-sk-agent-shapes" { } (
   if failures == [ ] then
@@ -135,6 +172,18 @@ pkgs.runCommand "glue-sk-agent-shapes" { } (
       grep -qx '  IdentityAgent /run/user/%i/sk-agent.sock' "$config"
       grep -qx '  IdentitiesOnly yes' "$config"
       [ "$(grep -c '^  IdentityFile /nix/store/' "$config")" = 1 ]
+
+      # The laptop's askpass is ravnix-tap-ask's, run as ssh-agent runs one:
+      # the prompt as the one argument.
+      askpass=${lib.removePrefix "SSH_ASKPASS=" askpassOf}
+      grep -qxF 'exec ${laptop.pkgs.ravnix.ravnix-tap-ask}/bin/ravnix-tap-ask askpass "$@"' "$askpass"
+
+      # A git key and a sudo key: the git hosts are offered the git key alone.
+      config=${lib.removePrefix "Include " (firstLine serverMixed)}
+      files=$(sed -n 's/^  IdentityFile //p' "$config")
+      [ "$(printf '%s\n' "$files" | wc -l)" = 1 ]
+      grep -q GitKeyExampleOnly $files
+      if grep -q SudoKeyExampleOnly $files; then exit 1; fi
       touch $out
     ''
   else
