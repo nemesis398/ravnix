@@ -14,8 +14,19 @@
 # is skillValues.prose itself, because prose reads its keys at the top
 # (languageRule, ignoreWords, languagetool).
 #
-# A value set to null is written as null, which every reader counts as not
-# set: the leaf turns that step off, as its README says, and nothing else.
+# A value set to null is written as null, which the Python loaders count
+# as not set: the leaf turns that step off, as its README says, and nothing
+# else. prose reads its file strictly (src/settings.odin): a null
+# languageRule, languagetool or languagetool.username stops the checker. So
+# prose's file leaves every null key out, at any depth, and a key left out
+# is one prose counts as not set.
+#
+# journal checks a note's prose with journal.proseCheck. Where the values
+# leave it unset (absent; null is kept, and turns the check off) and prose is
+# among the plugins, the journal's file names the prose-check the
+# marketplace carries, <marketplace>/plugins/prose/skills/prose/bin/prose-check
+# (lib/galdr-marketplace.nix builds it there), so the check runs on every
+# host without a download.
 #
 # The status line is galdr's statusline.sh, run by bash through the fixed
 # link ravnix.claude.galdr.marketplace, so it follows the checkout or the
@@ -35,7 +46,22 @@
 let
   cfg = config.programs.claude-code;
   galdr = config.ravnix.claude.galdr;
-  values = config.ravnix.claude.skillValues;
+  # Drops every attribute whose value is null, at any depth.
+  dropNulls =
+    v:
+    if builtins.isAttrs v then
+      lib.mapAttrs (_: dropNulls) (lib.filterAttrs (_: x: x != null) v)
+    else if builtins.isList v then
+      map dropNulls v
+    else
+      v;
+  proseCheck = "${galdr.marketplace}/plugins/prose/skills/prose/bin/prose-check";
+  given = config.ravnix.claude.skillValues;
+  values =
+    if lib.elem "prose" galdr.plugins && !lib.hasAttrByPath [ "journal" "proseCheck" ] given then
+      lib.recursiveUpdate given { journal.proseCheck = proseCheck; }
+    else
+      given;
 
   # The sections of the values each plugin's file holds.
   sections = {
@@ -63,7 +89,7 @@ let
       "plans"
     ];
   };
-  shape = plugin: if plugin == "prose" then values.prose or { } else lib.getAttrs (lib.filter (s: values ? ${s}) sections.${plugin}) values;
+  shape = plugin: if plugin == "prose" then dropNulls (values.prose or { }) else lib.getAttrs (lib.filter (s: values ? ${s}) sections.${plugin}) values;
   readers = lib.filter (p: p == "prose" || sections ? ${p}) galdr.plugins;
   hasGaldr = galdr.enable && lib.elem "galdr" galdr.plugins;
 in

@@ -91,7 +91,14 @@ leaf's own README's to say: galdr's `plugins/galdr/README.md` (for example
 `plane.mcpUrl`); prose takes `languageRule`, `ignoreWords` and
 `languagetool` (`backend`, `server`, `username`, `keyItem`) under `prose`.
 A key that is missing, null, or not of its type counts as not set, and the
-reader turns that part off. `vault.commit`, the command journal and
+reader turns that part off. prose is the exception to null: its checker
+reads the file strictly and stops at a null `languageRule`, `languagetool`
+or `languagetool.username`, so prose's file leaves every null key out. Where
+`journal.proseCheck` is not set at all and prose is among the plugins, the
+journal's file names the `prose-check` the marketplace carries
+(`plugins/prose/skills/prose/bin/prose-check`); set it to null to turn the
+check off. While galdr is on, the home gets a `python3`, which galdr's
+journal, ai-memory and handoff hooks and their skills' scripts run with. `vault.commit`, the command journal and
 ai-memory commit a note with, is `vault-commit` on both shapes
 (`modules/glue/vault.nix`), as are `vault.commitVia` and
 `vault.repositoryHere`, which `vault-commit` reads.

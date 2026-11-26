@@ -94,6 +94,11 @@ in
       );
     };
 
+    # galdr's journal, ai-memory and handoff hooks run `python3 -B …`, and
+    # the skills `python3 scripts/…`, from Claude Code's PATH; without a
+    # python3 there the hooks do nothing without a word.
+    home.packages = [ pkgs.python3 ];
+
     # Where the ai-memory lint is, for vault-check and claude-telemetry: the
     # skill no longer sits in ~/.claude/skills, it comes with the marketplace.
     # The login shell and the user manager (the telemetry timers) both get it.

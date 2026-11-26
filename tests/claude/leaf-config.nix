@@ -87,10 +87,13 @@ let
     plans.dir = "/home/alice/Notes/plans";
   };
   # Two steps off: handoff's assignee, and the commit, which journal and
-  # ai-memory both read.
+  # ai-memory both read. And two of prose's keys, which prose reads strictly
+  # (src/settings.odin): its file leaves them out instead.
   nulled = lib.recursiveUpdate values {
     handoff.assignee = null;
     vault.commit = null;
+    prose.languageRule = null;
+    prose.languagetool.username = null;
   };
 
   hm =
@@ -119,6 +122,18 @@ let
     }
   ];
   off = hm [ { ravnix.claude.skillValues = values; } ];
+  # journal.proseCheck unset: with prose among the plugins the journal's
+  # file names the marketplace's prose-check, without it the key stays out.
+  noCheck = values // {
+    journal = removeAttrs values.journal [ "proseCheck" ];
+  };
+  proseDefault = galdrOn [ { ravnix.claude.skillValues = noCheck; } ];
+  noProse = galdrOn [
+    {
+      ravnix.claude.skillValues = noCheck;
+      ravnix.claude.galdr.plugins = [ "journal" ];
+    }
+  ];
   instructions = pkgs.writeText "CLAUDE.md" "# Instructions\n";
   withInstructions = hm [ { ravnix.claude.userInstructions = instructions; } ];
 
@@ -148,13 +163,14 @@ let
         }
       ]
       ++ modules;
-    }).config.home-manager.users.${username}.xdg.configFile;
+    }).config.home-manager.users.${username};
   server = build [ self.nixosModules.server ];
   laptop = build [
     self.nixosModules.laptop
     self.nixosModules.hardware-ideapad-pro-5-16ahp9
   ];
-  commitOf = files: leaf: (builtins.fromJSON files."${leaf}/config.json".text).vault.commit or null;
+  commitOf = home: leaf: (builtins.fromJSON home.xdg.configFile."${leaf}/config.json".text).vault.commit or null;
+  hasPython = home: lib.any (p: lib.getName p == "python3") home.home.packages;
 
   checks = [
     {
@@ -202,6 +218,36 @@ let
     {
       name = "a null value is written as null";
       ok = (read withNull "handoff").handoff.assignee == null;
+    }
+    {
+      name = "prose's file leaves a null key out, at the top and further down";
+      ok =
+        read withNull "prose" == {
+          inherit (values.prose) ignoreWords;
+          languagetool = removeAttrs values.prose.languagetool [ "username" ];
+        };
+    }
+    {
+      name = "journal.proseCheck unset names the marketplace's prose-check while prose is on";
+      ok =
+        (read proseDefault "journal").journal.proseCheck or null
+        == "/home/alice/.local/state/ravnix/galdr-marketplace/plugins/prose/skills/prose/bin/prose-check";
+    }
+    {
+      name = "journal.proseCheck set is kept as it is";
+      ok = (read full "journal").journal.proseCheck == "prose-check";
+    }
+    {
+      name = "without prose among the plugins journal.proseCheck stays unset";
+      ok = !((read noProse "journal").journal ? proseCheck);
+    }
+    {
+      name = "with galdr on, Claude Code finds python3 on the laptop and the server shape";
+      ok = hasPython full.config && hasPython laptop && hasPython server;
+    }
+    {
+      name = "with galdr off no python3 is added for it";
+      ok = !(hasPython off.config);
     }
     {
       name = "vault.commit is vault-commit for the laptop and the server shape";
