@@ -751,16 +751,45 @@
     # here replaces it.
     claude.mcpServers = { };
 
-    # galdr as Claude Code's marketplace: galdr and the leaves it pins, from
-    # the store, with all ten plugins enabled unless plugins names fewer.
-    # checkout names a checkout of galdr to use instead while you work on
-    # galdr; on a host without it the switch warns and uses the store copy.
-    # For example:
-    #   claude.galdr = {
-    #     enable = true;
-    #     plugins = [ "galdr" "lead" "prose" ];
-    #     checkout = "/home/alice/Git/galdr";
+    # Your own instructions for Claude Code, a file linked from the store at
+    # ~/.claude/CLAUDE.md. null declares none, and a file kept by hand stays
+    # as it is. For example:
+    #   userInstructions = ./claude/CLAUDE.md;
+    claude.userInstructions = null;
+
+    # The MCP servers Claude Code knows in one project only, by the project's
+    # absolute directory and then by server name, each as in mcpServers above
+    # (references to variables, never token values). A server you add with
+    # `claude mcp add` in that project stays. For example:
+    #   projectMcpServers."/home/alice/src/shop".deploy = {
+    #     type = "http";
+    #     url = "https://deploy.example.org/mcp";
+    #     headers.Authorization = "Bearer \${SHOP_DEPLOY_TOKEN}";
     #   };
+    claude.projectMcpServers = { };
+
+    # galdr as Claude Code's marketplace: galdr and the leaves it pins, from
+    # the store. enable is off here; true turns it on.
+    claude.galdr.enable = false;
+    # Which plugins of the galdr marketplace Claude Code enables, by name.
+    # These are all ten, as the default has them; list fewer to enable fewer.
+    claude.galdr.plugins = [
+      "galdr"
+      "lead"
+      "prose"
+      "conventional-commits"
+      "handoff"
+      "journal"
+      "ai-memory"
+      "simplify-changes"
+      "conscience"
+      "obsidian"
+    ];
+    # A checkout of galdr (an absolute path, for example
+    # "/home/alice/Git/galdr") to use instead of the store copy while you work
+    # on galdr; on a host without it the switch warns and uses the store
+    # copy. null uses the store copy.
+    claude.galdr.checkout = null;
 
     # The desktop's wallpaper and lock image. image is your own picture: a
     # path in your flake (./wallpaper.jpg) or an absolute path as a string;
