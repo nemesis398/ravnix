@@ -7,7 +7,7 @@ earlier setup and stay Bash, behind their tests, until their port to Odin
 
 | Module | Does |
 | --- | --- |
-| `homeModules.claude-code` (`modules/common/claude-code.nix`, `claude-mcp.nix`) | `claude` on PATH, from `packages.claude-code`; the auto-updater off; the settings file writable; the MCP servers in Claude Code's user scope |
+| `homeModules.claude-code` (`modules/common/claude-code.nix`, `claude-mcp.nix`) | `claude` on PATH, from `packages.claude-code`; the auto-updater off; the settings file writable; the MCP servers in Claude Code's user scope and in single projects |
 | `homeModules.claude-skills` (`modules/common/claude-skills.nix`) | the skill values file, the hooks and the status line, wired in the settings |
 
 `homeModules.common` imports `homeModules.claude-skills`, which brings
@@ -207,6 +207,25 @@ In a Nix string the reference is written `\${NAME}` (or `''${NAME}` inside
 `''...''`), because a bare `${NAME}` is Nix's own interpolation and fails
 with "undefined variable".
 
+**Servers of one project.** `ravnix.claude.projectMcpServers` holds servers
+that Claude Code knows in one directory only (its local scope), by the
+directory, an absolute path with no slash at its end, and then by name. The
+same step puts them into that project's entry of the file,
+`projects.DIR.mcpServers`, under the same lock and comparison, and the same
+rule for headers and variables holds. A directory Claude Code has never
+opened has no entry yet; the step makes one with only `mcpServers` in it,
+and Claude Code reads it there (`claude-mcp` runs `claude mcp get` in such a
+directory). A reference whose variable is unset is written all the same: the
+server fails when Claude Code connects, not the activation.
+
+```nix
+ravnix.claude.projectMcpServers."/home/alice/src/shop".deploy = {
+  type = "http";
+  url = "https://deploy.example.org/mcp";
+  headers.Authorization = "Bearer \${SHOP_DEPLOY_TOKEN}";
+};
+```
+
 **The server ravnix declares itself.** Both hosts declare the Chrome DevTools MCP
 server as `chrome-devtools` (`modules/common/chrome-devtools-mcp.nix`): the
 wrapper `chrome-devtools-mcp-helium` driving a headless Helium, by its store
@@ -240,11 +259,12 @@ one process. A variable that is no secret can go in
 `programs.claude-code.settings.env`, which Claude Code applies before it
 resolves the references.
 
-**What the step keeps.** It changes the `mcpServers` key of the file and
-nothing else, because Claude Code writes the file all the time and keeps its
-history, its account and every project's settings in it. A server you add
-with `claude mcp add --scope user` stays. A server in a project's own list
-(the local scope) is not touched. A declared server replaces a server of the
+**What the step keeps.** It changes the `mcpServers` key of the file, and
+that of each project ravnix declares servers for, and nothing else, because
+Claude Code writes the file all the time and keeps its history, its account
+and every project's settings in it. A server you add with `claude mcp add`
+stays, in the user scope and in a project's list alike, and every other key
+of a project's entry stays too. A declared server replaces a server of the
 same name whole. A server you stop declaring is taken out at the next
 switch, and so are all of them when Claude Code is turned off. If you remove
 a declared server with `claude mcp remove`, the next switch puts it back:
@@ -252,7 +272,10 @@ the declaration wins.
 
 Which servers are ravnix's is told by their names in
 `${XDG_STATE_HOME:-~/.local/state}/ravnix/claude-mcp-servers.json`, written
-by the step. It sits beside the config and not in it, because Claude Code
+by the step: a list of names while only the user scope has servers of
+ravnix's, and `{"user": [...], "projects": {"DIR": [...]}}` once a project
+has one (a list counts as the user scope's names, so an older state still
+reads). It sits beside the config and not in it, because Claude Code
 owns that file and may drop a marker inside an entry. The step writes it
 before the config with the old names and the new ones, and after it with the
 new ones only, so a run that dies half-way can still take out what it put in.
@@ -304,8 +327,10 @@ two settings steps run in order on a file that holds herdr's entry, and
 `claude-mcp` checks the MCP servers: the refusal of anything but a
 reference, the step run on a config in which the real `claude mcp add` wrote
 a server first (and no other key changing in any switch), `claude mcp list`
-and `claude mcp get` reading the result, and the real `claude mcp add`
-waiting for the lock that the step takes.
+and `claude mcp get` reading the result, a project server in the entry of a
+directory Claude Code had never opened and `claude mcp get` finding it in
+the local scope there, and the real `claude mcp add` waiting for the lock
+that the step takes.
 
 The prune suite runs itself in user and mount namespaces of its own, under
 an unused uid and on a private tmpfs `/tmp`, so `/tmp/claude-<uid>` is the

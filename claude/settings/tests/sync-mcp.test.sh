@@ -70,20 +70,23 @@ CONFIG='{
   "mcpServers": {"added": '"$ADDED"'}
 }'
 
-# setup <config JSON or "none"> [<servers JSON> [<state JSON or "none">]]: a
-# fresh case directory with .claude.json (none: no file), servers.json
-# (default: OURS) and state.json (default: none, no file).
+# setup <config JSON or "none"> [<servers JSON> [<state JSON or "none">
+# [<project servers JSON>]]]: a fresh case directory with .claude.json (none:
+# no file), servers.json (default: OURS), state.json (default: none, no
+# file) and projects.json (default: none, and the step gets no such
+# argument).
 setup() {
     D=$(mktemp -d "$ROOT/case.XXXXXX")
-    F=$D/.claude.json S=$D/servers.json T=$D/state/servers.json
+    F=$D/.claude.json S=$D/servers.json T=$D/state/servers.json P=
     [[ $1 == none ]] || printf '%s\n' "$1" >"$F"
     printf '%s\n' "${2:-$OURS}" >"$S"
     if [[ ${3:-none} != none ]]; then mkdir -p "$D/state"; printf '%s\n' "$3" >"$T"; fi
+    if [[ -n ${4-} ]]; then P=$D/projects.json; printf '%s\n' "$4" >"$P"; fi
 }
 
 # sync [file]: runs the script. Sets RC and ERR.
 sync() {
-    "$BASH" "$SYNC" "${1:-$F}" "$T" "$S" "$STORE" "${LEGACY-}" 2>"$D/err"
+    "$BASH" "$SYNC" "${1:-$F}" "$T" "$S" "$STORE" "${LEGACY-}" ${P:+"$P"} 2>"$D/err"
     RC=$?
     ERR=$(<"$D/err")
 }
@@ -513,6 +516,120 @@ CLAUDE_CODE_CUSTOM_OAUTH_URL=https://oauth.example.test sync
 CASE="CLAUDE_CODE_CUSTOM_OAUTH_URL set: a warning, because Claude Code then reads .claude-custom-oauth.json instead"
 if [[ $RC -eq 0 && $ERR == *"custom-oauth"* && $(servers | tr "\n" " ") == "alpha beta " ]]; then ok
 else bad "expected exit 0 and a message that names .claude-custom-oauth.json"; fi
+
+echo "the servers of a project (projects.DIR.mcpServers)"
+
+# ravnix's servers of one project, as the module renders them.
+PROJ='{"/home/alice/p": {"proj": {"type": "http", "url": "https://proj.example.test/mcp", "headers": {"Authorization": "Bearer ${COOLIFY_LIVE_TOKEN}"}}}}'
+# pq <dir> <jq filter>: the filter on that project's entry, compact.
+pq() { "$JQ_BIN" -c --arg d "$1" ".projects[\$d] | $2" "$F"; }
+
+setup "$CONFIG" "$OURS" none "$PROJ"
+"$JQ_BIN" -S '.projects["/home/alice/p"] | del(.mcpServers)' "$F" >"$D/entry-before"
+"$JQ_BIN" -S 'del(.projects["/home/alice/p"].mcpServers, .mcpServers)' "$F" >"$D/rest-before"
+env -u COOLIFY_LIVE_TOKEN "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" "" "$P" 2>"$D/err"; RC=$? ERR=$(<"$D/err")
+CASE="a server lands in an existing project entry, next to the project's own, and every other key of that entry stays"
+check '[[ $(pq /home/alice/p ".mcpServers | keys_unsorted | join(\" \")") == "\"local proj\"" ]] &&
+    "$JQ_BIN" -S ".projects[\"/home/alice/p\"] | del(.mcpServers)" "$F" | cmp -s - "$D/entry-before"'
+CASE="and nothing else of the file changes, the user scope included"
+check '"$JQ_BIN" -S "del(.projects[\"/home/alice/p\"].mcpServers, .mcpServers)" "$F" | cmp -s - "$D/rest-before" &&
+    [[ $(servers | tr "\n" " ") == "added alpha beta " ]]'
+CASE="a token reference is written as is, though its variable is unset: it fails at connect, not here"
+check '[[ $(pq /home/alice/p ".mcpServers.proj.headers.Authorization") == "\"Bearer \${COOLIFY_LIVE_TOKEN}\"" ]] &&
+    [[ $(pq /home/alice/p ".mcpServers.proj") == "$("$JQ_BIN" -c ".[\"/home/alice/p\"].proj" <<<"$PROJ")" ]]'
+CASE="the state file records the project's servers apart from the user scope's"
+check '[[ $(state) == "{\"projects\":{\"/home/alice/p\":[\"proj\"]},\"user\":[\"alpha\",\"beta\"]}" ]]'
+cp "$F" "$D/first"; cp "$T" "$D/state-first"
+sync
+CASE="a second run changes nothing, byte for byte, the state file included"
+check 'cmp -s "$F" "$D/first" && cmp -s "$T" "$D/state-first"'
+
+setup "$CONFIG" "$OURS" none '{"/home/alice/never opened": {"proj": {"type": "http", "url": "https://proj.example.test/mcp"}}}'
+sync
+CASE="a project the file does not know gets an entry with only mcpServers, and the known one stays as it was"
+check '[[ $(pq "/home/alice/never opened" "keys") == "[\"mcpServers\"]" && $(pq "/home/alice/never opened" ".mcpServers | keys") == "[\"proj\"]" ]] &&
+    [[ $(pq /home/alice/p ".mcpServers | keys") == "[\"local\"]" ]]'
+
+setup '{"model": "x"}' '{}' none "$PROJ"
+sync
+CASE="a file with no projects at all gets the key, with that one entry"
+check '[[ $(q ".projects | keys") == "[\"/home/alice/p\"]" && $(pq /home/alice/p "keys") == "[\"mcpServers\"]" && $(q "has(\"mcpServers\")") == false ]]'
+
+setup none '{}' none "$PROJ"
+sync
+CASE="a missing file is made with the project's servers alone, mode 600"
+check '[[ $(stat -c %a "$F") == 600 && $(q "keys") == "[\"projects\"]" && $(pq /home/alice/p ".mcpServers | keys") == "[\"proj\"]" ]]'
+
+setup '{"model": "x"}' '{}' none '{"/home/alice/empty": {}}'
+cp "$F" "$D/before"
+sync
+CASE="a project declared with no servers makes no entry, and the file is left byte for byte"
+check 'cmp -s "$F" "$D/before" && [[ ! -e $T ]]'
+
+old='{"projects": {"/home/alice/p": {"allowedTools": ["x"], "mcpServers": {"local": {"type": "http", "url": "https://local.example.test"}, "proj": {"type": "sse", "url": "https://old.example.test"}, "gone": {"type": "http", "url": "https://gone.example.test"}}}}}'
+setup "$old" '{}' '{"user": [], "projects": {"/home/alice/p": ["proj", "gone"]}}' "$PROJ"
+sync
+CASE="a server ravnix put into a project and no longer declares goes, a foreign one in the same project stays"
+check '[[ $(pq /home/alice/p ".mcpServers | keys_unsorted | join(\" \")") == "\"local proj\"" && $(pq /home/alice/p ".mcpServers.proj.type") == "\"http\"" && $(pq /home/alice/p ".allowedTools") == "[\"x\"]" ]] &&
+    [[ $(state) == "{\"projects\":{\"/home/alice/p\":[\"proj\"]},\"user\":[]}" ]]'
+
+setup "$old" "$OURS" '{"user": ["alpha", "beta"], "projects": {"/home/alice/p": ["proj", "gone"]}}' '{}'
+sync
+CASE="a project no longer declared loses ravnix's servers, keeps its own, and leaves the state file, which is a plain list again"
+check '[[ $(pq /home/alice/p ".mcpServers | keys") == "[\"local\"]" && $(pq /home/alice/p ".allowedTools") == "[\"x\"]" && $(state) == "[\"alpha\",\"beta\"]" ]]'
+
+setup "$old" '{}' '{"projects": {"/home/alice/p": ["local"]}}'
+sync
+CASE="the same without the argument at all, as an older module calls the step"
+check '[[ $(pq /home/alice/p ".mcpServers | keys") == "[\"gone\",\"proj\"]" && $(state) == "[]" ]]'
+
+setup '{"projects": {"/home/alice/p": {"allowedTools": []}}}' '{}' '{"projects": {"/home/alice/p": ["proj"]}}'
+cp "$F" "$D/before"
+sync
+CASE="a project whose recorded servers are gone already is left byte for byte, without an empty mcpServers"
+check 'cmp -s "$F" "$D/before" && [[ $(state) == "[]" ]]'
+
+setup '{"mcpServers": {"alpha": {"type": "http", "url": "https://old.example.test"}, "gone": {"type": "http", "url": "https://gone.example.test"}}}' "$OURS" '["alpha","gone"]' "$PROJ"
+sync
+CASE="a state file of the old shape, a plain list, counts as the user scope's names"
+check '[[ $(servers | tr "\n" " ") == "alpha beta " && $(state) == "{\"projects\":{\"/home/alice/p\":[\"proj\"]},\"user\":[\"alpha\",\"beta\"]}" ]]'
+
+for bad_config in '{"projects": []}' '{"projects": {"/home/alice/p": "x"}}' '{"projects": {"/home/alice/p": {"mcpServers": [1]}}}'; do
+    setup "$bad_config" "$OURS" none "$PROJ"
+    cp "$F" "$D/before"
+    sync
+    CASE="a config whose project is no object ($bad_config) fails the step, names the file, and stays as it was"
+    refused "$F" "$F"
+done
+
+for bad_projects in '[]' '"x"' '{"relative/dir": {}}' '{"": {}}' '{"/home/alice/p": []}' '{"/home/alice/p": {"a": 1}}' '{"/home/alice/p": {"a": null}}' '{"/d": {}}{"/e": {}}'; do
+    setup '{"model": "x"}' "$OURS" none "$bad_projects"
+    cp "$F" "$D/before"
+    sync
+    CASE="project servers that are not an object of absolute directories to objects of objects ($bad_projects) are refused, and the config stays"
+    refused "$F" "$P"
+done
+
+for bad_state in '{"user": ["a"], "other": 1}' '{"projects": {"/d": [1]}}' '{"projects": ["a"]}' '{"user": "a"}'; do
+    setup '{"model": "x"}' "$OURS" "$bad_state" "$PROJ"
+    cp "$F" "$D/before"
+    sync
+    CASE="a state file of the new shape that is malformed ($bad_state) fails the step, names it, and leaves the config"
+    refused "$F" "$T"
+done
+
+setup '{"model": "x"}' "$OURS" none "$PROJ"
+for _ in 1 2 3 4; do "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" "" "$P" 2>>"$D/err" & done
+wait
+RC=0 ERR=$(<"$D/err")
+CASE="four runs at once with project servers leave one whole file with each server once"
+check '[[ $(servers | tr "\n" " ") == "alpha beta " && $(pq /home/alice/p ".mcpServers | keys") == "[\"proj\"]" && $(q .model) == "\"x\"" ]]'
+
+setup '{"model": "x"}' "$OURS" none "$PROJ"
+fake_writer 1
+PATH="$D/bin:$PATH" "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" "" "$P" 2>"$D/err"; RC=$? ERR=$(<"$D/err")
+CASE="a write between its read and its rename is kept, and the project's servers go in on top of it"
+check '[[ $(servers | tr "\n" " ") == "alpha beta claude-1 " && $(pq /home/alice/p ".mcpServers | keys") == "[\"proj\"]" ]]'
 
 echo
 printf '%d passed, %d failed\n' "$pass" "$fail"

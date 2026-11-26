@@ -6,7 +6,10 @@
 # evaluation, so no token can enter the Nix store. The evaluated facts are
 # checked here; the built home is checked in the sandbox, down to the real
 # claude adding a server, the activation step running on its file, and
-# `claude mcp list` and `claude mcp get` reading the result.
+# `claude mcp list` and `claude mcp get` reading the result. The servers of
+# single projects (ravnix.claude.projectMcpServers) go into those projects'
+# entries by the same step, one of them into a directory Claude Code has
+# never opened, and the real claude reads it in that directory's local scope.
 #
 # The servers are made up: mcp.example.test is reserved for documentation,
 # and so are the variables.
@@ -65,9 +68,19 @@ let
       env.EXAMPLE_KEY = "\${EXAMPLE_KEY}";
     };
   };
+  # A project Claude Code has never opened: the config has no entry for it.
+  projectDir = "/home/alice/src/never-opened";
+  projects.${projectDir}.proj = {
+    type = "http";
+    url = "https://proj.example.test/mcp";
+    headers.Authorization = "Bearer \${EXAMPLE_PROJECT_TOKEN}";
+  };
   withServers = s: [
     self.homeModules.claude-code
-    { ravnix.claude.mcpServers = s; }
+    {
+      ravnix.claude.mcpServers = s;
+      ravnix.claude.projectMcpServers = projects;
+    }
   ];
 
   home = hm (withServers servers);
@@ -102,6 +115,14 @@ let
         { ravnix.claude.mcpServers = s; }
       ]).failed
     );
+  projectFailures =
+    p:
+    lib.filter (m: lib.hasInfix "ravnix.claude.projectMcpServers" m) (
+      (eval [
+        template
+        { ravnix.claude.projectMcpServers = p; }
+      ]).failed
+    );
   refused = s: failures s != [ ];
   accepted = s: failures s == [ ];
   header = v: { x.headers.Authorization = v; };
@@ -120,6 +141,44 @@ let
       ok =
         nothing.config.ravnix.claude.mcpServers == { }
         && (eval [ template ]).config.ravnix.claude.mcpServers == { };
+    }
+    {
+      name = "there are no project servers unless the user declares them";
+      ok =
+        nothing.config.ravnix.claude.projectMcpServers == { }
+        && (eval [ template ]).config.ravnix.claude.projectMcpServers == { };
+    }
+    {
+      name = "the project servers are the ones declared, and the modules imported twice put each in once";
+      ok =
+        config.ravnix.claude.projectMcpServers == projects
+        && twice.config.ravnix.claude.projectMcpServers == projects;
+    }
+    {
+      name = "a project server is held to the rule of the user-scope ones: a literal header is refused, naming the project and the server, never the value";
+      ok =
+        let
+          m = lib.concatStrings (projectFailures {
+            "/home/alice/p".x.headers.Authorization = "Bearer ${canary}";
+          });
+        in
+        m != ""
+        && lib.hasInfix "/home/alice/p" m
+        && lib.hasInfix "Authorization" m
+        && !(lib.hasInfix canary m)
+        && projectFailures { "/home/alice/p".x.headers.Authorization = "Bearer \${A}"; } == [ ];
+    }
+    {
+      name = "a project key that is no absolute directory, or ends in a slash, is refused";
+      ok =
+        lib.all (d: projectFailures { ${d}.x.type = "http"; } != [ ]) [
+          "relative/p"
+          ""
+          "/"
+          "/home/alice/p/"
+          "/home//alice"
+        ]
+        && projectFailures { "/home/alice/p q.r".x.type = "http"; } == [ ];
     }
     {
       name = "the servers are the ones declared";
@@ -300,6 +359,8 @@ pkgs.runCommand "claude-mcp"
       pkgs.jq
     ];
     expectedServers = builtins.toJSON servers;
+    expectedProject = builtins.toJSON projects.${projectDir};
+    inherit projectDir;
   }
   ''
     # Every check reports, failed or not; the build fails at the end.
@@ -331,9 +392,15 @@ pkgs.runCommand "claude-mcp"
           on' "$activate"
       done
     }
-    # rest: every key of the config but mcpServers, sorted. Claude Code keeps
-    # its history, account and projects there; a switch must not touch them.
-    rest() { jq -S 'del(.mcpServers)' "$config" 2>/dev/null; }
+    # rest: every key of the config but the mcpServers of the user scope and
+    # of each project, sorted, without the entries that hold nothing else.
+    # Claude Code keeps its history, account and projects there; a switch
+    # must not touch them.
+    rest() {
+      jq -S 'del(.mcpServers)
+        | if .projects then .projects |= (map_values(del(.mcpServers)) | with_entries(select(.value != {}))) else . end
+        | if .projects == {} then del(.projects) else . end' "$config" 2>/dev/null
+    }
     # switch <activation>: runs the MCP step of that home on $config, and
     # reports whether any other key changed.
     switch() {
@@ -385,6 +452,23 @@ pkgs.runCommand "claude-mcp"
     [ "$(stat -c %a "$config")" = 600 ]
     check "the config is mode 600" $?
 
+    # The project Claude Code has never opened, its token variable unset.
+    entry=$(jq -cS --arg d "$projectDir" '.projects[$d]' "$config")
+    [ "$entry" = "$(printf '%s' "$expectedProject" | jq -cS '{mcpServers: .}')" ]
+    check "a project Claude Code has never opened gets an entry with only mcpServers, its server as declared, the reference unresolved" $?
+    # Claude Code reads that entry in the directory's local scope. The
+    # directory of the evaluation does not exist here, so the entry moves to
+    # one that does, as it is.
+    mkdir -p "$HOME/src/never-opened"
+    jq --arg d "$projectDir" --arg h "$HOME/src/never-opened" '.projects[$h] = .projects[$d]' "$config" >x.json && mv x.json "$config"
+    got=$(cd "$HOME/src/never-opened" && claude mcp get proj 2>&1)
+    printf '%s\n' "$got" | grep -q 'Scope: Local config' && printf '%s\n' "$got" | grep -q 'Type: http'
+    check "claude mcp get, run in that directory, reports proj as an http server in the local scope ($(printf '%s' "$got" | grep -m1 Scope))" $?
+    got=$(claude mcp get proj 2>&1)
+    ! printf '%s\n' "$got" | grep -q 'Scope:'
+    check "and outside the project it does not know proj" $?
+    jq --arg h "$HOME/src/never-opened" 'del(.projects[$h])' "$config" >x.json && mv x.json "$config"
+
     # What Claude Code makes of it.
     listed=$(claude mcp list 2>&1)
     for n in added example local; do
@@ -433,9 +517,12 @@ pkgs.runCommand "claude-mcp"
     check "a declared server replaces a same-named one whole" $?
 
     # Claude Code off: the servers it put in go, the others stay.
+    jq --arg d "$projectDir" '.projects[$d].mcpServers.mine = {type: "http", url: "https://mine.example.test/mcp"} | .projects[$d].allowedTools = []' "$config" >x.json && mv x.json "$config"
     switch ${offActivation}
     [ "$(names)" = "added later" ]
     check "with Claude Code off the next switch takes ravnix's servers out and keeps the others" $?
+    [ "$(jq -c --arg d "$projectDir" '.projects[$d]' "$config")" = '{"mcpServers":{"mine":{"type":"http","url":"https://mine.example.test/mcp"}},"allowedTools":[]}' ]
+    check "and out of the project too, where the server and the key Claude Code added stay" $?
 
     # The lock the step takes is the one Claude Code takes: a directory
     # beside the file. If a bump of Claude Code changes that, this fails.

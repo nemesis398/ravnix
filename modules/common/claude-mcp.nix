@@ -1,5 +1,7 @@
 # The MCP servers of ravnix.claude.mcpServers, put into Claude Code's
-# user-scope config by an activation step. claude-code.nix imports this
+# user-scope config by an activation step, and those of
+# ravnix.claude.projectMcpServers into the entries of their projects there
+# (projects.DIR.mcpServers, the local scope), by the same step. claude-code.nix imports this
 # file; the flake's homeModules.claude-code is the way in.
 #
 # Why not programs.claude-code.mcpServers: home-manager renders those into a
@@ -19,10 +21,12 @@
 # ravnix's servers in, takes out the ones it put in before and no longer
 # declares, and keeps every other server and key. It writes under Claude
 # Code's own lock and with compare-and-swap, as the hook step does for
-# settings.json (claude/settings/cas.sh, shared by the two).
+# settings.json (claude/settings/cas.sh, shared by the two). In a project's
+# entry it changes mcpServers alone the same way, and it makes the entry of
+# a directory Claude Code has never opened, with only mcpServers in it.
 #
-# Which servers are ravnix's: the step records their names in
-# <stateHome>/ravnix/claude-mcp-servers.json. Claude Code may drop a marker
+# Which servers are ravnix's: the step records their names, by scope and
+# project, in <stateHome>/ravnix/claude-mcp-servers.json. Claude Code may drop a marker
 # inside a server's entry, so the record sits beside the file and not in it.
 #
 # Where the file is: ~/.claude.json, and <configDir>/.claude.json when the
@@ -51,6 +55,9 @@ let
   servers = json.generate "ravnix-claude-mcp-servers.json" (
     lib.optionalAttrs cfg.enable config.ravnix.claude.mcpServers
   );
+  projects = json.generate "ravnix-claude-mcp-projects.json" (
+    lib.optionalAttrs cfg.enable config.ravnix.claude.projectMcpServers
+  );
   sync = pkgs.writeShellScript "ravnix-claude-mcp-sync" ''
     export PATH=${
       lib.makeBinPath [
@@ -69,7 +76,7 @@ in
     if [[ -v DRY_RUN ]]; then
       echo ${lib.escapeShellArg "Would put ravnix's MCP servers into ${claudeJson}"}
     else
-      ${sync} ${lib.escapeShellArg claudeJson} ${lib.escapeShellArg stateFile} ${servers} ${builtins.storeDir} ${lib.escapeShellArg legacyFile}
+      ${sync} ${lib.escapeShellArg claudeJson} ${lib.escapeShellArg stateFile} ${servers} ${builtins.storeDir} ${lib.escapeShellArg legacyFile} ${projects}
     fi
   '';
 }

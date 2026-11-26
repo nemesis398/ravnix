@@ -2,14 +2,17 @@
 # sync-mcp.sh: puts ravnix's MCP servers into Claude Code's user-scope
 # config, an activation step of homeModules.claude-code (claude/README.md).
 #
-#   sync-mcp.sh CONFIG STATE SERVERS [STORE [LEGACY]]
+#   sync-mcp.sh CONFIG STATE SERVERS [STORE [LEGACY [PROJECTS]]]
 #
 # CONFIG is Claude Code's own config file (~/.claude.json, or
 # <configDir>/.claude.json when the config directory is not ~/.claude),
 # STATE the file where this step records which servers it put in, SERVERS a
 # JSON object of ravnix's servers by name, each the JSON object that Claude
 # Code's mcpServers holds, STORE the Nix store (default /nix/store), and
-# LEGACY the path of the old <configDir>/.config.json (none: not checked).
+# LEGACY the path of the old <configDir>/.config.json (none: not checked),
+# and PROJECTS a JSON object of ravnix's servers by project, each key an
+# absolute directory and each value an object like SERVERS (none: no project
+# declares any).
 #
 # Why not home-manager's programs.claude-code.mcpServers: it renders the
 # servers into a plugin of its own, which Claude Code reports in the scope
@@ -24,11 +27,18 @@
 # that SERVERS no longer declares, puts every server of SERVERS in, replacing
 # a server of the same name whole, and records the names of SERVERS in STATE.
 # Every other server (one that `claude mcp add` wrote) and every other key
-# stays as it was, and a second run changes nothing. A server in a project's
-# own list (projects.PATH.mcpServers, the local scope) is not touched. A
-# server is told as ravnix's by its name in STATE, since Claude Code may drop
-# a marker inside the entry; a file of STATE lost means that servers dropped
-# from SERVERS afterwards stay until `claude mcp remove`.
+# stays as it was, and a second run changes nothing. A server is told as
+# ravnix's by its name in STATE, since Claude Code may drop a marker inside
+# the entry; a file of STATE lost means that servers dropped from SERVERS
+# afterwards stay until `claude mcp remove`.
+#
+# The same for each project of PROJECTS, in its own list
+# (projects.DIR.mcpServers, the local scope): its servers go in, the ones
+# STATE names for that directory and PROJECTS no longer declares go out, and
+# every other server and key of the entry stays. A directory Claude Code has
+# never opened has no entry yet; it gets one with only mcpServers, which
+# Claude Code fills in when it opens the directory. The servers of a project
+# that ravnix never declared are not touched.
 #
 # A file whose JSON would not change is not written at all, so its own
 # layout stays too, and a run with nothing declared and nothing recorded
@@ -59,8 +69,12 @@
 #
 # STATE is written around that: before CONFIG with the old names and the new
 # ones, so that a run that dies half-way still knows every server it may
-# have put in, and after it with the new ones only. It must be exactly one
-# JSON list of names as well, or the step fails and leaves it as it was.
+# have put in, and after it with the new ones only. It is a JSON list of the
+# user scope's names while no project has a server of ravnix's, and
+# {"user": [NAMES], "projects": {DIR: [NAMES]}} once one has; a list counts
+# as the user scope's names, so that the state of an older step still reads.
+# It must be exactly one JSON document of either shape, or the step fails and
+# leaves it as it was.
 #
 # Two places where Claude Code may not read CONFIG at all, and the step says
 # so on stderr (it still writes CONFIG): with LEGACY, an old
@@ -74,7 +88,7 @@
 
 set -u
 
-file=$1 state=$2 servers=$3 store=${4:-/nix/store} legacy=${5:-}
+file=$1 state=$2 servers=$3 store=${4:-/nix/store} legacy=${5:-} projects=${6:-}
 
 fail() {
     printf 'ravnix: cannot put the MCP servers into %s: %s\n' "$file" "$1" >&2
@@ -98,39 +112,65 @@ here=${BASH_SOURCE[0]%/*}
 
 jq -es 'length == 1 and (.[0] | type == "object" and all(.[]; type == "object"))' "$servers" >/dev/null 2>&1 ||
     fail "$servers holds something other than one JSON object of servers"
+if [[ -n $projects ]]; then
+    jq -es 'length == 1 and (.[0] | type == "object" and all(to_entries[];
+        (.key | startswith("/")) and (.value | type == "object" and all(.[]; type == "object"))))' "$projects" >/dev/null 2>&1 ||
+        fail "$projects holds something other than one JSON object of absolute directories to objects of servers"
+else
+    projects=/dev/null
+fi
 
-# names_in FILE: the names in a state file, sorted, as a compact JSON list.
-# Fails unless the file is exactly one JSON list of strings.
+# The state's two shapes (see the header), as jq: norm reads either into
+# {user, projects} with every list sorted and no empty project, and shape
+# writes it back, as a list while there is no project.
 # shellcheck disable=SC2016  # the $ are jq's
+state_jq='
+def names: type == "array" and all(.[]; type == "string");
+def norm:
+  if names then {user: unique, projects: {}}
+  elif type == "object" and (keys - ["projects", "user"]) == []
+    and (.user // [] | names)
+    and (.projects // {} | type == "object" and all(.[]; names))
+  then {user: (.user // [] | unique),
+        projects: (.projects // {} | map_values(unique) | with_entries(select(.value != [])))}
+  else error("no state") end;
+def shape: if .projects == {} then .user else . end;'
+
+# names_in FILE: the state in a file, as {user, projects}, compact. Fails
+# unless the file is exactly one JSON document of either shape.
 names_in() {
-    jq -sec 'if length == 1 and (.[0] | type == "array" and all(.[]; type == "string"))
-        then .[0] | unique else error("no list of names") end' "$1" 2>/dev/null
+    jq -Ssec "$state_jq"' if length == 1 then .[0] | norm else error("no state") end' "$1" 2>/dev/null
 }
 
 # The names recorded by the last run. An empty (zero-byte) or missing file
 # records none.
-prev='[]'
+prev='{"projects":{},"user":[]}'
 if [[ -s $state ]]; then
     prev=$(names_in "$state") ||
-        fail "$state is not one JSON list of server names; delete it to start over, and the servers ravnix put in earlier stay until claude mcp remove"
+        fail "$state is not one JSON list of server names, nor an object of them by scope; delete it to start over, and the servers ravnix put in earlier stay until claude mcp remove"
 fi
-names=$(jq -c 'keys' "$servers") || fail "cannot read $servers"
+# The state with nothing recorded, as norm writes it.
+empty='{"projects":{},"user":[]}'
+names=$(jq -Sc --slurpfile p "$projects" "$state_jq"' {user: keys, projects: ($p[0] // {} | map_values(keys))} | norm' "$servers") ||
+    fail "cannot read $servers"
 # shellcheck disable=SC2016
-union=$(jq -cn --argjson a "$prev" --argjson b "$names" '$a + $b | unique') ||
+union=$(jq -Scn --argjson a "$prev" --argjson b "$names" "$state_jq"'
+    {user: ($a.user + $b.user),
+     projects: (reduce ($b.projects | to_entries[]) as $e ($a.projects; .[$e.key] += $e.value))} | norm') ||
     fail "cannot join the names in $state with those in $servers"
 
-# write_state <JSON list>: the state file with these names, unless it holds
-# them already. None is made for an empty list.
+# write_state <state as norm writes it>: the state file with these names,
+# in its shape, unless it holds them already. None is made for no names.
 write_state() {
-    local want=$1 cur='' stmp
+    local want=$1 cur=$empty stmp
     if [[ -s $state ]]; then
-        cur=$(names_in "$state") || fail "$state is not one JSON list of server names"
+        cur=$(names_in "$state") || fail "$state is not one JSON list of server names, nor an object of them by scope"
     fi
     [[ $cur == "$want" ]] && return 0
-    [[ $want == '[]' && ! -e $state ]] && return 0
+    [[ $want == "$empty" && ! -e $state ]] && return 0
     mkdir -p -- "${state%/*}" || fail "cannot make ${state%/*}"
     stmp=$(mktemp "$state.XXXXXX") || fail "cannot write beside $state"
-    if ! { printf '%s\n' "$want" >"$stmp" && mv -fT -- "$stmp" "$state"; }; then
+    if ! { jq -Sc --argjson s "$want" -n "$state_jq"' $s | shape' >"$stmp" && mv -fT -- "$stmp" "$state"; }; then
         rm -f -- "$stmp"
         fail "cannot write $state"
     fi
@@ -141,7 +181,7 @@ if ! cas_resolve "$file" "$store"; then
     exit 0
 fi
 
-if [[ ! -e $cas_target && $names == '[]' ]]; then
+if [[ ! -e $cas_target && $names == "$empty" ]]; then
     write_state "$names"
     exit 0
 fi
@@ -159,19 +199,34 @@ fi
 # Before the file, so that no server in it is ever missing from the state.
 if [[ $union != "$prev" ]]; then write_state "$union"; fi
 
-# $ours[0] is the declared servers, $prev the names this step wrote last.
+# $ours[0] is the declared servers, $proj[0] the declared ones by project
+# (none when PROJECTS is not given), and $prev the state of the last run.
 # Position stays where it was for a server that is replaced, and a new one
-# goes last. An empty mcpServers that was not there is not made.
+# goes last. An empty mcpServers that was not there is not made, and neither
+# is the entry of a project that would hold nothing.
 # shellcheck disable=SC2016
 filter='
+# merge(old; drop; ours): the servers old, without the names in drop, with ours.
+def merge($old; $drop; $ours): $old | with_entries(select(.key | IN($drop[]) | not)) + $ours;
 if type != "object" then error("the config is no JSON object") else . end
 | (.mcpServers // {}) as $old
 | if ($old | type) != "object" then error("its mcpServers are no JSON object") else . end
-| ($ours[0] | keys) as $declared
-| ($prev - $declared) as $drop
-| ($old | with_entries(select(.key | IN($drop[]) | not)) + $ours[0]) as $new
-| if $new == {} and has("mcpServers") == false then . else .mcpServers = $new end'
+| merge($old; $prev.user - ($ours[0] | keys); $ours[0]) as $new
+| if $new == {} and has("mcpServers") == false then . else .mcpServers = $new end
+| ($proj[0] // {}) as $decl
+| reduce (($prev.projects | keys) + ($decl | keys) | unique[]) as $dir (.;
+    ($decl[$dir] // {}) as $want
+    | if (.projects // {} | type) != "object" then error("its projects are no JSON object") else . end
+    | .projects[$dir] as $entry
+    | if $entry == null then
+        if $want == {} then . else .projects[$dir] = {mcpServers: $want} end
+      elif ($entry | type) != "object" then error("its project \($dir) is no JSON object")
+      elif ($entry.mcpServers // {} | type) != "object" then error("the mcpServers of its project \($dir) are no JSON object")
+      else
+        merge($entry.mcpServers // {}; ($prev.projects[$dir] // []) - ($want | keys); $want) as $new
+        | if $new == {} and ($entry | has("mcpServers") | not) then . else .projects[$dir].mcpServers = $new end
+      end)'
 
-cas_apply "$file" "$filter" --argjson prev "$prev" --slurpfile ours "$servers"
+cas_apply "$file" "$filter" --argjson prev "$prev" --slurpfile ours "$servers" --slurpfile proj "$projects"
 
 write_state "$names"

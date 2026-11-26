@@ -1,6 +1,7 @@
 # The personal values of the public Claude Code skills: names, destinations
 # and ids that the skills read from one generated JSON file instead of
-# carrying them in their text. And the MCP servers Claude Code starts with.
+# carrying them in their text. And the MCP servers Claude Code starts with,
+# in every project and in single ones.
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
@@ -42,30 +43,50 @@ let
 
   # One message per fault, naming the server, the field and the key, and
   # never the value: it may be a token pasted by mistake, and the message
-  # goes to the terminal and the log.
-  faults = lib.concatMap (
-    name:
-    let
-      server = cfg.mcpServers.${name};
-      where = "ravnix.claude.mcpServers.${name}";
-      field =
-        f:
-        let
-          v = server.${f};
-        in
-        if v == null || !builtins.isAttrs v then
-          [ "${where}.${f} must be a set of strings, each a reference such as \"Bearer \${NAME}\" or \"\${NAME}\"." ]
-        else
-          map (
-            key:
-            "${where}.${f}.${key} is not a reference such as \"Bearer \${NAME}\" or \"\${NAME}\": a header or an environment value holds a variable of Claude Code's environment (a secret reaches it through ravnix.shell.secretEnv), never the value itself, so that no token enters the Nix store."
-          ) (lib.filter (key: !isReference v.${key}) (lib.attrNames v));
-    in
-    if !builtins.isAttrs server then
-      [ "${where} must be a set, the JSON of one server as Claude Code's mcpServers holds it." ]
-    else
-      lib.concatMap field (lib.filter (f: server ? ${f}) valueFields)
-  ) (lib.attrNames cfg.mcpServers);
+  # goes to the terminal and the log. `option` is where the servers sit.
+  serverFaults =
+    option: servers:
+    lib.concatMap (
+      name:
+      let
+        server = servers.${name};
+        where = "${option}.${name}";
+        field =
+          f:
+          let
+            v = server.${f};
+          in
+          if v == null || !builtins.isAttrs v then
+            [
+              "${where}.${f} must be a set of strings, each a reference such as \"Bearer \${NAME}\" or \"\${NAME}\"."
+            ]
+          else
+            map (
+              key:
+              "${where}.${f}.${key} is not a reference such as \"Bearer \${NAME}\" or \"\${NAME}\": a header or an environment value holds a variable of Claude Code's environment (a secret reaches it through ravnix.shell.secretEnv), never the value itself, so that no token enters the Nix store."
+            ) (lib.filter (key: !isReference v.${key}) (lib.attrNames v));
+      in
+      if !builtins.isAttrs server then
+        [ "${where} must be a set, the JSON of one server as Claude Code's mcpServers holds it." ]
+      else
+        lib.concatMap field (lib.filter (f: server ? ${f}) valueFields)
+    ) (lib.attrNames servers);
+
+  # Claude Code keys a project by its directory as an absolute path with no
+  # slash at the end; any other key would make an entry it never reads.
+  isProjectDir = d: builtins.match "(/[^/]+)+" d != null;
+
+  faults =
+    serverFaults "ravnix.claude.mcpServers" cfg.mcpServers
+    ++ lib.concatMap (
+      dir:
+      if isProjectDir dir then
+        serverFaults "ravnix.claude.projectMcpServers.\"${dir}\"" cfg.projectMcpServers.${dir}
+      else
+        [
+          "ravnix.claude.projectMcpServers.\"${dir}\" is not a project directory: it must be an absolute path with no slash at its end, as Claude Code keys its projects."
+        ]
+    ) (lib.attrNames cfg.projectMcpServers);
 in
 {
   options.ravnix.claude.skillValues = mkOption {
@@ -158,6 +179,34 @@ in
       no token can enter the Nix store. The variable gets its value from
       `ravnix.shell.secretEnv`, which the `claude` function reads from your
       Bitwarden when Claude Code starts.
+    '';
+  };
+
+  options.ravnix.claude.projectMcpServers = mkOption {
+    type = types.attrsOf (types.attrsOf json);
+    default = { };
+    example = {
+      "/home/alice/src/shop" = {
+        deploy = {
+          type = "http";
+          url = "https://deploy.example.org/mcp";
+          headers.Authorization = "Bearer \${SHOP_DEPLOY_TOKEN}";
+        };
+      };
+    };
+    description = ''
+      The MCP servers Claude Code knows in one project only (its local
+      scope), by the project's directory, an absolute path, and then by
+      name, each server as in `mcpServers`. They are put into that
+      project's entry of Claude Code's config (~/.claude.json,
+      `projects.DIR.mcpServers`) at every switch, and the entry is made
+      when Claude Code has never opened the directory. A server you add
+      yourself with `claude mcp add` in that project stays, and a server
+      you stop declaring here is taken out at the next switch.
+
+      The headers and environment values follow the rule of `mcpServers`:
+      references only. A reference whose variable is not set is written
+      all the same; the server then fails when Claude Code connects to it.
     '';
   };
 
