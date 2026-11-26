@@ -11,6 +11,12 @@
 # <configDir>/ravnix/hooks/ is left but busy-state and claude-pane, so no
 # hook runs twice beside galdr's plugin (Review Focus 2), and the foreign
 # hooks are kept.
+#
+# And a switch without galdr's status line (galdr off, or galdr left out of
+# its plugins) from a settings file that names ravnix's old status line
+# wrapper: home-manager's merge keeps an undeclared key, so the step
+# ravnixClaudeStatusLine takes that statusLine out, and keeps one of the
+# user's own.
 {
   self,
   inputs,
@@ -19,7 +25,9 @@
   ...
 }:
 let
-  home = inputs.home-manager.lib.homeManagerConfiguration {
+  mkHome =
+    galdr:
+    inputs.home-manager.lib.homeManagerConfiguration {
     inherit pkgs;
     modules = [
       self.homeModules.options
@@ -31,11 +39,17 @@ let
           stateVersion = "26.05";
         };
         warnings = lib.mkForce [ ];
-        # As both hosts have it: galdr's status line replaces the old one.
-        ravnix.claude.galdr.enable = true;
+        ravnix.claude.galdr = galdr;
       }
       self.homeModules.claude-skills
     ];
+  };
+  # As both hosts have it: galdr's status line replaces the old one.
+  home = mkHome { enable = true; };
+  galdrOff = mkHome { enable = false; };
+  noGaldrPlugin = mkHome {
+    enable = true;
+    plugins = [ "journal" ];
   };
   retired = [
     "prune-claude-tmp"
@@ -90,16 +104,17 @@ pkgs.runCommand "claude-hooks"
     done
 
     echo "==> a switch from the hooks ravnix handed to galdr"
-    # steps <name>...: the named steps of the activate script, as
+    # steps <activate> <name>...: the named steps of the activate script, as
     # tests/claude/home.nix takes them.
     steps() {
-      local name
+      local name activate=$1
+      shift
       echo 'errorEcho() { echo "$@" >&2; }'
       for name; do
         awk -v s="$name" '
           $0 == "_iNote \"Activating %s\" \"" s "\"" { on = 1; next }
           on && /^_iNote "Activating %s"/ { exit }
-          on' ${home.activationPackage}/activate
+          on' "$activate"
       done
     }
     at=/home/alice/.claude/ravnix/hooks
@@ -124,7 +139,7 @@ pkgs.runCommand "claude-hooks"
           SubagentStop: [{hooks: [h("worktree-subagent-stop")]}]
         }
       }' > settings.json
-    script=$(steps claudeCodeSettings ravnixClaudeHooks)
+    script=$(steps ${home.activationPackage}/activate claudeCodeSettings ravnixClaudeHooks ravnixClaudeStatusLine)
     ${lib.getExe pkgs.bash} -eu -o pipefail -c "''${script//\/home\/alice\/.claude\/settings.json/$PWD/settings.json}"
     rc=$?
     ours=$(jq -c --arg at "$at/" '[.hooks[][].hooks[].command | select(startswith($at)) | ltrimstr($at)] | unique' settings.json)
@@ -147,6 +162,32 @@ pkgs.runCommand "claude-hooks"
     for name in $retired statusline; do
       if [ -e ${home.config.home-files}/.claude/ravnix/hooks/$name ] || [ -e ${home.config.home-files}/.claude/ravnix/$name ]; then
         echo "FAIL: $name is still linked under ~/.claude/ravnix"; status=1
+      fi
+    done
+
+    echo "==> a switch without galdr's status line"
+    # switch <activate> <statusLine JSON>: the status line after a switch
+    # from a settings file that holds it.
+    switch() {
+      jq -n --argjson s "$2" '{statusLine: $s, model: "x"}' > settings.json
+      script=$(steps "$1" claudeCodeSettings ravnixClaudeHooks ravnixClaudeStatusLine)
+      ${lib.getExe pkgs.bash} -eu -o pipefail -c "''${script//\/home\/alice\/.claude\/settings.json/$PWD/settings.json}" || return 1
+      jq -e '.model == "x"' settings.json >/dev/null || return 1
+      jq -c '.statusLine // null' settings.json
+    }
+    old='{"type":"command","command":"/home/alice/.claude/ravnix/statusline"}'
+    own='{"type":"command","command":"my-status"}'
+    for case in "galdr off=${galdrOff.activationPackage}/activate" "galdr not among the plugins=${noGaldrPlugin.activationPackage}/activate"; do
+      activate=''${case#*=} case=''${case%%=*}
+      if [ "$(switch "$activate" "$old")" = null ]; then
+        echo "ok: $case: the old status line wrapper is taken out"
+      else
+        echo "FAIL: $case: the settings still name ravnix's status line wrapper"; status=1
+      fi
+      if [ "$(switch "$activate" "$own")" = "$own" ]; then
+        echo "ok: $case: a status line of the user's own is kept"
+      else
+        echo "FAIL: $case: the user's status line is not kept"; status=1
       fi
     done
 

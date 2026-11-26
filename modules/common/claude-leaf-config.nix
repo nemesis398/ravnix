@@ -33,6 +33,15 @@
 # store copy that the activation picked. A statusLine of the user's own
 # replaces it (lib.mkDefault).
 #
+# home-manager's merge of settings.json keeps a key no longer declared, so a
+# host without galdr's status line (galdr off, or galdr left out of its
+# plugins) would keep the statusLine of ravnix's old wrapper,
+# <configDir>/ravnix/statusline, a dead link. The step ravnixClaudeStatusLine
+# takes out, after the merge, a statusLine whose command starts with
+# <configDir>/ravnix/, and leaves any other. Claude Code writes the file at
+# any time, so the step changes it through claude/settings/cas.sh, as
+# sync-hooks.sh does.
+#
 # ravnix.claude.userInstructions, when set, is linked at
 # <configDir>/CLAUDE.md. Null declares nothing there, so a file the user
 # keeps by hand stays as it is.
@@ -41,6 +50,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -92,6 +102,31 @@ let
   shape = plugin: if plugin == "prose" then dropNulls (values.prose or { }) else lib.getAttrs (lib.filter (s: values ? ${s}) sections.${plugin}) values;
   readers = lib.filter (p: p == "prose" || sections ? ${p}) galdr.plugins;
   hasGaldr = galdr.enable && lib.elem "galdr" galdr.plugins;
+  settingsFile = "${cfg.configDir}/settings.json";
+  steps = import ../../claude/settings { inherit lib; };
+  # drop-status-line SETTINGS PREFIX STORE: takes out a statusLine whose
+  # command starts with PREFIX.
+  dropStatusLine = pkgs.writeShellScript "ravnix-claude-drop-status-line" ''
+    set -u
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.diffutils
+        pkgs.jq
+      ]
+    }''${PATH:+:$PATH}
+    file=$1 prefix=$2 store=$3
+    fail() {
+      printf 'ravnix: cannot take the old status line out of %s: %s\n' "$file" "$1" >&2
+      exit 1
+    }
+    . ${steps}/cas.sh || fail "cannot load ${steps}/cas.sh"
+    cas_resolve "$file" "$store" || exit 0
+    [[ -e $cas_target ]] || exit 0
+    cas_apply "$file" \
+      'if (.statusLine.command? | type == "string" and startswith($prefix)) then del(.statusLine) else . end' \
+      --arg prefix "$prefix"
+  '';
 in
 {
   imports = [
@@ -113,6 +148,15 @@ in
           padding = 0;
           refreshInterval = 60;
         };
+      })
+      (lib.mkIf cfg.mutableSettings {
+        home.activation.ravnixClaudeStatusLine = lib.hm.dag.entryAfter [ "claudeCodeSettings" ] ''
+          if [[ -v DRY_RUN ]]; then
+            echo ${lib.escapeShellArg "Would take ravnix's old status line out of ${settingsFile}"}
+          else
+            ${dropStatusLine} ${lib.escapeShellArg settingsFile} ${lib.escapeShellArg "${cfg.configDir}/ravnix/"} ${builtins.storeDir}
+          fi
+        '';
       })
       (lib.mkIf (config.ravnix.claude.userInstructions != null) {
         home.file."${cfg.configDir}/CLAUDE.md".source = config.ravnix.claude.userInstructions;

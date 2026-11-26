@@ -124,7 +124,9 @@ With galdr on, the status line is galdr's: the statusLine command is `bash
 <marketplace>/plugins/galdr/statusline/statusline.sh`, with `padding` 0 and
 a `refreshInterval` of 60 s, where the marketplace is the link
 `ravnix.claude.galdr.marketplace` names. A `statusLine` of your own replaces
-it. With galdr off there is none.
+it. With galdr off there is none: the switch takes a `statusLine` that
+still names ravnix's old wrapper (a command under `~/.claude/ravnix/`) out
+of `settings.json`, and leaves one of your own.
 
 `ravnix.claude.userInstructions` names a file of your private flake, linked
 from the store at `~/.claude/CLAUDE.md`. Null, the default, declares no file
