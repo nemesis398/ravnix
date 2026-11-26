@@ -179,8 +179,10 @@ bytes or 6 lines (ssh-agent's own is two lines and under 200 bytes with a
 label of 60), or invalid UTF-8, whose bytes the popup could only replace.
 Each line is made safe as the sudo mode's command is: a control or format
 character becomes `?`. ssh-agent's lines are indented by two spaces under
-the popup's own, which start at the margin, so a key's comment cannot fake
-one of them:
+the popup's own, which start at the margin. The indent holds for the first
+row of each line only: fuzzel wraps a long line back to the margin, so a
+comment long enough to wrap can put a row at the margin. What is left
+against that is the limits above and that the popup's own lines come first:
 
 ```
 ssh-agent asks for a signature

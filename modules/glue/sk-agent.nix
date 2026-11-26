@@ -40,8 +40,9 @@
 # ssh-add takes from the file it reads (its name, if the file has none) and
 # has no option to replace. So the loader gives each key its label there:
 # it copies the handle into a directory of its own in $XDG_RUNTIME_DIR
-# (mode 700), sets the copy's comment to the label (ssh-keygen -c), loads
-# the copy and removes it; the handle itself is never written. A
+# (mode 700), checks the public half of the copy against the listed one,
+# sets the copy's comment to the label (ssh-keygen -c), loads the copy and
+# removes it; the handle itself is read once and never written. A
 # certificate beside a handle (HANDLE-cert.pub) is not loaded with it.
 # SSH_ASKPASS is a program that ssh-agent runs with the prompt alone, so it
 # is a two-line script that execs `ravnix-tap-ask askpass`; exec keeps the
@@ -215,21 +216,31 @@ let
           failed=1
           continue
         fi
-        if ! got=$(ssh-keygen -y -f "$handle" </dev/null 2>&1); then
+        # The handle is read once, into the copy; what is checked, labelled
+        # and loaded is the copy, so a handle replaced meanwhile changes
+        # nothing.
+        copy=$copies/$i
+        if ! install -m 600 "$handle" "$copy"; then
+          say "$handle could not be copied, so its key is not loaded"
+          failed=1
+          continue
+        fi
+        if ! got=$(ssh-keygen -y -f "$copy" </dev/null 2>&1); then
           say "$handle cannot be read as a key without a passphrase (''${got//$'\n'/ }), so it is not loaded"
+          rm -f "$copy"
           failed=1
           continue
         fi
         got=$(printf '%s\n' "$got" | tail -n 1 | cut -d ' ' -f 1,2)
         if [ "$got" != "''${publics[i]}" ]; then
           say "$handle is not the key ravnix.skAgent.keys lists for it (its public half is $got), so it is not loaded"
+          rm -f "$copy"
           failed=1
           continue
         fi
-        copy=$copies/$i
-        if ! install -m 600 "$handle" "$copy" ||
-          ! ssh-keygen -q -c -C "''${labels[i]}" -P "" -f "$copy" </dev/null >/dev/null; then
+        if ! ssh-keygen -q -c -C "''${labels[i]}" -P "" -f "$copy" </dev/null >/dev/null; then
           say "$handle could not be given its label in a copy, so it is not loaded"
+          rm -f "$copy" "$copy.pub"
           failed=1
           continue
         fi

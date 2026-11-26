@@ -107,8 +107,12 @@ is_user_name :: proc(name: string) -> bool {
 }
 
 // askpass_message is the popup's text. ssh-agent's lines are indented under
-// the popup's own, which start at the margin, so a key's comment cannot fake
-// one of them.
+// the popup's own, which start at the margin. The indent holds for the first
+// row of each line only: fuzzel's --mesg-mode=wrap continues a long line at
+// the margin, not under its indent, so a comment long enough to wrap can put
+// a row of its own at the margin. What is left against that is the limits
+// prompt_lines sets (400 bytes, 6 lines, a control character made ?) and that
+// the popup's own lines come first.
 askpass_message :: proc(req: Request, allocator: runtime.Allocator) -> string {
 	b := strings.builder_make(allocator)
 	strings.write_string(&b, "ssh-agent asks for a signature\n\n")

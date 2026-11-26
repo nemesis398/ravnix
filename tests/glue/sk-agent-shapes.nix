@@ -136,6 +136,7 @@ let
   # home-manager keeps a directive as a list of its values.
   agentStart = lib.concatStringsSep " " (lib.toList (agent.Service.ExecStart or [ ]));
   loader = (units laptop).sk-agent-keys or { };
+  loaderStart = lib.concatStringsSep " " (lib.toList (loader.Service.ExecStart or [ ]));
   agentEnv = lib.toList (agent.Service.Environment or [ ]);
   askpassOf = lib.findFirst (lib.hasPrefix "SSH_ASKPASS=") "SSH_ASKPASS=" agentEnv;
 
@@ -188,6 +189,17 @@ pkgs.runCommand "glue-sk-agent-shapes" { } (
       # the prompt as the one argument.
       askpass=${lib.removePrefix "SSH_ASKPASS=" askpassOf}
       grep -qxF 'exec ${laptop.pkgs.ravnix.ravnix-tap-ask}/bin/ravnix-tap-ask askpass "$@"' "$askpass"
+
+      # The loader reads each handle once, into its copy, and checks the
+      # public half of the copy, which is what it labels and loads: a handle
+      # replaced between a check and the copy cannot get in.
+      load=${lib.head (lib.splitString " " loaderStart)}
+      copied=$(grep -n 'install -m 600 "$handle" "$copy"' "$load" | cut -d: -f1)
+      checked=$(grep -n 'ssh-keygen -y -f "$copy"' "$load" | cut -d: -f1)
+      labelled=$(grep -n 'ssh-keygen -q -c -C' "$load" | cut -d: -f1)
+      [ -n "$copied" ] && [ -n "$checked" ] && [ -n "$labelled" ]
+      [ "$copied" -lt "$checked" ] && [ "$checked" -lt "$labelled" ]
+      if grep -q 'ssh-keygen [^|]*"$handle"' "$load"; then exit 1; fi
 
       # A git key and a sudo key: the git hosts are offered the git key alone.
       config=${lib.removePrefix "Include " (firstLine serverMixed)}
