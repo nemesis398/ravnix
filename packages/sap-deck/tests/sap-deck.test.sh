@@ -85,7 +85,7 @@ type: note
 NOTE
 cat >"$V/Notes/Tx/RZ10 – Profilpflege.md" <<'NOTE'
 ---
-type: transaktion
+type: transaction
 aliases: [Profilparameter pflegen]
 description: Pflegt die Profilparameter.
 tags: [sap, basis]
@@ -100,7 +100,7 @@ Pflegt die Profilparameter.
 NOTE
 cat >"$V/Notes/Tx/SU01.md" <<'NOTE'
 ---
-type: transaktion
+type: transaction
 aliases:
   - Benutzer pflegen
 description: Benutzerstammsätze
@@ -231,8 +231,8 @@ check "a vault with no SAP directory fails with an error and not a traceback" \
     '[[ $rc != 0 ]]'
 
 T=$(vault noalias)
-printf -- '---\ntype: transaktion\ndescription: x\n---\nx\n' >"$T/Notes/Tx/RZ11.md"
-printf -- '---\ntype: transaktion\naliases: [Ok]\ntags: [sap]\n---\nLead.\n' >"$T/Notes/Tx/SM50.md"
+printf -- '---\ntype: transaction\ndescription: x\n---\nx\n' >"$T/Notes/Tx/RZ11.md"
+printf -- '---\ntype: transaction\naliases: [Ok]\ntags: [sap]\n---\nLead.\n' >"$T/Notes/Tx/SM50.md"
 run VAULT_DIR="$T" -- --out "$SB/noalias.apkg"
 check "a transaction with no alias is skipped with a warning, one with no description warns" \
     '[[ $rc == 0 && $err == *"RZ11.md: no alias, skipped (the alias is the answer)"* && $err == *"SM50.md: no description, so it shows blank in the base that lists the transactions"* && $out == *"1 Transaktionen"* ]]'

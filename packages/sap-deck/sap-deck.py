@@ -9,7 +9,7 @@ Companion to `vault-check` and `machine-facts`: the notes are hand-written and
 this only generates. Nothing here writes into the vault except the .apkg.
 
     <shortcuts note>                  ──►  SAP::Kürzel::<H2 der Tabelle>
-    <notes dir>/*.md with type: transaktion ─►  SAP::Transaktionen
+    <notes dir>/*.md with type: transaction ─►  SAP::Transaktionen
 
 The shortcuts note, the folder of the transaction notes and the deck file are
 the user's own: SAP_DECK_SHORTCUTS and SAP_DECK_DIR (a note and a folder of the
@@ -447,13 +447,13 @@ def read_shortcuts(vault, warn):
 
 
 def read_transaktionen(vault, warn):
-    """Every note with type: transaktion. The code is the filename up to the first
+    """Every note with type: transaction. The code is the filename up to the first
     spaced en dash, alias the answer, the lead paragraph the detail, the first
     Stolperstein the warning."""
     out = []
     for path in sorted((vault / SAP_DIR).glob("*.md")):
         fm, body = read_frontmatter(path.read_text(encoding="utf-8"))
-        if fm.get("type") != "transaktion":
+        if fm.get("type") != "transaction":
             continue
         # Notes are named "RZ10 – Profilpflege" since 2026-08-30. Splitting on the
         # dash keeps the GUID at transaktion:rz10, so the rename costs no card its

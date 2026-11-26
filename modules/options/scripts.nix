@@ -129,7 +129,7 @@ in
         example = "Notes/Transactions";
         description = ''
           The folder of your vault that holds the transaction notes
-          (`type: transaktion`), as a path below the vault. Exported as
+          (`type: transaction`), as a path below the vault. Exported as
           `SAP_DECK_DIR`. `sap-deck` builds nothing without it and says so.
         '';
       };

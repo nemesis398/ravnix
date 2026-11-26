@@ -2,7 +2,7 @@
 
 Builds the SAP Anki deck from the vault's own SAP notes: one card pair per
 row of the shortcut tables in one note of the vault (a subdeck per H2), and one
-per note with `type: transaktion` in one folder. Two note types, two card templates
+per note with `type: transaction` in one folder. Two note types, two card templates
 each, so a fact is asked in both directions. The GUID comes from the shortcut
 or the transaction code alone, so fixing a description updates the card and
 keeps its review history. Python, carried over from Fedora's `bin-sap-deck`
