@@ -1,8 +1,8 @@
 # The Claude Code modules in a home-manager configuration built from the
 # template's me.nix: homeModules.claude-code puts packages.claude-code on
 # PATH with the auto-updater off, and homeModules.claude-skills renders the
-# skill values and wires the hooks and the status line at fixed paths. The
-# hooks go into the settings file through an activation step of their own,
+# skill values and wires ravnix's own hooks at fixed paths (the status line
+# is galdr's, tests/claude/leaf-config.nix). The hooks go into the settings file through an activation step of their own,
 # which keeps every entry ravnix did not write. The evaluated settings are
 # checked here; the built home is checked in the sandbox, down to running the
 # wrappers and the activation's two settings steps on a file of herdr's.
@@ -150,7 +150,7 @@ let
   dropped = hm [
     self.homeModules.claude-code
     self.homeModules.claude-skills
-    { ravnix.claude.hookEntries.PreToolUse = lib.mkForce [ ]; }
+    { ravnix.claude.hookEntries.UserPromptSubmit = lib.mkForce [ ]; }
   ];
 
   checks = [
@@ -226,45 +226,22 @@ let
         && !(settings.env ? CLAUDE_CODE_DISABLE_ARTIFACT);
     }
     {
-      # The skills' adapters come after ravnix's own, a group each
-      # (claude/skills/README.md; tests/claude/skills-render.nix).
+      # Only ravnix's own: the rest came to galdr (claude/README.md).
       name = "the hooks are wired at their fixed paths, with their timeouts";
       ok =
         ours == {
           SessionStart = [
             {
               hooks = [
-                (hook "prune-claude-tmp" 30)
-                (hook "session-preflight" 10)
                 (hook "busy-state" 5)
                 (hook "claude-pane" 5)
               ];
             }
-            { hooks = [ (hook "ai-memory-sessionstart" 5) ]; }
-            { hooks = [ (hook "handoff-sessionstart" 30) ]; }
           ];
-          UserPromptSubmit = [
-            { hooks = [ (hook "busy-state" 5) ]; }
-            { hooks = [ (hook "ai-memory-userpromptsubmit" 5) ]; }
-          ];
-          PostToolUseFailure = [ { hooks = [ (hook "ai-memory-posttoolfailure" 5) ]; } ];
-          PreCompact = [ { hooks = [ (hook "handoff-precompact" 30) ]; } ];
-          Stop = [
-            { hooks = [ (hook "busy-state" 5) ]; }
-            { hooks = [ (hook "handoff-stop" 30) ]; }
-            { hooks = [ (hook "journal-stop" 30) ]; }
-          ];
+          UserPromptSubmit = [ { hooks = [ (hook "busy-state" 5) ]; } ];
+          Stop = [ { hooks = [ (hook "busy-state" 5) ]; } ];
           StopFailure = [ { hooks = [ (hook "busy-state" 5) ]; } ];
           SessionEnd = [ { hooks = [ (hook "busy-state" 5) ]; } ];
-          PreToolUse = [
-            {
-              matcher = "WebSearch";
-              hooks = [ (hook "web-route" 5) ];
-            }
-          ];
-          WorktreeCreate = [ { hooks = [ (hook "worktree-create" 600) ]; } ];
-          WorktreeRemove = [ { hooks = [ (hook "worktree-remove" 60) ]; } ];
-          SubagentStop = [ { hooks = [ (hook "worktree-subagent-stop" 30) ]; } ];
         };
     }
     {
@@ -286,14 +263,8 @@ let
         && !(immutable.config.home.activation ? ravnixClaudeHooks);
     }
     {
-      name = "the status line is wired at its fixed path";
-      ok =
-        settings.statusLine == {
-          type = "command";
-          command = "/home/alice/.claude/ravnix/statusline";
-          padding = 0;
-          refreshInterval = 60;
-        };
+      name = "with galdr off ravnix sets no status line, and none at its old path";
+      ok = !(settings ? statusLine);
     }
     {
       name = "the modules imported twice wire each hook once";
@@ -320,10 +291,10 @@ let
     }
     {
       name = "one of ravnix's hooks is dropped by its event, with mkForce";
-      ok = dropped.config.ravnix.claude.hookEntries == ours // { PreToolUse = [ ]; };
+      ok = dropped.config.ravnix.claude.hookEntries == ours // { UserPromptSubmit = [ ]; };
     }
     {
-      name = "a status line of the user's own replaces ravnix's, without mkForce";
+      name = "a status line of the user's own replaces galdr's, without mkForce";
       ok =
         let
           tried =
@@ -332,6 +303,7 @@ let
                 self.homeModules.claude-code
                 self.homeModules.claude-skills
                 {
+                  ravnix.claude.galdr.enable = true;
                   programs.claude-code.settings.statusLine = {
                     type = "command";
                     command = "my-statusline";
@@ -421,7 +393,6 @@ pkgs.runCommand "claude-home"
       pkgs.jq
     ];
     hooksSrc = ../../claude/hooks;
-    statuslineSrc = ../../claude/statusline;
     expectedValues = builtins.toJSON values;
   }
   ''
@@ -444,50 +415,15 @@ pkgs.runCommand "claude-home"
     cmp -s values.json expected.json
     check "skill-values.json holds ravnix.claude.skillValues" $?
 
-    # Every hook and the status line: an executable wrapper whose script is
-    # the file in claude/.
-    for name in prune-claude-tmp session-preflight web-route worktree-create worktree-remove worktree-subagent-stop busy-state; do
+    # Each hook: an executable wrapper whose script is the file in claude/.
+    for name in busy-state; do
       w=$hf/.claude/ravnix/hooks/$name
       script=$(grep -o '/nix/store/[^ ]*-'"$name"'\.sh' "$w" 2>/dev/null | head -n 1)
       [ -x "$w" ] && [ -n "$script" ] && cmp -s "$script" "$hooksSrc/$name.sh"
       check "hooks/$name runs claude/hooks/$name.sh" $?
     done
-    w=$hf/.claude/ravnix/statusline
-    script=$(grep -o '/nix/store/[^ ]*-statusline\.sh' "$w" 2>/dev/null | head -n 1)
-    [ -x "$w" ] && [ -n "$script" ] && cmp -s "$script" "$statuslineSrc/statusline.sh"
-    check "statusline runs claude/statusline/statusline.sh" $?
-
     # The wrappers work with an empty environment: their tools come along.
-    got=$(env -i HOSTNAME=huginn RAVNIX_SKILL_VALUES="$hf/.config/ravnix/skill-values.json" \
-      "$hf/.claude/ravnix/statusline" <<<'{"session_id":"abcdefgh-1234"}' 2>&1)
-    [ "$got" = abcdefgh ]
-    check "the status line runs with no PATH, and huginn is quiet ($got)" $?
-    got=$(env -i HOSTNAME=muninn NO_COLOR=1 RAVNIX_SKILL_VALUES="$hf/.config/ravnix/skill-values.json" \
-      "$hf/.claude/ravnix/statusline" <<<'{"session_id":"abcdefgh-1234"}' 2>&1)
-    [ "$got" = "muninn · abcdefgh" ]
-    check "and muninn gets its tag ($got)" $?
-    # Claude Code leaves the session kind in its own environment only, and
-    # the status line reads it from its parent's: the wrapper must exec, or
-    # it would be that parent.
-    got=$(env -i CLAUDE_CODE_SESSION_KIND=bg ${lib.getExe pkgs.bash} -c '"$@"; exit $?' parent \
-      "$(command -v env)" -i HOSTNAME=huginn RAVNIX_SKILL_VALUES="$hf/.config/ravnix/skill-values.json" \
-      "$hf/.claude/ravnix/statusline" <<<'{"session_id":"abcdefgh-1234"}' 2>&1)
-    [ "$got" = "bg · abcdefgh" ]
-    check "the status line still sees its parent's session kind through the wrapper ($got)" $?
-    # A root it refuses, in a dry run: the refusal needs the wrapper's id and
-    # jq, and nothing is pruned either way.
     mkdir -p home
-    got=$(env -i HOME="$PWD/home" PRUNE_TMP_ROOT=/ PRUNE_TMP_DRY_RUN=1 \
-      "$hf/.claude/ravnix/hooks/prune-claude-tmp" <<<'{}' 2>&1)
-    rc=$?
-    [[ $rc = 0 && $got == '{"systemMessage":"prune-claude-tmp pruned nothing: PRUNE_TMP_ROOT=/ is not /tmp/claude-'* ]]
-    check "prune-claude-tmp runs with no PATH ($got)" $?
-    got=$(env -i HOME="$PWD/home" RAVNIX_SKILL_VALUES=/nonexistent \
-      "$hf/.claude/ravnix/hooks/session-preflight" <<<'{}' 2>&1)
-    check "session-preflight runs with no PATH" $([ $? = 0 ] && [ -z "$got" ] && echo 0 || echo 1)
-    got=$(env -i HOME="$PWD/home" "$hf/.claude/ravnix/hooks/web-route" \
-      <<<'{"tool_name":"WebSearch","tool_input":{"query":"q"}}' 2>&1)
-    check "web-route runs with no PATH" $([ $? = 0 ] && [ -z "$got" ] && echo 0 || echo 1)
     sid=0a1b2c3d-1111-4222-8333-444455556666
     got=$(env -i HOME="$PWD/home" "$hf/.claude/ravnix/hooks/busy-state" \
       <<<"{\"session_id\":\"$sid\",\"hook_event_name\":\"UserPromptSubmit\"}" 2>&1)
@@ -508,8 +444,8 @@ pkgs.runCommand "claude-home"
     [ -n "$sf" ] &&
       [ "$(jq 'has("hooks")' "$sf")" = false ] &&
       [ "$(jq -r '.env.DISABLE_AUTOUPDATER' "$sf")" = 1 ] &&
-      [ "$(jq -r '.statusLine.command' "$sf")" = /home/alice/.claude/ravnix/statusline ]
-    check "home-manager merges env and the status line into ~/.claude/settings.json, and no hooks" $?
+      [ "$(jq 'has("statusLine")' "$sf")" = false ]
+    check "home-manager merges env into ~/.claude/settings.json, and no hooks or status line" $?
 
     # The activation's two settings steps, as the activate script runs them,
     # on a settings file here instead of /home/alice's: home-manager's merge,
@@ -548,10 +484,10 @@ pkgs.runCommand "claude-home"
     switch ${activation} claudeCodeSettings ravnixClaudeHooks
     rc=$?
     [ "$rc" = 0 ] &&
-      [ "$(commands SessionStart)" = "$(jq -cn --arg h "$herdr" '[$h, "/home/alice/.claude/ravnix/hooks/prune-claude-tmp", "/home/alice/.claude/ravnix/hooks/session-preflight", "/home/alice/.claude/ravnix/hooks/busy-state", "/home/alice/.claude/ravnix/hooks/claude-pane", "/home/alice/.claude/ravnix/hooks/ai-memory-sessionstart", "/home/alice/.claude/ravnix/hooks/handoff-sessionstart"]')" ] &&
-      [ "$(commands PreToolUse)" = '["my-check","/home/alice/.claude/ravnix/hooks/web-route"]' ] &&
-      [ "$(commands Stop)" = '["/home/alice/.claude/ravnix/hooks/busy-state","/home/alice/.claude/ravnix/hooks/handoff-stop","/home/alice/.claude/ravnix/hooks/journal-stop"]' ] &&
-      [ "$(jq -r '.model + " " + .env.DISABLE_AUTOUPDATER + " " + .statusLine.command' settings.json)" = "opus 1 /home/alice/.claude/ravnix/statusline" ]
+      [ "$(commands SessionStart)" = "$(jq -cn --arg h "$herdr" '[$h, "/home/alice/.claude/ravnix/hooks/busy-state", "/home/alice/.claude/ravnix/hooks/claude-pane"]')" ] &&
+      [ "$(commands PreToolUse)" = '["my-check"]' ] &&
+      [ "$(commands Stop)" = '["/home/alice/.claude/ravnix/hooks/busy-state"]' ] &&
+      [ "$(jq -r '.model + " " + .env.DISABLE_AUTOUPDATER' settings.json)" = "opus 1" ]
     check "a switch keeps herdr's and a hand-wired entry, adds ravnix's, and drops a stale one of ravnix's" $?
     cp settings.json first.json
     switch ${activation} claudeCodeSettings ravnixClaudeHooks
@@ -560,7 +496,7 @@ pkgs.runCommand "claude-home"
     cp first.json settings.json
     switch ${ownActivation} claudeCodeSettings ravnixClaudeHooks
     [ $? = 0 ] &&
-      [ "$(commands SessionStart)" = '["my-hook","/home/alice/.claude/ravnix/hooks/prune-claude-tmp","/home/alice/.claude/ravnix/hooks/session-preflight","/home/alice/.claude/ravnix/hooks/busy-state","/home/alice/.claude/ravnix/hooks/claude-pane","/home/alice/.claude/ravnix/hooks/ai-memory-sessionstart","/home/alice/.claude/ravnix/hooks/handoff-sessionstart"]' ]
+      [ "$(commands SessionStart)" = '["my-hook","/home/alice/.claude/ravnix/hooks/busy-state","/home/alice/.claude/ravnix/hooks/claude-pane"]' ]
     check "a SessionStart hook declared in Nix replaces the file's list, herdr's too, and ravnix's join it" $?
     cp first.json settings.json
     switch ${offActivation} ravnixClaudeHooks

@@ -1,10 +1,11 @@
-# The public skills as a home has them (claude/skills/README.md): rendered
+# ravnix's own skills as a home has them (claude/skills/README.md): rendered
 # with the skill values by lib/claude-skills.nix, linked at
-# ~/.claude/skills/NAME, their hook adapters wired, a skill of the user's own
-# beside them, one replaced and one left out. The evaluated home is checked
-# here, the rendered trees in the sandbox: no placeholder left with every
-# value set, a stop line for each key that is not, frontmatter that still
-# parses as YAML, and the adapters run from the tree.
+# ~/.claude/skills/NAME, a skill of the user's own beside them, one replaced
+# and one left out. The skills from an earlier setup are galdr's now
+# (tests/claude/leaf-config.nix checks their config files). The evaluated
+# home is checked here, the rendered trees in the sandbox: no placeholder
+# left with every value set, a stop line for each key that is not,
+# frontmatter that still parses as YAML, and the laptop skill's guard.
 {
   self,
   inputs,
@@ -22,41 +23,16 @@ let
   };
   full = {
     user.name = "Alice";
-    vault.root = "/home/alice/Notes";
-    journal = {
-      protectedSection = "## 🗒️ Logbook";
-      # Two lines, and a placeholder that must stay as it is.
-      languageRule = "German for the client and the law.\nEnglish for tooling, {{user.name}} literal.";
-    };
-    memory.domains.homelab = [
-      "docker"
-      "caddy"
-    ];
-    handoff.workspaces.home = {
-      default = true;
-      projects.NOTES = {
-        id = "00000000-0000-0000-0000-000000000000";
-        name = "Notes";
-        dirs = [ "/home/alice/Notes" ];
-      };
-    };
-    plane.mcpUrl = "https://plane.example.org/mcp";
-    prose = {
-      languageRule = "- Alice's own notes are **English** by default.";
-      languagetool.item = "LanguageTool";
-      languagetool.username = "alice@example.org";
-      ignoreWords = [ "Zettelkasten" ];
-    };
     laptop = {
       model = "Example Book 14, one GPU";
       checkout = "/home/alice/Git/ravnix";
       privateFlake = "/home/alice/Git/private";
-      note = "/home/alice/Notes/Laptop.md";
+      # Two lines, and a placeholder that must stay as it is.
+      note = "/home/alice/Notes/Laptop.md\n{{user.name}} literal";
       # Not huginn, so the guard is seen to compare with the value.
       hostName = "corvid";
     };
   };
-
   hm =
     modules:
     inputs.home-manager.lib.homeManagerConfiguration {
@@ -74,13 +50,11 @@ let
     (hm [
       {
         ravnix.claude.skillValues = full;
-        ravnix.claude.skills = {
-          laptop = null;
-          handoff = ./fixtures/own-skill;
-          own-skill = ./fixtures/own-skill;
-        };
+        ravnix.claude.skills.own-skill = ./fixtures/own-skill;
       }
     ]).config;
+  replaced = (hm [ { ravnix.claude.skills.laptop = ./fixtures/own-skill; } ]).config;
+  leftOut = (hm [ { ravnix.claude.skills.laptop = null; } ]).config;
   # As the NixOS module forwards a definition of the private flake's
   # (modules/common/nixos.nix): at lib.mkDefault, the whole set at once.
   forwarded =
@@ -90,7 +64,6 @@ let
         ravnix.claude.skills = lib.mkDefault { own-skill = ./fixtures/own-skill; };
       }
     ]).config;
-
   overrides = {
     json-canvas = "off";
     tutor = "user-invocable-only";
@@ -107,70 +80,33 @@ let
         .config.programs.claude-code.settings.skillOverrides
         null
     )).success;
-
   skillLib = import ../../lib/claude-skills.nix { inherit lib; };
-  skillMd =
-    name: values:
-    (skillLib.renderSkill {
-      inherit name values;
-      dir = ../../claude/skills + "/${name}";
-      python = "python3";
-      skillsDir = "/s";
-    }).md."SKILL.md";
-  noLanguageTool = lib.recursiveUpdate full { prose.languagetool = { item = ""; username = ""; }; };
   names = skillLib.names ../../claude/skills;
-  expected = [
-    "ai-memory"
-    "conscience"
-    "conventional-commits"
-    "handoff"
-    "journal"
-    "laptop"
-    "prose"
-    "simplify-changes"
-  ];
+  expected = [ "laptop" ];
   skillsAt = "/home/alice/.claude/skills";
-  hooksAt = "/home/alice/.claude/ravnix/hooks";
   linked = config: lib.filter (p: lib.hasPrefix "${skillsAt}/" p) (lib.attrNames config.home.file);
   sourceOf = config: name: toString config.home.file."${skillsAt}/${name}".source;
-  rendered = config: lib.head (lib.splitString "/" (lib.removePrefix "/nix/store/" (sourceOf config "handoff")));
-  commands =
-    config: event:
-    map (h: h.command) (lib.concatMap (g: g.hooks) (config.ravnix.claude.hookEntries.${event} or [ ]));
-  hook = name: "${hooksAt}/${name}";
-  adapters = {
-    SessionStart = [
-      "handoff-sessionstart"
-      "ai-memory-sessionstart"
-    ];
-    Stop = [
-      "handoff-stop"
-      "journal-stop"
-    ];
-    PreCompact = [ "handoff-precompact" ];
-    UserPromptSubmit = [ "ai-memory-userpromptsubmit" ];
-    PostToolUseFailure = [ "ai-memory-posttoolfailure" ];
-  };
-  hasAll = config: event: wanted: lib.all (n: lib.elem (hook n) (commands config event)) wanted;
-  hasNone = config: event: lib.all (n: !(lib.elem (hook n) (commands config event)));
-  timeoutOf =
-    config: event: name:
-    (lib.findFirst (h: h.command == hook name) { timeout = null; } (
-      lib.concatMap (g: g.hooks) config.ravnix.claude.hookEntries.${event}
-    )).timeout;
+  rendered = config: lib.head (lib.splitString "/" (lib.removePrefix "/nix/store/" (sourceOf config "laptop")));
 
-  render = values: skillLib.render {
-    inherit pkgs values;
-    src = ../../claude/skills;
-    skillsDir = skillsAt;
-  };
+  render =
+    values:
+    skillLib.render {
+      inherit pkgs values;
+      src = ../../claude/skills;
+      skillsDir = skillsAt;
+    };
   text =
     values: t:
     (skillLib.renderText {
       inherit values;
       internal = { };
     } t).text;
-  missing = values: t: (skillLib.renderText { inherit values; internal = { }; } t).missing;
+  missing =
+    values: t:
+    (skillLib.renderText {
+      inherit values;
+      internal = { };
+    } t).missing;
   frontText =
     values: t:
     (skillLib.renderText {
@@ -181,7 +117,7 @@ let
 
   checks = [
     {
-      name = "claude/skills holds the eight skills";
+      name = "claude/skills holds ravnix's own skill, laptop, and no other";
       ok = names == expected;
     }
     {
@@ -195,25 +131,8 @@ let
       ok = lib.all (m: m == [ ]) (lib.attrValues (render full).passthru.missing);
     }
     {
-      name = "without values each skill names the keys it misses, and conscience none";
+      name = "without values the laptop skill names the keys it misses";
       ok = (render { }).passthru.missing == {
-        ai-memory = [
-          "user.name"
-          "vault.root"
-        ];
-        conscience = [ ];
-        conventional-commits = [ "user.name" ];
-        handoff = [
-          "user.name"
-          "handoff.workspaces"
-          "plane.mcpUrl"
-        ];
-        journal = [
-          "user.name"
-          "journal.protectedSection"
-          "journal.languageRule"
-          "vault.root"
-        ];
         laptop = [
           "user.name"
           "laptop.model"
@@ -222,67 +141,7 @@ let
           "laptop.note"
           "laptop.hostName"
         ];
-        prose = [
-          "user.name"
-          "prose.languageRule"
-          "prose.languagetool.item"
-          "prose.languagetool.username"
-        ];
-        simplify-changes = [ "user.name" ];
       };
-    }
-    {
-      name = "a key the scripts read must be of its type: an empty layout or a list is not set";
-      ok =
-        lib.elem "handoff.workspaces" (render (full // { handoff.workspaces = { }; })).passthru.missing.handoff
-        && lib.elem "plane.mcpUrl" (render (full // { plane.mcpUrl = [ "x" ]; })).passthru.missing.handoff;
-    }
-    {
-      name = "prose without the LanguageTool account names it, and nothing else";
-      ok =
-        (render (lib.recursiveUpdate full { prose.languagetool.username = ""; })).passthru.missing.prose
-        == [ "prose.languagetool.username" ];
-    }
-    {
-      name = "an account left at a documentation placeholder warns like any value";
-      ok =
-        let
-          eval = import ../options/helpers/eval.nix { inherit lib self; };
-          # The template gives every option a value, as the walk reads them all.
-          warned = (eval [ ../../templates/default/me.nix { ravnix.claude.skillValues = full; } ]).config.warnings;
-        in
-        lib.any (w: lib.hasPrefix "ravnix.claude.skillValues.prose.languagetool.username is " w) warned;
-    }
-    {
-      name = "prose without the LanguageTool values stops LanguageTool only: --no-lt, and the rest holds";
-      ok =
-        let
-          md = skillMd "prose" noLanguageTool;
-        in
-        lib.hasInfix "LanguageTool is not set up" md
-        && lib.hasInfix "--no-lt" md
-        && lib.hasInfix "set `prose.languagetool.item` in your ravnix skill values" md
-        && lib.hasInfix "set `prose.languagetool.username` in your ravnix skill values" md
-        && !(lib.hasInfix "this skill is not set up" md);
-    }
-    {
-      name = "prose without a value its text needs still stops whole, and names the LanguageTool values too";
-      ok =
-        let
-          md = skillMd "prose" (lib.recursiveUpdate noLanguageTool { user.name = ""; });
-        in
-        lib.hasInfix "this skill is not set up" md
-        && lib.hasInfix "set `user.name` in your ravnix skill values" md
-        && lib.hasInfix "set `prose.languagetool.username` in your ravnix skill values" md;
-    }
-    {
-      name = "journal's prose gate passes on --no-lt when LanguageTool is not set up";
-      ok =
-        let
-          md = skillMd "journal" full;
-          gate = lib.elemAt (lib.splitString "## Writing it" (lib.elemAt (lib.splitString "## The prose gate" md) 1)) 0;
-        in
-        lib.hasInfix "--no-lt" gate && lib.hasInfix "in your ravnix skill values" gate;
     }
     {
       name = "a value goes in once: a placeholder inside it stays literal";
@@ -310,43 +169,22 @@ let
       ok = !(builtins.tryEval (builtins.deepSeq (text { } "{{ravnix.nothing}}") true)).success;
     }
     {
-      name = "the adapters are wired at ~/.claude/ravnix/hooks/NAME, each under its event";
-      ok = lib.all (event: hasAll fullHome event adapters.${event}) (lib.attrNames adapters);
+      name = "without values the skill is still there (it says what to set)";
+      ok = linked emptyHome == [ "${skillsAt}/laptop" ];
     }
     {
-      name = "ravnix's other hooks stay beside the adapters";
+      name = "a skill of the user's own is linked as it is, beside ravnix's";
       ok =
-        lib.elem (hook "busy-state") (commands fullHome "Stop")
-        && lib.elem (hook "prune-claude-tmp") (commands fullHome "SessionStart");
-    }
-    {
-      name = "handoff and journal get 30 s, ai-memory 5 s";
-      ok =
-        timeoutOf fullHome "Stop" "handoff-stop" == 30
-        && timeoutOf fullHome "Stop" "journal-stop" == 30
-        && timeoutOf fullHome "UserPromptSubmit" "ai-memory-userpromptsubmit" == 5;
-    }
-    {
-      name = "each adapter's wrapper is linked beside the other hooks";
-      ok = lib.all (n: fullHome.home.file ? "${hooksAt}/${n}") (lib.concatLists (lib.attrValues adapters));
-    }
-    {
-      name = "without values the skills and their hooks are still there (the skill says what to set)";
-      ok =
-        lib.length (linked emptyHome) == 8
-        && lib.all (event: hasAll emptyHome event adapters.${event}) (lib.attrNames adapters);
-    }
-    {
-      name = "a skill left out is not linked";
-      ok = !(lib.elem "${skillsAt}/laptop" (linked custom));
-    }
-    {
-      name = "a skill of the user's own is linked as it is";
-      ok = sourceOf custom "own-skill" == toString ./fixtures/own-skill;
+        sourceOf custom "own-skill" == toString ./fixtures/own-skill
+        && lib.hasPrefix "/nix/store/" (sourceOf custom "laptop");
     }
     {
       name = "a skill of the user's own replaces ravnix's of that name";
-      ok = sourceOf custom "handoff" == toString ./fixtures/own-skill;
+      ok = sourceOf replaced "laptop" == toString ./fixtures/own-skill;
+    }
+    {
+      name = "a skill left out is not linked";
+      ok = linked leftOut == [ ];
     }
     {
       name = "a definition at lib.mkDefault, as NixOS forwards it, adds to ravnix's skills";
@@ -369,29 +207,15 @@ let
       ok = rejects "disabled" && rejects "Off" && rejects true && rejects "";
     }
     {
-      name = "the others stay ravnix's";
-      ok = lib.hasSuffix "/journal" (sourceOf custom "journal") && lib.hasPrefix "/nix/store/" (sourceOf custom "journal");
-    }
-    {
-      name = "a replaced skill's hooks stay wired and do nothing without its adapter; a skill left out has none";
-      ok = hasAll custom "Stop" [ "handoff-stop" "journal-stop" ];
-    }
-    {
-      name = "with Claude Code off no skill is linked and no adapter wired";
-      ok =
-        let
-          off = (hm [ { programs.claude-code.enable = false; } ]).config;
-        in
-        linked off == [ ] && hasNone off "Stop" [ "handoff-stop" "journal-stop" ];
+      name = "with Claude Code off no skill is linked";
+      ok = linked (hm [ { programs.claude-code.enable = false; } ]).config == [ ];
     }
   ];
   failed = lib.filter (c: !c.ok) checks;
 
   fullTree = render full;
   emptyTree = render { };
-  ownTree = render (full // { handoff.workspaces = { }; });
   yaml = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
-  wrapper = fullHome.home.file."${hooksAt}/handoff-stop".source;
 in
 if failed != [ ] then
   throw "claude-skills-render:\n${lib.concatMapStrings (c: "- ${c.name}\n") failed}"
@@ -409,20 +233,12 @@ else
       check() { if [ "$2" = 0 ]; then echo "ok: $1"; else echo "FAIL: $1"; status=1; fi; }
       cd ${fullTree}
 
-      ! rg -n --glob '*.md' '[{][{][A-Za-z0-9_.-]+[}][}]' . | rg -v 'journal/SKILL.md:.*English for tooling, [{][{]user.name[}][}] literal'
+      ! rg -n --glob '*.md' '[{][{][A-Za-z0-9_.-]+[}][}]' . | rg -v 'laptop/SKILL.md:.*[{][{]user.name[}][}] literal'
       check "with every value set no placeholder is left, but the one inside a value" $?
       ! rg -l 'this skill is not set up' .
       check "and no skill tells to stop" $?
-      rg -q 'when Alice says handoff' handoff/SKILL.md
-      check "the user's name is in the handoff description" $?
-      rg -qF '${lib.getExe pkgs.python3} -B ${skillsAt}/handoff/scripts/handoff_state.py projects' handoff/SKILL.md
-      check "the scripts are run by the store path of python3 and the installed path" $?
-      rg -qF '${skillsAt}/prose/scripts/check.py' journal/SKILL.md
-      check "journal runs prose's checker from beside it" $?
-      rg -q '^German for the client and the law.$' journal/SKILL.md
-      check "a value of two lines goes into the body as two lines" $?
-      [ ! -e handoff/projects.json ] && [ ! -e ai-memory/domains.json ]
-      check "no layout and no domain list ship with the skills" $?
+      rg -q 'Alice' laptop/SKILL.md
+      check "the user's name is in the laptop skill" $?
       [ ! -e README.md ]
       check "the README of claude/skills is no skill and is not installed" $?
 
@@ -441,32 +257,10 @@ else
       sys.exit(1 if bad else 0)
       PY
 
-      for skill in ${emptyTree}/*/; do
-        name=$(basename "$skill")
-        if [ "$name" = conscience ]; then
-          ! rg -q 'this skill is not set up' "$skill/SKILL.md"
-          check "without values conscience, which needs none, does not stop" $?
-        else
-          rg -q 'set `user.name` in your ravnix skill values' "$skill/SKILL.md"
-          check "without values $name says to set user.name" $?
-        fi
-      done
-      rg -A12 'this skill is not set up' ${emptyTree}/handoff/SKILL.md | rg -q 'set `plane.mcpUrl` in your ravnix skill values'
-      check "the stop lines name the keys the scripts read too, right below the frontmatter" $?
-      rg -q 'set `handoff.workspaces` in your ravnix skill values' ${ownTree}/handoff/SKILL.md
-      check "an empty board layout is no layout" $?
-
-      export HOME=$TMPDIR/home RAVNIX_SKILL_VALUES=$TMPDIR/none.json HANDOFF_STATE_ROOT=$TMPDIR/state
-      mkdir -p "$HOME"
-      got=$(echo '{}' | python3 -B ${fullTree}/handoff/adapters/claude/stop.py) && rc=0 || rc=$?
-      [ "$rc" = 0 ] && [ -z "$got" ]
-      check "an adapter runs from the rendered tree and stays quiet on an empty payload" $?
-      got=$(echo '{}' | ${pkgs.bash}/bin/bash ${wrapper}) && rc=0 || rc=$?
-      [ "$rc" = 0 ] && [ -z "$got" ]
-      check "a wrapper whose skill is not installed ends 0 and prints nothing" $?
-      got=$(python3 -B ${fullTree}/handoff/scripts/handoff_state.py projects --cwd /tmp 2>&1) && rc=0 || rc=$?
-      [ "$rc" = 2 ] && [ "$got" = 'handoff_state: set `handoff.workspaces` in your ravnix skill values' ]
-      check "a script of the tree without the value names it" $?
+      rg -q 'set `user.name` in your ravnix skill values' ${emptyTree}/laptop/SKILL.md
+      check "without values the laptop skill says to set user.name" $?
+      awk '/^---$/ { n++; next } n == 2' ${emptyTree}/laptop/SKILL.md | head -n 3 | rg -q 'Stop: this skill is not set up'
+      check "the stop notice is right below the frontmatter" $?
 
       # The laptop skill's build-and-switch block, as an agent would run it,
       # with nix, sudo and hostname stubbed: on a host other than the
@@ -492,16 +286,6 @@ else
       check "on the configured laptop the switch step switches" $?
       awk '/^## Start here/,/^## Which/' ${fullTree}/laptop/SKILL.md | rg -q 'hostname' && rc=0 || rc=$?
       check "the laptop skill's first steps check the host" $rc
-
-      # journal's prose gate without the LanguageTool values: the check names
-      # them and stops, and --no-lt passes a clean note.
-      printf 'A plain sentence, nothing more.\n' > "$TMPDIR/note.md"
-      got=$(RAVNIX_SKILL_VALUES=$TMPDIR/none.json python3 -B ${fullTree}/prose/scripts/check.py "$TMPDIR/note.md" 2>&1) && rc=0 || rc=$?
-      [ "$rc" = 2 ] && printf '%s\n' "$got" | grep -qF 'set `prose.languagetool.username` in your ravnix skill values'
-      check "without the LanguageTool values the checker names them and exits 2" $?
-      RAVNIX_SKILL_VALUES=$TMPDIR/none.json python3 -B ${fullTree}/prose/scripts/check.py --no-lt "$TMPDIR/note.md" >/dev/null 2>&1 && rc=0 || rc=$?
-      [ "$rc" = 0 ]
-      check "and with --no-lt a clean note passes the gate" $?
 
       [ "$status" = 0 ] || exit 1
       touch "$out"

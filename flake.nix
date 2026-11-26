@@ -241,6 +241,8 @@
           ./modules/common/claude-code.nix
           # galdr as the marketplace, where ravnix.claude.galdr.enable is set.
           (import ./modules/common/claude-galdr.nix { inherit self; })
+          # galdr's and its leaves' config files, its status line, CLAUDE.md.
+          ./modules/common/claude-leaf-config.nix
           (
             { lib, pkgs, ... }:
             {

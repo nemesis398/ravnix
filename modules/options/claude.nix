@@ -105,6 +105,17 @@ in
     '';
   };
 
+  options.ravnix.claude.userInstructions = mkOption {
+    type = types.nullOr types.path;
+    default = null;
+    example = lib.literalExpression "./claude/CLAUDE.md";
+    description = ''
+      The user's own instructions for Claude Code, linked from the store at
+      <configDir>/CLAUDE.md (~/.claude/CLAUDE.md). Null declares no file
+      there, and one kept by hand stays as it is.
+    '';
+  };
+
   options.ravnix.claude.skills = mkOption {
     type = types.attrsOf (types.nullOr types.path);
     default = { };

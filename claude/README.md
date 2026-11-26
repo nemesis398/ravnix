@@ -1,14 +1,17 @@
-# Claude Code: hooks, status line, skill values and MCP servers
+# Claude Code: settings, hooks, skill values and MCP servers
 
-This directory holds the Bash that ravnix runs inside Claude Code: the hooks
-in `hooks/` and the status line in `statusline/`. They came over from an
-earlier setup and stay Bash, behind their tests, until their port to Odin
-(AGENTS.md, rule 4). Two home-manager modules install them:
+This directory holds the Bash that ravnix runs inside Claude Code: its own
+hook in `hooks/` and the settings steps in `settings/`. They came over from
+an earlier setup and stay Bash, behind their tests, until their port to Odin
+(AGENTS.md, rule 4). The skills, hooks and status line of that setup live in
+galdr and its leaves now (`claude/skills/README.md`). Three home-manager
+modules install the rest:
 
 | Module | Does |
 | --- | --- |
 | `homeModules.claude-code` (`modules/common/claude-code.nix`, `claude-mcp.nix`) | `claude` on PATH, from `packages.claude-code`; the auto-updater off; the settings file writable; the MCP servers in Claude Code's user scope and in single projects |
-| `homeModules.claude-skills` (`modules/common/claude-skills.nix`) | the skill values file, the hooks and the status line, wired in the settings |
+| the same (`modules/common/claude-galdr.nix`, `claude-leaf-config.nix`) | galdr as the marketplace, the leaves' config files, galdr's status line, and `CLAUDE.md` |
+| `homeModules.claude-skills` (`modules/common/claude-skills.nix`) | the skill values file, ravnix's own hooks and skills |
 
 `homeModules.common` imports `homeModules.claude-skills`, which brings
 `homeModules.claude-code` along, so a host that imports `common` has Claude
@@ -47,8 +50,13 @@ it verified before, and fails for any other; a mismatch always fails
 
 ## The skill values
 
-The skills, the hooks and the status line read their personal values from
-one JSON file, rendered from `ravnix.claude.skillValues` in your `me.nix`:
+The personal values are one attribute set, `ravnix.claude.skillValues` in
+your `me.nix`. They are values only, never a secret: every file they are
+rendered to sits in the world-readable Nix store. They reach two kinds of
+reader.
+
+**ravnix's own scripts** (`vault-commit`, `searx`, `vault-check` and the
+rest of `packages/`) read one JSON file of all of them:
 
 ```
 ~/.config/ravnix/skill-values.json
@@ -56,56 +64,73 @@ one JSON file, rendered from `ravnix.claude.skillValues` in your `me.nix`:
 
 `RAVNIX_SKILL_VALUES` names it, in the session variables and in Claude
 Code's settings `env`. A script that runs without that variable reads
-`${XDG_CONFIG_HOME:-~/.config}/ravnix/skill-values.json`. The file sits in
-the world-readable Nix store, so it holds values only, never a secret.
+`${XDG_CONFIG_HOME:-~/.config}/ravnix/skill-values.json`.
 
-A key that is missing, or not of its type, counts as not set. Each script
-then turns its part off and fails in no other way:
+**galdr and its leaves** read files of their own, which
+`modules/common/claude-leaf-config.nix` writes while
+`ravnix.claude.galdr.enable` is on, one for each plugin of
+`ravnix.claude.galdr.plugins` that reads one. Each holds the top-level
+sections of the values its reader takes, whole, in the shape of that
+leaf's own `config.example.json` or README:
 
-| Key | Type | Read by | Without it |
-| --- | --- | --- | --- |
-| `web.searxngUrl` | string, a URL | `web-route.sh` | WebSearch is never routed. `SEARXNG_URL` wins over the key |
-| `nextcloud.root` | string, an absolute path | `session-preflight.sh` | no scan for conflicted copies. `PREFLIGHT_NEXTCLOUD_ROOT` wins over the key |
-| `vault.root` | string, an absolute path inside `nextcloud.root` | `session-preflight.sh` | the vault's copies are counted under their folder, without the vault's rule |
-| `vault.rule` | string, a sentence or two | `session-preflight.sh` | the vault's rule is to change nothing in it without the user's go-ahead |
-| `netbird.managementUrl` | string, a URL | `session-preflight.sh` | no server counts as the wrong one, and a NeedsLogin names none |
-| `netbird.whenDown` | string, one sentence | `session-preflight.sh` | the NetBird warnings do not say what fails while the mesh is down |
-| `statusline.quietHosts` | list of host names, without a domain | `statusline.sh` | every host shows its tag |
+| File | Sections of `skillValues` | Read by |
+| --- | --- | --- |
+| `~/.config/galdr/config.json` | `web`, `nextcloud`, `vault`, `netbird`, `statusline`, `plans` | galdr's hooks and status line |
+| `~/.config/journal/config.json` | `user`, `vault`, `journal` | `journal` |
+| `~/.config/ai-memory/config.json` | `user`, `vault`, `memory` | `ai-memory` |
+| `~/.config/handoff/config.json` | `user`, `plane`, `handoff` | `handoff` |
+| `~/.config/prose/config.json` | the keys of `prose`, at the top of the file | `prose` |
 
-The skills of `claude/skills/` read more keys, and put them into their
-text when the home is built; `claude/skills/README.md` has their table.
+Which keys each section holds and what a missing one turns off is the
+leaf's own README's to say: galdr's `plugins/galdr/README.md` (for example
+`web.searxngUrl`, `nextcloud.root`, `vault.root`, `vault.rule`,
+`netbird.managementUrl`, `statusline.quietHosts`, `statusline.sshHosts`,
+`plans.dir`), and each leaf's `skills/<leaf>/scripts/skill_values.py`
+(`user.name`, `vault.root`, `vault.area`, `vault.commit`, `journal.*`,
+`memory.domains`, `handoff.workspaces`, `handoff.assignee`,
+`plane.mcpUrl`); prose takes `languageRule`, `ignoreWords` and
+`languagetool` (`backend`, `server`, `username`, `keyItem`) under `prose`.
+A key that is missing, null, or not of its type counts as not set, and the
+reader turns that part off. `vault.commit`, the command journal and
+ai-memory commit a note with, is `vault-commit` on both shapes
+(`modules/glue/vault.nix`), as are `vault.commitVia` and
+`vault.repositoryHere`, which `vault-commit` reads.
 
 For example:
 
 ```nix
 ravnix.claude.skillValues = {
+  user.name = "Alice";
   web.searxngUrl = "https://search.example.org";
   nextcloud.root = "/home/alice/Nextcloud";
   vault.root = "/home/alice/Nextcloud/Notes";
   vault.rule = "Delete a note only with the vault's own tool, never with rm.";
   netbird.managementUrl = "https://netbird.example.org:443";
-  netbird.whenDown = "While the mesh is down, the deploy server refuses every request.";
   statusline.quietHosts = [ "huginn" ];
+  prose.languagetool.backend = "none";
 };
 ```
 
+## The status line and CLAUDE.md
+
+With galdr on, the status line is galdr's: the statusLine command is `bash
+<marketplace>/plugins/galdr/statusline/statusline.sh`, with `padding` 0 and
+a `refreshInterval` of 60 s, where the marketplace is the link
+`ravnix.claude.galdr.marketplace` names. A `statusLine` of your own replaces
+it. With galdr off there is none.
+
+`ravnix.claude.userInstructions` names a file of your private flake, linked
+from the store at `~/.claude/CLAUDE.md`. Null, the default, declares no file
+there, and one you keep by hand stays as it is.
+
 ## The hooks
 
-`claude-skills` links one wrapper per hook at a fixed path,
-`~/.claude/ravnix/hooks/<name>`, and the status line at
-`~/.claude/ravnix/statusline`. The settings name those paths, never the
-store. Each wrapper puts the tools its script needs first on PATH and execs
-bash on the script. The `exec` keeps the process, which the status line
-needs: it reads the session kind from its parent's environment.
+ravnix's own hooks are two. `claude-skills` links a wrapper for each at a
+fixed path, `~/.claude/ravnix/hooks/<name>`, and the settings name that
+path, never the store:
 
 | Event | Hook | Timeout | Does |
 | --- | --- | --- | --- |
-| SessionStart | `prune-claude-tmp` | 30 s | deletes the `/tmp/claude-<uid>` folders of sessions that have ended |
-| SessionStart | `session-preflight` | 10 s | warns of Nextcloud conflicted copies and a NetBird mesh that is or goes down |
-| PreToolUse, matcher `WebSearch` | `web-route` | 5 s | sends WebSearch to `searx` while SearXNG answers |
-| WorktreeCreate | `worktree-create` | 600 s | creates and provisions the worktree: ignored files, dependencies, the repository's setup |
-| WorktreeRemove | `worktree-remove` | 60 s | runs the repository's teardown, removes the worktree, and its branch when that is safe |
-| SubagentStop | `worktree-subagent-stop` | 30 s | sweeps idle subagent worktrees, which Claude Code never removes |
 | SessionStart, UserPromptSubmit, Stop, StopFailure, SessionEnd | `busy-state` | 5 s | writes busy or idle per session, the second signal of `claude-roll` beside herdr's state |
 | SessionStart | `claude-pane` | 5 s | `claude-roll record`: writes the session and the launch flags of the herdr pane it starts in, which `claude-roll` passes again when it resumes the session |
 
@@ -114,13 +139,12 @@ needs: it reads the session kind from its parent's environment.
 it and `busy-state` write under `${XDG_STATE_HOME:-~/.local/state}/ravnix/`
 and nothing else; outside a herdr pane `claude-pane` writes nothing.
 
-The status line is the statusLine command, with `padding` 0 and a
-`refreshInterval` of 60 s.
-
-Each script's header says why it exists and what it does in each case.
-`searx`, `netbird`, `pnpm`, `npm` and `uv` come from your PATH, not from
-ravnix. A hook whose tool is missing stays silent, except `worktree-create`:
-a lockfile whose tool is missing makes the worktree fail.
+The hooks of the earlier setup (`prune-claude-tmp`, `session-preflight`,
+`web-route`, the three worktree hooks, and the adapters of handoff, journal
+and ai-memory) and the status line came to galdr and its leaves, which
+carry them in their plugins. Their old entries under `~/.claude/ravnix/`
+are taken out of `settings.json` at the next switch, by the step below, so
+no hook runs twice.
 
 ## Settings and your own hooks
 
@@ -156,8 +180,7 @@ afterwards.
 
 ravnix's hooks are the option `ravnix.claude.hookEntries`, by event. To drop
 one of them, set its event there with `lib.mkForce`, as in
-`ravnix.claude.hookEntries.PreToolUse = lib.mkForce [ ];`. A `statusLine` of
-your own replaces ravnix's without it.
+`ravnix.claude.hookEntries.UserPromptSubmit = lib.mkForce [ ];`.
 
 Every hook in `ravnix.claude.hookEntries` must be a command hook whose
 command starts with `~/.claude/ravnix/`, because the step can only take out
@@ -322,11 +345,15 @@ result and reads the scope from it.
 ## Tests
 
 Every `*/tests/*.test.sh` runs with bash and no arguments, and in the
-build sandbox as the check `claude-hooks`. The check `claude-home` builds a
-home from the template's `me.nix` with both modules: the settings, the skill
-values file, each wrapper running its script with no PATH, the activation's
-two settings steps run in order on a file that holds herdr's entry, and
-`claude` itself. `claude-package` checks the package and its download.
+build sandbox as the check `claude-hooks`, which also switches a settings
+file that still holds the retired hooks and finds only `busy-state` and
+`claude-pane` of ravnix's left, and the foreign ones kept. The check
+`claude-home` builds a home from the template's `me.nix` with both modules:
+the settings, the skill values file, each wrapper running with no PATH, the
+activation's two settings steps run in order on a file that holds herdr's
+entry, and `claude` itself. `claude-leaf-config` loads each leaf's config
+file through the leaf's own loader and checks the status line and
+`CLAUDE.md`. `claude-package` checks the package and its download.
 `claude-mcp` checks the MCP servers: the refusal of anything but a
 reference, the step run on a config in which the real `claude mcp add` wrote
 a server first (and no other key changing in any switch), `claude mcp list`
@@ -334,13 +361,6 @@ and `claude mcp get` reading the result, a project server in the entry of a
 directory Claude Code had never opened and `claude mcp get` finding it in
 the local scope there, and the real `claude mcp add` waiting for the lock
 that the step takes.
-
-The prune suite runs itself in user and mount namespaces of its own, under
-an unused uid and on a private tmpfs `/tmp`, so `/tmp/claude-<uid>` is the
-hook's real root and a throwaway tree at once, and no case can reach the
-machine's `/tmp`. It needs unprivileged user namespaces, nested four deep
-for the mount cases; where they are off (Docker's default seccomp profile
-refuses them), it fails and says so.
 
 ## Known gaps
 
