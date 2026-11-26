@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head><title>Probe page</title></head>
+  <body>
+    <h1>Probe heading</h1>
+    <form onsubmit="return false">
+      <input id="name" type="text">
+      <input id="pw" type="password">
+      <input id="file" type="file">
+    </form>
+    <a id="lnk" href="/other.html">next page</a>
+    <button id="btn" onclick="document.getElementById('out').textContent = 'clicked-btn'">go</button>
+    <div id="out"></div>
+    <div id="foot"></div>
+    <script>
+      document.cookie = "probe=cookie-value; path=/";
+      document.getElementById("file").addEventListener("change", (e) => {
+        const f = e.target.files[0];
+        document.getElementById("foot").textContent = f ? "got " + f.name + " " + f.size : "none";
+      });
+    </script>
+  </body>
+</html>
