@@ -97,7 +97,13 @@ in
     # galdr's journal, ai-memory and handoff hooks run `python3 -B …`, and
     # the skills `python3 scripts/…`, from Claude Code's PATH; without a
     # python3 there the hooks do nothing without a word.
-    home.packages = [ pkgs.python3 ];
+    # prose-check's spelling pass, when LanguageTool is off, runs
+    # `hunspell -d en_US -a` from the PATH and skips without a word when
+    # there is none.
+    home.packages = [
+      pkgs.python3
+    ]
+    ++ lib.optional (lib.elem "prose" cfg.plugins) (pkgs.hunspell.withDicts (d: [ d.en_US ]));
 
     # Where the ai-memory lint is, for vault-check and claude-telemetry: the
     # skill no longer sits in ~/.claude/skills, it comes with the marketplace.

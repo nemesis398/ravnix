@@ -171,6 +171,7 @@ let
   ];
   commitOf = home: leaf: (builtins.fromJSON home.xdg.configFile."${leaf}/config.json".text).vault.commit or null;
   hasPython = home: lib.any (p: lib.getName p == "python3") home.home.packages;
+  hasHunspell = home: lib.any (p: lib.getName p == "hunspell-with-dicts") home.home.packages;
 
   checks = [
     {
@@ -248,6 +249,13 @@ let
     {
       name = "with galdr off no python3 is added for it";
       ok = !(hasPython off.config);
+    }
+    {
+      # prose-check's spelling pass, when LanguageTool is off, runs
+      # `hunspell -d en_US -a` from the PATH and skips without a word when
+      # there is none.
+      name = "with prose among the plugins, hunspell with en_US is on the PATH; without prose it is not";
+      ok = hasHunspell full.config && hasHunspell laptop && hasHunspell server && !(hasHunspell noProse.config) && !(hasHunspell off.config);
     }
     {
       name = "vault.commit is vault-commit for the laptop and the server shape";
