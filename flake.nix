@@ -21,6 +21,47 @@
       url = "github:sadjow/claude-code-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # galdr, the Claude Code marketplace of the skills and hooks, and every
+    # leaf its marketplace.json pins, each at that same ref: Claude Code gets
+    # them from the store as a local marketplace (lib/galdr-marketplace.nix),
+    # and the check claude-galdr-pins fails when a ref here and galdr's own
+    # disagree. A new galdr release moves these lines together.
+    galdr = {
+      url = "github:nemesis398/galdr/v0.3.0";
+      flake = false;
+    };
+    galdr-prose = {
+      url = "github:nemesis398/prose/v0.1.2";
+      flake = false;
+    };
+    galdr-conventional-commits = {
+      url = "github:nemesis398/conventional-commits/v0.1.0";
+      flake = false;
+    };
+    galdr-handoff = {
+      url = "github:nemesis398/handoff/v0.1.1";
+      flake = false;
+    };
+    galdr-journal = {
+      url = "github:nemesis398/journal/v0.2.0";
+      flake = false;
+    };
+    galdr-ai-memory = {
+      url = "github:nemesis398/ai-memory/v0.2.0";
+      flake = false;
+    };
+    galdr-simplify-changes = {
+      url = "github:nemesis398/simplify-changes/v0.1.0";
+      flake = false;
+    };
+    galdr-conscience = {
+      url = "github:nemesis398/conscience/v0.1.0";
+      flake = false;
+    };
+    obsidian-skills = {
+      url = "github:obsidianmd/obsidian-skills/b110b2f8e9eb1f287892f937050dfd40af862cbb";
+      flake = false;
+    };
   };
 
   outputs =

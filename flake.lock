@@ -61,6 +61,142 @@
         "type": "github"
       }
     },
+    "galdr": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795467838,
+        "narHash": "sha256-/DfFTk46SSufkdHI2yIHV3Ei9hvsAt3lJ7SvI0Qd9Nw=",
+        "owner": "nemesis398",
+        "repo": "galdr",
+        "rev": "77b86001dbea0ad474c284d5297e9434711eb317",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.3.0",
+        "repo": "galdr",
+        "type": "github"
+      }
+    },
+    "galdr-ai-memory": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795461869,
+        "narHash": "sha256-0o1vm8jPXXDn+5zoJvOpQh5e4lPCQTAmok6/jLdlzew=",
+        "owner": "nemesis398",
+        "repo": "ai-memory",
+        "rev": "4b0bf680581f9aa00d0934cf350d7c4683205dbb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.2.0",
+        "repo": "ai-memory",
+        "type": "github"
+      }
+    },
+    "galdr-conscience": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795361202,
+        "narHash": "sha256-3z3hh5XKcjVKbAj/LnMuwTiiIkxYuQhPUjTVozHyrxs=",
+        "owner": "nemesis398",
+        "repo": "conscience",
+        "rev": "576ee1b566cc52a08813fc57ebfefec2f7db63d7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.0",
+        "repo": "conscience",
+        "type": "github"
+      }
+    },
+    "galdr-conventional-commits": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794932473,
+        "narHash": "sha256-SdDlchvzuMQltX4NseOiXoXL9GSzmehFDXT5r7TygTI=",
+        "owner": "nemesis398",
+        "repo": "conventional-commits",
+        "rev": "02b98e519853a6d7b3493a8e3c0da1360ad0a4b3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.0",
+        "repo": "conventional-commits",
+        "type": "github"
+      }
+    },
+    "galdr-handoff": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795459386,
+        "narHash": "sha256-d+/bYcgXtgwIAHg/7fDf7RqxSnmTckKy8pZtD9oPuDA=",
+        "owner": "nemesis398",
+        "repo": "handoff",
+        "rev": "5c50c62935a37e92a2478912bcf1f6bf33d58c41",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.1",
+        "repo": "handoff",
+        "type": "github"
+      }
+    },
+    "galdr-journal": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795461869,
+        "narHash": "sha256-alaYww5hKjMBdqtUot2raGQZ0uifSiEU6ULFyItuMqI=",
+        "owner": "nemesis398",
+        "repo": "journal",
+        "rev": "bf4969afce5f5827d12ba94b7838e4e495750d7f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.2.0",
+        "repo": "journal",
+        "type": "github"
+      }
+    },
+    "galdr-prose": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795463702,
+        "narHash": "sha256-L8iRrEjsvJbj56Sic2fHdFYp1+X5L3GrUsI10nDqt6s=",
+        "owner": "nemesis398",
+        "repo": "prose",
+        "rev": "87d4fa6ca9961cb5122eb17e3f10e77730c8807f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.2",
+        "repo": "prose",
+        "type": "github"
+      }
+    },
+    "galdr-simplify-changes": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795361325,
+        "narHash": "sha256-QGakHE98GiBGbZWKx6K3ygnWaSBeWs/9knMUXVrAKmo=",
+        "owner": "nemesis398",
+        "repo": "simplify-changes",
+        "rev": "1cb5f6c6c88f428b3d375d61455df6762f414600",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.0",
+        "repo": "simplify-changes",
+        "type": "github"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -97,13 +233,39 @@
         "type": "github"
       }
     },
+    "obsidian-skills": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795194247,
+        "narHash": "sha256-L6qIfM2TKp+g3j0J2SxfWf5qeqahCe7+YcSOMPoePOs=",
+        "owner": "obsidianmd",
+        "repo": "obsidian-skills",
+        "rev": "b110b2f8e9eb1f287892f937050dfd40af862cbb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "obsidianmd",
+        "repo": "obsidian-skills",
+        "rev": "b110b2f8e9eb1f287892f937050dfd40af862cbb",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "catppuccin": "catppuccin",
         "claude-code": "claude-code",
         "disko": "disko",
+        "galdr": "galdr",
+        "galdr-ai-memory": "galdr-ai-memory",
+        "galdr-conscience": "galdr-conscience",
+        "galdr-conventional-commits": "galdr-conventional-commits",
+        "galdr-handoff": "galdr-handoff",
+        "galdr-journal": "galdr-journal",
+        "galdr-prose": "galdr-prose",
+        "galdr-simplify-changes": "galdr-simplify-changes",
         "home-manager": "home-manager",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "obsidian-skills": "obsidian-skills"
       }
     },
     "systems": {
