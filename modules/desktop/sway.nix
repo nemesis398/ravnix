@@ -73,8 +73,7 @@ let
   # ghostty-float (Task 3.3 and below), lock-screen and backdrop (Task 3.8),
   # energy, charge-mode and panel-crtc (Task 3.4), btop-auto and
   # magic-trackpad-battery (Task 3.2b), nord (Task 3.6) and handy-ptt (Task
-  # 3.3). A script checks for the optional ones. obsidian-open-daily is this
-  # module's own (below).
+  # 3.3). A script checks for the optional ones.
   opaque = hex: "${lib.removePrefix "#" hex}ff";
   bin = ./sway/bin;
   bash = name: runtimeInputs: tokens: helpers.bash { inherit name runtimeInputs tokens; src = bin + "/${name}"; };
@@ -224,18 +223,6 @@ let
       sway-calc = helpers.python {
         name = "sway-calc";
         src = bin + "/sway-calc";
-        flakeIgnore = pyIgnore;
-      };
-      # The vault of the notes workspace: ravnix.link.vault, the laptop's copy.
-      # Empty when the host has none; the script then starts Obsidian plainly.
-      obsidian-open-daily = helpers.python {
-        name = "obsidian-open-daily";
-        src = bin + "/obsidian-open-daily";
-        tokens = {
-          vault = helpers.pyString vault;
-          # The CLI client; the package's bin/obsidian is the Electron launcher.
-          cli = helpers.pyString (lib.getExe' pkgs.obsidian "obsidian-cli");
-        };
         flakeIgnore = pyIgnore;
       };
       sway-session-layout = helpers.python {

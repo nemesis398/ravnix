@@ -757,22 +757,16 @@ exec wl-paste --type image --watch cliphist store
 # StartupWMClass. Two apps on one workspace are placed in argument order,
 # whichever starts first.
 #
-# Obsidian deliberately does not use $notes. obsidian-open-daily starts it
-# plainly and then opens the newest EXISTING daily note through the Obsidian
-# CLI, creating nothing. Not through obsidian://open, which would be the obvious
-# way: Obsidian answers a URI with a "Run action from external link?" modal and
-# waits, so every login would come up behind a dialog. The CLI is not an
-# external link and is not challenged.
 # `--tab 3 "Vault name"` handles a second vault: if another one restores itself
 # onto workspace 3, the two become tabs instead of tiling, with the vault of
-# obsidian-open-daily left on top. The name is the folder name of
+# the notes slot left on top. The name is the folder name of
 # ravnix.link.vault (sway.nix, layoutTab) and is left out when the host has no
 # vault, so no vault is named here.
 # The music webapp is a Helium --app window of https://music.apple.com/, so its
 # app_id follows the rule above.
 set $layout-browser 1  helium                          "$browser"
 set $layout-term    2  com.mitchellh.ghostty           "$work"
-set $layout-notes   3  obsidian                        "obsidian-open-daily"
+set $layout-notes   3  obsidian                        "$notes"
 set $layout-music   10 chrome-music.apple.com__-Default "$music"
 #
 # What stands before sway-session-layout on the next line is nothing, or a
