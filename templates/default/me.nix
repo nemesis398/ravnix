@@ -784,7 +784,7 @@
       content = false;
     };
     # Which plugins of the galdr marketplace Claude Code enables, by name.
-    # These are all ten, as the default has them; list fewer to enable fewer.
+    # These are all eleven, as the default has them; list fewer to enable fewer.
     claude.galdr.plugins = {
       _type = "override";
       priority = 1000;
@@ -796,6 +796,7 @@
         "handoff"
         "journal"
         "ai-memory"
+        "mimir"
         "simplify-changes"
         "conscience"
         "obsidian"

@@ -47,7 +47,7 @@ pkgs.runCommand "claude-skills"
     done
 
     echo "==> galdr's skills stay galdr's"
-    for name in ai-memory conscience conventional-commits handoff journal prose simplify-changes; do
+    for name in ai-memory conscience conventional-commits handoff journal mimir prose simplify-changes; do
       [ ! -e "skills/$name" ] || fail "claude/skills/$name is back; galdr's leaf installs it"
     done
 

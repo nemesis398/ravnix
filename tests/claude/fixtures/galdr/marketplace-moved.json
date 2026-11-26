@@ -51,7 +51,7 @@
       "source": {
         "source": "github",
         "repo": "nemesis398/journal",
-        "ref": "v0.2.0"
+        "ref": "v0.3.0"
       },
       "description": "Session notes: the noteworthy work of a session, under fixed sections."
     },
@@ -60,9 +60,18 @@
       "source": {
         "source": "github",
         "repo": "nemesis398/ai-memory",
-        "ref": "v0.2.0"
+        "ref": "v0.2.1"
       },
       "description": "Memory notes: one fact per note, with a flat format that retrieval can inject."
+    },
+    {
+      "name": "mimir",
+      "source": {
+        "source": "github",
+        "repo": "nemesis398/mimir",
+        "ref": "v0.1.0"
+      },
+      "description": "Keep an Obsidian vault in shape from one config."
     },
     {
       "name": "simplify-changes",

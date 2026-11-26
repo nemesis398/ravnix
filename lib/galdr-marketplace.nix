@@ -56,6 +56,7 @@ let
     handoff.input = "galdr-handoff";
     journal.input = "galdr-journal";
     ai-memory.input = "galdr-ai-memory";
+    mimir.input = "galdr-mimir";
     simplify-changes.input = "galdr-simplify-changes";
     conscience.input = "galdr-conscience";
     obsidian = {

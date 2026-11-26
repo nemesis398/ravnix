@@ -16,6 +16,7 @@
         "handoff"
         "journal"
         "ai-memory"
+        "mimir"
         "simplify-changes"
         "conscience"
         "obsidian"

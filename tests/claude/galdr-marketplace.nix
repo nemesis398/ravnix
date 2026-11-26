@@ -38,6 +38,7 @@ let
     handoff = tag "galdr-handoff";
     journal = tag "galdr-journal";
     ai-memory = tag "galdr-ai-memory";
+    mimir = tag "galdr-mimir";
     simplify-changes = tag "galdr-simplify-changes";
     conscience = tag "galdr-conscience";
     obsidian = "${own "${inputs.obsidian-skills}/plugins/obsidian"}+${
@@ -74,7 +75,7 @@ pkgs.runCommand "claude-galdr-marketplace"
 
     names=$(jq -c '[.plugins[].name] | sort' "$m")
     [ "$names" = "$(jq -c 'keys | sort' <<<"$expected")" ]
-    check "it lists the ten plugins ($names)" $?
+    check "it lists the eleven plugins ($names)" $?
 
     bad=$(jq -r '.plugins[] | select((.source | type) != "string") | .name' "$m")
     [ -z "$bad" ]

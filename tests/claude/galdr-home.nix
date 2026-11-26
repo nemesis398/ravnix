@@ -3,11 +3,11 @@
 # options are checked here; the activation's steps run in the sandbox, as
 # tests/claude/home.nix runs them, on a home under the build directory:
 #   - after a switch settings.json knows the galdr marketplace, a directory
-#     source at the stable link the step points, and enables the ten plugins;
+#     source at the stable link the step points, and enables the eleven plugins;
 #   - Claude Code's own writes between two switches (a model, a marketplace
 #     and a plugin of another source) survive the next one, and galdr's keys
 #     are still there (Review Focus 1);
-#   - a switch with two plugins after one with ten sets the other eight
+#   - a switch with two plugins after one with eleven sets the other nine
 #     false (the merge removes no key) and leaves a foreign plugin alone;
 #   - with ravnix.claude.galdr.checkout naming a checkout, the link points
 #     there; naming a missing path, the switch exits 0, warns once naming the
@@ -78,7 +78,7 @@ let
   inherit (home.config.programs.claude-code) settings;
   store = self.packages.${system}.galdr-marketplace;
   link = "/home/alice/.local/state/ravnix/galdr-marketplace";
-  ten = [
+  eleven = [
     "galdr"
     "lead"
     "prose"
@@ -86,6 +86,7 @@ let
     "handoff"
     "journal"
     "ai-memory"
+    "mimir"
     "simplify-changes"
     "conscience"
     "obsidian"
@@ -93,8 +94,8 @@ let
 
   checks = [
     {
-      name = "galdr is off by default, and on lists all ten plugins with no checkout";
-      ok = !off.config.ravnix.claude.galdr.enable && cfg.plugins == ten && cfg.checkout == null;
+      name = "galdr is off by default, and on lists all eleven plugins with no checkout";
+      ok = !off.config.ravnix.claude.galdr.enable && cfg.plugins == eleven && cfg.checkout == null;
     }
     {
       name = "ravnix.claude.galdr.marketplace is the stable link, whatever the checkout";
@@ -104,7 +105,7 @@ let
         && missing.config.ravnix.claude.galdr.marketplace == link;
     }
     {
-      name = "the settings name the marketplace at the link and enable the ten plugins";
+      name = "the settings name the marketplace at the link and enable the eleven plugins";
       ok =
         settings.extraKnownMarketplaces == {
           galdr.source = {
@@ -112,13 +113,13 @@ let
             path = link;
           };
         }
-        && settings.enabledPlugins == lib.genAttrs (map (n: "${n}@galdr") ten) (_: true);
+        && settings.enabledPlugins == lib.genAttrs (map (n: "${n}@galdr") eleven) (_: true);
     }
     {
       name = "a shorter plugin list enables only those, and sets the rest false";
       ok =
         two.config.programs.claude-code.settings.enabledPlugins
-        == lib.genAttrs (map (n: "${n}@galdr") ten) (n: n == "galdr@galdr" || n == "prose@galdr");
+        == lib.genAttrs (map (n: "${n}@galdr") eleven) (n: n == "galdr@galdr" || n == "prose@galdr");
     }
     {
       name = "on, AI_MEMORY_LINT names galdr's lint through the link, for the shell and the user manager";
@@ -203,7 +204,7 @@ pkgs.runCommand "claude-galdr-home"
       ${lib.getExe pkgs.bash} -eu -o pipefail -c "''${script//\/home\/alice/$h}"
     }
     mkdir -p "$h/.claude"
-    want=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}] | from_entries' --args ${lib.escapeShellArgs ten})
+    want=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}] | from_entries' --args ${lib.escapeShellArgs eleven})
 
     switch ${home.activationPackage} 2>err.log
     rc=$?
@@ -214,7 +215,7 @@ pkgs.runCommand "claude-galdr-home"
       [ "$(jq -cS '.enabledPlugins' "$sf")" = "$want" ] &&
       [ "$(readlink "$h/.local/state/ravnix/galdr-marketplace")" = ${store} ] &&
       [ ! -s err.log ]
-    check "a first switch writes the marketplace and the ten plugins, linked to the store" $?
+    check "a first switch writes the marketplace and the eleven plugins, linked to the store" $?
 
     # What Claude Code writes between two switches.
     jq '.model = "x"
@@ -229,14 +230,14 @@ pkgs.runCommand "claude-galdr-home"
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want" ]
     check "a second switch keeps Claude Code's model, marketplace and plugin, and galdr's keys" $?
 
-    # From ten plugins to two.
-    want2=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: (. == "galdr" or . == "prose")}] | from_entries' --args ${lib.escapeShellArgs ten})
+    # From eleven plugins to two.
+    want2=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: (. == "galdr" or . == "prose")}] | from_entries' --args ${lib.escapeShellArgs eleven})
     switch ${two.activationPackage}
     [ $? = 0 ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want2" ] &&
-      [ "$(jq '[.enabledPlugins[] | select(. == false)] | length' "$sf")" = 8 ] &&
+      [ "$(jq '[.enabledPlugins[] | select(. == false)] | length' "$sf")" = 9 ] &&
       [ "$(jq -r '.enabledPlugins["superpowers@claude-plugins-official"]' "$sf")" = true ]
-    check "a switch with two plugins after ten sets the eight others false, and keeps a foreign plugin" $?
+    check "a switch with two plugins after eleven sets the nine others false, and keeps a foreign plugin" $?
 
     # Development mode: a checkout that is there.
     mkdir -p "$h/Git/galdr/.claude-plugin"
