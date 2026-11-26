@@ -624,6 +624,10 @@ in
             # Drop it if an input method framework is ever installed.
             GTK_IM_MODULE = "simple";
           };
+          # The same for what Sway starts (a terminal from a key), which reads
+          # home-manager's session variables and not environment.d: without
+          # it Compose worked in no terminal on the laptop.
+          home.sessionVariables.GTK_IM_MODULE = "simple";
 
           # The launcher entries of the two fuzzel popups, so both are findable
           # by name in the launcher as well as on their key. The Exec is

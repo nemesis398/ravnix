@@ -231,10 +231,13 @@ hm_qt = hm_var("QT_QPA_PLATFORMTHEME")
 # own), and Sway's own seat takes the same theme and size from the same place.
 hm_cursor = f"{hm_var('XCURSOR_THEME')} {hm_var('XCURSOR_SIZE')}"
 machine.succeed(f"grep -qx 'seat \\* xcursor_theme {hm_cursor}' /home/{USER}/.config/sway/config")
-swaymsg("exec", 'echo "qt=$QT_QPA_PLATFORMTHEME cursor=$XCURSOR_THEME $XCURSOR_SIZE test=$RAVNIX_TEST_HM_VAR" > /tmp/hm-vars.txt')
+# GTK_IM_MODULE=simple too: GTK 4 (ghostty) without it sends keys through
+# text-input, which does no Compose, and a terminal started from a key is
+# such a process.
+swaymsg("exec", 'echo "qt=$QT_QPA_PLATFORMTHEME cursor=$XCURSOR_THEME $XCURSOR_SIZE test=$RAVNIX_TEST_HM_VAR im=$GTK_IM_MODULE" > /tmp/hm-vars.txt')
 wait_for("the variables of a process Sway started", lambda: machine.execute("test -s /tmp/hm-vars.txt")[0] == 0, 20)
 seen = machine.succeed("cat /tmp/hm-vars.txt").strip()
-expected = f"qt={hm_qt} cursor={hm_cursor} test=from-home-manager"
+expected = f"qt={hm_qt} cursor={hm_cursor} test=from-home-manager im=simple"
 assert seen == expected, f"a process started by Sway sees '{seen}', not the variables of home-manager ('{expected}')"
 
 # The login shell can bring those variables along by itself (home-manager's
@@ -245,7 +248,7 @@ bare = machine.succeed("dirname $(readlink -f $(command -v sway))").strip() + "/
 machine.succeed(f"sed -n '/XDG_CURRENT_DESKTOP=/,/_SWAY_WRAPPER_ALREADY_EXECUTED=1/p' {bare} > /tmp/session-commands.sh")
 machine.succeed("test $(wc -l < /tmp/session-commands.sh) -gt 3")
 machine.succeed(
-    "printf '%s\\n' '. /tmp/session-commands.sh' 'echo \"qt=$QT_QPA_PLATFORMTHEME cursor=$XCURSOR_THEME $XCURSOR_SIZE test=$RAVNIX_TEST_HM_VAR\"' > /tmp/probe.sh"
+    "printf '%s\\n' '. /tmp/session-commands.sh' 'echo \"qt=$QT_QPA_PLATFORMTHEME cursor=$XCURSOR_THEME $XCURSOR_SIZE test=$RAVNIX_TEST_HM_VAR im=$GTK_IM_MODULE\"' > /tmp/probe.sh"
 )
 bare_seen = machine.succeed(f"su {USER} -c 'env -i HOME=/home/{USER} USER={USER} PATH=/run/current-system/sw/bin bash -e /tmp/probe.sh'").strip()
 assert bare_seen == expected, f"the Sway wrapper's session commands leave '{bare_seen}' in an empty environment, not the variables of home-manager ('{expected}')"
