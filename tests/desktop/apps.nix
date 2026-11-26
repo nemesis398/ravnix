@@ -122,7 +122,12 @@ let
     }
     {
       app = "obsidian";
-      bins = [ "obsidian" ];
+      # Electron moves a deleted note to the trash with `gio trash`; without
+      # gio on the PATH Obsidian refuses ("failed to move to system trash").
+      bins = [
+        "obsidian"
+        "gio"
+      ];
       desktops = [ "md.obsidian.Obsidian" ];
     }
     {

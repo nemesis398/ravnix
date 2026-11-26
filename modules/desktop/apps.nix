@@ -285,6 +285,10 @@ in
     # long takes (tests/desktop/wtype.nix); handy-launch puts it first on PATH.
     pkgs.wtype
     pkgs.obsidian
+    # gio, for Electron's trash: Obsidian (and every Electron app) moves a
+    # deleted file to the trash with `gio trash`, and without it refuses with
+    # "failed to move <file> to system trash".
+    pkgs.glib.bin
     pkgs.onlyoffice-desktopeditors
     pkgs.prismlauncher
     pkgs.blanket
