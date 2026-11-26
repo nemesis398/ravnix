@@ -159,7 +159,8 @@ let
   # The keys ssh on the server offers the git hosts: a sudo key is not one.
   gitKeys = lib.filter (k: k.use == "git") cfg.keys;
   gitListed = map (k: bare k.publicKey) gitKeys;
-  isSecurityKey = k: lib.hasPrefix "sk-" k.publicKey;
+  isSecurityKey = k: (import ../options/types.nix { inherit lib; }).isSecurityKey k.publicKey;
+  typeOf = key: lib.head (lib.splitString " " key);
 
   labels = pkgs.writeText "sk-agent-labels" (lib.concatLines (map (k: k.label) cfg.keys));
 
@@ -325,7 +326,9 @@ in
         lib.concatLists (
           lib.imap0 (
             i: k:
-            lib.optional (!isSecurityKey k) "ravnix.skAgent.keys[${toString i}].publicKey is an ${lib.head (lib.splitString " " k.publicKey)} key, not a security key's: the server can sign in with it through the laptop's agent without a touch."
+            lib.optional (!isSecurityKey k) "ravnix.skAgent.keys[${toString i}].publicKey is an ${typeOf k.publicKey} key${
+              lib.optionalString (lib.hasPrefix "sk-" (typeOf k.publicKey)) " whose base64 holds another type"
+            }, not a security key's: the server can sign in with it through the laptop's agent without a touch."
           ) cfg.keys
         )
       );

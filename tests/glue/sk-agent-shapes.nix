@@ -51,14 +51,15 @@ let
   };
   # A plain key where a security key's belongs, as tests/glue/sk-agent.nix
   # has it.
-  plainKey = {
+  plainKey = publicKey: {
     ravnix.skAgent.keys = lib.mkForce [
       {
         handle = "/home/${user}/.ssh/keys/plain";
-        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKeyExampleOnlyNotARealKey plain";
+        inherit publicKey;
       }
     ];
   };
+  plainBlob = "AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKeyExampleOnlyNotARealKey";
 
   # A git key and a sudo key, as a server with both lists them. A sudo key
   # needs the account's uid fixed (modules/glue/sk-sudo.nix).
@@ -97,7 +98,9 @@ let
   ];
   # The warnings of a host, without the helper's mkForce [ ], which hides
   # them.
-  serverPlain = inputs.nixpkgs.lib.nixosSystem {
+  serverPlainWith =
+    publicKey:
+    inputs.nixpkgs.lib.nixosSystem {
     modules = [
       ../../templates/default/me.nix
       {
@@ -110,9 +113,13 @@ let
         nixpkgs.hostPlatform = lib.mkDefault system;
       }
       self.nixosModules.server
-      plainKey
+      (plainKey publicKey)
     ];
   };
+  serverPlain = serverPlainWith "ssh-ed25519 ${plainBlob} plain";
+  # A security key's type word on a plain key's base64: ssh reads the type
+  # the base64 holds, so this is a plain key too.
+  serverDisguised = serverPlainWith "sk-ssh-ed25519@openssh.com ${plainBlob} disguised";
 
   home = s: s.config.home-manager.users.${user};
   units = s: (home s).systemd.user.services;
@@ -154,6 +161,8 @@ let
       "a server with git hosts and no keys is not refused by ravnix.skAgent.keys"
     ++ check (lib.any (lib.hasPrefix "ravnix.skAgent.keys[0].publicKey is an ssh-ed25519 key") serverPlain.config.warnings)
       "a plain key in ravnix.skAgent.keys gets no warning that names it"
+    ++ check (lib.any (lib.hasPrefix "ravnix.skAgent.keys[0].publicKey is an sk-ssh-ed25519@openssh.com key whose base64 holds another type") serverDisguised.config.warnings)
+      "a key with a security key's type word on a plain key's base64 gets no warning"
     ++ check (lib.elem "SSH_ASKPASS_REQUIRE=force" agentEnv)
       "sk-agent does not force its askpass, so with no display it refuses every key it must confirm: ${toString agentEnv}"
     ++ check (lib.hasPrefix "SSH_ASKPASS=/nix/store/" askpassOf) "sk-agent has no askpass of its own: ${toString agentEnv}"

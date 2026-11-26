@@ -88,7 +88,9 @@ let
   bare = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
   indexed = lib.imap0 (i: k: k // { index = i; }) cfg.keys;
   sudoKeys = lib.filter (k: k.use == "sudo") indexed;
-  notSecurityKeys = lib.filter (k: !lib.hasPrefix "sk-" k.publicKey) sudoKeys;
+  inherit (import ../options/types.nix { inherit lib; }) isSecurityKey;
+  notSecurityKeys = lib.filter (k: !isSecurityKey k.publicKey) sudoKeys;
+  typeOf = key: lib.head (lib.splitString " " key);
   server = config.ravnix.shape == "server" && sudoKeys != [ ];
 in
 {
@@ -96,7 +98,9 @@ in
     {
       assertions = map (k: {
         assertion = false;
-        message = "ravnix.skAgent.keys[${toString k.index}] has use = \"sudo\" and is an ${lib.head (lib.splitString " " k.publicKey)} key, not a security key's (sk-): the server's sudo would take its signature without a touch at the laptop. Make the sudo key with ssh-keygen -t ed25519-sk.";
+        message = "ravnix.skAgent.keys[${toString k.index}] has use = \"sudo\" and is an ${typeOf k.publicKey} key${
+          lib.optionalString (lib.hasPrefix "sk-" (typeOf k.publicKey)) " whose base64 holds another type"
+        }, not a security key's (sk-, in its type word and its base64 alike): the server's sudo would take its signature without a touch at the laptop. Make the sudo key with ssh-keygen -t ed25519-sk.";
       }) notSecurityKeys;
     }
 

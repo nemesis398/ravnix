@@ -161,6 +161,7 @@ let
   # what comes before a # counts: PAM takes the rest as a comment.
   skAgent = config.ravnix.skAgent;
   sudoKeys = map (k: k.publicKey) (lib.filter (k: k.use == "sudo") skAgent.keys);
+  inherit (import ../../modules/options/types.nix { inherit lib; }) isSecurityKey;
   bareKey = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
   rssh = config.security.pam.rssh;
   rsshSo = "${pkgs.pam_rssh}/lib/libpam_rssh.so";
@@ -207,7 +208,7 @@ let
     if sudoKeys == [ ] then
       !rssh.enable && rsshLines == [ ]
     else
-      lib.all (lib.hasPrefix "sk-") sudoKeys
+      lib.all isSecurityKey sudoKeys
       && account.uid != null
       && lib.length rsshLines == 1
       && lib.all rsshLineOk rsshLines
@@ -290,7 +291,7 @@ in
     }
     {
       assertion = rsshOk;
-      message = "security.pam.rssh is on in a form other than modules/glue/sk-sudo.nix gives it. pam_rssh is allowed only with a sudo key (ravnix.skAgent.keys with use = \"sudo\", each a security key's, sk-), and then only for sudo, once, as auth sufficient ${rsshSo}, with auth_key_file=/etc/ravnix/sudo-keys (the store file of exactly those keys, a link, root's) and ssh_agent_addr=${agentSocket} (the forwarded agent, with users.users.${user}.uid set), no key command, and in no other PAM file. Any other form lets sudo take a signature the account controls: from its own keys or a file or command it steers, from SSH_AUTH_SOCK (rbw's agent, which signs without a touch), or from a key that needs no touch. Found: ${
+      message = "security.pam.rssh is on in a form other than modules/glue/sk-sudo.nix gives it. pam_rssh is allowed only with a sudo key (ravnix.skAgent.keys with use = \"sudo\", each a security key's, sk- in its type word and its base64 alike), and then only for sudo, once, as auth sufficient ${rsshSo}, with auth_key_file=/etc/ravnix/sudo-keys (the store file of exactly those keys, a link, root's) and ssh_agent_addr=${agentSocket} (the forwarded agent, with users.users.${user}.uid set), no key command, and in no other PAM file. Any other form lets sudo take a signature the account controls: from its own keys or a file or command it steers, from SSH_AUTH_SOCK (rbw's agent, which signs without a touch), or from a key that needs no touch. Found: ${
         if rsshLines == [ ] then "no pam_rssh line" else lib.concatMapStringsSep "; " (l: "${l.name}: ${l.args}") rsshLines
       }.";
     }

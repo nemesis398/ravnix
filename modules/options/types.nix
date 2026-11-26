@@ -1,5 +1,6 @@
-# The value types the option modules share, so one rule has one spelling.
-# Not a module: each option file imports it with
+# The value types the option modules share, so one rule has one spelling,
+# and the tests on their values that more than one module makes. Not a
+# module: each option file imports it with
 #   ravnix = import ./types.nix { inherit lib; };
 { lib }:
 let
@@ -55,6 +56,26 @@ in
     // {
       description = "SSH public key, one line of a .pub file";
     };
+
+  # Whether a public key (a value of sshPublicKey) is a security key's: its
+  # type word is sk-ssh-ed25519 or sk-ecdsa-sha2-nistp256, and its base64
+  # begins with the same type, which the blob carries as its first string
+  # (the length in four bytes, then the name). sshPublicKey reads the type
+  # word alone, while ssh and pam_rssh read the type in the blob, so
+  # `sk-ssh-ed25519@openssh.com` in front of a plain ed25519 key's base64 is
+  # a plain key, which signs without a touch.
+  isSecurityKey =
+    key:
+    let
+      words = lib.splitString " " key;
+      type = lib.head words;
+      blob = if lib.length words > 1 then lib.elemAt words 1 else "";
+      blobPrefix = {
+        "sk-ssh-ed25519@openssh.com" = "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t";
+        "sk-ecdsa-sha2-nistp256@openssh.com" = "AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20";
+      };
+    in
+    blobPrefix ? ${type} && lib.hasPrefix blobPrefix.${type} blob;
 
   # One machine's IPv4 or IPv6 address, as sshd compares it with where a
   # connection comes from. No name (a name is what the connecting side's DNS

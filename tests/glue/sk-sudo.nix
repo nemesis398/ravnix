@@ -6,7 +6,9 @@
 # /etc/ravnix/sudo-keys (the public halves of exactly those keys, a store
 # file) and the forwarded agent's socket /run/user/<uid>/sk-agent.sock, and
 # takes no sudo ticket; without such a key, or on the laptop, nothing of it
-# is there. A sudo key that is no security key's fails, on either shape, and
+# is there. A sudo key that is no security key's fails, on either shape, by
+# its type word or by the type its base64 holds (an sk- word on a plain key),
+# and
 # so does a server whose account has no fixed uid. And the deploy assertion
 # refuses every other form: security.pam.sshAgentAuth, pam_rssh for another
 # service or in a file of /etc/pam.d of its own, another key file or a key
@@ -62,6 +64,20 @@ let
   plainSudoKey = {
     handle = "/home/${user}/.ssh/keys/plain";
     publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKeyExampleOnlyNotARealKey plain";
+    use = "sudo";
+  };
+  # A security key's type word in front of another key's base64. ssh and
+  # pam_rssh read the type the base64 holds, so the first is a plain ed25519
+  # key, which signs without a touch, and the second an sk-ssh-ed25519 key
+  # under the sk-ecdsa word.
+  disguisedSudoKey = {
+    handle = "/home/${user}/.ssh/keys/disguised";
+    publicKey = "sk-ssh-ed25519@openssh.com AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKeyExampleOnlyNotARealKey disguised";
+    use = "sudo";
+  };
+  swappedSudoKey = {
+    handle = "/home/${user}/.ssh/keys/swapped";
+    publicKey = "sk-ecdsa-sha2-nistp256@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tExampleOnlySwappedKey swapped";
     use = "sudo";
   };
 
@@ -123,6 +139,7 @@ let
   };
   laptopSudo = laptop { ravnix.skAgent.keys = lib.mkForce [ gitKey sudoKey ]; };
   laptopPlain = laptop { ravnix.skAgent.keys = lib.mkForce [ plainSudoKey ]; };
+  laptopDisguised = laptop { ravnix.skAgent.keys = lib.mkForce [ disguisedSudoKey ]; };
 
   # Every PAM file of a host, and its lines that name rssh.
   pamTexts =
@@ -159,6 +176,27 @@ let
         plainSudoKey
       ];
       says = "security.pam.rssh";
+    };
+    "a sudo key with a security key's type word on a plain key's base64" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        disguisedSudoKey
+      ];
+      says = "not a security key's";
+    };
+    "a sudo key with a security key's type word on a plain key's base64, at the deploy assertion" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        disguisedSudoKey
+      ];
+      says = "security.pam.rssh is on in a form other";
+    };
+    "a sudo key whose type word is not the type its base64 holds" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        swappedSudoKey
+      ];
+      says = "not a security key's";
     };
     "an account with no fixed uid" = {
       module.users.users.${user}.uid = lib.mkForce null;
@@ -302,6 +340,8 @@ let
     ++ check (etcKeys laptopSudo == null) "a laptop with a sudo key has /etc/ravnix/sudo-keys"
     ++ check (lib.any (lib.hasInfix "not a security key's") (failedOf laptopPlain))
       "a laptop with a sudo key that is no security key's is not refused"
+    ++ check (lib.any (lib.hasInfix "not a security key's") (failedOf laptopDisguised))
+      "a laptop with a sudo key that has a security key's type word on a plain key's base64 is not refused"
     ++ lib.mapAttrsToList (
       name: b: "no assertion stops a server with ${name} (wanted a message with \"${b.says}\")"
     ) (notCaught // plainNotCaught);
