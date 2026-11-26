@@ -751,11 +751,19 @@
     # here replaces it.
     claude.mcpServers = { };
 
+    # userInstructions and the three galdr values below are defaults (a
+    # lib.mkDefault, written out because this file is plain data), so a host
+    # module's plain value replaces each, and its own plugin list replaces
+    # the ten instead of adding to them.
     # Your own instructions for Claude Code, a file linked from the store at
     # ~/.claude/CLAUDE.md. null declares none, and a file kept by hand stays
     # as it is. For example:
     #   userInstructions = ./claude/CLAUDE.md;
-    claude.userInstructions = null;
+    claude.userInstructions = {
+      _type = "override";
+      priority = 1000;
+      content = null;
+    };
 
     # The MCP servers Claude Code knows in one project only, by the project's
     # absolute directory and then by server name, each as in mcpServers above
@@ -770,26 +778,38 @@
 
     # galdr as Claude Code's marketplace: galdr and the leaves it pins, from
     # the store. enable is off here; true turns it on.
-    claude.galdr.enable = false;
+    claude.galdr.enable = {
+      _type = "override";
+      priority = 1000;
+      content = false;
+    };
     # Which plugins of the galdr marketplace Claude Code enables, by name.
     # These are all ten, as the default has them; list fewer to enable fewer.
-    claude.galdr.plugins = [
-      "galdr"
-      "lead"
-      "prose"
-      "conventional-commits"
-      "handoff"
-      "journal"
-      "ai-memory"
-      "simplify-changes"
-      "conscience"
-      "obsidian"
-    ];
+    claude.galdr.plugins = {
+      _type = "override";
+      priority = 1000;
+      content = [
+        "galdr"
+        "lead"
+        "prose"
+        "conventional-commits"
+        "handoff"
+        "journal"
+        "ai-memory"
+        "simplify-changes"
+        "conscience"
+        "obsidian"
+      ];
+    };
     # A checkout of galdr (an absolute path, for example
     # "/home/alice/Git/galdr") to use instead of the store copy while you work
     # on galdr; on a host without it the switch warns and uses the store
     # copy. null uses the store copy.
-    claude.galdr.checkout = null;
+    claude.galdr.checkout = {
+      _type = "override";
+      priority = 1000;
+      content = null;
+    };
 
     # The desktop's wallpaper and lock image. image is your own picture: a
     # path in your flake (./wallpaper.jpg) or an absolute path as a string;
