@@ -31,7 +31,10 @@
 #     or doas.
 #   - No ticket (timestamp_timeout=0): sudo would otherwise let the account
 #     in again without asking for five minutes after a touch, from the same
-#     terminal, and every sudo is to show on the laptop.
+#     terminal, and every sudo is to show on the laptop. The deploy assertion
+#     refuses a setting that would win over it (a later one, or one for a
+#     user), a sudoers that includes other files, and an /etc/sudoers of
+#     another module.
 #   - `cue`: sudo says to go to the laptop, as the touch is waited for there.
 # hosts/server/deploy.nix refuses pam_rssh in every other form, and
 # pam_ssh_agent_auth in any.

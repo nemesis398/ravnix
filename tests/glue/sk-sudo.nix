@@ -8,8 +8,7 @@
 # takes no sudo ticket; without such a key, or on the laptop, nothing of it
 # is there. A sudo key that is no security key's fails, on either shape, by
 # its type word or by the type its base64 holds (an sk- word on a plain key),
-# and
-# so does a server whose account has no fixed uid. And the deploy assertion
+# and so does a server whose account has no fixed uid. And the deploy assertion
 # refuses every other form: security.pam.sshAgentAuth, pam_rssh for another
 # service or in a file of /etc/pam.d of its own, another key file or a key
 # command, the agent of SSH_AUTH_SOCK or another socket, another key in the
@@ -21,9 +20,11 @@
 # signs as a security key would (an sk-ssh-ed25519 key made of nixpkgs' test
 # ed25519 key, with the user-presence flag set and no touch): sudo opens with
 # the stand-in at the socket holding the listed key, and asks it again for the
-# next sudo; it stays shut, and falls through to the password, which the
-# account has none of, when the agent there holds another key, signs
-# something other than the challenge, is not there, or left a dead socket;
+# next sudo, also for a second sudo from the same shell on the same terminal,
+# where a ticket would let it in; it stays shut, and falls through to the
+# password, which the account has none of, when the agent there holds another
+# key, signs something other than the challenge, is not there, or left a dead
+# socket;
 # and a willing agent with the listed key somewhere else is never asked, also
 # with SSH_AUTH_SOCK naming it, while the socket holds another key or
 # nothing. The key file is root's, and the account cannot write it.
@@ -277,6 +278,40 @@ let
         inherit user;
       };
       says = "security.pam.rssh";
+    };
+    "a later timestamp_timeout in sudo's configuration" = {
+      module.security.sudo.extraConfig = lib.mkAfter ''
+        Defaults timestamp_timeout=5
+      '';
+      says = "sudo may keep a ticket";
+    };
+    "a ticket for the account alone" = {
+      module.security.sudo.extraConfig = lib.mkBefore ''
+        Defaults:${user} timestamp_timeout=5
+      '';
+      says = "sudo may keep a ticket";
+    };
+    "a sudoers that includes other files" = {
+      module.security.sudo.extraConfig = lib.mkAfter ''
+        @includedir /etc/sudoers.d
+      '';
+      says = "sudo may keep a ticket";
+    };
+    "/etc/sudoers from somewhere else" = {
+      module.environment.etc.sudoers.source = lib.mkForce (
+        pkgs.writeText "other-sudoers" ''
+          root ALL=(ALL:ALL) SETENV: ALL
+          %wheel ALL=(ALL:ALL) SETENV: ALL
+        ''
+      );
+      says = "sudo may keep a ticket";
+    };
+    "sudo-rs in place of sudo" = {
+      module = {
+        security.sudo.enable = lib.mkForce false;
+        security.sudo-rs.enable = true;
+      };
+      says = "sudo is not nixpkgs' sudo";
     };
     "/etc/ravnix as a whole from somewhere else" = {
       module.environment.etc."ravnix".source = "/home/${user}/ravnix-etc";
@@ -588,8 +623,20 @@ let
           out = opens()
           assert "touch" in out, out
           assert requests(log).count("sign good") == 1, requests(log)
-          opens()
-          assert requests(log).count("sign good") == 2, requests(log)
+          # Two sudos from one shell on one terminal, as a user types them:
+          # there sudo's ticket would let the second in without asking, and
+          # each is to take a signature. (Each sudo above runs in a shell of
+          # its own with no terminal, where no ticket would match.)
+          status, out = as_user(
+              "timeout 40 script -qec "
+              + shlex.quote("sudo -- id -u && sudo -- id -u")
+              + " /dev/null </dev/null 2>&1"
+          )
+          # The terminal shows a ^@ before the first answer.
+          lines = [line.replace("^@", "").strip() for line in out.split("\n")]
+          assert status == 0, out
+          assert requests(log).count("sign good") == 3, (requests(log), out)
+          assert lines.count("0") == 2, out
           stop_agents()
 
       with subtest("a signature over something else is refused"):
