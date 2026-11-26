@@ -131,9 +131,13 @@
 #                       Handy's bundled subset font (the Latin font is the
 #                       theme's), and the onboarding's demo laptop and
 #                       wallpaper.
-#   Nextcloud client  Qt: the widgets follow the qt6ct palette, but the tray and
-#                     status icons are Nextcloud's own colors and the dialogs
-#                     use its blue; it offers no setting for either.
+#   Nextcloud client  in the theme (packages/nextcloud-client): the QML views
+#                     (Activities, Search, Online status, the tray popup) take
+#                     the roles and radius 0 from a patched Style.qml, and the
+#                     settings window has Mantle panels with Text, radius 0 and
+#                     one button look. What stays the client's: the tray and
+#                     status icons, whose colors are in its images and offer no
+#                     setting.
 #   Blanket           libadwaita: follows the GTK theme's colors, and draws its
 #                     own rounded corners (the same exception as in the theme
 #                     module).
@@ -231,6 +235,12 @@ let
   # PATH loads at every start (--load-extension), so there is no click at
   # helium://extensions. The headless Helium of the Chrome DevTools MCP server
   # does not load it.
+  # The Nextcloud client with the roles in its QML style and its settings
+  # window (packages/nextcloud-client).
+  nextcloudClient = pkgs.ravnix.nextcloud-client.override {
+    theme = { inherit (theme) palette roles font; };
+  };
+
   themeExtension = pkgs.ravnix.helium-theme.override {
     theme = { inherit (theme) palette roles; };
   };
@@ -296,7 +306,7 @@ in
     pkgs.bazecor
     pkgs.wiremix
     pkgs.bluetui
-    pkgs.nextcloud-client
+    nextcloudClient
   ]
   ++ lib.optional apps.packetTracer pkgs.cisco-packet-tracer_9;
 
@@ -513,6 +523,7 @@ in
       # Nextcloud's sync client starts with the session, in the tray.
       services.nextcloud-client = {
         enable = true;
+        package = nextcloudClient;
         startInBackground = true;
       };
 
