@@ -69,12 +69,15 @@
 #
 # STATE is written around that: before CONFIG with the old names and the new
 # ones, so that a run that dies half-way still knows every server it may
-# have put in, and after it with the new ones only. It is a JSON list of the
-# user scope's names while no project has a server of ravnix's, and
-# {"user": [NAMES], "projects": {DIR: [NAMES]}} once one has; a list counts
-# as the user scope's names, so that the state of an older step still reads.
-# It must be exactly one JSON document of either shape, or the step fails and
-# leaves it as it was.
+# have put in, and after it with the new ones only. STATE is always a JSON
+# list of the user scope's names, the one shape that an older step, run by a
+# rollback, reads. The names by project go into a second file beside it,
+# claude-mcp-project-servers.json, a JSON object {DIR: [NAMES]}, written
+# before and after CONFIG the same way, and before STATE each time. A STATE
+# of the object shape {"user": [NAMES], "projects": {DIR: [NAMES]}}, which
+# 2648bd4 wrote, still reads and is split into the two files at the next
+# write. Each must be exactly one JSON document of its shape, or the step
+# fails and leaves both as they were.
 #
 # Two places where Claude Code may not read CONFIG at all, and the step says
 # so on stderr (it still writes CONFIG): with LEGACY, an old
@@ -120,60 +123,91 @@ else
     projects=/dev/null
 fi
 
-# The state's two shapes (see the header), as jq: norm reads either into
-# {user, projects} with every list sorted and no empty project, and shape
-# writes it back, as a list while there is no project.
+# The project names sit in a file of their own beside STATE (see the header).
+if [[ $state == */* ]]; then pstate=${state%/*}/claude-mcp-project-servers.json
+else pstate=claude-mcp-project-servers.json; fi
+[[ ${state##*/} != claude-mcp-project-servers.json ]] ||
+    fail "$state has the name of the file beside it that holds the project names; give the state another name"
+
+# The state as jq: norm reads STATE, a list or the object by scope that
+# 2648bd4 wrote, into {user, projects} with every list sorted and no empty
+# project; tidy does the same for the project file, and join adds $b's names
+# to the state's.
 # shellcheck disable=SC2016  # the $ are jq's
 state_jq='
 def names: type == "array" and all(.[]; type == "string");
+def dirs: type == "object" and all(.[]; names);
+def tidy: map_values(unique) | with_entries(select(.value != []));
 def norm:
   if names then {user: unique, projects: {}}
   elif type == "object" and (keys - ["projects", "user"]) == []
-    and (.user // [] | names)
-    and (.projects // {} | type == "object" and all(.[]; names))
-  then {user: (.user // [] | unique),
-        projects: (.projects // {} | map_values(unique) | with_entries(select(.value != [])))}
+    and (.user // [] | names) and (.projects // {} | dirs)
+  then {user: (.user // [] | unique), projects: (.projects // {} | tidy)}
   else error("no state") end;
-def shape: if .projects == {} then .user else . end;'
+def join($b):
+  {user: (.user + $b.user),
+   projects: (reduce ($b.projects | to_entries[]) as $e (.projects; .[$e.key] += $e.value))} | norm;'
 
-# names_in FILE: the state in a file, as {user, projects}, compact. Fails
-# unless the file is exactly one JSON document of either shape.
+# names_in FILE: STATE's names as {user, projects}, compact. users_in FILE:
+# them as the file should hold them, a sorted list, unless the file is of
+# the object shape. projects_in FILE: the project file's, sorted. Each fails
+# unless the file is exactly one JSON document of its shape.
 names_in() {
     jq -Ssec "$state_jq"' if length == 1 then .[0] | norm else error("no state") end' "$1" 2>/dev/null
 }
+users_in() {
+    jq -Ssec "$state_jq"' if length == 1 then .[0] | if names then unique else norm end else error("no state") end' "$1" 2>/dev/null
+}
+projects_in() {
+    jq -Ssec "$state_jq"' if length == 1 and (.[0] | dirs) then .[0] | tidy else error("no state") end' "$1" 2>/dev/null
+}
+bad_state="$state is not one JSON list of server names, nor an object of them by scope"
+bad_pstate="$pstate is not one JSON object of project directories to lists of server names"
 
-# The names recorded by the last run. An empty (zero-byte) or missing file
-# records none.
-prev='{"projects":{},"user":[]}'
+# The names recorded by the last run, from both files. An empty (zero-byte)
+# or missing file records none.
+empty='{"projects":{},"user":[]}'
+prev=$empty
 if [[ -s $state ]]; then
     prev=$(names_in "$state") ||
-        fail "$state is not one JSON list of server names, nor an object of them by scope; delete it to start over, and the servers ravnix put in earlier stay until claude mcp remove"
+        fail "$bad_state; delete it to start over, and the servers ravnix put in earlier stay until claude mcp remove"
 fi
-# The state with nothing recorded, as norm writes it.
-empty='{"projects":{},"user":[]}'
+if [[ -s $pstate ]]; then
+    recorded=$(projects_in "$pstate") ||
+        fail "$bad_pstate; delete it to start over, and the servers ravnix put into projects earlier stay until claude mcp remove"
+    prev=$(jq -Scn --argjson a "$prev" --argjson p "$recorded" "$state_jq"' $a | join({user: [], projects: $p})') ||
+        fail "cannot join the names in $state with those in $pstate"
+fi
 names=$(jq -Sc --slurpfile p "$projects" "$state_jq"' {user: keys, projects: ($p[0] // {} | map_values(keys))} | norm' "$servers") ||
     fail "cannot read $servers"
-# shellcheck disable=SC2016
-union=$(jq -Scn --argjson a "$prev" --argjson b "$names" "$state_jq"'
-    {user: ($a.user + $b.user),
-     projects: (reduce ($b.projects | to_entries[]) as $e ($a.projects; .[$e.key] += $e.value))} | norm') ||
+union=$(jq -Scn --argjson a "$prev" --argjson b "$names" "$state_jq"' $a | join($b)') ||
     fail "cannot join the names in $state with those in $servers"
 
-# write_state <state as norm writes it>: the state file with these names,
-# in its shape, unless it holds them already. None is made for no names.
-write_state() {
-    local want=$1 cur=$empty stmp
-    if [[ -s $state ]]; then
-        cur=$(names_in "$state") || fail "$state is not one JSON list of server names, nor an object of them by scope"
-    fi
+# put FILE CURRENT WANT NONE: FILE with the JSON WANT, unless it holds that
+# already (CURRENT), or WANT is NONE and there is no file.
+put() {
+    local f=$1 cur=$2 want=$3 none=$4 tmp
     [[ $cur == "$want" ]] && return 0
-    [[ $want == "$empty" && ! -e $state ]] && return 0
-    mkdir -p -- "${state%/*}" || fail "cannot make ${state%/*}"
-    stmp=$(mktemp "$state.XXXXXX") || fail "cannot write beside $state"
-    if ! { jq -Sc --argjson s "$want" -n "$state_jq"' $s | shape' >"$stmp" && mv -fT -- "$stmp" "$state"; }; then
-        rm -f -- "$stmp"
-        fail "cannot write $state"
+    [[ $want == "$none" && ! -e $f ]] && return 0
+    [[ $f != */* ]] || mkdir -p -- "${f%/*}" || fail "cannot make ${f%/*}"
+    tmp=$(mktemp "$f.XXXXXX") || fail "cannot write beside $f"
+    if ! { printf '%s\n' "$want" >"$tmp" && mv -fT -- "$tmp" "$f"; }; then
+        rm -f -- "$tmp"
+        fail "cannot write $f"
     fi
+}
+
+# write_state <state as norm writes it>: the project file and then STATE
+# with these names, so that a STATE of the object shape is only replaced
+# once its project names are in the other file.
+write_state() {
+    local want=$1 cur_users='[]' cur_projects='{}' users projects
+    if [[ -s $state ]]; then cur_users=$(users_in "$state") || fail "$bad_state"; fi
+    if [[ -s $pstate ]]; then cur_projects=$(projects_in "$pstate") || fail "$bad_pstate"; fi
+    users=$(jq -Scn --argjson s "$want" '$s.user') || fail "cannot write $state"
+    projects=$(jq -Scn --argjson s "$want" '$s.projects') || fail "cannot write $pstate"
+    put "$pstate" "$cur_projects" "$projects" '{}'
+    put "$state" "$cur_users" "$users" '[]'
 }
 
 if ! cas_resolve "$file" "$store"; then

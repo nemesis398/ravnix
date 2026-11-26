@@ -78,6 +78,7 @@ CONFIG='{
 setup() {
     D=$(mktemp -d "$ROOT/case.XXXXXX")
     F=$D/.claude.json S=$D/servers.json T=$D/state/servers.json P=
+    PT=$D/state/claude-mcp-project-servers.json
     [[ $1 == none ]] || printf '%s\n' "$1" >"$F"
     printf '%s\n' "${2:-$OURS}" >"$S"
     if [[ ${3:-none} != none ]]; then mkdir -p "$D/state"; printf '%s\n' "$3" >"$T"; fi
@@ -113,6 +114,8 @@ q() { "$JQ_BIN" -c "$1" "$F"; }
 servers() { "$JQ_BIN" -r '.mcpServers // {} | keys[]' "$F"; }
 # state: the names in the state file, compact.
 state() { "$JQ_BIN" -c . "$T"; }
+# pstate: the project names in the file beside it, compact.
+pstate() { "$JQ_BIN" -c . "$PT"; }
 
 echo "what it keeps"
 
@@ -537,12 +540,12 @@ check '"$JQ_BIN" -S "del(.projects[\"/home/alice/p\"].mcpServers, .mcpServers)" 
 CASE="a token reference is written as is, though its variable is unset: it fails at connect, not here"
 check '[[ $(pq /home/alice/p ".mcpServers.proj.headers.Authorization") == "\"Bearer \${COOLIFY_LIVE_TOKEN}\"" ]] &&
     [[ $(pq /home/alice/p ".mcpServers.proj") == "$("$JQ_BIN" -c ".[\"/home/alice/p\"].proj" <<<"$PROJ")" ]]'
-CASE="the state file records the project's servers apart from the user scope's"
-check '[[ $(state) == "{\"projects\":{\"/home/alice/p\":[\"proj\"]},\"user\":[\"alpha\",\"beta\"]}" ]]'
-cp "$F" "$D/first"; cp "$T" "$D/state-first"
+CASE="the state file stays a plain list of the user scope's names, and the project's go into the file beside it"
+check '[[ $(state) == "[\"alpha\",\"beta\"]" && $(pstate) == "{\"/home/alice/p\":[\"proj\"]}" ]]'
+cp "$F" "$D/first"; cp "$T" "$D/state-first"; cp "$PT" "$D/pstate-first"
 sync
-CASE="a second run changes nothing, byte for byte, the state file included"
-check 'cmp -s "$F" "$D/first" && cmp -s "$T" "$D/state-first"'
+CASE="a second run changes nothing, byte for byte, the two state files included"
+check 'cmp -s "$F" "$D/first" && cmp -s "$T" "$D/state-first" && cmp -s "$PT" "$D/pstate-first"'
 
 setup "$CONFIG" "$OURS" none '{"/home/alice/never opened": {"proj": {"type": "http", "url": "https://proj.example.test/mcp"}}}'
 sync
@@ -564,19 +567,19 @@ setup '{"model": "x"}' '{}' none '{"/home/alice/empty": {}}'
 cp "$F" "$D/before"
 sync
 CASE="a project declared with no servers makes no entry, and the file is left byte for byte"
-check 'cmp -s "$F" "$D/before" && [[ ! -e $T ]]'
+check 'cmp -s "$F" "$D/before" && [[ ! -e $T && ! -e $PT ]]'
 
 old='{"projects": {"/home/alice/p": {"allowedTools": ["x"], "mcpServers": {"local": {"type": "http", "url": "https://local.example.test"}, "proj": {"type": "sse", "url": "https://old.example.test"}, "gone": {"type": "http", "url": "https://gone.example.test"}}}}}'
 setup "$old" '{}' '{"user": [], "projects": {"/home/alice/p": ["proj", "gone"]}}' "$PROJ"
 sync
-CASE="a server ravnix put into a project and no longer declares goes, a foreign one in the same project stays"
+CASE="a server ravnix put into a project and no longer declares goes, a foreign one in the same project stays, and a state of the object shape is split into the two files"
 check '[[ $(pq /home/alice/p ".mcpServers | keys_unsorted | join(\" \")") == "\"local proj\"" && $(pq /home/alice/p ".mcpServers.proj.type") == "\"http\"" && $(pq /home/alice/p ".allowedTools") == "[\"x\"]" ]] &&
-    [[ $(state) == "{\"projects\":{\"/home/alice/p\":[\"proj\"]},\"user\":[]}" ]]'
+    [[ $(state) == "[]" && $(pstate) == "{\"/home/alice/p\":[\"proj\"]}" ]]'
 
 setup "$old" "$OURS" '{"user": ["alpha", "beta"], "projects": {"/home/alice/p": ["proj", "gone"]}}' '{}'
 sync
-CASE="a project no longer declared loses ravnix's servers, keeps its own, and leaves the state file, which is a plain list again"
-check '[[ $(pq /home/alice/p ".mcpServers | keys") == "[\"local\"]" && $(pq /home/alice/p ".allowedTools") == "[\"x\"]" && $(state) == "[\"alpha\",\"beta\"]" ]]'
+CASE="a project no longer declared loses ravnix's servers, keeps its own, and leaves a plain list and no file of project names"
+check '[[ $(pq /home/alice/p ".mcpServers | keys") == "[\"local\"]" && $(pq /home/alice/p ".allowedTools") == "[\"x\"]" && $(state) == "[\"alpha\",\"beta\"]" && ! -e $PT ]]'
 
 setup "$old" '{}' '{"projects": {"/home/alice/p": ["local"]}}'
 sync
@@ -592,7 +595,7 @@ check 'cmp -s "$F" "$D/before" && [[ $(state) == "[]" ]]'
 setup '{"mcpServers": {"alpha": {"type": "http", "url": "https://old.example.test"}, "gone": {"type": "http", "url": "https://gone.example.test"}}}' "$OURS" '["alpha","gone"]' "$PROJ"
 sync
 CASE="a state file of the old shape, a plain list, counts as the user scope's names"
-check '[[ $(servers | tr "\n" " ") == "alpha beta " && $(state) == "{\"projects\":{\"/home/alice/p\":[\"proj\"]},\"user\":[\"alpha\",\"beta\"]}" ]]'
+check '[[ $(servers | tr "\n" " ") == "alpha beta " && $(state) == "[\"alpha\",\"beta\"]" && $(pstate) == "{\"/home/alice/p\":[\"proj\"]}" ]]'
 
 for bad_config in '{"projects": []}' '{"projects": {"/home/alice/p": "x"}}' '{"projects": {"/home/alice/p": {"mcpServers": [1]}}}'; do
     setup "$bad_config" "$OURS" none "$PROJ"
@@ -614,9 +617,38 @@ for bad_state in '{"user": ["a"], "other": 1}' '{"projects": {"/d": [1]}}' '{"pr
     setup '{"model": "x"}' "$OURS" "$bad_state" "$PROJ"
     cp "$F" "$D/before"
     sync
-    CASE="a state file of the new shape that is malformed ($bad_state) fails the step, names it, and leaves the config"
+    CASE="a state file of the object shape that is malformed ($bad_state) fails the step, names it, and leaves the config"
     refused "$F" "$T"
 done
+
+for bad_pstate in '["a"]' '{"/d": [1]}' '{"/d": "a"}' '{"/d": []}{"/e": []}'; do
+    setup '{"model": "x"}' "$OURS" '["alpha"]' "$PROJ"
+    printf '%s\n' "$bad_pstate" >"$PT"
+    cp "$F" "$D/before"
+    sync
+    CASE="a file of project names that is malformed ($bad_pstate) fails the step, names it, and leaves the config"
+    refused "$F" "$PT"
+done
+
+# A rollback runs the step of an older generation on the state this one
+# left: main's, which reads a plain list of names only and fails the whole
+# activation on anything else.
+OLD=$ROOT/old
+mkdir -p "$OLD"
+if git -C "${SELF%/*}" show main:claude/settings/sync-mcp.sh >"$OLD/sync-mcp.sh" 2>/dev/null &&
+    git -C "${SELF%/*}" show main:claude/settings/cas.sh >"$OLD/cas.sh" 2>/dev/null; then
+    for start in none '{"user": ["alpha"], "projects": {"/home/alice/p": ["proj"]}}'; do
+        setup "$CONFIG" "$OURS" "$start" "$PROJ"
+        sync
+        # shellcheck disable=SC2034  # read by check
+        rc_new=$RC
+        "$BASH" "$OLD/sync-mcp.sh" "$F" "$T" "$S" "$STORE" "" 2>"$D/err"; RC=$? ERR=$(<"$D/err")
+        CASE="main's step, a rollback, reads the state this one left (from state $start) and exits 0"
+        check '[[ $rc_new == 0 && $(servers | tr "\n" " ") == "added alpha beta " ]]'
+    done
+else
+    echo "  - skipped: main's sync-mcp.sh, for want of git or of the branch main"
+fi
 
 setup '{"model": "x"}' "$OURS" none "$PROJ"
 for _ in 1 2 3 4; do "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" "" "$P" 2>>"$D/err" & done

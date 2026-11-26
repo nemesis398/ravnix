@@ -25,9 +25,11 @@
 # entry it changes mcpServers alone the same way, and it makes the entry of
 # a directory Claude Code has never opened, with only mcpServers in it.
 #
-# Which servers are ravnix's: the step records their names, by scope and
-# project, in <stateHome>/ravnix/claude-mcp-servers.json. Claude Code may drop a marker
-# inside a server's entry, so the record sits beside the file and not in it.
+# Which servers are ravnix's: the step records the user scope's names in
+# <stateHome>/ravnix/claude-mcp-servers.json, a plain list that an older
+# step reads too, and the names by project in claude-mcp-project-servers.json
+# beside it. Claude Code may drop a marker inside a server's entry, so the
+# record sits beside the file and not in it.
 #
 # Where the file is: ~/.claude.json, and <configDir>/.claude.json when the
 # config directory is not ~/.claude, where home-manager sets

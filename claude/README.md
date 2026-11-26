@@ -272,13 +272,16 @@ the declaration wins.
 
 Which servers are ravnix's is told by their names in
 `${XDG_STATE_HOME:-~/.local/state}/ravnix/claude-mcp-servers.json`, written
-by the step: a list of names while only the user scope has servers of
-ravnix's, and `{"user": [...], "projects": {"DIR": [...]}}` once a project
-has one (a list counts as the user scope's names, so an older state still
-reads). It sits beside the config and not in it, because Claude Code
-owns that file and may drop a marker inside an entry. The step writes it
-before the config with the old names and the new ones, and after it with the
-new ones only, so a run that dies half-way can still take out what it put in.
+by the step: always a plain list of the user scope's names, the one shape an
+older generation's step reads, so a rollback does not fail the activation.
+The names by project go into `claude-mcp-project-servers.json` beside it,
+`{"DIR": [...]}`; a state file of the object shape
+`{"user": [...], "projects": {...}}`, which an earlier build of the step
+wrote, still reads and is split into the two files. They sit beside the
+config and not in it, because Claude Code owns that file and may drop a
+marker inside an entry. The step writes them before the config with the old
+names and the new ones, and after it with the new ones only, so a run that
+dies half-way can still take out what it put in.
 
 **How it writes** (`settings/cas.sh`, which the hook step uses too). Claude
 Code saves `~/.claude.json` under a lock, a directory `~/.claude.json.lock`
