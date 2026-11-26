@@ -52,16 +52,8 @@ let
     ];
   qml =
     hex:
-    let
-      b = bytes hex;
-    in
-    "Qt.rgba(${toString (builtins.elemAt b 0)} / 255, ${toString (builtins.elemAt b 1)} / 255, ${toString (builtins.elemAt b 2)} / 255, 1)";
-  qss =
-    hex:
-    let
-      b = bytes hex;
-    in
-    "rgb(${toString (builtins.elemAt b 0)}, ${toString (builtins.elemAt b 1)}, ${toString (builtins.elemAt b 2)})";
+    "Qt.rgba(${lib.concatMapStringsSep ", " (v: "${toString v} / 255") (bytes hex)}, 1)";
+  qss = hex: "rgb(${lib.concatMapStringsSep ", " toString (bytes hex)})";
 
   # Style.qml's colors: name, the role it gets. The client's own values (hex
   # literals, translucent whites) are not named here: the line is found by its

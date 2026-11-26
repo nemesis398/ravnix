@@ -9,7 +9,6 @@
 { pkgs }:
 pkgs.writeShellApplication {
   name = "nextcloud-sync-now";
-  runtimeInputs = [ ];
   text = ''
     usage() {
       echo "usage: nextcloud-sync-now"
