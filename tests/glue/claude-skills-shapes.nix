@@ -2,8 +2,8 @@
 # evaluated as the private flake builds them, with the template's values:
 # the laptop skill, the manual for changing and switching the laptop, is
 # linked on the laptop only, so a session on the server is never offered a
-# switch to the laptop's system; every other skill is linked on both, and a
-# skill of the private flake's still reaches the server. The laptop's own
+# switch to the laptop's system; the others moved to galdr's plugins, so
+# ravnix links none of them, and a skill of the private flake's reaches both. The laptop's own
 # networking.hostName is the skill value laptop.hostName, which the skill's
 # switch step compares with the host it runs on.
 {
@@ -45,12 +45,15 @@ let
     c: name:
     (hm c).home.file ? "${(hm c).programs.claude-code.configDir}/skills/${name}";
 
+  # The skills that moved to galdr's plugins; ravnix links none of them.
+  retired = [ "handoff" "journal" "prose" ];
+
   check = cond: msg: lib.optional (!cond) msg;
   failures =
     check (!linked m "laptop") "the server links the laptop skill: its switch would put the laptop's system on the server"
     ++ check (linked h "laptop") "the laptop does not link the laptop skill"
-    ++ check (lib.all (linked m) [ "handoff" "journal" "prose" ]) "the server lost a skill other than laptop"
-    ++ check (lib.all (linked h) [ "handoff" "journal" "prose" ]) "the laptop lost a skill other than laptop"
+    ++ check (!lib.any (linked m) retired) "the server links a skill that moved to galdr"
+    ++ check (!lib.any (linked h) retired) "the laptop links a skill that moved to galdr"
     ++ check (linked m "own-skill" && linked h "own-skill") "a skill of the private flake's does not reach both shapes"
     ++ check (hostValue h == h.networking.hostName) "the laptop skill's laptop.hostName is ${toString (hostValue h)}, not the host's name ${h.networking.hostName}"
     ++ check (hostValue hNamed == "raven") "a laptop named raven renders laptop.hostName ${toString (hostValue hNamed)}";
