@@ -82,6 +82,19 @@ let
         --replace-fail \
           'entries_hid = [i for i in vault.entries if i["folder"] not in hid_fold]' \
           'entries_hid = [i for i in vault.entries if vault.folders.get(i.get("folderId"), {}).get("name") not in hid_fold]'
+      # `bwm -C` (copy, not type) is meant for one invocation, but the daemon
+      # keeps it (`CLIPBOARD = dargs.get("clipboard") or CLIPBOARD`) and a
+      # plain `bwm` sends it nothing: after one copy every menu copied. The
+      # mode now ends with the run of the menu it was asked for; a daemon's
+      # first run still takes it from the start, and a menu that goes on
+      # (Run.CONTINUE, a vault switch) keeps it. It fails the build when the
+      # line moves (tests/desktop/bitwarden-menu-clipboard-mode.nix). The
+      # patterns are $'...' on one line: an indented Nix string would strip
+      # their leading spaces.
+      substituteInPlace bwm/bwm.py \
+        --replace-fail \
+          $'            self.server.start_flag.clear()\n\n    def cache_time(self):' \
+          $'            bwm.CLIPBOARD = False\n            self.server.start_flag.clear()\n\n    def cache_time(self):'
     '';
   });
 
