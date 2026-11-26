@@ -631,24 +631,20 @@ for bad_pstate in '["a"]' '{"/d": [1]}' '{"/d": "a"}' '{"/d": []}{"/e": []}'; do
 done
 
 # A rollback runs the step of an older generation on the state this one
-# left: main's, which reads a plain list of names only and fails the whole
-# activation on anything else.
-OLD=$ROOT/old
-mkdir -p "$OLD"
-if git -C "${SELF%/*}" show main:claude/settings/sync-mcp.sh >"$OLD/sync-mcp.sh" 2>/dev/null &&
-    git -C "${SELF%/*}" show main:claude/settings/cas.sh >"$OLD/cas.sh" 2>/dev/null; then
-    for start in none '{"user": ["alpha"], "projects": {"/home/alice/p": ["proj"]}}'; do
-        setup "$CONFIG" "$OURS" "$start" "$PROJ"
-        sync
-        # shellcheck disable=SC2034  # read by check
-        rc_new=$RC
-        "$BASH" "$OLD/sync-mcp.sh" "$F" "$T" "$S" "$STORE" "" 2>"$D/err"; RC=$? ERR=$(<"$D/err")
-        CASE="main's step, a rollback, reads the state this one left (from state $start) and exits 0"
-        check '[[ $rc_new == 0 && $(servers | tr "\n" " ") == "added alpha beta " ]]'
-    done
-else
-    echo "  - skipped: main's sync-mcp.sh, for want of git or of the branch main"
-fi
+# left. The step as it was before project servers (ravnix 4c716b7) is kept
+# as a fixture, because it reads a plain list of names only and fails the
+# whole activation on anything else: so the test holds after a merge and in
+# the build sandbox, where there is no git.
+OLD=${SELF%/*}/fixtures/sync-mcp-4c716b7
+for start in none '{"user": ["alpha"], "projects": {"/home/alice/p": ["proj"]}}'; do
+    setup "$CONFIG" "$OURS" "$start" "$PROJ"
+    sync
+    # shellcheck disable=SC2034  # read by check
+    rc_new=$RC
+    "$BASH" "$OLD/sync-mcp.sh" "$F" "$T" "$S" "$STORE" "" 2>"$D/err"; RC=$? ERR=$(<"$D/err")
+    CASE="the step of 4c716b7, a rollback, reads the state this one left (from state $start) and exits 0"
+    check '[[ $rc_new == 0 && $(servers | tr "\n" " ") == "added alpha beta " ]]'
+done
 
 setup '{"model": "x"}' "$OURS" none "$PROJ"
 for _ in 1 2 3 4; do "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" "" "$P" 2>>"$D/err" & done
