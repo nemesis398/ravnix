@@ -199,10 +199,14 @@
       # Each handle, the file `ssh-keygen -t ed25519-sk` wrote (the one
       # without .pub, made without a passphrase), as an absolute path on the
       # laptop in a string, and the line of its .pub file. Not a real key.
+      # `label` is what the laptop's popup names before each signature;
+      # `use = "sudo"` makes a key the server's sudo key instead of a git key
+      # (it needs users.users.<name>.uid set on the server).
       keys = [
         {
           handle = "/home/alice/.ssh/keys/github-sk";
           publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tExampleOnlyNotARealKey alice@example.org";
+          label = "git: GitHub";
         }
       ];
       # The git hosts that ssh on the server reaches with them, as your git

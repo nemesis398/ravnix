@@ -445,6 +445,9 @@ let
           use = "sudo";
         }
       ];
+      # No git key, so no git hosts: sk-agent refuses hosts that no key
+      # could reach (tests/glue/sk-agent.nix covers the git side).
+      ravnix.skAgent.hosts = lib.mkForce [ ];
       users.users.${user} = {
         uid = 1000;
         linger = true;

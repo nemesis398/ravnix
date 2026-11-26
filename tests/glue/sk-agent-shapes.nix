@@ -60,8 +60,10 @@ let
     ];
   };
 
-  # A git key and a sudo key, as a server with both lists them.
+  # A git key and a sudo key, as a server with both lists them. A sudo key
+  # needs the account's uid fixed (modules/glue/sk-sudo.nix).
   mixed = use: {
+    users.users.${user}.uid = 1000;
     ravnix.skAgent.keys = lib.mkForce (
       [
         {
