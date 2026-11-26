@@ -72,6 +72,9 @@ let
     # Uptime Kuma push URL, which is a token it reads from its environment.
     "TZ"
     "KUMA_PUSH_URL"
+    # vault-check: the path of mimir's check.py, which it runs after its own
+    # checks (packages/vault-check/vault-check.sh).
+    "MIMIR_CHECK"
   ];
   # A name that starts with BASH or LD_ is one of the families bash and the
   # loader own. The others are the families of ravnix's tools: with-secret-env
