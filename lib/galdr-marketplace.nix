@@ -10,10 +10,19 @@
 # copied to plugins/<name>, beside galdr's own plugins/galdr and plugins/lead,
 # and its entry gets source ./plugins/<name>.
 #
-# Every entry carries `version`, the ref of its pin (a leaf's ref,
-# obsidian's commit, galdr's own version for galdr and lead), because Claude
-# Code refreshes a cached plugin only when its version changes: a bump of a
-# pin has to reach a plugin that is already installed.
+# Every plugin carries its pin as `version`, because Claude Code refreshes a
+# cached plugin only when its version changes, and takes that version from
+# the plugin's .claude-plugin/plugin.json, not from the marketplace entry: a
+# bump of a pin has to reach a plugin that is already installed. So the
+# copied plugin.json gets it, and the entry the same string:
+#   - a leaf at the tag vX.Y.Z: X.Y.Z, which its own plugin.json must say
+#     already (else the evaluation fails naming it: a tag whose plugin.json
+#     was not bumped is a release Claude Code would not see);
+#   - galdr and lead, which galdr releases together: their own version and
+#     `+galdr.<galdr's tag without the v>`, galdr's tag read from flake.lock
+#     (an input does not carry its ref);
+#   - obsidian, pinned at a commit: its own version and `+<the first seven
+#     characters of the commit>`.
 #
 # A plugin galdr adds that has no input here, or a source of a kind this
 # file does not know, fails the evaluation by name.
@@ -26,9 +35,16 @@
 }:
 let
   upstream = builtins.fromJSON (builtins.readFile "${inputs.galdr}/.claude-plugin/marketplace.json");
-  galdrVersion =
-    (builtins.fromJSON (builtins.readFile "${inputs.galdr}/plugins/galdr/.claude-plugin/plugin.json"))
-    .version;
+  own = dir: (builtins.fromJSON (builtins.readFile "${dir}/.claude-plugin/plugin.json")).version;
+  lock = builtins.fromJSON (builtins.readFile ../flake.lock);
+  galdrTag =
+    let
+      ref = lock.nodes.${lock.nodes.root.inputs.galdr}.original.ref or "";
+    in
+    if lib.hasPrefix "v" ref then
+      lib.removePrefix "v" ref
+    else
+      throw "lib/galdr-marketplace.nix: flake.lock pins galdr at no tag vX.Y.Z (ref `${ref}`)";
 
   # Each leaf, by plugin name: its input and the directory of the plugin in it.
   leaves = {
@@ -56,28 +72,40 @@ let
       input =
         inputs.${leaf.input}
           or (throw "lib/galdr-marketplace.nix: the input ${leaf.input} of the plugin ${p.name} is missing from this flake");
+      leafDir = if leaf ? subdir then "${input}/${leaf.subdir}" else "${input}";
       fromLeaf = {
-        dir = if leaf ? subdir then "${input}/${leaf.subdir}" else "${input}";
+        dir = leafDir;
         version =
           if src.source == "github" then
-            src.ref
+            let
+              tagged = lib.removePrefix "v" src.ref;
+            in
+            if !(lib.hasPrefix "v" src.ref) then
+              throw "lib/galdr-marketplace.nix: the plugin ${p.name} is pinned at ${src.ref}, which is no tag vX.Y.Z"
+            else if own leafDir != tagged then
+              throw "lib/galdr-marketplace.nix: the plugin ${p.name} is pinned at ${src.ref}, but its .claude-plugin/plugin.json says version ${own leafDir}; Claude Code would not see the release"
+            else
+              tagged
           else if src.source == "git-subdir" then
-            src.sha
+            "${own leafDir}+${builtins.substring 0 7 src.sha}"
           else
             throw "lib/galdr-marketplace.nix: the plugin ${p.name} has a source of kind ${src.source}, which this file does not know";
       };
       from =
         if builtins.isString src then
-          {
+          let
             dir = "${inputs.galdr}/${lib.removePrefix "./" src}";
-            version = galdrVersion;
+          in
+          {
+            inherit dir;
+            version = "${own dir}+galdr.${galdrTag}";
           }
         else
           fromLeaf;
     in
     {
       inherit (p) name;
-      inherit (from) dir;
+      inherit (from) dir version;
       entry = p // {
         source = "./plugins/${p.name}";
         inherit (from) version;
@@ -101,9 +129,12 @@ pkgs.runCommand "galdr-marketplace"
       # cp keeps the modes, so a hook stays executable.
       cp -r ${lib.escapeShellArg p.dir} "$out/plugins/${p.name}"
       chmod -R u+w "$out/plugins/${p.name}"
-      if [ ! -f "$out/plugins/${p.name}/.claude-plugin/plugin.json" ]; then
+      pj="$out/plugins/${p.name}/.claude-plugin/plugin.json"
+      if [ ! -f "$pj" ]; then
         echo "galdr-marketplace: ${p.name} holds no .claude-plugin/plugin.json" >&2
         exit 1
       fi
+      jq --arg v ${lib.escapeShellArg p.version} '.version = $v' "$pj" >plugin.json
+      mv plugin.json "$pj"
     '') plugins}
   ''

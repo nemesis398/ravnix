@@ -21,6 +21,13 @@
 # the path (the status line, which reads it too) to make the same choice
 # again; the link makes it once.
 #
+# Where the link's path is a real directory or file, the step leaves it: it
+# could be the user's own, so it warns once naming it and links nothing, and
+# ravnixGaldrSettings puts settings.json's galdr marketplace back as it was
+# before the merge (or takes it out if there was none), so the settings never
+# name a path the step did not make. The step therefore runs before the
+# merge, which is when the old value can still be read.
+#
 # Why the store copy and not galdr's own marketplace.json: that one points
 # Claude Code at GitHub for each leaf, and Claude Code would fetch whatever
 # is there. The store copy is the pinned one, and needs no network.
@@ -39,6 +46,8 @@ let
   store = self.packages.${pkgs.stdenv.hostPlatform.system}.galdr-marketplace;
   link = cfg.marketplace;
   checkout = if cfg.checkout == null then "" else cfg.checkout;
+  settingsFile = lib.escapeShellArg "${config.programs.claude-code.configDir}/settings.json";
+  jq = lib.getExe pkgs.jq;
 in
 {
   imports = [ ../options/claude-galdr.nix ];
@@ -52,23 +61,49 @@ in
       enabledPlugins = lib.genAttrs (map (name: "${name}@galdr") cfg.plugins) (_: true);
     };
 
-    home.activation.ravnixGaldrMarketplace = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-      galdrTarget=${store}
-      galdrCheckout=${lib.escapeShellArg checkout}
-      if [[ -n $galdrCheckout ]]; then
-        if [[ -f $galdrCheckout/.claude-plugin/marketplace.json ]]; then
-          galdrTarget=$galdrCheckout
-        else
-          warnEcho "ravnix.claude.galdr.checkout: $galdrCheckout holds no .claude-plugin/marketplace.json; Claude Code gets the store marketplace instead"
+    home.activation.ravnixGaldrMarketplace =
+      lib.hm.dag.entryBetween [ "claudeCodeSettings" ] [ "linkGeneration" ]
+        ''
+          galdrTarget=${store}
+          galdrCheckout=${lib.escapeShellArg checkout}
+          galdrLink=${lib.escapeShellArg link}
+          galdrKept=
+          if [[ -n $galdrCheckout ]]; then
+            if [[ -f $galdrCheckout/.claude-plugin/marketplace.json ]]; then
+              galdrTarget=$galdrCheckout
+            else
+              warnEcho "ravnix.claude.galdr.checkout: $galdrCheckout holds no .claude-plugin/marketplace.json; Claude Code gets the store marketplace instead"
+            fi
+          fi
+          if [[ -e $galdrLink && ! -L $galdrLink ]]; then
+            warnEcho "ravnix.claude.galdr: $galdrLink is there and is not a link; it is left as it is, and Claude Code's galdr marketplace is not changed"
+            galdrKept=null
+            if [[ -f ${settingsFile} ]]; then
+              galdrKept=$(${jq} -c '.extraKnownMarketplaces.galdr // null' ${settingsFile})
+            fi
+          elif [[ -v DRY_RUN ]]; then
+            echo "Would link $galdrLink to $galdrTarget"
+          else
+            mkdir -p "$(dirname "$galdrLink")"
+            ln -sfnT "$galdrTarget" "$galdrLink"
+          fi
+          unset galdrTarget galdrCheckout galdrLink
+        '';
+
+    # The settings' galdr marketplace as it was, where the step above left
+    # the link's path alone.
+    home.activation.ravnixGaldrSettings = lib.hm.dag.entryAfter [ "claudeCodeSettings" ] ''
+      if [[ -n ''${galdrKept-} ]]; then
+        if [[ -v DRY_RUN ]]; then
+          echo "Would put back the galdr marketplace in ${settingsFile}"
+        elif [[ -f ${settingsFile} ]]; then
+          ${jq} --argjson kept "$galdrKept" \
+            'if $kept == null then del(.extraKnownMarketplaces.galdr) else .extraKnownMarketplaces.galdr = $kept end' \
+            ${settingsFile} >${settingsFile}.ravnix-galdr
+          mv ${settingsFile}.ravnix-galdr ${settingsFile}
         fi
       fi
-      if [[ -v DRY_RUN ]]; then
-        echo "Would link ${link} to $galdrTarget"
-      else
-        mkdir -p ${lib.escapeShellArg (dirOf link)}
-        ln -sfnT "$galdrTarget" ${lib.escapeShellArg link}
-      fi
-      unset galdrTarget galdrCheckout
+      unset galdrKept
     '';
   };
 }

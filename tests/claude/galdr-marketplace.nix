@@ -2,14 +2,19 @@
 # its pinned leaves, as Claude Code reads it: a marketplace.json named galdr
 # whose every source is a relative path to a directory of the output that
 # holds a plugin (.claude-plugin/plugin.json), with no github, git or
-# git-subdir source left that Claude Code would fetch. Every entry carries
-# its pin as `version` (Review Focus 3: Claude Code refreshes a cached plugin
-# when its version changes, so a bump must change it): a leaf the ref of its
-# input in flake.lock, obsidian its locked commit, galdr and lead galdr's own
-# version. `claude plugin validate` runs on the output too: it reads only the
-# local files and needs no network, so it runs in the sandbox.
+# git-subdir source left that Claude Code would fetch. Every plugin carries
+# its pin as `version`, in its plugin.json and the same in its entry (Review
+# Focus 3: Claude Code refreshes a cached plugin when its version changes,
+# and takes the version from plugin.json, so a bump must change that): a
+# leaf the ref of its input in flake.lock without the v, galdr and lead
+# their own version and `+galdr.<galdr's tag>`, obsidian its own version and
+# `+<the first 7 of its locked commit>`. A leaf whose plugin.json disagrees
+# with its tag fails the build. `claude plugin validate` runs on the output
+# too, and must not warn that an entry's version is ignored: it reads only
+# the local files and needs no network, so it runs in the sandbox.
 {
   self,
+  inputs,
   pkgs,
   lib,
   system,
@@ -19,20 +24,32 @@ let
   out = self.packages.${system}.galdr-marketplace;
   lock = builtins.fromJSON (builtins.readFile ../../flake.lock);
   node = input: lock.nodes.${lock.nodes.root.inputs.${input}};
-  galdrVersion = lib.removePrefix "v" (node "galdr").original.ref;
-  # The version each plugin must carry, from flake.lock.
+  tag = input: lib.removePrefix "v" (node input).original.ref;
+  own = dir: (lib.importJSON "${dir}/.claude-plugin/plugin.json").version;
+  # The version each plugin must carry, from flake.lock and the plugin's own.
   expected = {
-    galdr = galdrVersion;
-    lead = galdrVersion;
-    prose = (node "galdr-prose").original.ref;
-    conventional-commits = (node "galdr-conventional-commits").original.ref;
-    handoff = (node "galdr-handoff").original.ref;
-    journal = (node "galdr-journal").original.ref;
-    ai-memory = (node "galdr-ai-memory").original.ref;
-    simplify-changes = (node "galdr-simplify-changes").original.ref;
-    conscience = (node "galdr-conscience").original.ref;
-    obsidian = (node "obsidian-skills").locked.rev;
+    galdr = "${own "${inputs.galdr}/plugins/galdr"}+galdr.${tag "galdr"}";
+    lead = "${own "${inputs.galdr}/plugins/lead"}+galdr.${tag "galdr"}";
+    prose = tag "galdr-prose";
+    conventional-commits = tag "galdr-conventional-commits";
+    handoff = tag "galdr-handoff";
+    journal = tag "galdr-journal";
+    ai-memory = tag "galdr-ai-memory";
+    simplify-changes = tag "galdr-simplify-changes";
+    conscience = tag "galdr-conscience";
+    obsidian = "${own "${inputs.obsidian-skills}/plugins/obsidian"}+${
+      builtins.substring 0 7 (node "obsidian-skills").locked.rev
+    }";
   };
+  # A leaf whose own plugin.json disagrees with its tag: prose at its pinned
+  # tag, holding a plugin.json of another version.
+  mismatched = import ../../lib/galdr-marketplace.nix {
+    inherit pkgs lib;
+    inputs = inputs // {
+      galdr-prose = ./fixtures/galdr/leaf-mismatch;
+    };
+  };
+  refused = !(builtins.tryEval mismatched.drvPath).success;
 in
 pkgs.runCommand "claude-galdr-marketplace"
   {
@@ -46,6 +63,8 @@ pkgs.runCommand "claude-galdr-marketplace"
       if [ "$2" = 0 ]; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi
     }
     m=${out}/.claude-plugin/marketplace.json
+
+    check "a leaf whose plugin.json disagrees with its tag fails the build" ${if refused then "0" else "1"}
 
     [ "$(jq -r .name "$m")" = galdr ]
     check "the marketplace is named galdr" $?
@@ -65,7 +84,10 @@ pkgs.runCommand "claude-galdr-marketplace"
       got=$(jq -r --arg n "$name" '.plugins[] | select(.name == $n) | .version' "$m")
       want=$(jq -r --arg n "$name" '.[$n]' <<<"$expected")
       [ "$got" = "$want" ]
-      check "$name: its version is its pin ($got, want $want)" $?
+      check "$name: its entry's version is its pin ($got, want $want)" $?
+      own=$(jq -r .version "${out}/plugins/$name/.claude-plugin/plugin.json")
+      [ "$own" = "$want" ]
+      check "$name: its plugin.json's version is its pin ($own, want $want)" $?
     done
 
     mkdir home
@@ -73,6 +95,8 @@ pkgs.runCommand "claude-galdr-marketplace"
     rc=$?
     cat validate.log
     check "claude plugin validate passes" $rc
+    ! grep -q "declares version" validate.log
+    check "claude plugin validate warns about no entry's version" $?
 
     [ "$fail" = 0 ] && touch "$out"
   ''

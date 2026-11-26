@@ -50,6 +50,7 @@ in
     ./dictionary.nix
     ./editor.nix
     ./claude.nix
+    ./claude-galdr.nix
     ./shell.nix
     ./shape.nix
     ./sk-agent.nix

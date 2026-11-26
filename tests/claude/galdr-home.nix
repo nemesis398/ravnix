@@ -9,7 +9,11 @@
 #     are still there (Review Focus 1);
 #   - with ravnix.claude.galdr.checkout naming a checkout, the link points
 #     there; naming a missing path, the switch exits 0, warns once naming the
-#     path, and the link points at the store marketplace (Review Focus 4).
+#     path, and the link points at the store marketplace (Review Focus 4);
+#   - where the link's path is a real directory, the switch exits 0, warns
+#     once naming it, leaves it as it is, and leaves settings.json's galdr
+#     marketplace as it was;
+#   - a NixOS evaluation (the private flake's me.nix) sees the options too.
 {
   self,
   inputs,
@@ -47,6 +51,19 @@ let
   checkout = withGaldr { checkout = checkoutAt; };
   missing = withGaldr { checkout = missingAt; };
   off = hm [ ];
+  nixos = inputs.nixpkgs.lib.nixosSystem {
+    modules = [
+      self.nixosModules.options
+      ../../templates/default/me.nix
+      {
+        nixpkgs.hostPlatform = system;
+        ravnix.claude.galdr = {
+          enable = true;
+          checkout = checkoutAt;
+        };
+      }
+    ];
+  };
 
   cfg = home.config.ravnix.claude.galdr;
   inherit (home.config.programs.claude-code) settings;
@@ -109,6 +126,19 @@ let
         && !(off.config.home.activation ? ravnixGaldrMarketplace);
     }
     {
+      name = "a NixOS evaluation sees ravnix.claude.galdr, with no link";
+      # Without the options, the evaluation throws that they do not exist.
+      ok =
+        let
+          seen = builtins.tryEval (
+            nixos.config.ravnix.claude.galdr.enable
+            && nixos.config.ravnix.claude.galdr.checkout == checkoutAt
+            && nixos.config.ravnix.claude.galdr.marketplace == null
+          );
+        in
+        seen.success && seen.value;
+    }
+    {
       name = "a relative checkout is refused";
       ok =
         !(builtins.tryEval (withGaldr { checkout = "Git/galdr"; }).config.ravnix.claude.galdr.checkout)
@@ -152,7 +182,7 @@ pkgs.runCommand "claude-galdr-home"
     sf=$h/.claude/settings.json
     switch() {
       local script
-      script=$(steps "$1" claudeCodeSettings ravnixClaudeHooks ravnixGaldrMarketplace)
+      script=$(steps "$1" ravnixGaldrMarketplace claudeCodeSettings ravnixClaudeHooks ravnixGaldrSettings)
       [ -n "$script" ] || return 1
       ${lib.getExe pkgs.bash} -eu -o pipefail -c "''${script//\/home\/alice/$h}"
     }
@@ -201,6 +231,28 @@ pkgs.runCommand "claude-galdr-home"
       grep -qF "$h/Git/no-such-galdr" err.log &&
       [ "$(readlink "$h/.local/state/ravnix/galdr-marketplace")" = ${store} ]
     check "with a missing checkout the switch exits 0, warns once naming it, and uses the store" $?
+
+    # A real directory where the link goes, and a galdr marketplace of the
+    # user's own in the settings.
+    l=$h/.local/state/ravnix/galdr-marketplace
+    rm "$l" && mkdir "$l" && touch "$l/mine"
+    jq '.extraKnownMarketplaces.galdr = {source: {source: "directory", path: "/elsewhere"}}' "$sf" >tmp.json && mv tmp.json "$sf"
+    switch ${home.activationPackage} 2>err.log
+    rc=$?
+    cat err.log
+    [ "$rc" = 0 ] &&
+      [ "$(wc -l <err.log)" = 1 ] &&
+      grep -qF "$l" err.log &&
+      [ -d "$l" ] && [ ! -L "$l" ] && [ -e "$l/mine" ] &&
+      [ "$(jq -cS '.extraKnownMarketplaces.galdr' "$sf")" = '{"source":{"path":"/elsewhere","source":"directory"}}' ] &&
+      [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want" ]
+    check "a directory at the link is left, named once, and the settings' marketplace kept" $?
+
+    # The same, on a first switch, with no galdr marketplace in the settings.
+    jq 'del(.extraKnownMarketplaces.galdr)' "$sf" >tmp.json && mv tmp.json "$sf"
+    switch ${home.activationPackage} 2>err.log
+    [ $? = 0 ] && [ -e "$l/mine" ] && [ "$(jq -c '.extraKnownMarketplaces | has("galdr")' "$sf")" = false ]
+    check "a directory at the link with no galdr marketplace adds none" $?
 
     [ "$fail" = 0 ] && touch "$out"
   ''
