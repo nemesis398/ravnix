@@ -111,7 +111,7 @@ in
     # The login shell and the user manager (the telemetry timers) both get it.
     home.sessionVariables.AI_MEMORY_LINT = lintPath;
     systemd.user.sessionVariables.AI_MEMORY_LINT = lintPath;
-    # The same for vault-check's mimir check (report only).
+    # The same for vault-check's mimir check, whose ERRORs count toward its gate.
     home.sessionVariables.MIMIR_CHECK = mimirCheck;
     systemd.user.sessionVariables.MIMIR_CHECK = mimirCheck;
 

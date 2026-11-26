@@ -286,19 +286,42 @@ if   [ "$RC" -ne 0 ];        then bad "an absent skill is an environment problem
 elif has_not "^WARN  *AI memory lint not found"; then bad "the skipped lint has to be named"
 else ok "$CASE"; fi
 
-# --- the mimir check, report only -------------------------------------------
+# --- the mimir check, the gate -----------------------------------------------
 
 stub_mimir() {
   SB_MIMIR="$SB/mimir-check.py"
-  printf 'print("ERROR  root: Foo.md is not allowed at the root")\nprint("WARN  Foo.md: no description")\nraise SystemExit(0)\n' > "$SB_MIMIR"
+  printf 'print("ERROR root: Foo.md is not allowed at the root")\nprint("WARN Foo.md: no description")\nraise SystemExit(1)\n' > "$SB_MIMIR"
 }
 
-CASE="the mimir check's lines pass through and the gate does not move"
+stub_mimir_clean() {
+  SB_MIMIR="$SB/mimir-check.py"
+  printf 'print("WARN Foo.md: no description")\nraise SystemExit(0)\n' > "$SB_MIMIR"
+}
+
+stub_mimir_crash() {
+  SB_MIMIR="$SB/mimir-check.py"
+  printf 'import sys\nprint("Traceback (most recent call last):")\nsys.exit(2)\n' > "$SB_MIMIR"
+}
+
+CASE="a mimir ERROR counts and fails the gate"
 run 2026-W33 "" stub_mimir
-if   [ "$RC" -ne 0 ]; then bad "report only must leave the exit at 0, got $RC"
-elif has_not "^ERROR  root: Foo.md is not allowed"; then bad "the stub's ERROR line has to be printed"
-elif has_not "^WARN  Foo.md: no description"; then bad "the stub's WARN line has to be printed"
-elif has_not "^SUMMARY 0 error(s)"; then bad "its lines must count toward nothing"
+if   [ "$RC" -ne 1 ]; then bad "a mimir ERROR must fail the gate, got $RC"
+elif has_not "^ERROR  *root: Foo.md is not allowed"; then bad "the stub's ERROR line has to be printed"
+elif has_not "^WARN  *Foo.md: no description"; then bad "the stub's WARN line has to be printed"
+elif has_not "^SUMMARY 1 error(s)"; then bad "the ERROR must count, once"
+else ok "$CASE"; fi
+
+CASE="mimir WARNs count as warnings and leave the gate at 0"
+run 2026-W33 "" stub_mimir_clean
+if   [ "$RC" -ne 0 ]; then bad "a WARN must not fail the gate, got $RC"
+elif has_not "^SUMMARY 0 error(s)"; then bad "no error expected"
+else ok "$CASE"; fi
+
+CASE="a mimir check that fails without an ERROR line is an error"
+run 2026-W33 "" stub_mimir_crash
+if   [ "$RC" -ne 1 ]; then bad "a crashed check must fail the gate, got $RC"
+elif has_not "^ERROR  mimir check failed (exit 2)"; then bad "the failure has to be named"
+elif has_not "Traceback"; then bad "its last lines have to be shown"
 else ok "$CASE"; fi
 
 CASE="an absent mimir check is one INFO line"

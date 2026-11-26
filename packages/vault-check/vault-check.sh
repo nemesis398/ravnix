@@ -367,10 +367,11 @@ if [ -d AI ]; then
   fi
 fi
 
-# --- INFO: the mimir check, report only ------------------------------------
-# mimir's check.py reads the vault against its .mimir.json. It runs report-only
-# for now: its lines pass through as they are and count toward neither errors
-# nor warns, so the gate does not move until Task 20 turns it on. A missing
+# --- the mimir check -------------------------------------------------------
+# mimir's check.py reads the vault against its .mimir.json: areas, hubs,
+# states, frontmatter style and plan progress. Its ERROR lines count toward
+# the gate and its WARN lines toward the warnings, the way the ai-memory lint
+# counts; a check that fails without an ERROR line is one error. A missing
 # check.py is one INFO line, not a finding. MIMIR_CHECK (the galdr module sets
 # it) wins over the newest copy in the plugin cache.
 mimir_check="${MIMIR_CHECK:-}"
@@ -380,10 +381,23 @@ fi
 if [ ! -f "$mimir_check" ]; then
   say INFO "mimir check not found, so the vault's folders and frontmatter went unchecked"
 else
-  say INFO "--- mimir check (report only) ---"
-  python3 -B "$mimir_check" --vault "$PWD" --report-only 2>&1 | while IFS= read -r l; do
-    [ -n "$l" ] && printf '%s\n' "$l"
-  done
+  say INFO "--- mimir check ---"
+  mimir_out=$(python3 -B "$mimir_check" --vault "$PWD" 2>&1)
+  mimir_rc=$?
+  mimir_errors=0
+  mimir_other=()
+  while IFS= read -r l; do
+    case "$l" in
+      "ERROR "*) err "${l#ERROR }"; mimir_errors=$((mimir_errors+1)) ;;
+      "WARN "*)  warn "${l#WARN }" ;;
+      ?*)        mimir_other+=("$l") ;;
+    esac
+  done <<< "$mimir_out"
+  if [ "$mimir_rc" -ne 0 ] && [ "$mimir_errors" -eq 0 ]; then
+    err "mimir check failed (exit $mimir_rc), so the vault's folders and frontmatter went unchecked"
+    [ "${#mimir_other[@]}" -gt 0 ] && \
+      printf '%s\n' "${mimir_other[@]}" | tail -5 | sed 's/^/       /'
+  fi
 fi
 
 # --- metric that actually matters: links per note, per folder -------------
