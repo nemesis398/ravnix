@@ -51,6 +51,7 @@ let
   store = self.packages.${pkgs.stdenv.hostPlatform.system}.galdr-marketplace;
   link = cfg.marketplace;
   lintPath = "${link}/plugins/ai-memory/skills/ai-memory/scripts/lint.py";
+  mimirCheck = "${link}/plugins/mimir/skills/mimir/scripts/check.py";
   checkout = if cfg.checkout == null then "" else cfg.checkout;
   settingsFile = lib.escapeShellArg "${config.programs.claude-code.configDir}/settings.json";
   jq = lib.getExe pkgs.jq;
@@ -110,6 +111,9 @@ in
     # The login shell and the user manager (the telemetry timers) both get it.
     home.sessionVariables.AI_MEMORY_LINT = lintPath;
     systemd.user.sessionVariables.AI_MEMORY_LINT = lintPath;
+    # The same for vault-check's mimir check (report only).
+    home.sessionVariables.MIMIR_CHECK = mimirCheck;
+    systemd.user.sessionVariables.MIMIR_CHECK = mimirCheck;
 
     home.activation.ravnixGaldrMarketplace =
       lib.hm.dag.entryBetween [ "claudeCodeSettings" ] [ "linkGeneration" ]

@@ -57,3 +57,10 @@ with an empty environment.
   `claude-telemetry`, `ccna-deck` and `sap-deck`. They stay as carried over;
   one library for them belongs to the port, when the language is chosen,
   because a shared Python or Bash module would be discarded with it.
+
+## The mimir check
+
+After the ai-memory block the script runs mimir's `check.py` with
+`--report-only` (`MIMIR_CHECK`, which the galdr module sets, else the newest
+copy under `~/.claude/plugins/cache/galdr/mimir/`). Its lines pass through and
+count toward neither errors nor warnings; a missing `check.py` is one INFO line.

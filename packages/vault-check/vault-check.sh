@@ -407,6 +407,25 @@ if [ -d AI ]; then
   fi
 fi
 
+# --- INFO: the mimir check, report only ------------------------------------
+# mimir's check.py reads the vault against its .mimir.json. It runs report-only
+# for now: its lines pass through as they are and count toward neither errors
+# nor warns, so the gate does not move until Task 20 turns it on. A missing
+# check.py is one INFO line, not a finding. MIMIR_CHECK (the galdr module sets
+# it) wins over the newest copy in the plugin cache.
+mimir_check="${MIMIR_CHECK:-}"
+if [ -z "$mimir_check" ]; then
+  mimir_check=$(printf '%s\n' "$HOME"/.claude/plugins/cache/galdr/mimir/*/skills/mimir/scripts/check.py | sort -V | tail -n 1)
+fi
+if [ ! -f "$mimir_check" ]; then
+  say INFO "mimir check not found, so the vault's folders and frontmatter went unchecked"
+else
+  say INFO "--- mimir check (report only) ---"
+  python3 -B "$mimir_check" --vault "$PWD" --report-only 2>&1 | while IFS= read -r l; do
+    [ -n "$l" ] && printf '%s\n' "$l"
+  done
+fi
+
 # --- metric that actually matters: links per note, per folder -------------
 # FIX (final review, finding M4): the folder list used to be hardcoded, with
 # one folder that never existed and several that were silently absent, and the

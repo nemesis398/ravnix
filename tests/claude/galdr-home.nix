@@ -128,6 +128,13 @@ let
         && !(off.config.home.sessionVariables ? AI_MEMORY_LINT);
     }
     {
+      name = "on, MIMIR_CHECK names galdr's mimir check through the link, for the shell and the user manager";
+      ok =
+        home.config.home.sessionVariables.MIMIR_CHECK == "${link}/plugins/mimir/skills/mimir/scripts/check.py"
+        && home.config.systemd.user.sessionVariables.MIMIR_CHECK == home.config.home.sessionVariables.MIMIR_CHECK
+        && !(off.config.home.sessionVariables ? MIMIR_CHECK);
+    }
+    {
       name = "off, there is neither marketplace, plugin nor step";
       ok =
         !(off.config.programs.claude-code.settings ? extraKnownMarketplaces)

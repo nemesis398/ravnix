@@ -113,6 +113,7 @@ EOF
   # exist, which the lint reads as "no domains". SB_APP_VAULT is the vault
   # the stubbed app claims to have open.
   SB_LINT="$LINT"
+  SB_MIMIR="$SB/nowhere/check.py"
   SB_DOMAINS="$SB/domains.json"
   SB_APP_VAULT="$SB/vault"
 }
@@ -131,6 +132,7 @@ run() {
         STUB_WEEK="$1" \
         STUB_UNRESOLVED="$2" \
         AI_MEMORY_LINT="$SB_LINT" \
+        MIMIR_CHECK="$SB_MIMIR" \
         AI_MEMORY_MDLINT="$SB/bin/markdownlint-cli2" \
         AI_MEMORY_DOMAINS="$SB_DOMAINS" \
         "$BASH_BIN" "$SCRIPT" 2>&1)
@@ -310,6 +312,27 @@ CASE="a missing lint warns when there is an AI folder"
 run 2026-W33 "" missing_lint
 if   [ "$RC" -ne 0 ];        then bad "an absent skill is an environment problem, not a vault defect, got $RC"
 elif has_not "^WARN  *AI memory lint not found"; then bad "the skipped lint has to be named"
+else ok "$CASE"; fi
+
+# --- the mimir check, report only -------------------------------------------
+
+stub_mimir() {
+  SB_MIMIR="$SB/mimir-check.py"
+  printf 'print("ERROR  root: Foo.md is not allowed at the root")\nprint("WARN  Foo.md: no description")\nraise SystemExit(0)\n' > "$SB_MIMIR"
+}
+
+CASE="the mimir check's lines pass through and the gate does not move"
+run 2026-W33 "" stub_mimir
+if   [ "$RC" -ne 0 ]; then bad "report only must leave the exit at 0, got $RC"
+elif has_not "^ERROR  root: Foo.md is not allowed"; then bad "the stub's ERROR line has to be printed"
+elif has_not "^WARN  Foo.md: no description"; then bad "the stub's WARN line has to be printed"
+elif has_not "^SUMMARY 0 error(s)"; then bad "its lines must count toward nothing"
+else ok "$CASE"; fi
+
+CASE="an absent mimir check is one INFO line"
+run 2026-W33 ""
+if   [ "$RC" -ne 0 ]; then bad "expected exit 0, got $RC"
+elif [ "$(printf '%s\n' "$OUT" | grep -c 'mimir check not found')" -ne 1 ]; then bad "expected exactly one INFO line"
 else ok "$CASE"; fi
 
 # --- the AI/specs and AI/plans exemption -----------------------------------
