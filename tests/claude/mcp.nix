@@ -181,6 +181,29 @@ let
         && projectFailures { "/home/alice/p q.r".x.type = "http"; } == [ ];
     }
     {
+      name = "a project key with a . or .. part is refused, naming the key, and a part that only holds dots is no such part";
+      ok =
+        lib.all (
+          d:
+          let
+            m = lib.concatStrings (projectFailures { ${d}.x.type = "http"; });
+          in
+          lib.hasInfix d m && lib.hasInfix "is not a project directory" m
+        ) [
+          "/home/alice/./p"
+          "/home/alice/../p"
+          "/home/alice/."
+          "/home/alice/.."
+          "/."
+          "/.."
+        ]
+        && lib.all (d: projectFailures { ${d}.x.type = "http"; } == [ ]) [
+          "/home/alice/.p"
+          "/home/alice/p.."
+          "/home/alice/..."
+        ];
+    }
+    {
       name = "the servers are the ones declared";
       ok = config.ravnix.claude.mcpServers == servers;
     }

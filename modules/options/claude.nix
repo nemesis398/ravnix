@@ -73,8 +73,12 @@ let
     ) (lib.attrNames servers);
 
   # Claude Code keys a project by its directory as an absolute path with no
-  # slash at the end; any other key would make an entry it never reads.
-  isProjectDir = d: builtins.match "(/[^/]+)+" d != null;
+  # slash at the end and no . or .. part, as the directory resolves; any
+  # other key would make an entry it never reads.
+  isProjectDir =
+    d:
+    builtins.match "(/[^/]+)+" d != null
+    && !(lib.any (part: part == "." || part == "..") (lib.splitString "/" d));
 
   faults =
     serverFaults "ravnix.claude.mcpServers" cfg.mcpServers
@@ -84,7 +88,7 @@ let
         serverFaults "ravnix.claude.projectMcpServers.\"${dir}\"" cfg.projectMcpServers.${dir}
       else
         [
-          "ravnix.claude.projectMcpServers.\"${dir}\" is not a project directory: it must be an absolute path with no slash at its end, as Claude Code keys its projects."
+          "ravnix.claude.projectMcpServers.\"${dir}\" is not a project directory: it must be an absolute path with no slash at its end and no . or .. part, as Claude Code keys its projects."
         ]
     ) (lib.attrNames cfg.projectMcpServers);
 in
