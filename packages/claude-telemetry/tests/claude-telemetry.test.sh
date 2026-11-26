@@ -524,6 +524,19 @@ got=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["alerts"])' 
 [ "$got" = "[]" ] || problem "alerts are $got"
 verdict
 
+begin "AI_MEMORY_LINT names the lint where the skill's old path holds none"
+mv -- "$H/.claude/skills/ai-memory" "$ROOT/skill-away"
+mkdir -p "$ROOT/galdr-lint"
+cp -L -- "$ROOT"/skill-away/scripts/*.py "$ROOT/galdr-lint/"
+RUN_ENV=(AI_MEMORY_LINT="$ROOT/galdr-lint/lint.py")
+run report --now "$NOW" --rows --state --conflict-roots "$ROOT/quiet" --out-dir "$ROOT/envlint"
+RUN_ENV=()
+mv -- "$ROOT/skill-away" "$H/.claude/skills/ai-memory"
+[ "$RC" -eq 0 ] || problem "expected exit 0, got $RC"
+got=$(mem 'len(m["lint"]["summary"]) > 0 and m["lint"]["exit"] != 2' "$ROOT/envlint/2026-09-25.json")
+[ "$got" = "true" ] || problem "the report did not use AI_MEMORY_LINT: $(mem 'm["lint"]' "$ROOT/envlint/2026-09-25.json")"
+verdict
+
 # A copy of the script with LINT_TIMEOUT lowered to half a second, and a
 # lint.py that sleeps ten: the report must give up on it, not wait.
 begin "a lint.py that hangs past the timeout is reported as failed, and the report still succeeds"

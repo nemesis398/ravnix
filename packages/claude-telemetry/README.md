@@ -65,8 +65,9 @@ generated units with `systemd-analyze verify`.
 
 ## Findings not fixed
 
-- The report's memory section needs the ai-memory skill at
-  `~/.claude/skills/ai-memory/scripts/lint.py`; without it that section
+- The report's memory section needs the ai-memory skill's
+  `lint.py`: `AI_MEMORY_LINT`, which the galdr module sets to the file in
+  galdr's marketplace, else `~/.claude/skills/ai-memory/scripts/lint.py`; without it that section
   says the lint is unavailable.
 - The reader of the skill values (`RAVNIX_SKILL_VALUES`, and for the vault
   `--vault`, then `VAULT_DIR`, then `vault.root`) is a copy of the one in the

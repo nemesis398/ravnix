@@ -40,6 +40,8 @@ import subprocess
 import sys
 import time
 
+# ai-memory's lint: AI_MEMORY_LINT where galdr's marketplace brings the skill
+# (modules/common/claude-galdr.nix sets it), the old skills folder otherwise.
 LINT = "~/.claude/skills/ai-memory/scripts/lint.py"
 LINT_TIMEOUT = 300          # lint.py gives markdownlint-cli2 120 s of its own
 OLD_CAP_TOKENS = 295000     # where CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=30 capped the window
@@ -477,7 +479,7 @@ def memory_lint():
     here raises an alert: vault-check already reports every finding."""
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     try:
-        done = subprocess.run([sys.executable, "-B", os.path.expanduser(LINT), "--summary"],
+        done = subprocess.run([sys.executable, "-B", os.path.expanduser(os.environ.get("AI_MEMORY_LINT") or LINT), "--summary"],
                               capture_output=True, text=True, encoding="utf-8", errors="replace",
                               env=env, timeout=LINT_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as e:

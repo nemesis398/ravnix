@@ -25,7 +25,7 @@
 # 64 bad usage. 2 is the one a caller may
 # answer by falling back to another search; 64 is the caller's own mistake.
 #
-# Exit 2 also tells the web-route hook (claude/hooks/web-route.sh) to
+# Exit 2 also tells galdr's web-route hook to
 # stand aside. The hook denies WebSearch while SearXNG's /healthz answers, and
 # /healthz can answer while /search does not (json switched off, the limiter,
 # a proxy error page). Without this, the model would be sent here, fail, and be

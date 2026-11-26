@@ -33,7 +33,8 @@ sets `set -uo pipefail` itself.
 Nothing. The Obsidian CLI (`obsidian`) belongs to the desktop application and
 is looked up on the `PATH`; without it the checks that need it are skipped
 with an INFO line, as in Fedora. The ai-memory lint is the skill's
-(`~/.claude/skills/ai-memory/scripts/lint.py`, or `AI_MEMORY_LINT`); the skill
+(`AI_MEMORY_LINT`, which the galdr module sets to the file in galdr's
+marketplace, else `~/.claude/skills/ai-memory/scripts/lint.py`); the skill
 is not part of ravnix, and without it the script warns that `AI/` went
 unchecked.
 

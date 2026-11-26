@@ -121,6 +121,13 @@ let
         == lib.genAttrs (map (n: "${n}@galdr") ten) (n: n == "galdr@galdr" || n == "prose@galdr");
     }
     {
+      name = "on, AI_MEMORY_LINT names galdr's lint through the link, for the shell and the user manager";
+      ok =
+        home.config.home.sessionVariables.AI_MEMORY_LINT == "${link}/plugins/ai-memory/skills/ai-memory/scripts/lint.py"
+        && home.config.systemd.user.sessionVariables.AI_MEMORY_LINT == home.config.home.sessionVariables.AI_MEMORY_LINT
+        && !(off.config.home.sessionVariables ? AI_MEMORY_LINT);
+    }
+    {
       name = "off, there is neither marketplace, plugin nor step";
       ok =
         !(off.config.programs.claude-code.settings ? extraKnownMarketplaces)

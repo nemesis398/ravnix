@@ -50,6 +50,7 @@ let
   cfg = config.ravnix.claude.galdr;
   store = self.packages.${pkgs.stdenv.hostPlatform.system}.galdr-marketplace;
   link = cfg.marketplace;
+  lintPath = "${link}/plugins/ai-memory/skills/ai-memory/scripts/lint.py";
   checkout = if cfg.checkout == null then "" else cfg.checkout;
   settingsFile = lib.escapeShellArg "${config.programs.claude-code.configDir}/settings.json";
   jq = lib.getExe pkgs.jq;
@@ -92,6 +93,12 @@ in
         lib.genAttrs store.plugins (_: false) // lib.genAttrs cfg.plugins (_: true)
       );
     };
+
+    # Where the ai-memory lint is, for vault-check and claude-telemetry: the
+    # skill no longer sits in ~/.claude/skills, it comes with the marketplace.
+    # The login shell and the user manager (the telemetry timers) both get it.
+    home.sessionVariables.AI_MEMORY_LINT = lintPath;
+    systemd.user.sessionVariables.AI_MEMORY_LINT = lintPath;
 
     home.activation.ravnixGaldrMarketplace =
       lib.hm.dag.entryBetween [ "claudeCodeSettings" ] [ "linkGeneration" ]
