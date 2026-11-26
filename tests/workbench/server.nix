@@ -2,7 +2,7 @@
 # the common module, as a user sits down at it. herdr's server runs and
 # answers, a pane of it has the user's tools, and the terminal programs of the
 # server are on the PATH (aerc, iamb, khal, vdirsyncer, podman, uv, node,
-# cargo, odin, lazygit). The Nextcloud sync, the calendar sync and Claude
+# cargo, go, odin, lazygit). The Nextcloud sync, the calendar sync and Claude
 # Code's Remote Control are user units that need a secret or a login the VM
 # does not have: they run here against stand-ins (an rbw that is locked or
 # not, a nextcloudcmd that records what it was given, a Radicale for CalDAV,
@@ -325,6 +325,7 @@ pkgs.testers.runNixOSTest (
                 "uv --version",
                 "node --version",
                 "cargo --version",
+                "go version",
                 "rustc --version",
                 "cc --version",
                 "odin version",

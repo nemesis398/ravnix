@@ -1,6 +1,6 @@
 # What development on the server needs: Podman, which runs the dev containers
 # as the user (rootless, no daemon), and the toolchains: uv for Python, node,
-# cargo with rustc and a C compiler to link with, and odin. lazygit comes with
+# cargo with rustc and a C compiler to link with, go, and odin. lazygit comes with
 # the common module. Nothing of the laptop's graphical side is installed.
 #
 # There is one Odin: the one lib/odin.nix builds ravnix's tools with, so the
@@ -29,6 +29,7 @@ in
     pkgs.cargo
     pkgs.rustc
     pkgs.gcc
+    pkgs.go
     odin
   ];
 }
