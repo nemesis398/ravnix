@@ -26,9 +26,10 @@ let
 
   # What a header or an environment value of a server may be. Claude Code
   # resolves ${NAME} in its own environment when it reads the config, so the
-  # value in the Nix store is the reference, and the token is in the
-  # environment of the one process that needs it (ravnix.shell.secretEnv puts
-  # it there). The reference may follow an authorization scheme, because that
+  # value in the Nix store is the reference, and the token is in Claude
+  # Code's environment (ravnix.shell.secretEnv puts it there), from which
+  # Claude Code resolves the reference; it is visible to the commands of every
+  # session. The reference may follow an authorization scheme, because that
   # is what a header looks like (`Bearer ${NAME}`); nothing else may stand
   # beside it, and a default (`${NAME:-x}`) is a place for a token to hide.
   reference = "([$][{][A-Za-z_][A-Za-z0-9_]*[}])";
