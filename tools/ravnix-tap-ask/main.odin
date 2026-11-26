@@ -13,6 +13,7 @@ FUZZEL :: #config(FUZZEL, "fuzzel")
 SETPRIV :: #config(SETPRIV, "setpriv")
 
 USAGE :: `usage: ravnix-tap-ask [--dry-run] [--root DIR] [--parent PID] [--user NAME] [--tty TTY]
+       ravnix-tap-ask askpass [PROMPT]
 
 Asks on the user's own screen, in a fuzzel popup, whether a sudo may wait for
 a tap on the security key. pam_exec runs it right before pam_u2f in sudo's auth
@@ -32,7 +33,12 @@ and the user's greetd session has a Sway.
 
 Exit status: 0 Allow was chosen, so pam_u2f runs; 1 refused over ssh, no
 popup, Deny, no answer in 30 s, or the popup failed, so pam_u2f is skipped;
-2 bad usage.`
+2 bad usage.
+
+askpass is ssh-agent's SSH_ASKPASS for a key loaded with ssh-add -c: with
+SSH_ASKPASS_PROMPT=confirm it shows the agent's PROMPT in the same popup, on
+the user's own session, and exits 0 on Allow and 1 otherwise. It prints
+nothing on standard output.`
 
 // run is the whole command, for the arguments after the program's name and
 // the PAM values of the environment, and returns the exit status.
@@ -102,5 +108,8 @@ run :: proc(args: []string, user, tty, pam_type: string) -> int {
 }
 
 main :: proc() {
+	if len(os.args) > 1 && os.args[1] == "askpass" {
+		os.exit(run_askpass(os.args[2:], os.get_env("SSH_ASKPASS_PROMPT", context.allocator)))
+	}
 	os.exit(run(os.args[1:], os.get_env("PAM_USER", context.allocator), os.get_env("PAM_TTY", context.allocator), os.get_env("PAM_TYPE", context.allocator)))
 }
