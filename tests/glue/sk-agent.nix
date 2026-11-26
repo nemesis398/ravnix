@@ -10,8 +10,13 @@
 #
 # Two plain keys stand in for the security key's handles (nixpkgs' test keys,
 # whose public halves are known while the test is evaluated): an ed25519
-# key, which the forge accepts, and an ECDSA one, which it does not know
-# and which huginn's user also logs in to muninn with.
+# key, the git key, which the forge accepts, and an ECDSA one, the sudo key
+# (use "sudo"), which huginn's user also logs in to muninn with, and which
+# the forge accepts too, so that offering it to a git host shows as a login.
+# The git key's label has quotes, a $( and an & in it, as a label may.
+# ravnix-tap-ask is stood in for by a script that logs how its askpass was
+# called, waits while /tmp/askpass/hold is there, and exits with the number
+# in /tmp/askpass/answer: the popup's Allow is 0, its Deny 1.
 # Every other key is made for this test alone, and the forge accepts each of
 # them too, so that a key used where it must not be shows as a login: a key
 # that is not on the list, the key in two stand-ins for an agent that holds
@@ -23,7 +28,11 @@
 #
 # What it checks:
 #   - huginn's agent holds the listed handles and nothing else, on a socket
-#     of its own (mode 600) apart from SSH_AUTH_SOCK; a handle that is
+#     of its own (mode 600) apart from SSH_AUTH_SOCK, each under its label
+#     and with confirm: a signature by either key runs the askpass, forced,
+#     with SSH_ASKPASS_PROMPT=confirm and one argument, ssh-agent's
+#     "Allow use of key LABEL?" and the key's fingerprint, and is made on
+#     its exit 0 and refused on its exit 1; no copy of a handle is left; a handle that is
 #     missing, or whose public half is not the listed one, is not loaded and
 #     the loading unit fails naming it, while the agent keeps the others; a
 #     killed agent comes back with its keys, over the socket it left behind,
@@ -35,7 +44,8 @@
 #     also with `-o IdentityAgent=` given as the brief writes it, and with
 #     a host name in other capitals; neither stand-in (rbw's agent, the
 #     Bitwarden desktop app's) gets a single request, and no other key logs
-#     in; the forwarded socket is the user's alone (mode 600), and another
+#     in, the sudo key included; a login waits for the laptop's askpass, and
+#     goes through when it allows and fails when it refuses; the forwarded socket is the user's alone (mode 600), and another
 #     user on muninn cannot use it;
 #   - with the forward gone (a socket left behind with no listener, no
 #     socket, a laptop frozen behind a live forward, an agent that is busy
@@ -44,7 +54,9 @@
 #     laptop and the reason, and again no other agent or key is tried;
 #   - an agent that holds a key that is not on the list: muninn refuses
 #     while that key is all it holds, and never offers it when the listed
-#     one is there too; an agent that holds no key is refused by name;
+#     one is there too; the same for the sudo key, which is on the list but
+#     not for git, also when the forge refuses the git key; an agent that
+#     holds no key is refused by name;
 #   - a second login session on muninn, without a forward of its own, uses
 #     the first one's, and the first still works once the second is gone;
 #   - the forward comes back after a drop, over the socket the drop left;
@@ -67,12 +79,15 @@ let
   # and their public halves as a file.
   standIn = rec {
     handle = "${home}/.ssh/keys/stand-in-sk";
+    label = ''git: "GitHub" & Forgejo's $(id)'';
     private = snakeoil.snakeOilEd25519PrivateKey;
     publicKey = snakeoil.snakeOilEd25519PublicKey;
     pub = pkgs.writeText "stand-in.pub" "${publicKey}\n";
   };
   second = rec {
     handle = "${home}/.ssh/keys/second-sk";
+    # The option's default for a sudo key.
+    label = "sudo on the server";
     private = snakeoil.snakeOilPrivateKey;
     publicKey = snakeoil.snakeOilPublicKey;
     pub = pkgs.writeText "second.pub" "${publicKey}\n";
@@ -84,9 +99,21 @@ let
   # the test is evaluated. A key generated in a derivation (like `keys`
   # below) would have to be read back with import-from-derivation, and this
   # public repository holds no private key of its own, so the login key is
-  # nixpkgs' ECDSA test key. The forge does not know this one, so no login
-  # there is ever made with it.
+  # nixpkgs' ECDSA test key, which is the sudo key's stand-in too.
   login = second;
+
+  # ravnix-tap-ask, stood in for: its askpass logs its arguments and
+  # SSH_ASKPASS_PROMPT, waits while the hold file is there, and exits with
+  # the answer file's number, 1 if there is none.
+  tapAsk = pkgs.writeShellScriptBin "ravnix-tap-ask" ''
+    d=/tmp/askpass
+    [ "$1" = askpass ] || exit 2
+    shift
+    printf 'ARGS=%s PROMPT=%s\n%s\n--\n' "$#" "''${SSH_ASKPASS_PROMPT-}" "$*" >>"$d/log" || exit 1
+    while [ -e "$d/hold" ]; do ${pkgs.coreutils}/bin/sleep 0.1; done
+    answer=$(<"$d/answer") || exit 1
+    exit "$answer"
+  '';
 
   # The keys made for this test: a key that is not on the list, the key in
   # the two stand-in agents (rbw's and the Bitwarden desktop app's), and
@@ -103,8 +130,11 @@ let
     warnings = lib.mkForce [ ];
     ravnix.editor.languages = lib.mkForce [ "nix" ];
     ravnix.skAgent.keys = lib.mkForce [
-      { inherit (standIn) handle publicKey; }
-      { inherit (second) handle publicKey; }
+      { inherit (standIn) handle publicKey label; }
+      {
+        inherit (second) handle publicKey;
+        use = "sudo";
+      }
     ];
     users.users.${user}.linger = true;
     system.stateVersion = "26.05";
@@ -112,8 +142,13 @@ let
 in
 pkgs.testers.runNixOSTest {
   name = "glue-sk-agent";
-  # The nodes read pkgs.ravnix; runNixOSTest sets node.pkgs itself.
-  node.pkgs = lib.mkForce (pkgs.extend self.overlays.default);
+  # The nodes read pkgs.ravnix; runNixOSTest sets node.pkgs itself. The
+  # stand-in takes ravnix-tap-ask's place.
+  node.pkgs = lib.mkForce (
+    (pkgs.extend self.overlays.default).extend (
+      _: prev: { ravnix = prev.ravnix // { ravnix-tap-ask = tapAsk; }; }
+    )
+  );
 
   nodes.forge =
     { pkgs, ... }:
@@ -210,6 +245,13 @@ pkgs.testers.runNixOSTest {
     KEYS = "${keys}"
     STAND_IN = "${standIn.handle}"
     SECOND = "${second.handle}"
+    LABELS = ${builtins.toJSON {
+      ${bare standIn.publicKey} = standIn.label;
+      ${bare second.publicKey} = second.label;
+    }}
+    GIT_LABEL = LABELS["${bare standIn.publicKey}"]
+    SUDO_LABEL = LABELS["${bare second.publicKey}"]
+    ASKPASS = "/tmp/askpass"
     LISTED = sorted(["${bare standIn.publicKey}", "${bare second.publicKey}"])
     # How huginn reaches muninn: the login key alone, and no ssh configuration.
     SSH = (
@@ -292,6 +334,33 @@ pkgs.testers.runNixOSTest {
         huginn.wait_until_fails("pgrep -u " + USER + " -x ssh")
 
 
+    def answer(code):
+        """What the stand-in askpass answers from now on: 0 allows, 1 refuses."""
+        as_user(huginn, "echo " + str(code) + " >" + ASKPASS + "/answer")
+
+
+    def asked():
+        """What the stand-in askpass was called with, since the last call."""
+        out = huginn.succeed("cat " + ASKPASS + "/log 2>/dev/null || true; rm -f " + ASKPASS + "/log")
+        return [e + "--\n" for e in out.split("--\n") if e]
+
+
+    def prompt(pub, label):
+        """The stand-in's log of ssh-agent's confirm prompt for a key."""
+        return (
+            "ARGS=1 PROMPT=confirm\nAllow use of key " + label + "?\n"
+            + "Key fingerprint " + fingerprint(pub) + ".\n--\n"
+        )
+
+
+    def forge_accepts(*pubs):
+        forge.succeed(
+            "install -d -m 700 -o git -g users ~git/.ssh"
+            + " && cat " + " ".join(pubs) + " >~git/.ssh/authorized_keys"
+            + " && chown git ~git/.ssh/authorized_keys && chmod 600 ~git/.ssh/authorized_keys"
+        )
+
+
     def forge_log():
         return forge.succeed("journalctl -u sshd.service -o cat --no-pager")
 
@@ -369,15 +438,15 @@ pkgs.testers.runNixOSTest {
         as_user(huginn, SSH + " muninn true")
         as_user(muninn, "install -D -m 600 " + KEYS + "/default ~/.ssh/id_ed25519 && chmod 700 ~/.ssh")
         as_user(muninn, "install -m 600 " + KEYS + "/bitwarden ~/.ssh/bitwarden")
-        forge.succeed(
-            "install -d -m 700 -o git -g users ~git/.ssh"
-            + " && cat ${standIn.pub} " + KEYS + "/extra.pub " + KEYS + "/bitwarden.pub " + KEYS + "/default.pub"
-            + " >~git/.ssh/authorized_keys"
-            + " && chown git ~git/.ssh/authorized_keys && chmod 600 ~git/.ssh/authorized_keys"
-            + " && su - git -c 'git init -q --bare alice/project.git'"
-        )
+        FORGE_KEYS = ["${standIn.pub}", "${second.pub}"] + [KEYS + "/" + n + ".pub" for n in ("extra", "bitwarden", "default")]
+        forge_accepts(*FORGE_KEYS)
+        forge.succeed("su - git -c 'git init -q --bare alice/project.git'")
         STAND_IN_FP = fingerprint("${standIn.pub}")
-        OTHER_FPS = [fingerprint(KEYS + "/" + n + ".pub") for n in ("extra", "bitwarden", "default")]
+        SECOND_FP = fingerprint("${second.pub}")
+        OTHER_FPS = [SECOND_FP] + [fingerprint(KEYS + "/" + n + ".pub") for n in ("extra", "bitwarden", "default")]
+        # The stand-in askpass allows, until a check says otherwise.
+        as_user(huginn, "mkdir -m 700 " + ASKPASS)
+        answer(0)
 
     with subtest("rbw's agent and the Bitwarden desktop app's, stood in for, hold a key the forge takes"):
         # decoy-rbw stands in for rbw's agent, at the socket SSH_AUTH_SOCK
@@ -430,6 +499,33 @@ pkgs.testers.runNixOSTest {
         state = after_loading(lambda: huginn.systemctl("restart sk-agent.service", user=USER))
         assert state == "active", state
         assert held() == LISTED, held()
+
+    with subtest("the agent asks its askpass before each signature, naming the key by its label"):
+        env = as_user(huginn, "systemctl --user show -p Environment --value sk-agent.service")
+        assert "SSH_ASKPASS_REQUIRE=force" in env.split(), env
+        askpass = [v for v in env.split() if v.startswith("SSH_ASKPASS=")][0].split("=", 1)[1]
+        huginn.succeed("grep -qxF " + shlex.quote("exec ${tapAsk}/bin/ravnix-tap-ask askpass \"$@\"") + " " + askpass)
+        # Each key is held under its label, the comment ssh-agent's prompt
+        # names it by.
+        lines = as_user(huginn, "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-add -L").splitlines()
+        comments = {" ".join(line.split(" ")[:2]): line.split(" ", 2)[2] for line in lines}
+        assert comments == LABELS, comments
+        # The copies the labels were given in are gone.
+        left = huginn.succeed("ls -A /run/user/" + uid(huginn))
+        assert "sk-agent-load" not in left, left
+        asked()
+        for pub, label in (("${standIn.pub}", GIT_LABEL), ("${second.pub}", SUDO_LABEL)):
+            sign = "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-keygen -q -Y sign -n test -f " + pub + " ~/signed"
+            as_user(huginn, "rm -f ~/signed.sig && echo data >~/signed")
+            as_user(huginn, sign + " </dev/null")
+            assert asked() == [prompt(pub, label)], pub
+            answer(1)
+            as_user(huginn, "rm -f ~/signed.sig")
+            status, out = as_user(huginn, sign + " </dev/null 2>&1", check=False)
+            assert status != 0, out
+            as_user(huginn, "test ! -e ~/signed.sig")
+            assert asked() == [prompt(pub, label)], pub
+            answer(0)
 
     with subtest("loading the keys again drops a key that was added by hand"):
         as_user(huginn, "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-add -q " + KEYS + "/extra")
@@ -499,6 +595,38 @@ pkgs.testers.runNixOSTest {
         logs_in("git -C ~/project push -q github HEAD:main")
         logs_in("git -C ~/project push -q forgejo HEAD:other")
         forge.succeed("su - git -c 'git -C alice/project.git rev-parse main other'")
+        entries = asked()
+        assert entries and all(e == prompt("${standIn.pub}", GIT_LABEL) for e in entries), entries
+
+    with subtest("a login on muninn waits for the laptop's askpass, and goes on only when it allows"):
+        as_user(huginn, "touch " + ASKPASS + "/hold")
+        before = forge_log()
+        as_user(
+            muninn,
+            "rm -f /tmp/waited && setsid -f sh -c "
+            + shlex.quote("SSH_AUTH_SOCK=" + RBW + " ssh git@github.com true; echo $? >/tmp/waited")
+            + " </dev/null >/dev/null 2>&1",
+        )
+        huginn.wait_until_succeeds("grep -q PROMPT=confirm " + ASKPASS + "/log", timeout=30)
+        muninn.sleep(3)
+        muninn.fail("test -e /tmp/waited")
+        assert "Accepted publickey" not in forge_log()[len(before):], "the forge let muninn in before the askpass answered"
+        huginn.succeed("rm " + ASKPASS + "/hold")
+        muninn.wait_until_succeeds("test -s /tmp/waited", timeout=30)
+        assert muninn.succeed("cat /tmp/waited").strip() == "0"
+        logged_in(before)
+        assert asked() == [prompt("${standIn.pub}", GIT_LABEL)]
+        # Refused: ssh and git fail at the forge, which lets nobody in.
+        answer(1)
+        for cmd in ("ssh git@github.com true", "git -C ~/project push -q github HEAD:refused"):
+            before = forge_log()
+            status, out, _ = on_muninn(cmd)
+            assert status != 0 and "Permission denied" in out, out
+            new = forge_log()[len(before):]
+            assert "Connection from" in new and "Accepted publickey" not in new, new
+            assert asked() == [prompt("${standIn.pub}", GIT_LABEL)], cmd
+        answer(0)
+        logs_in("ssh git@github.com true")
 
     with subtest("with the forward gone, the same commands fail at once, naming the laptop"):
         drop_forward()
@@ -528,7 +656,7 @@ pkgs.testers.runNixOSTest {
         # signature holds it until the touch: a stopped agent stands in.
         agent_pid = as_user(huginn, "systemctl --user show -p MainPID --value sk-agent.service").strip()
         huginn.succeed("kill -STOP " + agent_pid)
-        refused("ssh git@github.com true", "does not answer", "waiting for a touch")
+        refused("ssh git@github.com true", "does not answer", "waiting for its popup or a touch")
         huginn.succeed("kill -CONT " + agent_pid)
         logs_in("ssh git@github.com true")
 
@@ -547,15 +675,24 @@ pkgs.testers.runNixOSTest {
         as_user(huginn, agent + " ssh-add -q " + STAND_IN)
         logs_in("ssh git@github.com true")
         logs_in("git -C ~/project push -q forgejo HEAD:other")
-        # Nor when the forge refuses the listed key that the agent holds:
-        # ssh then gives up, and does not go on to the other key.
+        # The sudo key is on the list, and not for git: alone with the
+        # other key it is refused the same way.
         as_user(huginn, agent + " ssh-add -D && " + agent + " ssh-add -q " + SECOND + " " + KEYS + "/extra")
+        refused("ssh git@github.com true", "none of the keys")
+        # Nor is either offered when the forge refuses the git key that the
+        # agent holds beside them: ssh then gives up, and does not go on to
+        # the sudo key or the other, which the forge would take.
+        as_user(huginn, agent + " ssh-add -q " + STAND_IN)
+        forge_accepts(*[k for k in FORGE_KEYS if k != "${standIn.pub}"])
         before = forge_log()
         status, out, _ = on_muninn("ssh git@github.com true")
         assert status != 0 and "Permission denied" in out, out
         new = forge_log()[len(before):]
         assert "Connection from" in new, new
-        assert "Accepted publickey" not in new and fingerprint(KEYS + "/extra.pub") not in new, new
+        assert "Accepted publickey" not in new, new
+        for fp in (SECOND_FP, fingerprint(KEYS + "/extra.pub")):
+            assert fp not in new, (fp, new)
+        forge_accepts(*FORGE_KEYS)
         # A restart of the agent holds the list again, and only the list.
         state = after_loading(lambda: huginn.systemctl("restart sk-agent.service", user=USER))
         assert state == "active", state
