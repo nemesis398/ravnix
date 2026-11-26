@@ -433,15 +433,9 @@ that the step takes.
   later hand-added server whose name it lists. A run that fails after it
   wrote the state, on a held lock say, leaves names in the state that were
   never put in.
-- `prune-claude-tmp` prunes `/tmp/claude-<uid>` and nothing else, and
-  `PRUNE_TMP_ROOT` cannot move it. A Claude Code that puts its temporary
-  directory elsewhere leaves that one unpruned.
-- The refusal of a root reached through a symbolic link, a `/tmp` that is
-  one, has no test: the suite cannot make its own `/tmp` a link.
-- `prune-claude-tmp` sees a live session only by an open file, a working
-  directory or a change within `PRUNE_TMP_MAX_AGE_MIN`. A session idle for
-  longer than that, with nothing open in its folder, loses the folder.
-- `prune-claude-tmp` deletes as it goes: a `rm` that fails half-way leaves
-  part of a folder, and that folder is neither counted nor logged.
-- Two `prune-claude-tmp` runs at once may both report a folder that only
-  one of them deleted.
+- A rollback to a generation from before galdr brings ravnix's old hooks
+  back, while `settings.json` keeps galdr's marketplace and its plugins
+  turned on, because the merge never removes a key it no longer declares.
+  Every hook then runs twice until the next switch forward. Turn the
+  plugins off by hand (`claude plugin disable NAME@galdr`) if the rollback
+  is to stay.
