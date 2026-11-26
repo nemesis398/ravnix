@@ -39,7 +39,9 @@ in
 
     keys = mkOption {
       type = types.listOf (
-        types.submodule {
+        types.submodule (
+          { config, ... }:
+          {
           options = {
             handle = mkOption {
               type = ravnix.absolutePath;
@@ -61,8 +63,35 @@ in
                 other that the agent may hold.
               '';
             };
+            label = mkOption {
+              type = types.strMatching "[^\n]{1,60}";
+              example = "git: GitHub and Forgejo";
+              default = if config.use == "sudo" then "sudo on the server" else "git";
+              defaultText = lib.literalExpression ''if use == "sudo" then "sudo on the server" else "git"'';
+              description = ''
+                What the key is for, in words: the laptop's popup shows it
+                before each signature the agent makes with this key, so a
+                touch can be told apart (a git push from a sudo on the
+                server). One line of at most 60 characters.
+              '';
+            };
+            use = mkOption {
+              type = types.enum [
+                "git"
+                "sudo"
+              ];
+              default = "git";
+              description = ''
+                What the server uses the key for. `git`: ssh on the server
+                offers it to `ravnix.skAgent.hosts`. `sudo`: the server's sudo
+                accepts a signature by it through the forwarded agent (and
+                only by such a key), and ssh offers it to no host. Only a
+                security key (`sk-` type) may be `sudo`.
+              '';
+            };
           };
-        }
+          }
+        )
       );
       default = [ ];
       description = ''
