@@ -13,8 +13,12 @@
 # service or in a file of /etc/pam.d of its own, another key file or a key
 # command, the agent of SSH_AUTH_SOCK or another socket, another key in the
 # file or a file the account owns, a second pam_rssh line or one whose
-# arguments are commented out, another build of the module, and pam_rssh with
-# no sudo key at all.
+# arguments are commented out, inside a bracketed argument (the cue prompt's
+# text) or continued on the next line, settings that only a decoy in the
+# line names, an /etc/pam.d/sudo that is not sudo's PAM text, another build
+# of the module, and pam_rssh with no sudo key at all. With a sudo key, sudo
+# keeps no ticket: a later or narrower timestamp_timeout, a sudoers that
+# includes other files, another /etc/sudoers and sudo-rs are refused.
 #
 # On a running server (one VM, the server shape), with a stand-in agent that
 # signs as a security key would (an sk-ssh-ed25519 key made of nixpkgs' test
@@ -251,6 +255,66 @@ let
         account required pam_unix.so
       '';
       says = "security.pam.rssh";
+    };
+    "pam_rssh's key file and socket only as words in its cue prompt" = {
+      module.security.pam.rssh.settings = {
+        auth_key_file = lib.mkForce null;
+        ssh_agent_addr = lib.mkForce null;
+        cue_prompt = lib.mkForce "go auth_key_file=/etc/ravnix/sudo-keys ssh_agent_addr=/run/user/1000/sk-agent.sock ";
+      };
+      says = "do not name /etc/ravnix/sudo-keys";
+    };
+    "sudo's rule alone asking the agent of SSH_AUTH_SOCK" = {
+      module.security.pam.services.sudo.rules.auth.rssh.settings.ssh_agent_addr = lib.mkForce null;
+      says = "do not name /etc/ravnix/sudo-keys";
+    };
+    "sudo's PAM file with the arguments inside a bracketed argument" = {
+      module.security.pam.services.sudo.text = lib.mkForce ''
+        auth sufficient ${rsshSo} [cue_prompt=go auth_key_file=/etc/ravnix/sudo-keys ssh_agent_addr=/run/user/1000/sk-agent.sock ]
+        auth required pam_deny.so
+        account required pam_unix.so
+      '';
+      says = "not one pam_rssh line, for sudo, in the one form";
+    };
+    "sudo's pam_rssh line continued on the next" = {
+      module.security.pam.services.sudo.text = lib.mkForce ''
+        auth sufficient ${rsshSo} auth_key_file=/etc/ravnix/sudo-keys ssh_agent_addr=/run/user/1000/sk-agent.sock \
+          authorized_keys_command=/run/current-system/sw/bin/cat
+        auth required pam_deny.so
+        account required pam_unix.so
+      '';
+      says = "continued on the next";
+    };
+    "/etc/pam.d/sudo from somewhere else" = {
+      module.environment.etc."pam.d/sudo".source = lib.mkForce (
+        pkgs.writeText "other-sudo-pam" ''
+          auth sufficient pam_permit.so
+          account required pam_unix.so
+        ''
+      );
+      says = "/etc/pam.d/sudo is not security.pam.services.sudo's";
+    };
+    "another entry of /etc put at pam.d/sudo" = {
+      module.environment.etc.ravnix-sudo-pam = {
+        target = "pam.d//sudo";
+        text = ''
+          auth sufficient pam_permit.so
+        '';
+      };
+      says = "/etc/pam.d/sudo is not security.pam.services.sudo's";
+    };
+    "/etc/pam.d as a whole from somewhere else" = {
+      module.environment.etc."pam.d".source = "/home/${user}/pam.d";
+      says = "/etc/pam.d/sudo is not security.pam.services.sudo's";
+    };
+    "pam_rssh in a PAM file put into /etc under another name" = {
+      module.environment.etc.ravnix-direct = {
+        target = "pam.d/ravnix-direct";
+        text = ''
+          auth sufficient ${rsshSo} auth_key_file=/etc/ravnix/sudo-keys ssh_agent_addr=/run/user/1000/sk-agent.sock
+        '';
+      };
+      says = "not one pam_rssh line, for sudo, in the one form";
     };
     "a PAM file of its own with pam_rssh" = {
       module.security.pam.services.ravnix-other = {

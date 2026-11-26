@@ -160,7 +160,10 @@ let
   # keys, a file or command the account can steer, SSH_AUTH_SOCK (rbw's
   # agent, which signs without a touch), another socket. The PAM files are
   # read as written, so a text that replaces the rules is seen too, and only
-  # what comes before a # counts: PAM takes the rest as a comment. And sudo
+  # what comes before a # counts: PAM takes the rest as a comment. A line
+  # continued by a backslash is refused, words inside a bracketed argument
+  # count for nothing, the settings are compared themselves, and
+  # /etc/pam.d/sudo must be the text read. And sudo
   # must be nixpkgs' sudo (sudo-rs reads the same PAM file) with no ticket,
   # so that each sudo asks the laptop: every timestamp_timeout in its
   # sudoers is `Defaults timestamp_timeout=0` (a later one, or one for a
@@ -178,28 +181,88 @@ let
       inherit name;
       inherit (svc) text;
     }) (lib.filterAttrs (_: svc: svc.enable && svc.text != null) config.security.pam.services)
-    ++ lib.mapAttrsToList (name: file: {
-      name = lib.removePrefix "pam.d/" name;
+    ++ map (file: {
+      name = lib.removePrefix "pam.d/" (etcPlace file.target);
       inherit (file) text;
-    }) (lib.filterAttrs (name: file: lib.hasPrefix "pam.d/" name && file.enable && file.text != null) config.environment.etc);
+    }) (lib.filter (file: lib.hasPrefix "pam.d/" (etcPlace file.target) && file.enable && file.text != null) (lib.attrValues config.environment.etc));
+  # A PAM file's lines as PAM reads them: what comes before a #, and a line
+  # that ends in a backslash joined with the next, as one line that is
+  # marked continued.
+  pamLines =
+    text:
+    let
+      continues = line: builtins.match ".*[\\][[:space:]]*" line != null;
+      step =
+        acc: line:
+        if acc.open then
+          {
+            lines = lib.init acc.lines ++ [
+              {
+                text = (lib.last acc.lines).text + line;
+                continued = true;
+              }
+            ];
+            open = continues line;
+          }
+        else
+          {
+            lines = acc.lines ++ [
+              {
+                text = line;
+                continued = continues line;
+              }
+            ];
+            open = continues line;
+          };
+    in
+    (lib.foldl' step {
+      lines = [ ];
+      open = false;
+    } (map (line: lib.head (lib.splitString "#" line)) (lib.splitString "\n" text))).lines;
   rsshLines = lib.concatMap (
     file:
     map (line: {
       inherit (file) name;
+      inherit (line) continued;
       # The arguments PAM reads, with a space at the end to match a word.
-      args = "${lib.head (lib.splitString "#" line)} ";
-    }) (lib.filter (lib.hasInfix "rssh") (lib.splitString "\n" file.text))
+      args = "${line.text} ";
+    }) (lib.filter (line: lib.hasInfix "rssh" line.text) (pamLines file.text))
   ) pamFiles;
   occurrences = word: text: lib.length (lib.splitString word text) - 1;
+  # The arguments outside brackets: PAM takes [ ... ] (with \] for a ]) as
+  # one argument, so words inside one, in cue_prompt's text say, set
+  # nothing. A [ left over is a bracket PAM would read to the end.
+  unbracketed =
+    args:
+    lib.concatStringsSep " " (lib.filter builtins.isString (builtins.split "\\[([^]\\\\]|\\\\.)*]" args));
   rsshLineOk =
     l:
+    let
+      words = unbracketed l.args;
+    in
     l.name == "sudo"
+    && !l.continued
     && lib.hasPrefix "auth sufficient ${rsshSo} " l.args
-    && occurrences "auth_key_file=" l.args == 1
-    && lib.hasInfix " auth_key_file=/etc/ravnix/sudo-keys " l.args
-    && occurrences "ssh_agent_addr=" l.args == 1
-    && lib.hasInfix " ssh_agent_addr=${agentSocket} " l.args
+    && !lib.hasInfix "[" words
+    && occurrences "auth_key_file=" words == 1
+    && lib.hasInfix " auth_key_file=/etc/ravnix/sudo-keys " words
+    && occurrences "ssh_agent_addr=" words == 1
+    && lib.hasInfix " ssh_agent_addr=${agentSocket} " words
     && !lib.hasInfix "authorized_keys_command" l.args;
+  # The settings themselves, pam_rssh's and those of sudo's rule, which
+  # nixpkgs writes into the line.
+  settingsOk = lib.all (
+    settings:
+    (settings.auth_key_file or null) == "/etc/ravnix/sudo-keys"
+    && (settings.ssh_agent_addr or null) == agentSocket
+    && (settings.authorized_keys_command or null) == null
+  ) [
+    rssh.settings
+    (config.security.pam.services.sudo.rules.auth.rssh.settings or { })
+  ];
+  # /etc/pam.d/sudo is the text read above: nixpkgs' PAM module alone puts
+  # it there, and nothing replaces /etc/pam.d as a whole.
+  pamSudoOk = etcOnlyFrom "pam.d/sudo" "security/pam.nix" && etcAt "pam.d" == [ ];
   sudoKeysFile = pkgs.writeText "ravnix-sudo-keys" (lib.concatLines (map bareKey sudoKeys));
   keyFiles = lib.filter (
     file: file.enable && lib.elem file.target [
@@ -272,6 +335,9 @@ let
       ++ lib.optional (!nixpkgsSudo) "sudo is not nixpkgs' sudo (security.sudo on, security.sudo-rs off)"
       ++ lib.optional (nixpkgsSudo && !noTicket) "sudo may keep a ticket (every timestamp_timeout in its sudoers is to be Defaults timestamp_timeout=0, with no file included, and /etc/sudoers security.sudo's)"
       ++ lib.optional (lib.length rsshLines != 1 || !lib.all rsshLineOk rsshLines) "not one pam_rssh line, for sudo, in the one form"
+      ++ lib.optional (lib.any (l: l.continued) rsshLines) "a pam_rssh line continued on the next (a backslash at its end)"
+      ++ lib.optional (!settingsOk) "security.pam.rssh.settings, or those of sudo's rule, do not name /etc/ravnix/sudo-keys and the forwarded socket alone, without a key command"
+      ++ lib.optional (!pamSudoOk) "/etc/pam.d/sudo is not security.pam.services.sudo's (another module defines it, or another entry of environment.etc lands on it or on /etc/pam.d)"
       ++ lib.optional (!keyFileOk) "/etc/ravnix/sudo-keys is not the store file of exactly the sudo keys";
   rsshOk = rsshProblems == [ ];
 
