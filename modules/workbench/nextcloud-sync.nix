@@ -110,6 +110,8 @@ in
         };
       in
       {
+        # The sync now instead of in up to five minutes (./nextcloud-sync-now.nix).
+        home.packages = [ (import ./nextcloud-sync-now.nix { inherit pkgs; }) ];
         systemd.user.services.nextcloud-sync = {
           Unit = {
             Description = "Nextcloud: sync ${lib.concatStringsSep ", " cfg.folders} with the copy here";

@@ -390,10 +390,16 @@ pkgs.testers.runNixOSTest (
             assert user_ctl("is-failed nextcloud-sync.service", False)[1].strip() == "failed"
             assert "locked" in user_journal("nextcloud-sync.service"), user_journal("nextcloud-sync.service")
             machine.fail("test -e " + HOME + "/nextcloudcmd.log")
+            # nextcloud-sync-now fails the same way and shows the unit's words.
+            code, out = as_user("XDG_RUNTIME_DIR=/run/user/$(id -u) nextcloud-sync-now 2>&1", False)
+            assert code == 1, (code, out)
+            assert "locked" in out, out
 
         with subtest("the Nextcloud sync hands its password to nextcloudcmd in the environment"):
             as_user("rm -f ~/rbw-locked ~/rbw.log")
-            user_ctl("start nextcloud-sync.service")
+            # Started by nextcloud-sync-now, which waits for the run.
+            out = as_user("XDG_RUNTIME_DIR=/run/user/$(id -u) nextcloud-sync-now")
+            assert "synced" in out, out
             log = as_user("cat ~/nextcloudcmd.log").splitlines()
             runs = [i for i, l in enumerate(log) if l == "RUN"]
             assert len(runs) == len(${builtins.toJSON me.ravnix.nextcloud.folders}), log
