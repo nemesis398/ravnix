@@ -230,17 +230,17 @@ let
     accent = theme.accent;
   };
 
-  # Helium's frame in the theme (packages/helium-theme): an unpacked Chromium
-  # theme in the roles and the accent, which the wrapper of the Helium on the
-  # PATH loads at every start (--load-extension), so there is no click at
-  # helium://extensions. The headless Helium of the Chrome DevTools MCP server
-  # does not load it.
   # The Nextcloud client with the roles in its QML style and its settings
   # window (packages/nextcloud-client).
   nextcloudClient = pkgs.ravnix.nextcloud-client.override {
     theme = { inherit (theme) palette roles font; };
   };
 
+  # Helium's frame in the theme (packages/helium-theme): an unpacked Chromium
+  # theme in the roles and the accent, which the wrapper of the Helium on the
+  # PATH loads at every start (--load-extension), so there is no click at
+  # helium://extensions. The headless Helium of the Chrome DevTools MCP server
+  # does not load it.
   themeExtension = pkgs.ravnix.helium-theme.override {
     theme = { inherit (theme) palette roles; };
   };

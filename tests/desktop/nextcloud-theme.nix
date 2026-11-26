@@ -15,8 +15,9 @@
 #   - has the host install the patched client, in the profile and as the
 #     service's package.
 #
-# A client update that moves a patched line stops the build of the package (and
-# so this check): every replacement fails when its text is missing.
+# A client update that moves a patched line fails this check, which runs the
+# same patch on its own copy of the source, and the package's build: every
+# replacement fails when its text is missing.
 {
   self,
   inputs,

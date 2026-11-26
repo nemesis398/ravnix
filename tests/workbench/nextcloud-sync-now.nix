@@ -1,4 +1,4 @@
-# nextcloud-sync-now (modules/workbench/nextcloud-sync-now.bash): it starts
+# nextcloud-sync-now (modules/workbench/nextcloud-sync-now.nix): it starts
 # the user unit nextcloud-sync.service and waits for it, says when the sync
 # is done, and on a failed run shows the unit's last journal lines and fails.
 # systemctl and journalctl are stand-ins that record their arguments.

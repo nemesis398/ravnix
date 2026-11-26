@@ -143,6 +143,8 @@ let
     ${styleLines}
     # The literal radii of the other views (status rows, text fields, wizard).
     find src/gui -name '*.qml' -print0 | xargs -0 sed -i -E 's/^( *radius: )[1-9][0-9]*$/\10/'
+    # A search pattern, not a radius: split so that tools/check-style does not
+    # read "border-radius: 1" here as a rounded corner of ours.
     corner=border-radius
     grep -q "$corner: [1-9]" src/gui/settingsdialog.cpp || { echo "settingsdialog.cpp has no rounded corner: the client moved it" >&2; exit 1; }
     sed -i -E "s/$corner: [0-9]+px/$corner: 0/g" src/gui/settingsdialog.cpp
