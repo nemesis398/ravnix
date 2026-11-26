@@ -8,11 +8,16 @@
 # from huginn to muninn, which forwards the agent's socket as
 # ravnix.skAgent.socket says, the way Task 5.2's connection will.
 #
-# Two plain keys stand in for the security key's handles (nixpkgs' test keys,
-# whose public halves are known while the test is evaluated): an ed25519
-# key, the git key, which the forge accepts, and an ECDSA one, the sudo key
-# (use "sudo"), which huginn's user also logs in to muninn with, and which
-# the forge accepts too, so that offering it to a git host shows as a login.
+# Two keys stand in for the security key's handles, with public halves that
+# are known while the test is evaluated: the git key is a plain key,
+# nixpkgs' ed25519 test key, which the forge accepts; the sudo key (use
+# "sudo", which must be a security key's) is a real sk-ssh-ed25519 handle
+# with no token behind it, built for nixpkgs' ed25519 test public key with
+# the application "ssh:" (helpers/sk-handle.py), so the agent loads it and
+# asks its askpass before it signs, and the signature then fails for want
+# of the token. The forge accepts the sudo key too, so that offering it to
+# a git host shows in the forge's log. huginn's user logs in to muninn with
+# a key of its own, nixpkgs' ECDSA test key, which is not on the list.
 # The git key's label has quotes, a $( and an & in it, as a label may.
 # ravnix-tap-ask is stood in for by a script that logs how its askpass was
 # called, waits while /tmp/askpass/hold is there, and exits with the number
@@ -31,8 +36,10 @@
 #     of its own (mode 600) apart from SSH_AUTH_SOCK, each under its label
 #     and with confirm: a signature by either key runs the askpass, forced,
 #     with SSH_ASKPASS_PROMPT=confirm and one argument, ssh-agent's
-#     "Allow use of key LABEL?" and the key's fingerprint, and is made on
-#     its exit 0 and refused on its exit 1; no copy of a handle is left; a handle that is
+#     "Allow use of key LABEL?" and the key's fingerprint; the git key's is
+#     made on its exit 0, and neither is made on its exit 1; the sudo key's,
+#     allowed, goes on to the token, which is not there, and fails only
+#     after the askpass answered; no copy of a handle is left; a handle that is
 #     missing, or whose public half is not the listed one, is not loaded and
 #     the loading unit fails naming it, while the agent keeps the others; a
 #     killed agent comes back with its keys, over the socket it left behind,
@@ -55,8 +62,10 @@
 #   - an agent that holds a key that is not on the list: muninn refuses
 #     while that key is all it holds, and never offers it when the listed
 #     one is there too; the same for the sudo key, which is on the list but
-#     not for git, also when the forge refuses the git key; an agent that
-#     holds no key is refused by name;
+#     not for git, also when the forge refuses the git key (and the forge's
+#     log, which names an offered key by its fingerprint, does name the sudo
+#     key and the other one when ssh offers them); an agent that holds no
+#     key is refused by name;
 #   - a second login session on muninn, without a forward of its own, uses
 #     the first one's, and the first still works once the second is gone;
 #   - the forward comes back after a drop, over the socket the drop left;
@@ -88,19 +97,56 @@ let
     handle = "${home}/.ssh/keys/second-sk";
     # The option's default for a sudo key.
     label = "sudo on the server";
-    private = snakeoil.snakeOilPrivateKey;
-    publicKey = snakeoil.snakeOilPublicKey;
+    private = "${skHandle}/handle";
+    # nixpkgs' ed25519 test public key as a security key's, application
+    # "ssh:": tests/glue/sk-sudo.nix's skStandIn. skHandle checks that the
+    # handle it builds is this key's.
+    publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDPQXmEVMVLmeFRyafKMVWgPDkv8/uRBTwmcEDatZzMDAAAABHNzaDo= sudo-stand-in";
     pub = pkgs.writeText "second.pub" "${publicKey}\n";
   };
 
-  # huginn's user logs in to muninn with the second stand-in's key: the
-  # server shape takes the account's keys from the configuration alone,
-  # never from ~/.ssh/authorized_keys, so the public half is needed while
-  # the test is evaluated. A key generated in a derivation (like `keys`
-  # below) would have to be read back with import-from-derivation, and this
-  # public repository holds no private key of its own, so the login key is
-  # nixpkgs' ECDSA test key, which is the sudo key's stand-in too.
-  login = second;
+  # The sudo key's handle. A handle holds no secret (the public key, the
+  # application, the flags, the token's key handle and a reserved string),
+  # so one is written for a known public key; the build checks that
+  # ssh-keygen -y gives exactly the listed public half and that ssh-add
+  # loads it. Only a signature needs the token, and there is none.
+  skHandle =
+    pkgs.runCommand "sk-agent-test-sudo-handle"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.openssh
+        ];
+      }
+      ''
+        mkdir "$out"
+        python3 -I ${./helpers/sk-handle.py} ${lib.escapeShellArg snakeoil.snakeOilEd25519PublicKey} ssh: "$out/handle"
+        want=${lib.escapeShellArg (bare second.publicKey)}
+        check() {
+          if [ "$2" != "$want" ]; then
+            printf '%s gives\n  %s\nnot the listed\n  %s\n' "$1" "$2" "$want" >&2
+            exit 1
+          fi
+        }
+        check "the built handle.pub" "$(cat "$out/handle.pub")"
+        check "ssh-keygen -y" "$(ssh-keygen -y -f "$out/handle" </dev/null)"
+        eval "$(ssh-agent -s -a "$TMPDIR/agent.sock")" >/dev/null
+        ssh-add -q "$out/handle" </dev/null
+        check "ssh-add -L" "$(ssh-add -L | cut -d' ' -f1,2)"
+        kill "$SSH_AGENT_PID"
+      '';
+
+  # huginn's user logs in to muninn with a key of its own, which is not on
+  # ravnix.skAgent.keys: the server shape takes the account's keys from the
+  # configuration alone, never from ~/.ssh/authorized_keys, so the public
+  # half is needed while the test is evaluated. A key generated in a
+  # derivation (like `keys` below) would have to be read back with
+  # import-from-derivation, and this public repository holds no private key
+  # of its own, so the login key is nixpkgs' ECDSA test key.
+  login = {
+    private = snakeoil.snakeOilPrivateKey;
+    publicKey = snakeoil.snakeOilPublicKey;
+  };
 
   # ravnix-tap-ask, stood in for: its askpass logs its arguments and
   # SSH_ASKPASS_PROMPT, waits while the hold file is there, and exits with
@@ -188,7 +234,12 @@ pkgs.testers.runNixOSTest {
       # when the test runs interactively; the server shape refuses a root
       # password, and the driver needs none.
       users.users.root.hashedPasswordFile = lib.mkForce null;
-      users.users.${user}.openssh.authorizedKeys.keys = [ login.publicKey ];
+      users.users.${user} = {
+        openssh.authorizedKeys.keys = [ login.publicKey ];
+        # The sudo key makes sudo ask the forwarded agent, at a path with the
+        # uid in it (modules/glue/sk-sudo.nix), so the server needs it set.
+        uid = 1000;
+      };
       # Keep rbw's agent from starting with the user's manager (Task 4.3, the
       # server shape brings it). The decoy at rbw's socket stands in for rbw's
       # agent, which in the VM is locked, has no vault and refuses an added
@@ -353,6 +404,29 @@ pkgs.testers.runNixOSTest {
         )
 
 
+    def sign(pub):
+        return "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-keygen -q -Y sign -n test -f " + pub + " ~/signed"
+
+
+    def agent_log():
+        return huginn.succeed("journalctl -o cat --no-pager _SYSTEMD_USER_UNIT=sk-agent.service")
+
+
+    def presence(pub):
+        """The stand-in's log of the notice ssh-agent runs the askpass with
+        while it waits for a key's touch."""
+        return "ARGS=1 PROMPT=none\nConfirm user presence for key ED25519-SK " + fingerprint(pub) + "\n--\n"
+
+
+    def asked_with_touch(pub, label):
+        """asked(), for the sudo key's signature that the askpass allowed:
+        the confirm prompt, then the notice ssh-agent runs the askpass with
+        while it waits for a touch. ssh-agent ends that notice itself, as soon
+        as the token is found missing, so it may end before it is logged."""
+        entries = asked()
+        assert entries[:1] == [prompt(pub, label)] and entries[1:] in ([], [presence(pub)]), entries
+
+
     def forge_accepts(*pubs):
         forge.succeed(
             "install -d -m 700 -o git -g users ~git/.ssh"
@@ -514,18 +588,45 @@ pkgs.testers.runNixOSTest {
         left = huginn.succeed("ls -A /run/user/" + uid(huginn))
         assert "sk-agent-load" not in left, left
         asked()
+        as_user(huginn, "echo data >~/signed")
         for pub, label in (("${standIn.pub}", GIT_LABEL), ("${second.pub}", SUDO_LABEL)):
-            sign = "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-keygen -q -Y sign -n test -f " + pub + " ~/signed"
-            as_user(huginn, "rm -f ~/signed.sig && echo data >~/signed")
-            as_user(huginn, sign + " </dev/null")
-            assert asked() == [prompt(pub, label)], pub
+            if pub == "${standIn.pub}":
+                # The git key's stand-in is a plain key: allowed, it signs.
+                as_user(huginn, "rm -f ~/signed.sig")
+                as_user(huginn, sign(pub) + " </dev/null")
+                assert asked() == [prompt(pub, label)], pub
             answer(1)
             as_user(huginn, "rm -f ~/signed.sig")
-            status, out = as_user(huginn, sign + " </dev/null 2>&1", check=False)
+            status, out = as_user(huginn, sign(pub) + " </dev/null 2>&1", check=False)
             assert status != 0, out
             as_user(huginn, "test ! -e ~/signed.sig")
             assert asked() == [prompt(pub, label)], pub
             answer(0)
+        # The sudo key, allowed: the agent waits for the askpass, then goes
+        # on to the token, which is not there, and the signature fails.
+        as_user(huginn, "rm -f ~/signed.sig ~/signed.rc && touch " + ASKPASS + "/hold")
+        before = agent_log()
+        as_user(
+            huginn,
+            "setsid -f sh -c "
+            + shlex.quote(sign("${second.pub}") + " </dev/null >~/signed.out 2>&1; echo $? >~/signed.rc")
+            + " </dev/null >/dev/null 2>&1",
+        )
+        huginn.wait_until_succeeds("grep -q PROMPT=confirm " + ASKPASS + "/log", timeout=30)
+        huginn.sleep(2)
+        as_user(huginn, "test ! -e ~/signed.rc")
+        huginn.succeed("rm " + ASKPASS + "/hold")
+        huginn.wait_until_succeeds("test -s " + HOME + "/signed.rc", timeout=30)
+        status = as_user(huginn, "cat ~/signed.rc").strip()
+        out = as_user(huginn, "cat ~/signed.out")
+        assert status != "0", out
+        as_user(huginn, "test ! -e ~/signed.sig")
+        asked_with_touch("${second.pub}", SUDO_LABEL)
+        # It failed where the token was to sign, after the askpass allowed:
+        # no device to sign with.
+        new = agent_log()[len(before):]
+        print("the agent, on the sudo key's signature:\n" + new)
+        assert "sshkey_sign: device not found" in new, new
 
     with subtest("loading the keys again drops a key that was added by hand"):
         as_user(huginn, "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-add -q " + KEYS + "/extra")
@@ -684,6 +785,23 @@ pkgs.testers.runNixOSTest {
         # the sudo key or the other, which the forge would take.
         as_user(huginn, agent + " ssh-add -q " + STAND_IN)
         forge_accepts(*[k for k in FORGE_KEYS if k != "${standIn.pub}"])
+        # The forge's log names a key that is offered to it by its
+        # fingerprint, the sudo key's too: offered by ssh without the
+        # module's configuration, both show. Else their absence below would
+        # prove nothing.
+        asked()
+        before = forge_log()
+        on_muninn(
+            "ssh -F /dev/null -o StrictHostKeyChecking=accept-new -o IdentityAgent=" + sock(muninn)
+            + " -o IdentitiesOnly=yes -i ${second.pub} -i " + KEYS + "/extra.pub git@github.com true"
+        )
+        new = forge_log()[len(before):]
+        for fp in (SECOND_FP, fingerprint(KEYS + "/extra.pub")):
+            assert fp in new, (fp, new)
+        # The agent holds the sudo key as added by hand here, without
+        # confirm: it asked for no Allow, only perhaps for the touch.
+        entries = asked()
+        assert entries in ([], [presence("${second.pub}")]), entries
         before = forge_log()
         status, out, _ = on_muninn("ssh git@github.com true")
         assert status != 0 and "Permission denied" in out, out
