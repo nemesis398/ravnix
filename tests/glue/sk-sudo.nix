@@ -8,7 +8,9 @@
 # takes no sudo ticket; without such a key, or on the laptop, nothing of it
 # is there. A sudo key that is no security key's fails, on either shape, by
 # its type word or by the type its base64 holds (an sk- word on a plain key),
-# and so does a server whose account has no fixed uid. And the deploy assertion
+# and so does a server whose account has no fixed uid, or where the sudo key
+# signs in somewhere: a user's authorized key, a deploy key, a git key. And
+# the deploy assertion
 # refuses every other form: security.pam.sshAgentAuth, pam_rssh for another
 # service or in a file of /etc/pam.d of its own, another key file or a key
 # command, the agent of SSH_AUTH_SOCK or another socket, another key in the
@@ -202,6 +204,34 @@ let
         swappedSudoKey
       ];
       says = "not a security key's";
+    };
+    "the sudo key among the account's login keys" = {
+      module.users.users.${user}.openssh.authorizedKeys.keys = [
+        "from=\"192.0.2.1\" ${sudoKey.publicKey}"
+      ];
+      says = "to sign in nowhere";
+    };
+    "the sudo key as another user's login key" = {
+      module.users.users.ravnix-other = {
+        isNormalUser = true;
+        openssh.authorizedKeys.keys = [ (bare sudoKey.publicKey) ];
+      };
+      says = "to sign in nowhere";
+    };
+    "the sudo key as a deploy key" = {
+      module.ravnix.server.deployKeys = [ sudoKey.publicKey ];
+      says = "to sign in nowhere";
+    };
+    "the sudo key listed again for git" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        sudoKey
+        (sudoKey // {
+          handle = "/home/${user}/.ssh/keys/sudo-again";
+          use = "git";
+        })
+      ];
+      says = "to sign in nowhere";
     };
     "an account with no fixed uid" = {
       module.users.users.${user}.uid = lib.mkForce null;

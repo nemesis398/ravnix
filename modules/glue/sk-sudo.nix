@@ -53,7 +53,10 @@
 #   - Ask the forwarded agent to sign anything else with the sudo key, and
 #     the laptop shows "sudo on the server" for it. So the sudo key must sign
 #     in nowhere: no authorized_keys, no git host (ssh on the server offers
-#     it to none, modules/glue/sk-agent.nix).
+#     it to none, modules/glue/sk-agent.nix). The server asserts what it
+#     sees of that: the key is no user's authorized key, no deploy key, no
+#     key for git and not the signing key. A git host or another machine
+#     that takes it is beyond what the configuration sees.
 #   - Put any socket or link at /run/user/<uid>/sk-agent.sock. sudo, as root,
 #     connects to it and speaks the agent protocol to whatever is there: a
 #     request for the keys and a request to sign the challenge, nothing else.
@@ -95,6 +98,20 @@ let
   notSecurityKeys = lib.filter (k: !isSecurityKey k.publicKey) sudoKeys;
   typeOf = key: lib.head (lib.splitString " " key);
   server = config.ravnix.shape == "server" && sudoKeys != [ ];
+
+  # Every key line the server signs in with, or offers a git host: each
+  # user's authorized keys, the deploy keys, the keys for git and the
+  # signing key. A sudo key whose base64 is a word of one of them signs in
+  # somewhere. (Key files that users.users.*.openssh.authorizedKeys.keyFiles
+  # names are not read.)
+  signInLines =
+    lib.concatMap (u: u.openssh.authorizedKeys.keys) (lib.attrValues config.users.users)
+    ++ config.ravnix.server.deployKeys
+    ++ map (k: k.publicKey) (lib.filter (k: k.use != "sudo") cfg.keys)
+    ++ [ config.ravnix.user.signingKey ];
+  wordsOf = line: lib.filter (w: builtins.isString w && w != "") (builtins.split "[[:space:]]+" line);
+  blobOf = key: lib.elemAt (lib.splitString " " key) 1;
+  signsIn = k: lib.any (line: lib.elem (blobOf k.publicKey) (wordsOf line)) signInLines;
 in
 {
   config = lib.mkMerge [
@@ -113,7 +130,11 @@ in
           assertion = uid != null;
           message = "ravnix.skAgent.keys has a sudo key, and users.users.${user}.uid is not set: sudo asks the forwarded agent at /run/user/<uid>/${cfg.socket}, and pam_rssh cannot learn the uid by itself. Set it to the account's uid on the server (id -u).";
         }
-      ];
+      ]
+      ++ map (k: {
+        assertion = !signsIn k;
+        message = "ravnix.skAgent.keys[${toString k.index}] is a sudo key, and the same key signs in on the server or is offered to a git host: it is among users.users.*.openssh.authorizedKeys.keys, ravnix.server.deployKeys, the keys with use = \"git\" or ravnix.user.signingKey. The laptop shows \"${k.label}\" for every signature the server asks of it, so a login with it would look like a sudo there. The sudo key is to sign in nowhere: give it a key of its own.";
+      }) sudoKeys;
 
       # hosts/server/deploy.nix builds the same file and compares the two.
       environment.etc."ravnix/sudo-keys".source = pkgs.writeText "ravnix-sudo-keys" (
