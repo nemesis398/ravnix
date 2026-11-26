@@ -18,7 +18,11 @@ never sudo.
 
 ```sh
 ravnix-tap-ask [--dry-run] [--root DIR] [--parent PID] [--user NAME] [--tty TTY]
+ravnix-tap-ask askpass [PROMPT]
 ```
+
+The second form is ssh-agent's `SSH_ASKPASS` for the keys loaded with
+`ssh-add -c`: the same popup before each signature (see "askpass" below).
 
 pam_exec runs it as root, right before pam_u2f in sudo's auth stack and in no
 other:
@@ -136,6 +140,59 @@ tests and the bench. `--parent`, `--user` and `--tty` stand in for sudo's
 pid, `PAM_USER` and `PAM_TTY`. None of the flags is in the PAM line, and a
 user who runs the program has no privilege to gain from them.
 
+## askpass: a popup before each signature
+
+ssh-agent runs `SSH_ASKPASS` before each signature by a key that `ssh-add
+-c` loaded, with its prompt as the one argument and
+`SSH_ASKPASS_PROMPT=confirm` in the environment, and signs only when it
+exits 0 with nothing (or `yes`) on standard output. The prompt is
+ssh-agent's own text, the key's comment and its fingerprint:
+
+```
+Allow use of key git: GitHub and Forgejo?
+Key fingerprint SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU.
+```
+
+`ravnix-tap-ask askpass PROMPT` shows it in the sudo mode's popup and
+prints nothing on standard output, so its exit status alone decides:
+
+| Exit | When |
+| --- | --- |
+| 0 | the popup's Allow was chosen, a second or more after it opened |
+| 1 | `SSH_ASKPASS_PROMPT` is not exactly `confirm` (a passphrase, or ssh-agent's `none` notice); no prompt, more than one argument, a prompt that is empty, only whitespace or not UTF-8; a prompt over 400 bytes or 6 lines; the agent's uid is not in `/etc/passwd`; a `swaylock` of that uid runs; no Sway of that uid's greetd session listens on a Wayland socket; Deny, Esc or a click elsewhere; no answer in 30 seconds; an Allow sooner than a second; the popup did not start or printed what fuzzel never prints |
+
+Bad usage exits 1 as well, which ssh-agent takes as a refusal. The reason
+for a refusal goes to standard error, which is the agent's journal.
+
+The user is the agent's own, by its real uid. Its lock screen and its
+session's Wayland socket are found the way the sudo mode finds them (steps 6
+and 7 above), in `/proc` and `/run`, and never in the agent's environment:
+the agent may have started before the session's variables were imported,
+and a `WAYLAND_DISPLAY` there could name any socket. fuzzel runs directly,
+as the agent runs, without setpriv (which cannot clear the groups without
+root), with the same flags as in the sudo mode plus `--mesg-mode=wrap`, so a
+long line wraps even where the user's config says `expand`, and with the
+same environment: the session and nothing else.
+
+A prompt that the popup cannot show whole is refused, not cut: over 400
+bytes or 6 lines (ssh-agent's own is two lines and under 200 bytes with a
+label of 60), or invalid UTF-8, whose bytes the popup could only replace.
+Each line is made safe as the sudo mode's command is: a control or format
+character becomes `?`. ssh-agent's lines are indented by two spaces under
+the popup's own, which start at the margin, so a key's comment cannot fake
+one of them:
+
+```
+ssh-agent asks for a signature
+
+  Allow use of key git: GitHub and Forgejo?
+  Key fingerprint SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU.
+
+Allow, then touch the key. Deny, Esc or 30 s: no signature.
+```
+
+The FIDO key is not looked for: without it, the signature after Allow fails.
+
 ## Why fuzzel, and why Odin
 
 fuzzel and not zenity. fuzzel is already the menu behind every popup of the
@@ -186,6 +243,16 @@ input, and answer as the test says. The tests cover:
   does not start, and no answer, which is killed after the timeout.
 - **The origin of a local sudo**: a terminal; a program without a terminal;
   a loop in the process tree; a sudo whose parent is gone.
+- **askpass**: the session found in the system while the test runner's
+  environment has none; the prompt shown indented and whole; fuzzel run
+  without setpriv, with `--mesg-mode=wrap` and the session's environment;
+  Allow signs, and Deny, Esc, a too-soon Allow, `yes`, too much output, a
+  crash, no answer and a popup that does not start refuse; a locked screen;
+  no session, the session's Sway gone, root's agent, an unknown uid; every
+  `SSH_ASKPASS_PROMPT` but `confirm`; no prompt, two, an empty, a blank and
+  an invalid UTF-8 one; one byte over 400, ssh-agent's 1023, seven lines,
+  while 400 bytes and six lines are shown; controls, bidi and zero-width
+  characters as `?`, and a forged popup line kept indented; bad usage exits 1.
 - **The popup itself**: the command shown safely (controls, bidi, zero-width
   and tag characters replaced, other scripts kept); the message; setpriv's
   drop to the user's uid and gid; fuzzel's flags; its input; its environment
@@ -230,3 +297,22 @@ the run reads every file a real one reads and stops before the popup.
   itself writes no log line.
 - **One Sway per user.** With two greetd sessions of the user, each with a
   Sway, the lowest socket of the two wins. ravnix runs one.
+- **askpass needs a wrapper to be `SSH_ASKPASS`.** ssh-agent runs
+  `SSH_ASKPASS` as one program with the prompt as its only argument, so
+  `SSH_ASKPASS=ravnix-tap-ask askpass` does not work as it reads: the agent's
+  unit needs a script that runs `ravnix-tap-ask askpass "$@"`.
+- **askpass holds the agent.** ssh-agent waits for its askpass before it
+  serves anything else, so while the popup is open, up to 30 seconds, every
+  other request to that agent waits too.
+- **askpass cannot say who asked.** ssh-agent does not know which command on
+  the other end of a forwarded socket wants the signature; the popup names
+  the key by its comment, which is why each use gets a key of its own. Any
+  client of the agent's socket can add a key of its own with `-c` and any
+  comment, and get a popup for it; that signature needs no security key.
+- **ssh-agent's notice before a touch is not shown.** For a key that needs a
+  touch, ssh-agent may also run `SSH_ASKPASS` with `SSH_ASKPASS_PROMPT=none`
+  and a "Confirm user presence" text, and kill it when the signature is
+  done. askpass refuses that at once, with no popup; the popup's own last
+  line says to touch the key.
+- **An open fuzzel blocks the askpass popup too**: a signature while another
+  menu is open is refused.

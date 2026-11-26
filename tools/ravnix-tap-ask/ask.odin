@@ -2,7 +2,8 @@
 // on the security key (README.md). pam_exec runs it as root, right before
 // pam_u2f in sudo's auth stack; exit 0 lets pam_u2f run, anything else skips
 // it, and the password asks as before. A sudo over ssh gets no popup at all. This file holds the decision; main.odin
-// is the command, and popup.odin runs the popup.
+// is the command, popup.odin runs the popup, and askpass.odin is the same
+// popup as ssh-agent's SSH_ASKPASS.
 package ravnix_tap_ask
 
 import "base:runtime"
@@ -36,6 +37,8 @@ Config :: struct {
 	user:       string,
 	tty:        string,
 	pam_type:   string,
+	// The askpass mode's user: the real uid of the agent that runs it.
+	uid:        int,
 	fuzzel:     string,
 	setpriv:    string,
 	// The PATH of the popup.
@@ -63,8 +66,13 @@ Skip :: enum {
 	// The sudo came over ssh, the server's laptop-access link: refused, with
 	// no popup, and logged.
 	Remote,
-	// The command line is longer than MAX_COMMAND.
+	// The command line is longer than MAX_COMMAND, or ssh-agent's prompt is
+	// longer than MAX_PROMPT or MAX_PROMPT_LINES.
 	Too_Long,
+	// askpass: SSH_ASKPASS_PROMPT is not confirm (a passphrase, or a notice).
+	Not_Confirm,
+	// askpass: no prompt, more than one, an empty one, or invalid UTF-8.
+	Bad_Prompt,
 }
 
 // Whether a sudo came over ssh, how that was told, and the client's address
@@ -103,6 +111,8 @@ Request :: struct {
 	// The Wayland socket's name in runtime_dir, such as wayland-1.
 	wayland:     string,
 	runtime_dir: string,
+	// askpass: ssh-agent's prompt, line by line, made safe to show.
+	prompt:      []string,
 }
 
 default_config :: proc() -> Config {
@@ -178,24 +188,38 @@ lookup_user :: proc(cfg: Config, name: string) -> (uid, gid: int, home: string, 
 	if name == "" || strings.contains_any(name, ":\n") {
 		return
 	}
-	data, err := os.read_entire_file(system_path(cfg, context.allocator, "etc", "passwd"), context.allocator)
-	if err != nil {
-		return
-	}
-	rest := string(data)
-	for line in strings.split_lines_iterator(&rest) {
-		fields := strings.split(line, ":")
-		if len(fields) != 7 || fields[0] != name {
-			continue
+	for line in passwd_lines(cfg) {
+		entry, u, g, h, valid := passwd_entry(line)
+		if entry == name {
+			return u, g, h, valid
 		}
-		u, u_ok := strconv.parse_int(fields[2], 10)
-		g, g_ok := strconv.parse_int(fields[3], 10)
-		if !u_ok || !g_ok || u < 0 || g < 0 || !strings.has_prefix(fields[5], "/") {
-			return
-		}
-		return u, g, fields[5], true
 	}
 	return
+}
+
+// passwd_lines are the lines of /etc/passwd, or none.
+passwd_lines :: proc(cfg: Config) -> []string {
+	data, err := os.read_entire_file(system_path(cfg, context.allocator, "etc", "passwd"), context.allocator)
+	if err != nil {
+		return nil
+	}
+	return strings.split_lines(string(data))
+}
+
+// passwd_entry reads one line of /etc/passwd. A line without seven fields
+// has no name; valid is false where its uid, gid or home is malformed.
+passwd_entry :: proc(line: string) -> (name: string, uid, gid: int, home: string, valid: bool) {
+	fields := strings.split(line, ":")
+	if len(fields) != 7 {
+		return
+	}
+	name = fields[0]
+	u, u_ok := strconv.parse_int(fields[2], 10)
+	g, g_ok := strconv.parse_int(fields[3], 10)
+	if !u_ok || !g_ok || u < 0 || g < 0 || !strings.has_prefix(fields[5], "/") {
+		return
+	}
+	return name, u, g, fields[5], true
 }
 
 // has_mapping tells whether pam_u2f has a mapping to read: the user's own
@@ -719,8 +743,10 @@ ALLOW_INDEX :: "1"
 // gain privileges again. fuzzel takes its look from the user's own config,
 // which the theme module writes: Base, a 1 px accent frame, square corners.
 popup_command :: proc(cfg: Config, req: Request, allocator: runtime.Allocator) -> []string {
-	return slice_of(
-		allocator,
+	flags := FUZZEL_FLAGS
+	out := make([dynamic]string, 0, len(flags) + 8, allocator)
+	append(
+		&out,
 		cfg.setpriv,
 		fmt.aprintf("--reuid=%d", req.uid, allocator = allocator),
 		fmt.aprintf("--regid=%d", req.gid, allocator = allocator),
@@ -728,17 +754,25 @@ popup_command :: proc(cfg: Config, req: Request, allocator: runtime.Allocator) -
 		"--no-new-privs",
 		"--",
 		cfg.fuzzel,
-		"--dmenu",
-		"--index",
-		"--only-match",
-		"--no-sort",
-		"--layer=overlay",
-		"--lines=2",
-		"--minimal-lines",
-		"--namespace=ravnix-tap-ask",
-		"--placeholder=Allow or Deny",
-		fmt.aprintf("--mesg=%s", message(req, allocator), allocator = allocator),
 	)
+	append(&out, ..flags[:])
+	append(&out, fmt.aprintf("--mesg=%s", message(req, allocator), allocator = allocator))
+	return out[:]
+}
+
+// fuzzel's flags in both modes, before the message: a menu of the two
+// entries on the overlay layer, which prints the chosen index and takes
+// nothing typed.
+FUZZEL_FLAGS :: [?]string {
+	"--dmenu",
+	"--index",
+	"--only-match",
+	"--no-sort",
+	"--layer=overlay",
+	"--lines=2",
+	"--minimal-lines",
+	"--namespace=ravnix-tap-ask",
+	"--placeholder=Allow or Deny",
 }
 
 // popup_env is the whole environment of the popup: the user's session and
