@@ -42,9 +42,17 @@
 # alone and checks signatures (trusted-users, extra-trusted-users,
 # require-sigs, and nix.extraOptions with no such line and no file it
 # includes); no sudo, sudo-rs or doas rule lets anyone in without a
-# password; sudo takes no signature from an ssh agent for one; and the
-# account is in no group that is root by another door.
-{ config, lib, ... }:
+# password; sudo takes no signature from an ssh agent for one, except, with
+# a sudo key, a security key's signature through the laptop's forwarded
+# agent in exactly the form modules/glue/sk-sudo.nix gives (which says what
+# that lets a process of the account do); and the account is in no group
+# that is root by another door.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.ravnix.server;
   user = config.ravnix.user.username;
@@ -140,6 +148,71 @@ let
   # A sudoers text that lets someone in without a password: a NOPASSWD tag,
   # or authentication turned off.
   passwordless = text: lib.hasInfix "NOPASSWD" text || lib.hasInfix "!authenticate" text;
+  # pam_rssh, in the one form modules/glue/sk-sudo.nix gives it and no
+  # other: only with a sudo key (ravnix.skAgent.keys, use = "sudo"), and then
+  # only in sudo's PAM file, once, as nixpkgs' pam_rssh with the root-owned
+  # store file /etc/ravnix/sudo-keys that holds exactly the sudo keys, each a
+  # security key's, and the forwarded agent's socket of the account's fixed
+  # uid. Everything else would let sudo take a signature from an agent the
+  # account controls, or from a key without a touch: the account's login
+  # keys, a file or command the account can steer, SSH_AUTH_SOCK (rbw's
+  # agent, which signs without a touch), another socket. The PAM files are
+  # read as written, so a text that replaces the rules is seen too, and only
+  # what comes before a # counts: PAM takes the rest as a comment.
+  skAgent = config.ravnix.skAgent;
+  sudoKeys = map (k: k.publicKey) (lib.filter (k: k.use == "sudo") skAgent.keys);
+  bareKey = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
+  rssh = config.security.pam.rssh;
+  rsshSo = "${pkgs.pam_rssh}/lib/libpam_rssh.so";
+  agentSocket = "/run/user/${toString account.uid}/${skAgent.socket}";
+  pamFiles =
+    lib.mapAttrsToList (name: svc: {
+      inherit name;
+      inherit (svc) text;
+    }) (lib.filterAttrs (_: svc: svc.enable && svc.text != null) config.security.pam.services)
+    ++ lib.mapAttrsToList (name: file: {
+      name = lib.removePrefix "pam.d/" name;
+      inherit (file) text;
+    }) (lib.filterAttrs (name: file: lib.hasPrefix "pam.d/" name && file.enable && file.text != null) config.environment.etc);
+  rsshLines = lib.concatMap (
+    file:
+    map (line: {
+      inherit (file) name;
+      # The arguments PAM reads, with a space at the end to match a word.
+      args = "${lib.head (lib.splitString "#" line)} ";
+    }) (lib.filter (lib.hasInfix "rssh") (lib.splitString "\n" file.text))
+  ) pamFiles;
+  occurrences = word: text: lib.length (lib.splitString word text) - 1;
+  rsshLineOk =
+    l:
+    l.name == "sudo"
+    && lib.hasPrefix "auth sufficient ${rsshSo} " l.args
+    && occurrences "auth_key_file=" l.args == 1
+    && lib.hasInfix " auth_key_file=/etc/ravnix/sudo-keys " l.args
+    && occurrences "ssh_agent_addr=" l.args == 1
+    && lib.hasInfix " ssh_agent_addr=${agentSocket} " l.args
+    && !lib.hasInfix "authorized_keys_command" l.args;
+  sudoKeysFile = pkgs.writeText "ravnix-sudo-keys" (lib.concatLines (map bareKey sudoKeys));
+  keyFiles = lib.filter (
+    file: file.enable && lib.elem file.target [
+      "ravnix"
+      "ravnix/sudo-keys"
+    ]
+  ) (lib.attrValues config.environment.etc);
+  keyFileOk =
+    map (file: file.target) keyFiles == [ "ravnix/sudo-keys" ]
+    && (lib.head keyFiles).mode == "symlink"
+    && "${(lib.head keyFiles).source}" == "${sudoKeysFile}";
+  rsshOk =
+    if sudoKeys == [ ] then
+      !rssh.enable && rsshLines == [ ]
+    else
+      lib.all (lib.hasPrefix "sk-") sudoKeys
+      && account.uid != null
+      && lib.length rsshLines == 1
+      && lib.all rsshLineOk rsshLines
+      && keyFileOk;
+
   sudo = config.security.sudo;
   sudoRs = config.security.sudo-rs;
   doas = config.security.doas;
@@ -212,8 +285,14 @@ in
       message = "doas lets someone in without a password (wheelNeedsPassword, noPass, or nopass). On the server that makes the account root; deploy as root instead (ravnix.server.deployKeys).";
     }
     {
-      assertion = !config.security.pam.sshAgentAuth.enable && !config.security.pam.rssh.enable;
-      message = "security.pam.sshAgentAuth or security.pam.rssh lets sudo take a signature from the ssh agent instead of a password. On the server the agent is the account's, so that makes the account root.";
+      assertion = !config.security.pam.sshAgentAuth.enable;
+      message = "security.pam.sshAgentAuth lets sudo take a signature from the ssh agent instead of a password, from keys the account can add and from the agent the caller names. On the server the agent is the account's, so that makes the account root. For sudo by the security key, give a key of ravnix.skAgent.keys use = \"sudo\" (modules/glue/sk-sudo.nix).";
+    }
+    {
+      assertion = rsshOk;
+      message = "security.pam.rssh is on in a form other than modules/glue/sk-sudo.nix gives it. pam_rssh is allowed only with a sudo key (ravnix.skAgent.keys with use = \"sudo\", each a security key's, sk-), and then only for sudo, once, as auth sufficient ${rsshSo}, with auth_key_file=/etc/ravnix/sudo-keys (the store file of exactly those keys, a link, root's) and ssh_agent_addr=${agentSocket} (the forwarded agent, with users.users.${user}.uid set), no key command, and in no other PAM file. Any other form lets sudo take a signature the account controls: from its own keys or a file or command it steers, from SSH_AUTH_SOCK (rbw's agent, which signs without a touch), or from a key that needs no touch. Found: ${
+        if rsshLines == [ ] then "no pam_rssh line" else lib.concatMapStringsSep "; " (l: "${l.name}: ${l.args}") rsshLines
+      }.";
     }
     {
       assertion = badGroups == [ ];

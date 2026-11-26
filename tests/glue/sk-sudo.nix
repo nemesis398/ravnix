@@ -1,0 +1,594 @@
+# sudo on the server by a touch on the security key at the laptop
+# (modules/glue/sk-sudo.nix, and its assertion in hosts/server/deploy.nix).
+#
+# Evaluated, it checks: a server with a key of ravnix.skAgent.keys whose use
+# is "sudo" gives sudo, and sudo alone, pam_rssh with the root-owned
+# /etc/ravnix/sudo-keys (the public halves of exactly those keys, a store
+# file) and the forwarded agent's socket /run/user/<uid>/sk-agent.sock, and
+# takes no sudo ticket; without such a key, or on the laptop, nothing of it
+# is there. A sudo key that is no security key's fails, on either shape, and
+# so does a server whose account has no fixed uid. And the deploy assertion
+# refuses every other form: security.pam.sshAgentAuth, pam_rssh for another
+# service or in a file of /etc/pam.d of its own, another key file or a key
+# command, the agent of SSH_AUTH_SOCK or another socket, another key in the
+# file or a file the account owns, a second pam_rssh line or one whose
+# arguments are commented out, another build of the module, and pam_rssh with
+# no sudo key at all.
+#
+# On a running server (one VM, the server shape), with a stand-in agent that
+# signs as a security key would (an sk-ssh-ed25519 key made of nixpkgs' test
+# ed25519 key, with the user-presence flag set and no touch): sudo opens with
+# the stand-in at the socket holding the listed key, and asks it again for the
+# next sudo; it stays shut, and falls through to the password, which the
+# account has none of, when the agent there holds another key, signs
+# something other than the challenge, is not there, or left a dead socket;
+# and a willing agent with the listed key somewhere else is never asked, also
+# with SSH_AUTH_SOCK naming it, while the socket holds another key or
+# nothing. The key file is root's, and the account cannot write it.
+{
+  self,
+  inputs,
+  lib,
+  pkgs,
+  system,
+  ...
+}:
+let
+  me = import ../../templates/default/me.nix;
+  user = me.ravnix.user.username;
+  snakeoil = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
+  bare = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
+
+  # nixpkgs' test ed25519 key (snakeOilEd25519PublicKey) as a security key's
+  # public half: the same 32 bytes in an sk-ssh-ed25519 blob, with the
+  # application "ssh:". The stand-in agent below builds the same blob from
+  # the private key, and the VM test checks that it does.
+  skStandIn = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDPQXmEVMVLmeFRyafKMVWgPDkv8/uRBTwmcEDatZzMDAAAABHNzaDo= sudo-stand-in";
+
+  gitKey = {
+    handle = "/home/${user}/.ssh/keys/github-sk";
+    publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tExampleOnlyNotARealKey alice@example.org";
+  };
+  sudoKey = {
+    handle = "/home/${user}/.ssh/keys/sudo-sk";
+    publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tExampleOnlySudoKeyOne alice@example.org";
+    use = "sudo";
+  };
+  sudoKey2 = {
+    handle = "/home/${user}/.ssh/keys/sudo2-sk";
+    publicKey = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20ExampleOnlySudoKeyTwo alice@example.org";
+    use = "sudo";
+  };
+  plainSudoKey = {
+    handle = "/home/${user}/.ssh/keys/plain";
+    publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKeyExampleOnlyNotARealKey plain";
+    use = "sudo";
+  };
+
+  quiet = {
+    warnings = lib.mkForce [ ];
+    ravnix.editor.languages = lib.mkForce [ "nix" ];
+  };
+  server =
+    extra:
+    inputs.nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [
+        self.nixosModules.server
+        ../../templates/default/me.nix
+        quiet
+        {
+          boot.loader.grub.enable = false;
+          fileSystems."/" = {
+            device = "none";
+            fsType = "tmpfs";
+          };
+          system.stateVersion = "26.11";
+        }
+        extra
+      ];
+    };
+  laptop =
+    extra:
+    inputs.nixpkgs.lib.nixosSystem {
+      modules = [
+        ../../templates/default/me.nix
+        quiet
+        { system.stateVersion = "26.05"; }
+        self.nixosModules.laptop
+        self.nixosModules.hardware-ideapad-pro-5-16ahp9
+        extra
+      ];
+    };
+  failedOf = s: map (a: a.message) (lib.filter (a: !a.assertion) s.config.assertions);
+
+  withSudo = {
+    ravnix.skAgent.keys = lib.mkForce [
+      gitKey
+      sudoKey
+    ];
+    users.users.${user}.uid = 1000;
+  };
+  rsshSo = "${pkgs.pam_rssh}/lib/libpam_rssh.so";
+
+  plain = server { };
+  sudoHost = server withSudo;
+  twoSudo = server {
+    imports = [ withSudo ];
+    ravnix.skAgent.keys = lib.mkForce [
+      sudoKey
+      gitKey
+      sudoKey2
+    ];
+  };
+  laptopSudo = laptop { ravnix.skAgent.keys = lib.mkForce [ gitKey sudoKey ]; };
+  laptopPlain = laptop { ravnix.skAgent.keys = lib.mkForce [ plainSudoKey ]; };
+
+  # Every PAM file of a host, and its lines that name rssh.
+  pamTexts =
+    s:
+    lib.mapAttrsToList (name: svc: {
+      inherit name;
+      text = svc.text;
+    }) (lib.filterAttrs (_: svc: svc.enable && svc.text != null) s.config.security.pam.services);
+  rsshLines =
+    s:
+    lib.concatMap (
+      f:
+      map (line: {
+        inherit (f) name;
+        inherit line;
+      }) (lib.filter (lib.hasInfix "rssh") (lib.splitString "\n" f.text))
+    ) (pamTexts s);
+  etcKeys = s: s.config.environment.etc."ravnix/sudo-keys" or null;
+  sudoConfig = s: s.config.security.sudo.extraConfig;
+
+  # A server with a sudo key that breaks one promise, and the words the
+  # message of the assertion that stops it must hold.
+  breaks = {
+    "a sudo key that is no security key's" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        plainSudoKey
+      ];
+      says = "not a security key's";
+    };
+    "a sudo key that is no security key's, at the deploy assertion" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        plainSudoKey
+      ];
+      says = "security.pam.rssh";
+    };
+    "an account with no fixed uid" = {
+      module.users.users.${user}.uid = lib.mkForce null;
+      says = "users.users.${user}.uid";
+    };
+    "sudo by pam_ssh_agent_auth as well" = {
+      module.security.pam.sshAgentAuth.enable = true;
+      says = "security.pam.sshAgentAuth";
+    };
+    "pam_rssh for login too" = {
+      module.security.pam.services.login.rssh = true;
+      says = "security.pam.rssh";
+    };
+    "pam_rssh for sshd too" = {
+      module.security.pam.services.sshd.rssh = true;
+      says = "security.pam.rssh";
+    };
+    "pam_rssh with the account's login keys" = {
+      module.security.pam.rssh.settings.auth_key_file = lib.mkForce "/etc/ssh/authorized_keys.d/$ruser";
+      says = "security.pam.rssh";
+    };
+    "pam_rssh with a key command" = {
+      module.security.pam.rssh.settings.authorized_keys_command = "/run/current-system/sw/bin/cat";
+      says = "security.pam.rssh";
+    };
+    "pam_rssh asking the agent of SSH_AUTH_SOCK" = {
+      module.security.pam.rssh.settings.ssh_agent_addr = lib.mkForce null;
+      says = "security.pam.rssh";
+    };
+    "pam_rssh asking another socket" = {
+      module.security.pam.rssh.settings.ssh_agent_addr = lib.mkForce "/tmp/agent.sock";
+      says = "security.pam.rssh";
+    };
+    "pam_rssh from another build" = {
+      module.security.pam.services.sudo.rules.auth.rssh.modulePath = lib.mkForce "/run/current-system/sw/lib/libpam_rssh.so";
+      says = "security.pam.rssh";
+    };
+    "a second pam_rssh rule for sudo" = {
+      module.security.pam.services.sudo.rules.auth.rssh-home = {
+        order = 100;
+        control = "sufficient";
+        modulePath = rsshSo;
+        settings.auth_key_file = "/home/${user}/.ssh/authorized_keys";
+      };
+      says = "security.pam.rssh";
+    };
+    "sudo's PAM file with the arguments commented out" = {
+      module.security.pam.services.sudo.text = lib.mkForce ''
+        auth sufficient ${rsshSo} # auth_key_file=/etc/ravnix/sudo-keys ssh_agent_addr=/run/user/1000/sk-agent.sock
+        auth required pam_deny.so
+        account required pam_unix.so
+      '';
+      says = "security.pam.rssh";
+    };
+    "a PAM file of its own with pam_rssh" = {
+      module.security.pam.services.ravnix-other = {
+        text = ''
+          auth sufficient ${rsshSo} auth_key_file=/etc/ravnix/sudo-keys ssh_agent_addr=/run/user/1000/sk-agent.sock
+        '';
+      };
+      says = "security.pam.rssh";
+    };
+    "pam_rssh in a PAM file put into /etc directly" = {
+      module.environment.etc."pam.d/ravnix-direct".text = ''
+        auth sufficient ${rsshSo} auth_key_file=/etc/ravnix/sudo-keys ssh_agent_addr=/run/user/1000/sk-agent.sock
+      '';
+      says = "security.pam.rssh";
+    };
+    "another key in the sudo key file" = {
+      module.environment.etc."ravnix/sudo-keys".source = lib.mkForce (
+        pkgs.writeText "other-sudo-keys" "${bare plainSudoKey.publicKey}\n"
+      );
+      says = "security.pam.rssh";
+    };
+    "a sudo key file the account owns" = {
+      module.environment.etc."ravnix/sudo-keys" = {
+        mode = "0644";
+        inherit user;
+      };
+      says = "security.pam.rssh";
+    };
+    "/etc/ravnix as a whole from somewhere else" = {
+      module.environment.etc."ravnix".source = "/home/${user}/ravnix-etc";
+      says = "security.pam.rssh";
+    };
+  };
+  notCaught = lib.filterAttrs (
+    _: b:
+    !(lib.any (lib.hasInfix b.says) (failedOf (server {
+      imports = [
+        withSudo
+        b.module
+      ];
+    })))
+  ) breaks;
+
+  # And without a sudo key, pam_rssh is refused in any form.
+  plainBreaks = {
+    "pam_rssh with no sudo key" = {
+      module.security.pam.rssh.enable = true;
+      says = "security.pam.rssh";
+    };
+    "pam_rssh for sudo with no sudo key" = {
+      module = {
+        security.pam.rssh.enable = true;
+        security.pam.services.sudo.rssh = true;
+        security.pam.rssh.settings.auth_key_file = "/etc/ravnix/sudo-keys";
+      };
+      says = "security.pam.rssh";
+    };
+  };
+  plainNotCaught = lib.filterAttrs (
+    _: b: !(lib.any (lib.hasInfix b.says) (failedOf (server b.module)))
+  ) plainBreaks;
+
+  sudoLines = rsshLines sudoHost;
+  sudoLine = (lib.head (sudoLines ++ [ { line = ""; } ])).line;
+
+  check = cond: msg: lib.optional (!cond) msg;
+  failures =
+    check (failedOf plain == [ ]) "the server shape with the template's values fails: ${toString (failedOf plain)}"
+    ++ check (!plain.config.security.pam.rssh.enable) "a server with no sudo key turns pam_rssh on"
+    ++ check (rsshLines plain == [ ]) "a server with no sudo key has pam_rssh in a PAM file: ${builtins.toJSON (rsshLines plain)}"
+    ++ check (etcKeys plain == null) "a server with no sudo key has /etc/ravnix/sudo-keys"
+    ++ check (!lib.hasInfix "timestamp_timeout" (sudoConfig plain)) "a server with no sudo key changes sudo's ticket"
+    ++ check (failedOf sudoHost == [ ]) "a server with a sudo key fails: ${toString (failedOf sudoHost)}"
+    ++ check sudoHost.config.security.pam.rssh.enable "a server with a sudo key does not turn pam_rssh on"
+    ++ check (map (l: l.name) sudoLines == [ "sudo" ])
+      "pam_rssh is not in sudo's PAM file alone, and once: ${builtins.toJSON sudoLines}"
+    ++ check (lib.hasPrefix "auth sufficient ${rsshSo} " sudoLine) "sudo's pam_rssh line is not `auth sufficient` with nixpkgs' pam_rssh: ${sudoLine}"
+    ++ check (lib.hasInfix " auth_key_file=/etc/ravnix/sudo-keys " sudoLine) "sudo's pam_rssh does not read /etc/ravnix/sudo-keys: ${sudoLine}"
+    ++ check (lib.hasInfix " ssh_agent_addr=/run/user/1000/sk-agent.sock " sudoLine)
+      "sudo's pam_rssh does not ask the forwarded agent at /run/user/1000/sk-agent.sock: ${sudoLine}"
+    ++ check (!lib.hasInfix "authorized_keys_command" sudoLine) "sudo's pam_rssh runs a key command: ${sudoLine}"
+    ++ check ((etcKeys sudoHost).mode or null == "symlink") "/etc/ravnix/sudo-keys is no link into the store"
+    ++ check (lib.hasInfix "Defaults timestamp_timeout=0" (sudoConfig sudoHost))
+      "sudo keeps a ticket, so a sudo within its time takes no touch"
+    ++ check (failedOf twoSudo == [ ]) "a server with two sudo keys fails: ${toString (failedOf twoSudo)}"
+    ++ check (failedOf laptopSudo == [ ]) "a laptop with a sudo key fails: ${toString (failedOf laptopSudo)}"
+    ++ check (!laptopSudo.config.security.pam.rssh.enable) "a laptop with a sudo key turns pam_rssh on"
+    ++ check (etcKeys laptopSudo == null) "a laptop with a sudo key has /etc/ravnix/sudo-keys"
+    ++ check (lib.any (lib.hasInfix "not a security key's") (failedOf laptopPlain))
+      "a laptop with a sudo key that is no security key's is not refused"
+    ++ lib.mapAttrsToList (
+      name: b: "no assertion stops a server with ${name} (wanted a message with \"${b.says}\")"
+    ) (notCaught // plainNotCaught);
+
+  # A stand-in for the laptop's agent behind the forward: it holds the
+  # ed25519 keys it is given as security keys (sk-ssh-ed25519, application
+  # ssh:) and signs as a security key signs, with the user-presence flag set
+  # and a counter, but takes no touch. "forge" signs other data than it was
+  # asked to. Each request is a line of its log.
+  standInAgent = pkgs.writers.writePython3Bin "sk-stand-in" {
+    libraries = [ pkgs.python3Packages.cryptography ];
+    flakeIgnore = [
+      "E501"
+      "W503"
+    ];
+  } ''
+    import hashlib
+    import os
+    import socket
+    import struct
+    import sys
+    import threading
+
+    from cryptography.hazmat.primitives import serialization
+
+    SK = b"sk-ssh-ed25519@openssh.com"
+    APP = b"ssh:"
+
+
+    def string(b):
+        return struct.pack(">I", len(b)) + b
+
+
+    def read_string(buf, off):
+        (n,) = struct.unpack_from(">I", buf, off)
+        return buf[off + 4:off + 4 + n], off + 4 + n
+
+
+    def recv_exact(conn, n):
+        data = b""
+        while len(data) < n:
+            chunk = conn.recv(n - len(data))
+            if not chunk:
+                raise EOFError
+            data += chunk
+        return data
+
+
+    mode, path, log = sys.argv[1:4]
+    keys = []
+    for name in sys.argv[4:]:
+        with open(name, "rb") as f:
+            private = serialization.load_ssh_private_key(f.read(), None)
+        raw = private.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+        keys.append((string(SK) + string(raw) + string(APP), private))
+    counter = [0]
+    lock = threading.Lock()
+
+
+    def note(line):
+        with lock, open(log, "a") as f:
+            f.write(line + "\n")
+
+
+    def answer(conn, payload):
+        conn.sendall(struct.pack(">I", len(payload)) + payload)
+
+
+    def serve(conn):
+        try:
+            while True:
+                (n,) = struct.unpack(">I", recv_exact(conn, 4))
+                msg = recv_exact(conn, n)
+                if msg[0] == 11:
+                    note("list")
+                    body = struct.pack(">I", len(keys))
+                    for blob, _ in keys:
+                        body += string(blob) + string(b"stand-in")
+                    answer(conn, bytes([12]) + body)
+                elif msg[0] == 13:
+                    blob, off = read_string(msg, 1)
+                    data, off = read_string(msg, off)
+                    found = [k for b, k in keys if b == blob]
+                    if not found:
+                        note("sign unknown")
+                        answer(conn, bytes([5]))
+                        continue
+                    note("sign " + mode)
+                    if mode == "forge":
+                        data = os.urandom(32)
+                    with lock:
+                        counter[0] += 1
+                        count = counter[0]
+                    flags = 0x01
+                    signed = (
+                        hashlib.sha256(APP).digest()
+                        + bytes([flags])
+                        + struct.pack(">I", count)
+                        + hashlib.sha256(data).digest()
+                    )
+                    sig = found[0].sign(signed)
+                    sigblob = string(SK) + string(sig) + bytes([flags]) + struct.pack(">I", count)
+                    answer(conn, bytes([14]) + string(sigblob))
+                else:
+                    note("other %d" % msg[0])
+                    answer(conn, bytes([5]))
+        except (EOFError, ConnectionError):
+            pass
+        finally:
+            conn.close()
+
+
+    if os.path.lexists(path):
+        os.unlink(path)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old = os.umask(0o177)
+    server.bind(path)
+    os.umask(old)
+    server.listen(8)
+    while True:
+        conn, _ = server.accept()
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+  '';
+
+  vm = pkgs.testers.runNixOSTest {
+    name = "glue-sk-sudo";
+    node.pkgs = lib.mkForce (pkgs.extend self.overlays.default);
+
+    nodes.muninn = {
+      imports = [
+        ../../templates/default/me.nix
+        self.nixosModules.server
+        quiet
+      ];
+      ravnix.skAgent.keys = lib.mkForce [
+        {
+          handle = "/home/${user}/.ssh/keys/sudo-sk";
+          publicKey = skStandIn;
+          use = "sudo";
+        }
+      ];
+      users.users.${user} = {
+        uid = 1000;
+        linger = true;
+      };
+      # The test framework gives root an empty password; the server shape
+      # refuses one, and the driver needs none.
+      users.users.root.hashedPasswordFile = lib.mkForce null;
+      ravnix.server.remoteControlDir = lib.mkForce null;
+      ravnix.nextcloud = lib.mkForce null;
+      environment.systemPackages = [ standInAgent ];
+      system.stateVersion = "26.05";
+      virtualisation = {
+        cores = 2;
+        memorySize = 2048;
+        diskSize = 4096;
+      };
+    };
+
+    testScript = ''
+      import shlex
+      import time
+
+      USER = "${user}"
+      SOCK = "/run/user/1000/sk-agent.sock"
+      ELSEWHERE = "/run/user/1000/elsewhere.sock"
+      LISTED = "${bare skStandIn}"
+      KEY = "${snakeoil.snakeOilEd25519PrivateKey}"
+      OTHER = "/tmp/other-key"
+
+
+      def as_user(cmd):
+          return muninn.execute(
+              "su - " + USER + " -c "
+              + shlex.quote("export XDG_RUNTIME_DIR=/run/user/1000; " + cmd)
+          )
+
+
+      agents = []
+
+
+      def agent(path, key, mode="good"):
+          name = "stand-in-%d" % len(agents)
+          log = "/tmp/" + name + ".log"
+          muninn.succeed(
+              "systemd-run --unit=" + name + " -p User=" + USER
+              + " sk-stand-in " + mode + " " + path + " " + log + " " + key
+          )
+          muninn.wait_until_succeeds("test -S " + path)
+          agents.append(name)
+          return log
+
+
+      def stop_agents():
+          for name in agents:
+              muninn.execute("systemctl stop " + name)
+          muninn.execute("rm -f " + SOCK + " " + ELSEWHERE)
+
+
+      def requests(log):
+          return muninn.succeed("cat " + log + " 2>/dev/null || true").split("\n")[:-1]
+
+
+      def sudo(env="", flags=""):
+          start = time.monotonic()
+          status, out = as_user(env + " timeout 20 sudo " + flags + " -- id -u </dev/null 2>&1")
+          took = time.monotonic() - start
+          return status, out, took
+
+
+      def opens(env=""):
+          status, out, _ = sudo(env)
+          assert status == 0, out
+          assert "0" in out.strip().split("\n"), out
+          return out
+
+
+      def stays_shut(why, env="", flags=""):
+          status, out, took = sudo(env, flags)
+          assert status != 0, (why, out)
+          assert status != 124 and took < 15, (why, "sudo hung", took, out)
+          assert "a terminal is required" in out or "password" in out, (why, out)
+
+
+      muninn.wait_for_unit("multi-user.target")
+      muninn.wait_for_unit("user@1000.service")
+      muninn.succeed("ssh-keygen -q -t ed25519 -N ''' -f " + OTHER + " && chmod 644 " + OTHER)
+
+      with subtest("the key file is root's, holds the listed key, and the account cannot write it"):
+          assert muninn.succeed("cat /etc/ravnix/sudo-keys").strip() == LISTED
+          assert muninn.succeed("stat -L -c %U /etc/ravnix/sudo-keys").strip() == "root"
+          status, _ = as_user("test -w /etc/ravnix/sudo-keys || test -w /etc/ravnix")
+          assert status != 0, "the account can write the sudo key file"
+
+      with subtest("with the listed key at the forwarded socket, sudo opens, and asks again next time"):
+          log = agent(SOCK, KEY)
+          held = as_user("SSH_AUTH_SOCK=" + SOCK + " ssh-add -L")[1].strip()
+          assert held.startswith(LISTED + " "), (held, LISTED)
+          out = opens()
+          assert "touch" in out, out
+          assert requests(log).count("sign good") == 1, requests(log)
+          opens()
+          assert requests(log).count("sign good") == 2, requests(log)
+          stop_agents()
+
+      with subtest("a signature over something else is refused"):
+          log = agent(SOCK, KEY, "forge")
+          stays_shut("forged signature")
+          assert "sign forge" in requests(log), requests(log)
+          stop_agents()
+
+      with subtest("another key at the forwarded socket is refused"):
+          log = agent(SOCK, OTHER)
+          stays_shut("another key")
+          assert "list" in requests(log), requests(log)
+          assert not any(r.startswith("sign") for r in requests(log)), requests(log)
+          stop_agents()
+
+      with subtest("no agent, and a dead socket, are refused"):
+          stays_shut("no agent")
+          agent(SOCK, KEY)
+          muninn.succeed("systemctl kill -s KILL " + agents[-1])
+          muninn.wait_until_fails("systemctl is-active " + agents[-1])
+          muninn.succeed("test -S " + SOCK)
+          stays_shut("dead socket")
+          stop_agents()
+
+      with subtest("a willing agent elsewhere is never asked, SSH_AUTH_SOCK or not"):
+          for where in [ELSEWHERE, "/tmp/willing.sock"]:
+              willing = agent(where, KEY)
+              stays_shut("agent elsewhere, no agent at the socket", "SSH_AUTH_SOCK=" + where)
+              stays_shut("agent elsewhere, sudo -E", "SSH_AUTH_SOCK=" + where, "-E")
+              other = agent(SOCK, OTHER)
+              stays_shut("agent elsewhere, another key at the socket", "SSH_AUTH_SOCK=" + where)
+              assert requests(willing) == [], requests(willing)
+              assert "list" in requests(other), requests(other)
+              stop_agents()
+              muninn.execute("rm -f /tmp/willing.sock")
+    '';
+  };
+in
+if failures == [ ] then
+  vm
+else
+  pkgs.runCommand "glue-sk-sudo" { passthru = { inherit vm; }; } ''
+    printf '%s\n' ${lib.escapeShellArgs failures} >&2
+    exit 1
+  ''
