@@ -6,7 +6,7 @@
 # matters here rides on the Obsidian CLI, which answers about whatever vault the
 # desktop app has open and cannot be pointed elsewhere (vault-check says so
 # itself and skips the check when the two disagree). So the CLI is stubbed, and
-# with it the one thing that makes the weekly-note rule untestable by hand —
+# with it the one thing that makes the date-dependent checks untestable by hand —
 # the current date. Both stubs go on PATH; everything else is the real tool.
 #
 # The AI memory lint is a stand-in, fixtures/lint.py: the ai-memory skill that
@@ -216,32 +216,16 @@ has_not() { ! has "$1"; }
 
 # --- cases -----------------------------------------------------------------
 
-CASE="the current week is accepted in silence"
-run 2026-W33 "2026-W33"
-if   [ "$RC" -ne 0 ];        then bad "expected exit 0, got $RC"
-elif has ERROR;              then bad "the running week must not gate the vault"
-elif has WARN;               then bad "the running week is expected, so it must not even warn"
-elif has_not "current week"; then bad "the INFO line should say the link was accepted by pattern"
-else ok "$CASE"; fi
-
-CASE="a past week warns instead of gating"
-run 2026-W34 "2026-W33"
-if   [ "$RC" -ne 0 ];   then bad "expected exit 0, got $RC"
-elif has ERROR;         then bad "an unharvested week must not red-gate the vault"
-elif has_not WARN;      then bad "expected a WARN naming the missing week"
-elif has_not "2026-W33"; then bad "the WARN has to name the week"
-else ok "$CASE"; fi
-
-CASE="a long-gone week stays visible"
-run 2026-W33 "2026-W20"
-if   [ "$RC" -ne 0 ]; then bad "expected exit 0, got $RC"
-elif has_not WARN;    then bad "a week note that vanished must still be reported"
+CASE="a dangling week link is an ERROR unless baselined"
+run 2026-W33 "2026-W40"
+if   [ "$RC" -ne 1 ];                       then bad "expected exit 1, got $RC"
+elif has_not "not in baseline: 2026-W40";   then bad "the week link has to be named in an ERROR"
 else ok "$CASE"; fi
 
 CASE="an unrelated dangling link still gates"
 run 2026-W33 "Some Note"
 if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
-elif has_not ERROR;   then bad "the pattern rule must not swallow ordinary dangling links"
+elif has_not ERROR;   then bad "an ordinary dangling link must gate"
 else ok "$CASE"; fi
 
 CASE="the baseline still wins over the pattern"
@@ -251,23 +235,11 @@ elif has ERROR;       then bad "2026-W29 is accepted in the baseline"
 elif has WARN;        then bad "a baseline entry is a decision already made, so it must be silent"
 else ok "$CASE"; fi
 
-CASE="a week and a real dangler in the same run"
+CASE="a week link and another dangler are both reported"
 run 2026-W33 "$(printf '2026-W33\nSome Note')"
 if   [ "$RC" -ne 1 ];          then bad "expected exit 1, got $RC"
 elif has_not "not in baseline: Some Note"; then bad "the dangling link has to be named"
-elif has "not in baseline: 2026-W33";      then bad "the running week must not be reported as an error"
-else ok "$CASE"; fi
-
-CASE="a week written ahead warns rather than gates"
-run 2026-W33 "2026-W34"
-if   [ "$RC" -ne 0 ]; then bad "a daily note created ahead of the week must not gate, got $RC"
-elif has_not WARN;    then bad "expected a WARN, since the note is genuinely not there yet"
-else ok "$CASE"; fi
-
-CASE="a lookalike is not a week"
-run 2026-W33 "2026-Week33"
-if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
-elif has_not ERROR;   then bad "only YYYY-Www is the weekly-note pattern"
+elif has_not "not in baseline: 2026-W33";  then bad "the week link has to be named too"
 else ok "$CASE"; fi
 
 CASE="a memory note over the hard cap gates the vault"

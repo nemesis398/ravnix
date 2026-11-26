@@ -238,7 +238,6 @@ else
     warn "obsidian unresolved failed (exit $rc) — unresolved-link check did not run"
   else
     n_unres=0
-    n_week=0
     n_exempt=0
     if [ -n "$unres" ]; then
       n_unres=$(printf '%s\n' "$unres" | wc -l)
@@ -266,57 +265,18 @@ else
       # -Fx: link text is data, not a regex, and must match a whole line.
       unexpected=$(printf '%s\n' "$checked" | grep -Fxv -f <(printf '%s\n' "$accepted") || true)
 
-      # The weekly-note exemption, by pattern rather than a line per week.
-      #
-      # The daily-note template ends with a link to that note's own ISO week,
-      # and the week note is written at harvest, through the calendar's week
-      # number rather than through this link. So the link
-      # dangles from a week's first daily note until its harvest, which
-      # red-gated the vault every single week. It was being silenced with a
-      # baseline line per week (2026-W33, added 2026-08-12), which bought seven
-      # days and then needed doing again.
-      #
-      # Split three ways, because a missing week note means different things at
-      # different times:
-      #   the running week   expected, and silent. It cannot have been
-      #                      harvested yet, so there is nothing to report.
-      #   any other week     WARN. The user harvests irregularly, and two weeks
-      #                      may be written on one day, so an ERROR would
-      #                      red-gate for days at a stretch
-      #                      and be learned as noise, which is the same
-      #                      reasoning that makes the note-count check a WARN.
-      #   anything else      unchanged: still an ERROR.
-      #
-      # A future week counts as "any other week" deliberately: a daily note
-      # written ahead links a week that legitimately does not exist yet, and
-      # gating on that would punish working ahead.
-      #
-      # The cost, stated plainly: a week note that is deleted or renamed lands
-      # in the WARN branch instead of the ERROR one. This rule is the only
-      # place where a dangling link stops gating, and it is that narrow on
-      # purpose. The baseline is still consulted first and still wins, so
-      # 2026-W29 stays silent rather than warning forever.
-      current_week=$(date +%G-W%V)
       if [ -n "$unexpected" ]; then
         while IFS= read -r u; do
-          if [[ ! "$u" =~ ^[0-9]{4}-W[0-9]{2}$ ]]; then
-            err "unresolved link not in baseline: $u"
-          elif [ "$u" = "$current_week" ]; then
-            n_week=$((n_week+1))
-          else
-            warn "weekly note missing: $u — harvest that week, or the link stays dangling"
-          fi
+          err "unresolved link not in baseline: $u"
         done <<< "$unexpected"
       fi
     fi
-    week_note=""
-    [ "$n_week" -gt 0 ] && week_note=", $n_week current week"
     exempt_note=""
     if [ "$n_exempt" -gt 0 ]; then
       printf -v ex_list '%s or ' "${link_exempt[@]}"
       exempt_note=", $n_exempt only from ${ex_list% or }"
     fi
-    say INFO "unresolved links:        $n_unres ($n_ok accepted in the baseline$week_note$exempt_note)"
+    say INFO "unresolved links:        $n_unres ($n_ok accepted in the baseline$exempt_note)"
   fi
 
   # --- WARN: bases that error, or return zero rows --------------------------

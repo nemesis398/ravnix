@@ -44,7 +44,7 @@ unchecked.
 and `date` are stand-ins in front of the script's own tools
 (`tests/bin/helpers/stub-first.nix`), and the lint is a stand-in
 (`tests/fixtures/lint.py`). Covers the unresolved-link check and its baseline
-(accepted links, the week rules, the reference count), the run of the
+(accepted links, the reference count), the run of the
 memory lint (missing, crashing, reporting), the exemption of `AI/specs` and
 `AI/plans` from the link checks, vault and baseline resolution, and a start
 with an empty environment.
