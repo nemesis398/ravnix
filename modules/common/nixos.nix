@@ -108,6 +108,10 @@ in
     # The backup from the root-only file (ravnix.backup.nas.secrets =
     # "file"), a system unit; the one from rbw is home-manager's.
     ./backup-system.nix
+    # The host's way to the builder and the cache; each does nothing until
+    # ravnix.services.nix-builder or nix-cache places it on a host.
+    ../services/nix-builder.nix
+    ../services/nix-cache.nix
   ];
 
   # Read-only pkgs declares nixpkgs.overlays as an option that no module may
