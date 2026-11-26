@@ -301,13 +301,14 @@ bindsym $mod+Shift+c exec $calc
 
 # Two families where a second modifier picks the variant, so there is only one
 # letter to remember per topic:
-#   A        quick AI popup (sway-ask)   P        the vault menu (bwm)
-#   Alt+A    the self-hosted chat
+#   A        quick AI popup (sway-ask)   P        the vault menu (bwm), typing
+#   Alt+A    the self-hosted chat        Ctrl+P   the vault menu, copying (bwm -C)
 #   Ctrl+A   claude.ai, hosted
 @askBinding@
 bindsym $mod+Shift+Alt+a  exec $ai-local
 bindsym $mod+Shift+Ctrl+a exec $ai-web
 bindsym $mod+Shift+p      exec $passwords-app
+bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
 #
 # $calc and $ask are ALSO listed in fuzzel as "Calculator" and "AI Chat", from
 # the two .desktop files of this module. That works because a fuzzel spawned BY

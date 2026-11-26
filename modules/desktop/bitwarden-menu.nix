@@ -21,9 +21,13 @@
 #                              me.nix, not in the menu.
 #   the launcher               `bitwarden-menu.desktop`, in the package: fuzzel
 #                              lists it as "Bitwarden Menu". Super+Shift+P
-#                              runs `bwm`, and the radial menu's Passwords
-#                              slot launches this entry; both do nothing
-#                              while the menu is off.
+#                              runs `bwm`, which types what is picked, and
+#                              Super+Shift+Ctrl+P `bwm -C`, which copies it
+#                              instead. The main menu's "View/Type
+#                              individual entries" shows an item's fields.
+#                              The radial menu's Passwords slot launches
+#                              this entry; all of them do nothing while the
+#                              menu is off.
 #
 # The pinentry. bwm asks for the master password, the 2FA code and the client
 # secret through the program named by `pinentry`, which it starts without a
