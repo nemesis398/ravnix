@@ -751,6 +751,17 @@
     # here replaces it.
     claude.mcpServers = { };
 
+    # galdr as Claude Code's marketplace: galdr and the leaves it pins, from
+    # the store, with all ten plugins enabled unless plugins names fewer.
+    # checkout names a checkout of galdr to use instead while you work on
+    # galdr; on a host without it the switch warns and uses the store copy.
+    # For example:
+    #   claude.galdr = {
+    #     enable = true;
+    #     plugins = [ "galdr" "lead" "prose" ];
+    #     checkout = "/home/alice/Git/galdr";
+    #   };
+
     # The desktop's wallpaper and lock image. image is your own picture: a
     # path in your flake (./wallpaper.jpg) or an absolute path as a string;
     # null keeps ravnix's own wallpaper, Base with the ravnix mark in the

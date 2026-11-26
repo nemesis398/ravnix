@@ -239,6 +239,8 @@
         key = "ravnix/homeModules.claude-code";
         imports = [
           ./modules/common/claude-code.nix
+          # galdr as the marketplace, where ravnix.claude.galdr.enable is set.
+          (import ./modules/common/claude-galdr.nix { inherit self; })
           (
             { lib, pkgs, ... }:
             {
@@ -311,7 +313,13 @@
       packages.${system} =
         # A tool named claude-code is an error of lib/ravnix-packages.nix, which
         # packagesOf runs through.
-        tools.packages // ravnixPackages.packagesOf pkgs // { claude-code = claudeCode; };
+        tools.packages
+        // ravnixPackages.packagesOf pkgs
+        // {
+          claude-code = claudeCode;
+          # galdr and its pinned leaves as a marketplace in the store.
+          galdr-marketplace = import ./lib/galdr-marketplace.nix { inherit pkgs lib inputs; };
+        };
       # Every package and tool as pkgs.ravnix.<name>, so a module reads
       # pkgs.ravnix.<name> and never needs `self`. nixosModules.common applies
       # it, and applying it a second time (a host that lists it too) changes
