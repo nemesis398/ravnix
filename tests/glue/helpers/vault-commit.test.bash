@@ -70,6 +70,26 @@ test_help_and_usage() {
 	[[ "$(subjects)" == init ]]
 }
 
+# git's habit, `vault-commit -m MSG -- PATH`, made `-m` the message and the
+# rest paths, and ravnix-link kept the doomed commit as failed for good. A
+# message that starts with a dash is a flag, so it is refused before anything
+# is committed or forwarded, on both routes.
+test_a_flag_is_no_message() {
+	local via
+	for via in git ravnix-link; do
+		fresh "$via"
+		printf 'x\n' >"$vault/alt.md"
+		capture "$VAULT_COMMIT" -m "test: a note" -- alt.md
+		expect_status 64
+		expect_err "takes no flags"
+		expect_err "usage: vault-commit MESSAGE [PATH...]"
+		[[ "$(subjects)" == init ]] || { echo "  $via: something was committed"; return 1; }
+		[[ ! -e "$FAKE_DIR/link.argv" ]] || { echo "  $via: ravnix-link was called"; return 1; }
+		capture "$VAULT_COMMIT" --message=x alt.md
+		expect_status 64
+	done
+}
+
 # --- the skill values ---------------------------------------------------------
 
 test_missing_skill_values_say_where_they_come_from() {
@@ -336,6 +356,7 @@ test_ravnix_link_works_without_a_repository_here() {
 
 tests=(
 	test_help_and_usage
+	test_a_flag_is_no_message
 	test_missing_skill_values_say_where_they_come_from
 	test_malformed_skill_values_are_reported
 	test_a_missing_or_odd_commit_via_names_the_key

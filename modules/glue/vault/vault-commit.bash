@@ -60,6 +60,14 @@ fi
 message=$1
 shift
 [[ -n $message ]] || die_usage "the message is empty"
+# `vault-commit -m MSG -- PATH`, git's habit, would make `-m` the message and
+# the rest paths, a commit that can only fail (and that ravnix-link keeps as
+# failed for good). No message of the vault starts with a dash.
+if [[ $message == -* ]]; then
+	printf 'vault-commit: %s takes no flags: the first argument is the message\n' "$message" >&2
+	usage >&2
+	exit 64
+fi
 
 values=${RAVNIX_SKILL_VALUES:-${XDG_CONFIG_HOME:-$HOME/.config}/ravnix/skill-values.json}
 [[ -r $values ]] ||
