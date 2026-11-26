@@ -386,12 +386,19 @@ mkdir -p "$pmfakes"
 # shellcheck disable=SC2016 # the fake expands it when it runs, not here
 printf '#!/bin/sh\necho "systemctl $*" >>"%s"\nexit "${FAKE_SYSTEMCTL_RC:-0}"\n' "$pmlog" >"$pmfakes/systemctl"
 printf '#!/bin/sh\necho "swaymsg $*" >>"%s"\n' "$pmlog" >"$pmfakes/swaymsg"
-chmod +x "$pmfakes/systemctl" "$pmfakes/swaymsg"
-want=$(printf 'systemctl --user stop sway-session.target\nswaymsg exit')
+# The journal says what the logout did (checklist 3 found no stop there and
+# could not tell whether the logout ran at all), and a logger that fails
+# still logs out.
+# shellcheck disable=SC2016 # the fake expands it when it runs, not here
+printf '#!/bin/sh\necho "logger $*" >>"%s"\nexit "${FAKE_LOGGER_RC:-0}"\n' "$pmlog" >"$pmfakes/logger"
+chmod +x "$pmfakes/systemctl" "$pmfakes/swaymsg" "$pmfakes/logger"
 for rc in 0 1; do
-  : >"$pmlog"
-  FAKE_SYSTEMCTL_RC=$rc PATH=$pmfakes:$PATH "$pm" logout </dev/null >/dev/null 2>&1
-  [ "$(cat "$pmlog")" = "$want" ] || bad "sway-powermenu logout, with a stop that exits $rc, ran: $(cat "$pmlog")"
+  for lrc in 0 1; do
+    want=$(printf 'logger -t sway-powermenu logout: stopping sway-session.target\nsystemctl --user stop sway-session.target\nlogger -t sway-powermenu logout: the stop exited %s, now swaymsg exit\nswaymsg exit' "$rc")
+    : >"$pmlog"
+    FAKE_LOGGER_RC=$lrc FAKE_SYSTEMCTL_RC=$rc PATH=$pmfakes:$PATH "$pm" logout </dev/null >/dev/null 2>&1
+    [ "$(cat "$pmlog")" = "$want" ] || bad "sway-powermenu logout, with a stop that exits $rc and a logger that exits $lrc, ran: $(cat "$pmlog")"
+  done
 done
 : >"$pmlog"
 PATH=$pmfakes:$PATH "$pm" frobnicate </dev/null >/dev/null 2>&1

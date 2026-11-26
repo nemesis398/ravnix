@@ -18,8 +18,16 @@
 # script tests can stand in for them.
 set -uo pipefail
 
+# Each step goes to the journal (journalctl --user -t sway-powermenu): a
+# logout that left the targets running could not show whether it came this
+# way at all. logger is the session's; one that fails does not stop the
+# logout.
 logout() {
+  local rc
+  logger -t sway-powermenu "logout: stopping sway-session.target"
   timeout 10 systemctl --user stop sway-session.target
+  rc=$?
+  logger -t sway-powermenu "logout: the stop exited $rc, now swaymsg exit"
   exec swaymsg exit
 }
 
