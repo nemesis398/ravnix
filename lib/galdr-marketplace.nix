@@ -19,15 +19,17 @@
 #     already (else the evaluation fails naming it: a tag whose plugin.json
 #     was not bumped is a release Claude Code would not see);
 #   - galdr and lead, which galdr releases together: their own version and
-#     `+galdr.<galdr's tag without the v>`, galdr's tag read from flake.lock
-#     (an input does not carry its ref);
+#     `+galdr.<the short commit of the galdr input>`. The commit and not the
+#     tag: an input does not carry its ref, and this flake's flake.lock is
+#     not the one in force where a consumer overrides or follows the input.
 #   - obsidian, pinned at a commit: its own version and `+<the first seven
 #     characters of the commit>`.
 #
 # A plugin galdr adds that has no input here, or a source of a kind this
 # file does not know, fails the evaluation by name.
 #
-# passthru.leaves names the input of each leaf, for the pins check.
+# passthru.leaves names the input of each leaf, for the pins check, and
+# passthru.plugins the names of all plugins, for the settings' enabledPlugins.
 {
   pkgs,
   lib,
@@ -36,15 +38,9 @@
 let
   upstream = builtins.fromJSON (builtins.readFile "${inputs.galdr}/.claude-plugin/marketplace.json");
   own = dir: (builtins.fromJSON (builtins.readFile "${dir}/.claude-plugin/plugin.json")).version;
-  lock = builtins.fromJSON (builtins.readFile ../flake.lock);
-  galdrTag =
-    let
-      ref = lock.nodes.${lock.nodes.root.inputs.galdr}.original.ref or "";
-    in
-    if lib.hasPrefix "v" ref then
-      lib.removePrefix "v" ref
-    else
-      throw "lib/galdr-marketplace.nix: flake.lock pins galdr at no tag vX.Y.Z (ref `${ref}`)";
+  galdrRev =
+    inputs.galdr.shortRev or inputs.galdr.dirtyShortRev
+      or (throw "lib/galdr-marketplace.nix: the galdr input carries no commit (shortRev)");
 
   # Each leaf, by plugin name: its input and the directory of the plugin in it.
   leaves = {
@@ -98,7 +94,7 @@ let
           in
           {
             inherit dir;
-            version = "${own dir}+galdr.${galdrTag}";
+            version = "${own dir}+galdr.${galdrRev}";
           }
         else
           fromLeaf;
@@ -120,7 +116,10 @@ in
 pkgs.runCommand "galdr-marketplace"
   {
     nativeBuildInputs = [ pkgs.jq ];
-    passthru = { inherit leaves; };
+    passthru = {
+      inherit leaves;
+      plugins = map (p: p.name) plugins;
+    };
   }
   ''
     mkdir -p "$out/.claude-plugin" "$out/plugins"

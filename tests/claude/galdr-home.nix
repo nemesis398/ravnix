@@ -7,12 +7,15 @@
 #   - Claude Code's own writes between two switches (a model, a marketplace
 #     and a plugin of another source) survive the next one, and galdr's keys
 #     are still there (Review Focus 1);
+#   - a switch with two plugins after one with ten sets the other eight
+#     false (the merge removes no key) and leaves a foreign plugin alone;
 #   - with ravnix.claude.galdr.checkout naming a checkout, the link points
 #     there; naming a missing path, the switch exits 0, warns once naming the
 #     path, and the link points at the store marketplace (Review Focus 4);
 #   - where the link's path is a real directory, the switch exits 0, warns
 #     once naming it, leaves it as it is, and leaves settings.json's galdr
-#     marketplace as it was;
+#     marketplace as it was, through cas.sh: the file keeps its mode 600,
+#     and a write Claude Code makes under its lock during the step is kept;
 #   - a NixOS evaluation (the private flake's me.nix) sees the options too.
 {
   self,
@@ -50,6 +53,12 @@ let
   missingAt = "/home/alice/Git/no-such-galdr";
   checkout = withGaldr { checkout = checkoutAt; };
   missing = withGaldr { checkout = missingAt; };
+  two = withGaldr {
+    plugins = [
+      "galdr"
+      "prose"
+    ];
+  };
   off = hm [ ];
   nixos = inputs.nixpkgs.lib.nixosSystem {
     modules = [
@@ -106,17 +115,10 @@ let
         && settings.enabledPlugins == lib.genAttrs (map (n: "${n}@galdr") ten) (_: true);
     }
     {
-      name = "a shorter plugin list enables only those";
+      name = "a shorter plugin list enables only those, and sets the rest false";
       ok =
-        (withGaldr {
-          plugins = [
-            "galdr"
-            "prose"
-          ];
-        }).config.programs.claude-code.settings.enabledPlugins == {
-          "galdr@galdr" = true;
-          "prose@galdr" = true;
-        };
+        two.config.programs.claude-code.settings.enabledPlugins
+        == lib.genAttrs (map (n: "${n}@galdr") ten) (n: n == "galdr@galdr" || n == "prose@galdr");
     }
     {
       name = "off, there is neither marketplace, plugin nor step";
@@ -213,6 +215,15 @@ pkgs.runCommand "claude-galdr-home"
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want" ]
     check "a second switch keeps Claude Code's model, marketplace and plugin, and galdr's keys" $?
 
+    # From ten plugins to two.
+    want2=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: (. == "galdr" or . == "prose")}] | from_entries' --args ${lib.escapeShellArgs ten})
+    switch ${two.activationPackage}
+    [ $? = 0 ] &&
+      [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want2" ] &&
+      [ "$(jq '[.enabledPlugins[] | select(. == false)] | length' "$sf")" = 8 ] &&
+      [ "$(jq -r '.enabledPlugins["superpowers@claude-plugins-official"]' "$sf")" = true ]
+    check "a switch with two plugins after ten sets the eight others false, and keeps a foreign plugin" $?
+
     # Development mode: a checkout that is there.
     mkdir -p "$h/Git/galdr/.claude-plugin"
     echo '{"name":"galdr","plugins":[]}' >"$h/Git/galdr/.claude-plugin/marketplace.json"
@@ -237,16 +248,37 @@ pkgs.runCommand "claude-galdr-home"
     l=$h/.local/state/ravnix/galdr-marketplace
     rm "$l" && mkdir "$l" && touch "$l/mine"
     jq '.extraKnownMarketplaces.galdr = {source: {source: "directory", path: "/elsewhere"}}' "$sf" >tmp.json && mv tmp.json "$sf"
+    chmod 600 "$sf"
     switch ${home.activationPackage} 2>err.log
     rc=$?
     cat err.log
     [ "$rc" = 0 ] &&
+      [ "$(stat -c %a "$sf")" = 600 ] &&
       [ "$(wc -l <err.log)" = 1 ] &&
       grep -qF "$l" err.log &&
       [ -d "$l" ] && [ ! -L "$l" ] && [ -e "$l/mine" ] &&
       [ "$(jq -cS '.extraKnownMarketplaces.galdr' "$sf")" = '{"source":{"path":"/elsewhere","source":"directory"}}' ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want" ]
-    check "a directory at the link is left, named once, and the settings' marketplace kept" $?
+    check "a directory at the link is left, named once, and the settings' marketplace kept, mode 600" $?
+
+    # The step that puts it back, while Claude Code holds its lock: it read
+    # the file as the merge left it and writes its own change half a second
+    # later, in place. The step waits for the lock and changes what Claude
+    # Code wrote.
+    jq '.extraKnownMarketplaces.galdr.source.path = "${link}"' "$sf" >tmp.json && cat tmp.json >"$sf"
+    mkdir "$sf.lock"
+    ( read=$(cat "$sf"); sleep 0.5; jq '.model = "during"' <<<"$read" >"$sf"; rmdir "$sf.lock" ) &
+    script=$(steps ${home.activationPackage} ravnixGaldrSettings)
+    galdrKept='{"source":{"source":"directory","path":"/elsewhere"}}' \
+      ${lib.getExe pkgs.bash} -eu -o pipefail -c "''${script//\/home\/alice/$h}" 2>err.log
+    rc=$?
+    wait
+    cat err.log
+    [ "$rc" = 0 ] && [ -n "$script" ] &&
+      [ "$(jq -r .model "$sf")" = during ] &&
+      [ "$(jq -r .extraKnownMarketplaces.galdr.source.path "$sf")" = /elsewhere ] &&
+      [ "$(stat -c %a "$sf")" = 600 ] && [ ! -e "$sf.lock" ]
+    check "putting the marketplace back waits for Claude Code's lock and keeps its write" $?
 
     # The same, on a first switch, with no galdr marketplace in the settings.
     jq 'del(.extraKnownMarketplaces.galdr)' "$sf" >tmp.json && mv tmp.json "$sf"

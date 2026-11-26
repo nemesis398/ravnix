@@ -5,10 +5,12 @@
 #
 # The settings go in through home-manager's merge of the mutable settings
 # file (claude-code.nix says why it is mutable): extraKnownMarketplaces.galdr
-# and enabledPlugins."<name>@galdr" for each of ravnix.claude.galdr.plugins.
-# The merge is recursive and replaces only these keys, so the marketplaces
-# and plugins Claude Code or the user add, its model and its permissions
-# stay as they are at every switch.
+# and enabledPlugins."<name>@galdr" for every plugin of the marketplace:
+# true for each of ravnix.claude.galdr.plugins, false for the rest. The
+# merge is recursive and replaces only these keys, so the marketplaces and
+# plugins Claude Code or the user add, its model and its permissions stay as
+# they are at every switch. It also never removes a key, so a plugin dropped
+# from the list would stay true in the file for good; hence the false.
 #
 # Why the marketplace is a link: whether the checkout is there is a fact of
 # the host, known at activation and not at evaluation (the checkout lives on
@@ -26,7 +28,10 @@
 # ravnixGaldrSettings puts settings.json's galdr marketplace back as it was
 # before the merge (or takes it out if there was none), so the settings never
 # name a path the step did not make. The step therefore runs before the
-# merge, which is when the old value can still be read.
+# merge, which is when the old value can still be read. Claude Code writes
+# settings.json at any time, so ravnixGaldrSettings changes it as
+# sync-hooks.sh does, through claude/settings/cas.sh: under Claude Code's
+# lock, with a compare before the move, and keeping the file's mode.
 #
 # Why the store copy and not galdr's own marketplace.json: that one points
 # Claude Code at GitHub for each leaf, and Claude Code would fetch whatever
@@ -48,6 +53,31 @@ let
   checkout = if cfg.checkout == null then "" else cfg.checkout;
   settingsFile = lib.escapeShellArg "${config.programs.claude-code.configDir}/settings.json";
   jq = lib.getExe pkgs.jq;
+  # The steps of claude-code.nix and the cas.sh they share.
+  steps = import ../../claude/settings { inherit lib; };
+  # restore SETTINGS KEPT STORE: sets settings.json's galdr marketplace to
+  # the JSON KEPT, or takes it out where KEPT is null.
+  restore = pkgs.writeShellScript "ravnix-galdr-restore" ''
+    set -u
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.diffutils
+        pkgs.jq
+      ]
+    }''${PATH:+:$PATH}
+    file=$1 kept=$2 store=$3
+    fail() {
+      printf 'ravnix: cannot put back the galdr marketplace in %s: %s\n' "$file" "$1" >&2
+      exit 1
+    }
+    . ${steps}/cas.sh || fail "cannot load ${steps}/cas.sh"
+    cas_resolve "$file" "$store" || exit 0
+    [[ -e $cas_target ]] || exit 0
+    cas_apply "$file" \
+      'if $kept == null then del(.extraKnownMarketplaces.galdr) else .extraKnownMarketplaces.galdr = $kept end' \
+      --argjson kept "$kept"
+  '';
 in
 {
   imports = [ ../options/claude-galdr.nix ];
@@ -58,7 +88,9 @@ in
         source = "directory";
         path = link;
       };
-      enabledPlugins = lib.genAttrs (map (name: "${name}@galdr") cfg.plugins) (_: true);
+      enabledPlugins = lib.mapAttrs' (name: on: lib.nameValuePair "${name}@galdr" on) (
+        lib.genAttrs store.plugins (_: false) // lib.genAttrs cfg.plugins (_: true)
+      );
     };
 
     home.activation.ravnixGaldrMarketplace =
@@ -96,11 +128,8 @@ in
       if [[ -n ''${galdrKept-} ]]; then
         if [[ -v DRY_RUN ]]; then
           echo "Would put back the galdr marketplace in ${settingsFile}"
-        elif [[ -f ${settingsFile} ]]; then
-          ${jq} --argjson kept "$galdrKept" \
-            'if $kept == null then del(.extraKnownMarketplaces.galdr) else .extraKnownMarketplaces.galdr = $kept end' \
-            ${settingsFile} >${settingsFile}.ravnix-galdr
-          mv ${settingsFile}.ravnix-galdr ${settingsFile}
+        else
+          ${restore} ${settingsFile} "$galdrKept" ${builtins.storeDir}
         fi
       fi
       unset galdrKept

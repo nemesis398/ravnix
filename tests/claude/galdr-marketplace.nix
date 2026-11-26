@@ -7,7 +7,8 @@
 # Focus 3: Claude Code refreshes a cached plugin when its version changes,
 # and takes the version from plugin.json, so a bump must change that): a
 # leaf the ref of its input in flake.lock without the v, galdr and lead
-# their own version and `+galdr.<galdr's tag>`, obsidian its own version and
+# their own version and `+galdr.<the galdr input's short commit>` (not its
+# tag, which a consumer's override or follows would leave stale), obsidian its own version and
 # `+<the first 7 of its locked commit>`. A leaf whose plugin.json disagrees
 # with its tag fails the build. `claude plugin validate` runs on the output
 # too, and must not warn that an entry's version is ignored: it reads only
@@ -28,8 +29,8 @@ let
   own = dir: (lib.importJSON "${dir}/.claude-plugin/plugin.json").version;
   # The version each plugin must carry, from flake.lock and the plugin's own.
   expected = {
-    galdr = "${own "${inputs.galdr}/plugins/galdr"}+galdr.${tag "galdr"}";
-    lead = "${own "${inputs.galdr}/plugins/lead"}+galdr.${tag "galdr"}";
+    galdr = "${own "${inputs.galdr}/plugins/galdr"}+galdr.${inputs.galdr.shortRev}";
+    lead = "${own "${inputs.galdr}/plugins/lead"}+galdr.${inputs.galdr.shortRev}";
     prose = tag "galdr-prose";
     conventional-commits = tag "galdr-conventional-commits";
     handoff = tag "galdr-handoff";
