@@ -459,6 +459,10 @@ handle :: proc(d: ^Daemon, line: string, allocator: runtime.Allocator) -> Reply 
 // judge says why a run failed, "" when it did not. Obsidian's CLI exits 0
 // on a failure and prints a line that starts with Error:, so that line is
 // the failure, whatever the exit; the other programs fail by their exit.
+// An Obsidian run still going at its timeout fails: the CLI answers and
+// ends, so what is still running is the app, started where the CLI should
+// have run, and it has done nothing. xdg-open still running is a link
+// opened.
 judge :: proc(r: Request, ran: Program_Run, program: string) -> string {
 	if r.kind == .Obsidian {
 		rest := ran.output
@@ -469,6 +473,9 @@ judge :: proc(r: Request, ran: Program_Run, program: string) -> string {
 		}
 	}
 	if ran.running {
+		if r.kind == .Obsidian {
+			return fmt.tprintf("%s was still running at its timeout and did nothing; it is not Obsidian's CLI, or Obsidian's CLI is not switched on", program)
+		}
 		return ""
 	}
 	if ran.why != "" || !ran.success {

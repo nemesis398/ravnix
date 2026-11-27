@@ -42,6 +42,14 @@ let
     { ravnix.link.vault = lib.mkForce null; }
   ];
 
+  # The private flake's server has no allowUnfree: its link options must
+  # evaluate without reading an unfree package (obsidian).
+  strict = build [
+    self.nixosModules.server
+    { nixpkgs.config.allowUnfree = false; }
+  ];
+  strictEval = builtins.tryEval (builtins.seq (builtins.stringLength strict.config.ravnix.link.programs.obsidian) true);
+
   check = cond: msg: lib.optional (!cond) msg;
   # A store path in a pattern is refused, so the context goes first.
   plain = builtins.unsafeDiscardStringContext;
@@ -61,6 +69,8 @@ let
   notifySend = named "notify-send" m;
   deliver = (units m).ravnix-link-deliver or null;
   daemon = (units h).ravnix-link-daemon or null;
+
+  obsidianArg = if daemon == null then null else builtins.match ".*--obsidian ([^ ]+) .*" (execOf daemon);
 
   # The tool's own name of the socket, as protocol.odin declares it.
   toolSocket = lib.head (
@@ -112,12 +122,26 @@ let
       && infix "--xdg-open ${lib.getExe' pkgs.xdg-utils "xdg-open"}" (execOf daemon)
       && infix "--notify-send ${lib.getExe' pkgs.libnotify "notify-send"}" (execOf daemon)
     ) "ravnix-link-daemon does not run the daemon with xdg-utils' xdg-open and libnotify's notify-send"
+    # R17: the CLI beside the Electron launcher, never the launcher itself.
+    ++ check (
+      daemon != null && obsidianArg != null && suffix "/bin/obsidian-cli" (lib.head obsidianArg)
+    ) "ravnix-link-daemon's --obsidian is not the obsidian-cli of the Obsidian package (${toString obsidianArg})"
+    # R17: Obsidian's CLI is switched on in its own config at activation,
+    # on the laptop only.
+    ++ check (
+      h.home-manager.users.${user}.home.activation ? ravnixObsidianCli
+    ) "the laptop does not switch on Obsidian's CLI at activation"
+    ++ check (
+      !(m.home-manager.users.${user}.home.activation ? ravnixObsidianCli)
+    ) "the server switches on Obsidian's CLI"
     ++ check (
       daemon != null && infix "--systemd-run ${lib.getExe' pkgs.systemd "systemd-run"}" (execOf daemon)
     ) "ravnix-link-daemon does not start its programs in scopes of their own, so a restart of it ends them"
     ++ check (daemon != null && daemon.Install.WantedBy == [ "graphical-session.target" ]) "ravnix-link-daemon is not part of the graphical session"
     ++ check ((units h) ? ravnix-link-deliver == false) "the laptop runs the server's delivery"
     ++ check (!(h.services.openssh.settings.StreamLocalBindUnlink or false)) "the laptop's sshd is changed for the link"
+
+    ++ check strictEval.success "a server without allowUnfree does not evaluate its link options (obsidian is unfree)"
 
     # One socket name, in the option and in the tool.
     ++ check (m.ravnix.link.socket == "ravnix-link.sock") "ravnix.link.socket is ${m.ravnix.link.socket}"

@@ -52,8 +52,10 @@
 #     queued on the laptop (tools/ravnix-link/README.md).
 #   - ravnix-link-daemon, a user unit of the graphical session: everything
 #     it runs needs the session's display and bus. It runs xdg-open and
-#     notify-send from the store, and obsidian from the user's PATH, where
-#     the desktop puts Obsidian. Each program starts in a scope of its own
+#     notify-send from the store, and obsidian-cli of the Obsidian package the
+#     desktop installs (never the Electron launcher `obsidian`, which an
+#     operation would start and not carry out). An activation step merges
+#     "cli": true into Obsidian's config, which the CLI needs. Each program starts in a scope of its own
 #     (systemd-run --user --scope), so a restart of the daemon does not end
 #     the browser or the Obsidian it opened; their output goes to the
 #     daemon's journal.
@@ -112,6 +114,40 @@ let
       exec ${lib.escapeShellArg cfg.programs.ssh} -T -o BatchMode=yes -- ${lib.escapeShellArg cfg.programs.server} /run/current-system/sw/bin/ravnix-link receive
     '';
   };
+  # Obsidian's CLI answers only when its config says "cli": true (Obsidian
+  # writes that key when the setting is switched on in the app). The step
+  # merges it in and keeps what Obsidian wrote, the vaults above all. A file
+  # that is no JSON object is left alone with a warning, and the write is
+  # atomic: a temporary file beside the target, then a rename.
+  obsidianCli = pkgs.writeShellApplication {
+    name = "ravnix-obsidian-cli-config";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+    ];
+    text = ''
+      file="$HOME/.config/obsidian/obsidian.json"
+      mkdir -p "$HOME/.config/obsidian"
+      if [ ! -e "$file" ]; then
+        printf '{"cli":true}\n' >"$file"
+        exit 0
+      fi
+      if ! jq -e 'type == "object"' "$file" >/dev/null 2>&1; then
+        echo "warning: $file is no JSON object, so Obsidian's CLI is not switched on; left alone" >&2
+        exit 0
+      fi
+      if jq -e '.cli == true' "$file" >/dev/null; then
+        exit 0
+      fi
+      # A symlinked config is written through, where it points.
+      target=$(readlink -f -- "$file")
+      tmp=$(mktemp "$target.XXXXXX")
+      trap 'rm -f -- "$tmp"' EXIT
+      jq '.cli = true' "$target" >"$tmp"
+      chmod --reference="$target" -- "$tmp"
+      mv -f -- "$tmp" "$target"
+    '';
+  };
   # The laptop's ravnix-link: the tool with its copy of the vault and the
   # forward, for vault-commit. The forward rides along, for the tests.
   laptopLink = pkgs.writeShellApplication {
@@ -132,7 +168,7 @@ let
     '';
   }
   // {
-    inherit forward;
+    inherit forward obsidianCli;
   };
 in
 {
@@ -168,9 +204,16 @@ in
     };
     obsidian = lib.mkOption {
       type = lib.types.str;
-      default = "obsidian";
+      # Touches no package: Obsidian is unfree, and only the laptop reads it
+      # (the laptop's branch sets the store path).
+      default = "obsidian-cli";
       internal = true;
-      description = "The Obsidian CLI the laptop's daemon runs, a name on the daemon's PATH or a path.";
+      description = ''
+        The Obsidian CLI the laptop's daemon runs, a name on the daemon's PATH
+        or a path. It is the obsidian-cli of the Obsidian package the desktop
+        installs; `obsidian` beside it is the Electron app, which an
+        operation would start and not carry out.
+      '';
     };
     git = lib.mkOption {
       type = lib.types.package;
@@ -233,39 +276,49 @@ in
 
     (lib.mkIf (os.ravnix.shape == "laptop") {
       ravnix.link.command = laptopLink;
-      home-manager.users.${user} = {
-        home.packages = [ laptopLink ];
-        systemd.user.services.ravnix-link-daemon = {
-          Unit = {
-            Description = "ravnix-link: carry out what the server sends";
-            PartOf = [ "graphical-session.target" ];
-            After = [ "graphical-session.target" ];
+      ravnix.link.programs.obsidian = lib.mkDefault (lib.getExe' pkgs.obsidian "obsidian-cli");
+      home-manager.users.${user} =
+        { lib, ... }:
+        {
+          home.packages = [ laptopLink ];
+          home.activation.ravnixObsidianCli = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            if [[ -v DRY_RUN ]]; then
+              echo "Would switch on Obsidian's CLI in ~/.config/obsidian/obsidian.json"
+            else
+              ${lib.getExe obsidianCli} || echo "warning: Obsidian's CLI is not switched on" >&2
+            fi
+          '';
+          systemd.user.services.ravnix-link-daemon = {
+            Unit = {
+              Description = "ravnix-link: carry out what the server sends";
+              PartOf = [ "graphical-session.target" ];
+              After = [ "graphical-session.target" ];
+            };
+            Service = {
+              Type = "simple";
+              Environment = [ "PATH=${path}" ];
+              ExecStart = lib.escapeShellArgs (
+                [
+                  (lib.getExe tool)
+                  "--xdg-open"
+                  cfg.programs.xdgOpen
+                  "--notify-send"
+                  cfg.programs.notifySend
+                  "--obsidian"
+                  cfg.programs.obsidian
+                ]
+                ++ lib.optionals (cfg.programs.systemdRun != "") [
+                  "--systemd-run"
+                  cfg.programs.systemdRun
+                ]
+                ++ [ "daemon" ]
+              );
+              Restart = "on-failure";
+              RestartSec = 2;
+            };
+            Install.WantedBy = [ "graphical-session.target" ];
           };
-          Service = {
-            Type = "simple";
-            Environment = [ "PATH=${path}" ];
-            ExecStart = lib.escapeShellArgs (
-              [
-                (lib.getExe tool)
-                "--xdg-open"
-                cfg.programs.xdgOpen
-                "--notify-send"
-                cfg.programs.notifySend
-                "--obsidian"
-                cfg.programs.obsidian
-              ]
-              ++ lib.optionals (cfg.programs.systemdRun != "") [
-                "--systemd-run"
-                cfg.programs.systemdRun
-              ]
-              ++ [ "daemon" ]
-            );
-            Restart = "on-failure";
-            RestartSec = 2;
-          };
-          Install.WantedBy = [ "graphical-session.target" ];
         };
-      };
     })
   ];
 }
