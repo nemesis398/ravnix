@@ -119,6 +119,35 @@ let
     } > "$out/tools.bash"
   '';
 
+  # Ctrl-R's `atuin search -i` reads the narrow column list when the terminal
+  # has under 120 columns at the moment of the key. atuin has one fixed list,
+  # so atuin.nix writes a second config directory and this points the search
+  # at it through ATUIN_CONFIG_DIR, for that call only; every other call
+  # reads the usual settings. The width is read from the terminal itself, so a
+  # resize counts, and when there is none, $COLUMNS, else the wide list.
+  atuinNarrowDir = "${config.xdg.configHome}/atuin-narrow";
+  atuinWidth = ''
+    # --- ravnix atuin width begin
+    atuin() {
+        if [[ $1 == search ]]; then
+            local arg cols
+            for arg in "''${@:2}"; do
+                if [[ $arg == -i || $arg == --interactive ]]; then
+                    read -r _ cols < <(${pkgs.coreutils}/bin/stty size </dev/tty 2>/dev/null)
+                    [[ $cols =~ ^[0-9]+$ ]] || cols=''${COLUMNS:-120}
+                    if ((cols < 120)); then
+                        ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinNarrowDir} command atuin "$@"
+                        return
+                    fi
+                    break
+                fi
+            done
+        fi
+        command atuin "$@"
+    }
+    # --- ravnix atuin width end
+  '';
+
   gitCompletion = "${config.programs.git.package}/share/bash-completion/completions/git";
 
   # The seam: the text of ravnix.shell.autoAttach, first in the interactive
@@ -162,6 +191,7 @@ let
         source ${integrations}/starship.bash
     fi
     source ${integrations}/tools.bash
+    ${atuinWidth}
 
     # ─── Functions ──────────────────────────────────────────────────────────
     ${builtins.readFile ./bash/functions.bash}
