@@ -407,6 +407,47 @@ rc=$?
 [ ! -s "$pmlog" ] || bad "sway-powermenu with an unknown argument ran: $(cat "$pmlog")"
 ok "sway-powermenu logout"
 
+# ── sway-session-layout: the journal gets each line the runtime file does ────
+# R20's evidence: a login that left the apps unplaced held no trace in the
+# journal. log() writes to it under the tag sway-session-layout and keeps the
+# runtime-dir file, and a logger that fails or is missing never stops the layout.
+sl=$(script sway-session-layout)
+slfakes=$work/layout-fakes
+sllog=$work/layout.log
+slrun=$work/layout-run
+mkdir -p "$slfakes" "$slrun"
+: >"$slrun/sway.sock"
+# shellcheck disable=SC2016 # the fake expands it when it runs, not here
+printf '#!/bin/sh\necho "logger $*" >>"%s"\nexit "${FAKE_LOGGER_RC:-0}"\n' "$sllog" >"$slfakes/logger"
+cat >"$slfakes/swaymsg" <<'FAKE'
+#!/bin/sh
+[ "$2" = get_tree ] && echo '{"type":"root","nodes":[{"type":"workspace","name":"2","nodes":[{"id":7,"app_id":"test.app","name":"t","nodes":[]}]}]}'
+exit 0
+FAKE
+chmod +x "$slfakes/logger" "$slfakes/swaymsg"
+for lrc in 0 1 missing; do
+  : >"$sllog"
+  rm -f "$slrun/sway-session-layout.log"
+  if [ "$lrc" = missing ]; then
+    # a PATH without logger: swaymsg alone, not the rest of $PATH, where a
+    # real logger may be
+    mkdir -p "$work/layout-nologger"
+    cp "$slfakes/swaymsg" "$work/layout-nologger/swaymsg"
+    slpath=$work/layout-nologger
+  else
+    slpath=$slfakes:$PATH
+  fi
+  FAKE_LOGGER_RC=$lrc SWAYSOCK=$slrun/sway.sock XDG_RUNTIME_DIR=$slrun PATH=$slpath "$sl" 2 test.app true </dev/null >/dev/null 2>&1
+  rc=$?
+  [ $rc = 0 ] || bad "sway-session-layout with logger '$lrc' exits $rc"
+  grep -q 'test.app: already open, not launched' "$slrun/sway-session-layout.log" || bad "sway-session-layout with logger '$lrc' left no runtime file line"
+  if [ "$lrc" != missing ]; then
+    grep -q '^logger -t sway-session-layout .*placing 1 app(s)$' "$sllog" || bad "sway-session-layout with logger '$lrc' did not log the start to the journal: $(cat "$sllog")"
+    grep -q '^logger -t sway-session-layout .*test.app: con_id 7 already on workspace 2$' "$sllog" || bad "sway-session-layout with logger '$lrc' did not log the placement to the journal: $(cat "$sllog")"
+  fi
+done
+ok "sway-session-layout journal"
+
 # ── the kanshi hook ──────────────────────────────────────────────────────────
 hook=$(grep -o '/nix/store/[^ ]*-kanshi-exec' "$kanshiConfig" | head -n1)
 [ -x "$hook" ] || bad "the kanshi hook $hook is not an executable"

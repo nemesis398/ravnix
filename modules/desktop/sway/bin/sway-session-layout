@@ -71,6 +71,17 @@ LOG = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "sway-session-layout.log
 def log(msg):
     line = f"{time.strftime('%H:%M:%S')} {msg}"
     print(line, file=sys.stderr)
+    # The journal too (journalctl --user -t sway-session-layout): a login that
+    # left the apps unplaced held no trace of this run. logger is the session's;
+    # one that is missing or fails never stops the layout.
+    try:
+        subprocess.run(
+            ["logger", "-t", "sway-session-layout", line],
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        pass
     try:
         with LOG.open("a") as fh:
             fh.write(line + "\n")
