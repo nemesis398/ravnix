@@ -29,12 +29,30 @@
 # How long the vault stays unlocked is rbw's lock_timeout and Task 4.3's
 # design.
 #
-# Git repositories are not synced through Nextcloud (the design: two machines
-# in one synced .git corrupt it), so a `.git` directory is excluded. Since
-# hidden files are synced, that exclusion is the only thing that keeps `.git`
-# out, and it must match at every depth (README.md says it is not yet checked
-# against a real server). The client's own list (lock files, temporary files)
-# applies as well.
+# What stays out of the copy: ravnix.nextcloud.exclude, patterns the way the
+# desktop client reads them relative to the account root (default `.git`:
+# Git repositories travel through git, never through Nextcloud, since two
+# machines in one synced .git corrupt it). Since hidden files are synced, the
+# bare `.git` pattern is the only thing that keeps `.git` out. The client's
+# own list (lock files, temporary files) applies as well.
+#
+# How a path pattern is anchored (read in nextcloud-client's csync_exclude.cpp
+# and cmd.cpp, and run against the real nextcloudcmd by
+# tests/workbench/nextcloud-exclude.nix). A pattern without a `/` is a name,
+# matched at any depth. A pattern with a `/` is matched from the start of the
+# path, and a leading `/` makes it match nothing, silently. The start is the
+# base of the exclude file: `--exclude-anchored FILE` always anchors at the
+# local folder of the run (the plain `--exclude FILE` only does for a file
+# named sync-exclude.lst, and otherwise anchors at the file's own directory,
+# which is why this module does not use it). The local folder of a run is the
+# one `--path` names, so the paths of a run are relative to that folder, not
+# to the account root: the pattern `Documents/Vault/x` never matches in the run
+# for `--path /Documents`, where the file is `Vault/x`. Each run therefore gets
+# its own exclude file: the bare patterns, and each path pattern under the
+# run's folder with the folder's name and its `/` taken off. A path pattern
+# outside the folder is left out, since nothing there is synced by that run.
+# A pattern whose first components are wildcards (`*/Vault/x`) is not
+# recognized as under a folder, so it applies to a run only for the folder `/`.
 {
   config,
   lib,
@@ -48,10 +66,34 @@ let
   home = os.users.users.${user}.home;
   root = if cfg.localRoot != null then cfg.localRoot else "${home}/Nextcloud";
 
-  exclude = pkgs.writeText "ravnix-nextcloud-exclude.lst" ''
-    # Git repositories travel through git, never through Nextcloud.
-    .git
-  '';
+  # The patterns of the exclude file of the run for one folder: the bare ones
+  # as they are, the path ones under the folder with its prefix taken off, as
+  # the header says. A pattern is a path pattern when it has a `/` before its
+  # last character (a trailing `/` only means directories).
+  patternsFor =
+    folder:
+    let
+      prefix = if folder == "/" then "" else "${lib.removePrefix "/" folder}/";
+      isPath = p: lib.hasInfix "/" (lib.removeSuffix "/" p);
+      under = p: lib.hasPrefix prefix p && lib.stringLength p > lib.stringLength prefix;
+    in
+    lib.concatMap (
+      p:
+      if !isPath p then
+        [ p ]
+      else if under p then
+        [ (lib.removePrefix prefix p) ]
+      else
+        [ ]
+    ) cfg.exclude;
+
+  excludeFile =
+    folder:
+    pkgs.writeText "ravnix-nextcloud-exclude.lst" ''
+      # Written by ravnix from ravnix.nextcloud.exclude for the run on ${folder}.
+      # Patterns are relative to that folder.
+      ${lib.concatStringsSep "\n" (patternsFor folder)}
+    '';
 in
 {
   options.ravnix.workbench.nextcloudSync.package =
@@ -80,7 +122,7 @@ in
           ''
             mkdir -p -- ${lib.escapeShellArg local}
             NC_USER=${lib.escapeShellArg cfg.user} NC_PASSWORD=$password \
-              ${nextcloudcmd} --non-interactive -h --exclude-anchored ${exclude} \
+              ${nextcloudcmd} --non-interactive -h --exclude-anchored ${excludeFile folder} \
               --path ${lib.escapeShellArg folder} ${lib.escapeShellArg local} ${lib.escapeShellArg cfg.url} ||
               status=1
           '';
