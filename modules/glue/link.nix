@@ -204,8 +204,9 @@ in
     };
     obsidian = lib.mkOption {
       type = lib.types.str;
-      default = lib.getExe' pkgs.obsidian "obsidian-cli";
-      defaultText = lib.literalExpression ''lib.getExe' pkgs.obsidian "obsidian-cli"'';
+      # Touches no package: Obsidian is unfree, and only the laptop reads it
+      # (the laptop's branch sets the store path).
+      default = "obsidian-cli";
       internal = true;
       description = ''
         The Obsidian CLI the laptop's daemon runs, a name on the daemon's PATH
@@ -275,6 +276,7 @@ in
 
     (lib.mkIf (os.ravnix.shape == "laptop") {
       ravnix.link.command = laptopLink;
+      ravnix.link.programs.obsidian = lib.mkDefault (lib.getExe' pkgs.obsidian "obsidian-cli");
       home-manager.users.${user} =
         { lib, ... }:
         {

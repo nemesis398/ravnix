@@ -42,6 +42,14 @@ let
     { ravnix.link.vault = lib.mkForce null; }
   ];
 
+  # The private flake's server has no allowUnfree: its link options must
+  # evaluate without reading an unfree package (obsidian).
+  strict = build [
+    self.nixosModules.server
+    { nixpkgs.config.allowUnfree = false; }
+  ];
+  strictEval = builtins.tryEval (builtins.seq (builtins.stringLength strict.config.ravnix.link.programs.obsidian) true);
+
   check = cond: msg: lib.optional (!cond) msg;
   # A store path in a pattern is refused, so the context goes first.
   plain = builtins.unsafeDiscardStringContext;
@@ -132,6 +140,8 @@ let
     ++ check (daemon != null && daemon.Install.WantedBy == [ "graphical-session.target" ]) "ravnix-link-daemon is not part of the graphical session"
     ++ check ((units h) ? ravnix-link-deliver == false) "the laptop runs the server's delivery"
     ++ check (!(h.services.openssh.settings.StreamLocalBindUnlink or false)) "the laptop's sshd is changed for the link"
+
+    ++ check strictEval.success "a server without allowUnfree does not evaluate its link options (obsidian is unfree)"
 
     # One socket name, in the option and in the tool.
     ++ check (m.ravnix.link.socket == "ravnix-link.sock") "ravnix.link.socket is ${m.ravnix.link.socket}"

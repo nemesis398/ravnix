@@ -121,9 +121,6 @@ pkgs.testers.runNixOSTest {
         lib.mkForce "\${XDG_RUNTIME_DIR}/test-agent.sock";
       ravnix.server.remoteControlDir = lib.mkForce null;
       ravnix.nextcloud = lib.mkForce null;
-      # Only the laptop runs obsidian; the default, obsidian-cli of the unfree
-      # package, does not evaluate in this test's nixpkgs.
-      ravnix.link.programs.obsidian = "/unused";
       virtualisation.diskSize = 4096;
     };
 
