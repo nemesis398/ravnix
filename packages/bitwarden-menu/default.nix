@@ -95,6 +95,31 @@ let
         --replace-fail \
           $'            self.server.start_flag.clear()\n\n    def cache_time(self):' \
           $'            bwm.CLIPBOARD = False\n            self.server.start_flag.clear()\n\n    def cache_time(self):'
+
+      # The copy menu's two keys (`bwm -C`): Enter copies an item's user name,
+      # Shift+Enter its password. bwm 0.6.0 copies `login.password` for any
+      # pick (`type_entry`, bwtype.py) and `dmenu_select` drops the exit code
+      # of the menu, so the pick could not tell the keys apart. fuzzel's
+      # `custom-N` key prints the selection and exits with 9+N (fuzzel.ini(5):
+      # custom-1 is 10). Now `dmenu_select` keeps the code in `bwm.MENU_RC`,
+      # and the entry pick in `dmenu_run`, in copy mode only, copies the user
+      # name of a login unless the code is 10; then `type_entry` copies the
+      # password as before. Typing mode, cards and the daemon's mode reset are
+      # as they were. The key itself is bound on the menu's command line
+      # (modules/desktop/bitwarden-menu.nix), for bwm's fuzzel calls only.
+      # Each replacement fails the build when its line moves
+      # (tests/desktop/bitwarden-menu-clipboard-mode.nix).
+      substituteInPlace bwm/menu.py \
+        --replace-fail \
+          $'    if res.returncode != 0 and res.stderr:' \
+          $'    bwm.MENU_RC = res.returncode\n    if res.returncode != 0 and res.stderr:'
+      substituteInPlace bwm/bwm.py \
+        --replace-fail \
+          'from bwm.bwtype import type_text, type_entry' \
+          'from bwm.bwtype import type_text, type_entry, type_clipboard' \
+        --replace-fail \
+          $'        type_entry(entry, vault.autotype)\n        return Run.STOP\n    return options[sel]()' \
+          $'        if (\n            bwm.CLIPBOARD is True\n            and entry["type"] == 1\n            and getattr(bwm, "MENU_RC", 0) != 10\n        ):\n            user = (entry.get("login") or {}).get("username")\n            if not user:\n                dmenu_err("This entry has no user name")\n            elif not type_clipboard(user):\n                dmenu_err(bwm.clipboard_missing_msg())\n            return Run.STOP\n        type_entry(entry, vault.autotype)\n        return Run.STOP\n    return options[sel]()'
     '';
   });
 
