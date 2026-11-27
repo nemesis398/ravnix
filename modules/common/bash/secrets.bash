@@ -1,18 +1,23 @@
 # shellcheck shell=bash
-# _ravnix_secrets and _ravnix_claude_bin are assigned by bash.nix, before this
-# file.
+# _ravnix_secrets_file and _ravnix_claude_bin are assigned by bash.nix, before
+# this file.
 # shellcheck disable=SC2154
 # ai-unlock and claude, ported from the Fedora .bashrc and changed in two
 # respects.
 #
 # First, the file the Fedora one sourced (a loader of its own that a human
 # wrote, with its variable names in it) is gone. Which variable comes from
-# which Bitwarden item is ravnix.shell.secretEnv, and bash.nix writes it as
-# the indexed array
+# which Bitwarden item is ravnix.shell.secretEnv, and bash.nix writes it into
+# the user's profile as a list of lines
 #
-#   _ravnix_secrets=('NAME=item name' ...)
+#   NAME=item name
 #
-# in name order. The names are checked to hold no "=". This file only reads it.
+# in name order, and names that file in _ravnix_secrets_file. The list holds
+# names and item names only, never a value; the names are checked to hold no
+# "=". Both functions read the list each time they run (_ravnix_secret_list,
+# below), and never as code: a shell lives for days (a herdr pane), and the
+# profile path follows every switch, so a shell that started before the list
+# changed still gets the list of now, as it gets the claude of now.
 #
 # Second, a secret goes into one process and no other. Fedora's ai-unlock
 # exported every token into the shell it ran in, and every new shell loaded
@@ -52,6 +57,39 @@ _ravnix_rbw_db() {
         encoded+=$ch
     done
     printf '%s/rbw%s/%s:%s.json\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "${RBW_PROFILE:+-$RBW_PROFILE}" "$encoded" "$email"
+}
+
+# _ravnix_secret_list WHO: the list of secrets as it is now, into the array
+# `secrets` of the caller, which declares it local: "NAME=item" each, in the
+# order of the file. The file is read by mapfile, a builtin, so no process
+# starts, and each line is data and never evaluated. A blank line or one that
+# starts with "#" is skipped; so is, with its number on stderr, a line that is
+# not a shell name, "=" and an item that is not empty. A name ends at the
+# first "=", so it never holds one, and the item is the rest, "=" and all.
+# With _ravnix_secrets_file unset or empty (no bash.nix, or the shells Claude
+# Code starts, whose snapshot has no variables) the list is empty. A file
+# that is missing or cannot be read is an empty list too, said on stderr
+# under the name WHO, and the status is 1; it never stops claude.
+_ravnix_secret_list() {
+    local file=${_ravnix_secrets_file-} line name item n=0 lines=()
+    secrets=()
+    [[ -n $file ]] || return 0
+    if [[ ! -f $file || ! -r $file ]] || ! { mapfile -t lines <"$file"; } 2>/dev/null; then
+        printf '%s: no list of secrets can be read at %s, so claude gets none.\n' "$1" "$file" >&2
+        return 1
+    fi
+    for line in "${lines[@]}"; do
+        n=$((n + 1))
+        [[ -z $line || $line == '#'* ]] && continue
+        name=${line%%=*}
+        item=${line#*=}
+        if [[ $line != *=* || -z $item || ! $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            printf '%s: line %d of %s is not NAME=item, so it is skipped.\n' "$1" "$n" "$file" >&2
+            continue
+        fi
+        secrets+=("$line")
+    done
+    return 0
 }
 
 # ai-unlock: unlock the Bitwarden vault, so that `claude` can read its
@@ -102,12 +140,16 @@ ai-unlock() {
     if [[ -n $db && -e $db ]]; then
         rm -f -- "$db".stale-*
     fi
-    if ((${#_ravnix_secrets[@]} == 0)); then
+    local secrets entry names=()
+    if ! _ravnix_secret_list ai-unlock; then
+        printf 'ai-unlock: unlocked.\n'
+        return 0
+    fi
+    if ((${#secrets[@]} == 0)); then
         printf 'ai-unlock: unlocked. ravnix.shell.secretEnv names no secrets for claude to load.\n'
         return 0
     fi
-    local entry names=()
-    for entry in "${_ravnix_secrets[@]}"; do
+    for entry in "${secrets[@]}"; do
         names+=("${entry%%=*}")
     done
     printf 'ai-unlock: unlocked. claude reads %s from the vault when it starts.\n' "${names[*]}"
@@ -139,10 +181,14 @@ ai-unlock() {
 #     function is there too, and it must not read the vault again for every
 #     command an agent runs: the environment Claude Code runs with is
 #     already the one it was started with. That snapshot copies functions but
-#     not variables, so there _ravnix_secrets and _ravnix_claude_bin are both
-#     unset and this function cannot choose the binary: `claude` starts the
-#     first claude on the PATH, with no read of the vault, and that process
-#     holds only what Claude Code's own environment holds.
+#     not variables, so there _ravnix_secrets_file and _ravnix_claude_bin are
+#     both unset and this function cannot choose the binary: `claude` starts
+#     the first claude on the PATH, with no read of the list or the vault, and
+#     that process holds only what Claude Code's own environment holds.
+#   - Otherwise it reads the list of secrets as the profile holds it now
+#     (_ravnix_secret_list). With no list, or an empty one, it starts claude
+#     without secrets; a list that is missing or cannot be read is said on
+#     stderr first.
 #   - With the vault locked it starts claude without the secrets and says
 #     which variables are missing and what unlocks them. It never asks for a
 #     password itself, so `claude --version` in a script does not stop at a
@@ -172,7 +218,7 @@ claude() {
     # xtrace: it would print the secrets (see above). Not functrace: with
     # `set -T` a DEBUG trap of the caller is inherited by the subshell below
     # and runs before each of its commands, with the values in reach.
-    local - bin launch
+    local - bin launch secrets
     set +a +x +T
     # bin is the file to start with the secrets, empty when there is none;
     # launch is the command for every start without them. With a configured
@@ -186,18 +232,20 @@ claude() {
         bin=$(type -P claude) || bin=
         launch=(command claude)
     fi
-    if [[ -n ${CLAUDECODE-} ]] || ((${#_ravnix_secrets[@]} == 0)); then
+    # Inside Claude Code, and without a claude to start, there is nothing to
+    # read the list or the vault for.
+    if [[ -n ${CLAUDECODE-} || -z $bin ]]; then
         "${launch[@]}" "$@"
         return
     fi
-    # Without a claude to start, there is nothing to read the vault for.
-    if [[ -z $bin ]]; then
+    _ravnix_secret_list claude || true
+    if ((${#secrets[@]} == 0)); then
         "${launch[@]}" "$@"
         return
     fi
     if ! command -v rbw >/dev/null 2>&1 || ! rbw unlocked >/dev/null 2>&1; then
         local entry names=()
-        for entry in "${_ravnix_secrets[@]}"; do
+        for entry in "${secrets[@]}"; do
             names+=("${entry%%=*}")
         done
         printf 'claude: the vault is locked, so it starts without %s. Run ai-unlock first to give it those.\n' "${names[*]}" >&2
@@ -206,7 +254,7 @@ claude() {
     fi
     (
         pairs=()
-        for entry in "${_ravnix_secrets[@]}"; do
+        for entry in "${secrets[@]}"; do
             name=${entry%%=*}
             item=${entry#*=}
             if value=$(rbw get -- "$item" 2>/dev/null </dev/null); then
@@ -220,7 +268,7 @@ claude() {
         if ((${#pairs[@]})); then
             export "${pairs[@]}"
         fi
-        unset entry name item value pairs
+        unset entry name item value pairs secrets
         exec "$bin" "$@"
     )
 }

@@ -41,6 +41,14 @@ run() {
 			for f in "$1"/functions.bash "$1"/secrets.bash; do
 				. "$f" || exit 99
 			done
+			# The list of secrets as bash.nix writes it into the profile, one
+			# "NAME=item" a line, and the variable that names it.
+			secret_list() {
+				_ravnix_secrets_file=$HOME/profile/share/ravnix/secret-env
+				mkdir -p "${_ravnix_secrets_file%/*}"
+				: >"$_ravnix_secrets_file"
+				(($# == 0)) || printf "%s\n" "$@" >"$_ravnix_secrets_file"
+			}
 			shift
 			eval "$1"
 		' bash "$dir" "$1" </dev/null
@@ -666,9 +674,10 @@ claude_env_lacks() {
 	done <"$scratch/${claude_label:-claude}.env"
 }
 
-# The table bash.nix writes from ravnix.shell.secretEnv, "NAME=item" in name
-# order, for two secrets.
-two_secrets='_ravnix_secrets=("A_TOKEN=Item One" "B_TOKEN=Item Two")'
+# The list bash.nix writes from ravnix.shell.secretEnv into the profile,
+# "NAME=item" a line in name order, for two secrets (secret_list is defined by
+# run, in the shell under test).
+two_secrets='secret_list "A_TOKEN=Item One" "B_TOKEN=Item Two"'
 
 ai_unlock_unlocks_and_loads_nothing() {
 	setup
@@ -692,7 +701,7 @@ ai_unlock_unlocks_and_loads_nothing() {
 ai_unlock_syncs_before_it_unlocks() {
 	setup
 	fake_rbw
-	run '_ravnix_secrets=(); ai-unlock'
+	run 'secret_list; ai-unlock'
 	[[ "$(grep -n '^rbw|sync' "$calls" | cut -d: -f1)" -lt "$(grep -n '^rbw|unlock' "$calls" | cut -d: -f1)" ]]
 }
 
@@ -736,7 +745,7 @@ ai_unlock_logs_in_again_when_the_refresh_token_was_rejected() {
 	echo '{"stale":true}' >"$db"
 	# The unlock logs in and writes a new cache, as rbw does; the stand-in
 	# does it by hand once it is asked to unlock.
-	run '_ravnix_secrets=(); rbw() { if [[ $1 == unlock ]]; then echo "{\"fresh\":true}" >"'"$db"'"; fi; command rbw "$@"; }
+	run 'secret_list; rbw() { if [[ $1 == unlock ]]; then echo "{\"fresh\":true}" >"'"$db"'"; fi; command rbw "$@"; }
 		ai-unlock; echo "status $?"'
 	expect_out 'status 0'
 	expect_err 'logging in again'
@@ -758,7 +767,7 @@ ai_unlock_keeps_the_dead_copy_when_the_login_fails() {
 	mkdir -p "$scratch/cache/rbw"
 	local db="$scratch/cache/rbw/https%3A%2F%2Fvault.example.org:alice@example.org.json"
 	echo '{"stale":true}' >"$db"
-	run '_ravnix_secrets=(); ai-unlock; echo "status $?"'
+	run 'secret_list; ai-unlock; echo "status $?"'
 	expect_out 'status 1'
 	[[ ! -e "$db" ]]
 	# Moved aside and not deleted: it is all there is until a login works.
@@ -770,7 +779,7 @@ ai_unlock_survives_a_missing_cache_when_the_refresh_token_was_rejected() {
 	setup
 	fake_rbw
 	rejected_token
-	run '_ravnix_secrets=(); ai-unlock; echo "status $?"'
+	run 'secret_list; ai-unlock; echo "status $?"'
 	expect_out 'status 0'
 	called 'rbw|unlock'
 	expect_no_err 'logging in again'
@@ -787,7 +796,7 @@ ai_unlock_finds_the_cache_of_a_server_url_with_reserved_characters() {
 	mkdir -p "$scratch/cache/rbw"
 	local db="$scratch/cache/rbw/https%3A%2F%2Fvault.example.org%3A8443%2Fa+b=c@d?e%25f;g,h~i:al+ice@example.org.json"
 	echo '{"stale":true}' >"$db"
-	run '_ravnix_secrets=(); ai-unlock; echo "status $?"'
+	run 'secret_list; ai-unlock; echo "status $?"'
 	expect_err 'logging in again'
 	[[ ! -e "$db" ]]
 	local stale=("$db".stale-*)
@@ -802,7 +811,7 @@ ai_unlock_encodes_what_is_not_ascii_the_way_rbw_does() {
 	mkdir -p "$scratch/cache/rbw"
 	local db="$scratch/cache/rbw/https%3A%2F%2Fvault.example.org%2Fk%C3%B6ln%09:a@example.org.json"
 	echo '{"stale":true}' >"$db"
-	run '_ravnix_secrets=(); ai-unlock'
+	run 'secret_list; ai-unlock'
 	[[ ! -e "$db" ]]
 	local stale=("$db".stale-*)
 	[[ -e "${stale[0]}" ]]
@@ -816,7 +825,7 @@ ai_unlock_names_the_default_server_when_the_config_has_none() {
 	mkdir -p "$scratch/cache/rbw"
 	local db="$scratch/cache/rbw/default:a@example.org.json"
 	echo '{"stale":true}' >"$db"
-	run '_ravnix_secrets=(); ai-unlock'
+	run 'secret_list; ai-unlock'
 	[[ ! -e "$db" ]]
 }
 
@@ -828,7 +837,7 @@ ai_unlock_honors_the_rbw_profile() {
 	local name="https%3A%2F%2Fvault.example.org:alice@example.org.json"
 	echo '{"profile":true}' >"$scratch/cache/rbw-work/$name"
 	echo '{"default":true}' >"$scratch/cache/rbw/$name"
-	run 'export RBW_PROFILE=work; _ravnix_secrets=(); ai-unlock'
+	run 'export RBW_PROFILE=work; secret_list; ai-unlock'
 	# The profile's cache is the one moved, and the default one is left alone.
 	[[ ! -e "$scratch/cache/rbw-work/$name" ]]
 	[[ -e "$scratch/cache/rbw/$name" ]]
@@ -846,11 +855,11 @@ ai_unlock_cleans_up_the_dead_copies_of_its_own_cache_only_after_an_unlock() {
 	echo other >"$scratch/cache/rbw/https%3A%2F%2Fvault.example.org:bob@example.org.json.stale-2026-01-01-000000"
 	# A failed unlock keeps them.
 	echo 1 >"$scratch/rbw/unlock"
-	run '_ravnix_secrets=(); ai-unlock'
+	run 'secret_list; ai-unlock'
 	[[ -e "$db.stale-2026-01-01-000000" && -e "$db.stale-2025-12-31-000000" ]]
 	# A good one removes the copies of this account, and nothing else.
 	echo 0 >"$scratch/rbw/unlock"
-	run '_ravnix_secrets=(); ai-unlock'
+	run 'secret_list; ai-unlock'
 	[[ ! -e "$db.stale-2026-01-01-000000" && ! -e "$db.stale-2025-12-31-000000" ]]
 	[[ -e "$db" ]]
 	[[ -e "$scratch/cache/rbw/https%3A%2F%2Fvault.example.org:bob@example.org.json.stale-2026-01-01-000000" ]]
@@ -862,7 +871,7 @@ ai_unlock_does_not_clean_up_when_there_is_no_live_cache() {
 	mkdir -p "$scratch/cache/rbw"
 	local db="$scratch/cache/rbw/https%3A%2F%2Fvault.example.org:alice@example.org.json"
 	echo old >"$db.stale-2026-01-01-000000"
-	run '_ravnix_secrets=(); ai-unlock'
+	run 'secret_list; ai-unlock'
 	# An unlock that left no cache behind has not replaced the dead copy.
 	[[ -e "$db.stale-2026-01-01-000000" ]]
 }
@@ -870,7 +879,7 @@ ai_unlock_does_not_clean_up_when_there_is_no_live_cache() {
 ai_unlock_with_no_secrets_configured_says_so() {
 	setup
 	fake_rbw
-	run '_ravnix_secrets=(); ai-unlock; echo "status $?"'
+	run 'secret_list; ai-unlock; echo "status $?"'
 	expect_out 'status 0'
 	expect_out 'ravnix.shell.secretEnv'
 	called 'rbw|unlock'
@@ -907,7 +916,7 @@ claude_gives_the_secrets_to_claude_and_to_nothing_else() {
 		# Nothing of it is in the shell, in its exported variables, or in the
 		# environment of a child started afterwards.
 		echo "TOKENS $({ declare -p; export -p; env; sh -c env; } | grep -cE token-\(one\|two\))"
-		for v in item value entry bin; do [[ -v $v ]] && echo "LEFT $v"; done
+		for v in item value entry bin line secrets; do [[ -v $v ]] && echo "LEFT $v"; done
 		[[ ${name-unset} == "$before" ]] || echo "LEFT name"
 		true'
 	expect_out 'status 0'
@@ -982,7 +991,7 @@ claude_is_the_plain_binary_when_no_secrets_are_configured() {
 	setup
 	fake_rbw
 	fake_claude
-	run '_ravnix_secrets=(); claude --version; echo "status $?"'
+	run 'secret_list; claude --version; echo "status $?"'
 	expect_out 'status 0'
 	never_called 'rbw'
 	[[ -z "$err" ]]
@@ -993,7 +1002,7 @@ claude_names_an_item_it_cannot_read_and_goes_on_with_the_others() {
 	fake_rbw
 	fake_claude
 	printf 'there' >"$scratch/rbw/items/Item One"
-	run '_ravnix_secrets=("A_TOKEN=Item One" "B_TOKEN=Gone"); claude; echo "status $?"'
+	run 'secret_list "A_TOKEN=Item One" "B_TOKEN=Gone"; claude; echo "status $?"'
 	expect_out 'status 0'
 	expect_err 'B_TOKEN'
 	expect_err 'Gone'
@@ -1021,7 +1030,7 @@ claude_never_puts_a_secret_on_a_command_line_or_into_a_message() {
 	fake_rbw
 	fake_claude
 	printf 'hunter2-secret' >"$scratch/rbw/items/Item One"
-	run '_ravnix_secrets=("A_TOKEN=Item One" "B_TOKEN=Gone"); claude --version'
+	run 'secret_list "A_TOKEN=Item One" "B_TOKEN=Gone"; claude --version'
 	expect_no_out 'hunter2-secret'
 	expect_no_err 'hunter2-secret'
 	# The stand-ins log every argument they get: item names, no values.
@@ -1038,7 +1047,7 @@ claude_leaves_no_loader_variable_behind_even_under_allexport() {
 	local rec seen=0
 	while IFS= read -r -d '' rec; do
 		case $rec in
-		name=* | item=* | value=* | entry=* | bin=* | _ravnix_secrets=*) echo "  leaked: ${rec%%=*}" && return 1 ;;
+		name=* | item=* | value=* | entry=* | bin=* | line=* | secrets=* | _ravnix_secrets=* | _ravnix_secrets_file=*) echo "  leaked: ${rec%%=*}" && return 1 ;;
 		*token-one* | *token-two*) seen=$((seen + 1)) ;;
 		esac
 	done <"$scratch/claude.env"
@@ -1147,7 +1156,7 @@ claude_exports_the_secrets_that_could_be_read_when_one_item_is_missing() {
 	fake_rbw
 	fake_claude
 	printf 'token-two' >"$scratch/rbw/items/Item Two"
-	run '_ravnix_secrets=("A_TOKEN=Gone" "B_TOKEN=Item Two"); claude'
+	run 'secret_list "A_TOKEN=Gone" "B_TOKEN=Item Two"; claude'
 	claude_env_has B_TOKEN token-two
 	claude_env_lacks A_TOKEN
 	[[ "$(grep -c '^rbwenv|0$' "$calls")" == 2 ]]
@@ -1157,7 +1166,7 @@ claude_with_nothing_readable_starts_with_nothing_added_and_prints_no_environment
 	setup
 	fake_rbw
 	fake_claude
-	run '_ravnix_secrets=("A_TOKEN=Gone" "B_TOKEN=Gone too"); claude --version; echo "status $?"'
+	run 'secret_list "A_TOKEN=Gone" "B_TOKEN=Gone too"; claude --version; echo "status $?"'
 	expect_out 'status 0'
 	# A bare `export` would list the whole environment on stdout.
 	expect_no_out 'declare -x'
@@ -1172,7 +1181,7 @@ claude_takes_an_item_name_that_starts_with_a_dash_as_a_name() {
 	fake_rbw
 	fake_claude
 	printf 'dashed' >"$scratch/rbw/items/-odd"
-	run '_ravnix_secrets=("A_TOKEN=-odd"); claude'
+	run 'secret_list "A_TOKEN=-odd"; claude'
 	claude_env_has A_TOKEN dashed
 	called 'rbw|get|--|-odd'
 }
@@ -1266,7 +1275,7 @@ claude_starts_the_configured_binary_when_no_secrets_are_configured() {
 	fake_rbw
 	fake_claude
 	fake_configured_claude
-	run "_ravnix_secrets=(); $set_bin"'; claude --version; echo "status $?"'
+	run "secret_list; $set_bin"'; claude --version; echo "status $?"'
 	expect_out 'status 0'
 	never_called 'rbw'
 	[[ -z "$err" ]]
@@ -1316,7 +1325,7 @@ claude_returns_the_exit_status_of_the_configured_binary_on_every_fallback() {
 	echo 9 >"$scratch/configured.rc"
 	run "$two_secrets; $set_bin; CLAUDECODE=1"'; claude -p "a b"; echo "status $?"'
 	expect_out 'status 9'
-	run "_ravnix_secrets=(); $set_bin"'; claude -p "a b"; echo "status $?"'
+	run "secret_list; $set_bin"'; claude -p "a b"; echo "status $?"'
 	expect_out 'status 9'
 	echo 1 >"$scratch/rbw/unlocked"
 	run "$two_secrets; $set_bin"'; claude -p "a b"; echo "status $?"'
@@ -1415,7 +1424,7 @@ claude_with_an_empty_binary_starts_the_claude_on_the_path_on_every_fallback() {
 	printf 'token-one' >"$scratch/rbw/items/Item One"
 	run "$two_secrets; _ravnix_claude_bin="'; CLAUDECODE=1 claude --inside; echo "status $?"'
 	expect_out 'status 0'
-	run '_ravnix_secrets=(); _ravnix_claude_bin='"; claude --plain; echo \"status \$?\""
+	run 'secret_list; _ravnix_claude_bin='"; claude --plain; echo \"status \$?\""
 	expect_out 'status 0'
 	echo 1 >"$scratch/rbw/unlocked"
 	run "$two_secrets; _ravnix_claude_bin="'; claude --locked; echo "status $?"'
@@ -1437,7 +1446,7 @@ claude_leaves_no_loader_variable_behind_with_a_configured_binary_under_allexport
 	local rec seen=0
 	while IFS= read -r -d '' rec; do
 		case $rec in
-		name=* | item=* | value=* | entry=* | bin=* | launch=* | pairs=* | _ravnix_secrets=* | _ravnix_claude_bin=*)
+		name=* | item=* | value=* | entry=* | bin=* | launch=* | pairs=* | line=* | secrets=* | _ravnix_secrets=* | _ravnix_secrets_file=* | _ravnix_claude_bin=*)
 			echo "  leaked: ${rec%%=*}" && return 1
 			;;
 		*token-one* | *token-two*) seen=$((seen + 1)) ;;
@@ -1500,6 +1509,157 @@ claude_starts_whatever_the_profile_holds_at_each_call() {
 	[[ "$(grep -c '^rbw|get' "$calls")" == 4 ]]
 	expect_out 'status 127'
 	[[ "$(grep -c 'status 0' <<<"$out")" == 3 ]]
+}
+
+# --- the list of secrets, read at each call ---------------------------------
+
+# bash.nix writes the list into the profile, which follows every switch, and
+# both functions read it when they run: a shell that started before the list
+# changed (a herdr pane lives for days) gives claude the list of now.
+claude_and_ai_unlock_read_the_list_at_each_call() {
+	setup
+	fake_rbw
+	fake_claude
+	printf 'token-one' >"$scratch/rbw/items/Item One"
+	printf 'token-two' >"$scratch/rbw/items/Item Two"
+	run 'secret_list "A_TOKEN=Item One"
+		claude --first
+		# The switch: the same path, a new list.
+		printf "%s\n" "A_TOKEN=Item One" "B_TOKEN=Item Two" >"$_ravnix_secrets_file"
+		ai-unlock
+		claude --second; echo "status $?"'
+	expect_out 'status 0'
+	expect_out 'A_TOKEN B_TOKEN'
+	called 'claude|--first'
+	called 'claude|--second'
+	claude_env_has A_TOKEN token-one
+	claude_env_has B_TOKEN token-two
+	[[ "$(grep -cxF 'rbw|get|--|Item One' "$calls")" == 2 ]]
+	[[ "$(grep -cxF 'rbw|get|--|Item Two' "$calls")" == 1 ]]
+}
+
+# The old table of a shell is not the list: only the file counts.
+claude_ignores_a_secret_table_in_the_shell() {
+	setup
+	fake_rbw
+	fake_claude
+	printf 'token-one' >"$scratch/rbw/items/Item One"
+	run 'secret_list; _ravnix_secrets=("A_TOKEN=Item One"); claude; echo "status $?"'
+	expect_out 'status 0'
+	never_called 'rbw\|get'
+	claude_env_lacks A_TOKEN
+}
+
+# A missing list means no secrets, said on stderr, and claude starts as it
+# would without them, with its own exit status.
+claude_without_the_list_starts_without_secrets_and_says_so() {
+	setup
+	fake_rbw
+	fake_claude
+	printf 'token-one' >"$scratch/rbw/items/Item One"
+	echo 3 >"$scratch/claude.rc"
+	run '_ravnix_secrets_file=$HOME/profile/share/ravnix/secret-env; claude --version; echo "status $?"'
+	expect_out 'status 3'
+	expect_err 'profile/share/ravnix/secret-env'
+	never_called 'rbw\|get'
+	called 'claude|--version'
+	claude_env_lacks A_TOKEN
+}
+
+claude_inside_claude_code_does_not_look_for_the_list() {
+	setup
+	fake_rbw
+	fake_claude
+	run '_ravnix_secrets_file=$HOME/gone; CLAUDECODE=1 claude --version; echo "status $?"'
+	expect_out 'status 0'
+	[[ -z "$err" ]]
+	never_called 'rbw'
+}
+
+# A list that cannot be read (a directory in its place, a file without read
+# permission) is no list either, and never stops claude.
+claude_with_an_unreadable_list_starts_without_secrets_and_says_so() {
+	setup
+	fake_rbw
+	fake_claude
+	printf 'token-one' >"$scratch/rbw/items/Item One"
+	mkdir -p "$scratch/home/listdir"
+	run '_ravnix_secrets_file=$HOME/listdir; claude --version; echo "status $?"'
+	expect_out 'status 0'
+	expect_err 'listdir'
+	called 'claude|--version'
+	never_called 'rbw\|get'
+	printf 'A_TOKEN=Item One\n' >"$scratch/home/locked"
+	chmod 000 "$scratch/home/locked"
+	# root reads a file without permissions; the sandbox's builder is not root.
+	if [[ ! -r "$scratch/home/locked" ]]; then
+		run '_ravnix_secrets_file=$HOME/locked; claude --version; echo "status $?"'
+		expect_out 'status 0'
+		expect_err 'locked'
+		never_called 'rbw\|get'
+	fi
+	chmod 600 "$scratch/home/locked"
+}
+
+ai_unlock_without_the_list_unlocks_and_says_so() {
+	setup
+	fake_rbw
+	run '_ravnix_secrets_file=$HOME/gone; ai-unlock; echo "status $?"'
+	expect_out 'status 0'
+	called 'rbw|unlock'
+	expect_err 'gone'
+	never_called 'rbw\|get'
+}
+
+# A line that is not NAME=item with a shell name before the first "=" is
+# skipped and named by its number; the lines around it still count. Blank
+# lines and comments are skipped without a word.
+claude_skips_a_malformed_line_of_the_list_and_reads_the_others() {
+	setup
+	fake_rbw
+	fake_claude
+	printf 'token-one' >"$scratch/rbw/items/Item One"
+	printf 'token-two' >"$scratch/rbw/items/Item Two"
+	run 'secret_list "" "# a comment" "A_TOKEN=Item One" "no equals sign" "=Item Two" "BAD NAME=Item Two" "1ST=Item Two" "C_TOKEN=" "B_TOKEN=Item Two"
+		claude; echo "status $?"; ai-unlock'
+	expect_out 'status 0'
+	claude_env_has A_TOKEN token-one
+	claude_env_has B_TOKEN token-two
+	claude_env_lacks C_TOKEN
+	local n
+	for n in 4 5 6 7 8; do
+		expect_err "line $n" || return 1
+	done
+	for n in 1 2 3 9; do
+		expect_no_err "line $n" || return 1
+	done
+	[[ "$(grep -c '^rbw|get|' "$calls")" == 2 ]]
+	# ai-unlock names what claude will get, the good lines only.
+	expect_out 'A_TOKEN B_TOKEN'
+}
+
+# A name ends at the first "=": what follows is the item, "=" and all, so a
+# name never holds one (and ravnix.shell.secretEnv refuses such a name).
+claude_takes_the_name_up_to_the_first_equals_sign() {
+	setup
+	fake_rbw
+	fake_claude
+	printf 'token-two' >"$scratch/rbw/items/B_TOKEN=Item Two"
+	run 'secret_list "A_TOKEN=B_TOKEN=Item Two"; claude'
+	called 'rbw|get|--|B_TOKEN=Item Two'
+	claude_env_has A_TOKEN token-two
+	claude_env_lacks B_TOKEN
+}
+
+# The list holds names and item names, which the messages may show; a line is
+# data, never code.
+claude_never_evaluates_a_line_of_the_list() {
+	setup
+	fake_rbw
+	fake_claude
+	run 'secret_list "A_TOKEN=\$(touch '"$scratch"'/pwned)" "B_TOKEN\$(touch '"$scratch"'/pwned2)=x" "\$(touch '"$scratch"'/pwned3)"; claude; ai-unlock'
+	[[ ! -e "$scratch/pwned" && ! -e "$scratch/pwned2" && ! -e "$scratch/pwned3" ]]
+	called 'rbw|get|--|$(touch '"$scratch"'/pwned)'
 }
 
 tests=(
@@ -1599,6 +1759,15 @@ tests=(
 	claude_leaves_no_loader_variable_behind_with_a_configured_binary_under_allexport
 	claude_never_traces_a_secret_to_a_configured_binary_under_xtrace_and_functrace
 	claude_starts_whatever_the_profile_holds_at_each_call
+	claude_and_ai_unlock_read_the_list_at_each_call
+	claude_ignores_a_secret_table_in_the_shell
+	claude_without_the_list_starts_without_secrets_and_says_so
+	claude_inside_claude_code_does_not_look_for_the_list
+	claude_with_an_unreadable_list_starts_without_secrets_and_says_so
+	ai_unlock_without_the_list_unlocks_and_says_so
+	claude_skips_a_malformed_line_of_the_list_and_reads_the_others
+	claude_takes_the_name_up_to_the_first_equals_sign
+	claude_never_evaluates_a_line_of_the_list
 )
 
 run_tests "${tests[@]}"

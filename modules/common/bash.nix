@@ -71,12 +71,28 @@ let
     ) aliases
   );
 
-  # Which variable comes from which rbw item (ravnix.shell.secretEnv), as
-  # "NAME=item" in name order. The names are checked to be shell names, and
-  # so hold no "="; the items are quoted.
-  secretTable = lib.concatStringsSep " " (
-    lib.mapAttrsToList (name: item: lib.escapeShellArg "${name}=${item}") cfg.secretEnv
+  # Which variable comes from which rbw item (ravnix.shell.secretEnv), as the
+  # lines "NAME=item" in name order, in a file of the user's profile, which
+  # `claude` and ai-unlock read each time they run (bash/secrets.bash). Not an
+  # array in the bashrc: a shell reads that once and lives for days (a herdr
+  # pane), and would keep the list of the generation it started in. The
+  # profile is the same path after every switch and holds the current list,
+  # as it holds the current claude (claudeBin below). The file holds names
+  # and item names, never a value. The names are checked to be shell names,
+  # and so hold no "="; an item with a line break would end its line and make
+  # the rest a line of its own, a name that the option never checked, so it
+  # is refused here.
+  secretList = pkgs.writeTextDir "share/ravnix/secret-env" (
+    lib.concatStrings (
+      lib.mapAttrsToList (
+        name: item:
+        lib.throwIf (lib.hasInfix "\n" item || lib.hasInfix "\r" item)
+          "ravnix.shell.secretEnv.${name}: the item name holds a line break"
+          "${name}=${item}\n"
+      ) cfg.secretEnv
+    )
   );
+  secretListPath = "${config.home.profileDirectory}/share/ravnix/secret-env";
 
   # The claude that the `claude` function starts: the one in home-manager's own
   # profile, by its absolute path, so the secrets from rbw and every fallback
@@ -173,9 +189,10 @@ let
 
     # ─── Secrets ────────────────────────────────────────────────────────────
     # ravnix.shell.secretEnv: which variable comes from which rbw item, for
-    # `claude`; ai-unlock only unlocks the vault. And the claude it starts, by
-    # path (empty: the first on the PATH).
-    _ravnix_secrets=(${secretTable})
+    # `claude`, as a list in the profile that it reads at each call;
+    # ai-unlock only unlocks the vault. And the claude it starts, by path
+    # (empty: the first on the PATH).
+    _ravnix_secrets_file=${lib.escapeShellArg secretListPath}
     _ravnix_claude_bin=${lib.escapeShellArg claudeBin}
     ${builtins.readFile ./bash/secrets.bash}
   '';
@@ -193,6 +210,8 @@ let
   '';
 in
 {
+  home.packages = [ secretList ];
+
   programs.bash = {
     enable = true;
     enableCompletion = true;
