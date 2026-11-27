@@ -281,10 +281,12 @@ let
     # lazygit's theme is in its own config.yml from the roles, not the port
     # through LG_CONFIG_FILE (tests/theme/lazygit.nix has the rest).
     (lib.optional (
-      lib.head base.programs.lazygit.settings.gui.theme.activeBorderColor != base.ravnix.theme.roles.accent
+      lib.head base.programs.lazygit.settings.gui.theme.activeBorderColor
+      != base.ravnix.theme.roles.accent
     ) "lazygit's focused border is not the accent")
     (lib.optional (
-      lib.head teal.programs.lazygit.settings.gui.theme.activeBorderColor != teal.ravnix.theme.roles.accent
+      lib.head teal.programs.lazygit.settings.gui.theme.activeBorderColor
+      != teal.ravnix.theme.roles.accent
     ) "lazygit's theme does not follow the accent")
     # The TUIs draw the single light line, not the rounded one.
     (lib.optional (
@@ -302,9 +304,18 @@ let
     )) "fastfetch draws its palette in a shape that is not the block")
     # One line of eight: the block symbol's second line, of the bright eight,
     # starts at the frame and not at the values.
-    (lib.optional (lib.any (m: (m.type or "") == "colors" && (m.block.range or null) != [ 0 7 ]) (
-      base.programs.fastfetch.settings.modules
-    )) "fastfetch's palette is not the single line of block.range [ 0 7 ]")
+    (lib.optional (lib.any
+      (
+        m:
+        (m.type or "") == "colors"
+        &&
+          (m.block.range or null) != [
+            0
+            7
+          ]
+      )
+      (base.programs.fastfetch.settings.modules)
+    ) "fastfetch's palette is not the single line of block.range [ 0 7 ]")
     # Home-manager's `lg` function for lazygit is Fedora's no more (and a `cd`
     # in it would be the zd alias).
     (lib.optional base.programs.lazygit.enableBashIntegration "lazygit's bash integration adds an lg function")
@@ -389,6 +400,18 @@ let
   ];
 
   fileOf = c: path: c.home.file.${path}.source;
+  # The list of secrets that bash.nix puts into the user's profile, as the
+  # file in its package (none: ""), and the line of the bashrc that names it
+  # by its path in the profile.
+  secretListOf =
+    c:
+    let
+      p = lib.findFirst (p: lib.getName p == "secret-env") null c.home.packages;
+    in
+    if p == null then "" else "${p}/share/ravnix/secret-env";
+  secretsFileLine =
+    c:
+    "_ravnix_secrets_file=${lib.escapeShellArg "${c.home.profileDirectory}/share/ravnix/secret-env"}";
 in
 pkgs.runCommand "common-files"
   {
@@ -402,6 +425,10 @@ pkgs.runCommand "common-files"
     bashrcSeam = fileOf withSeam ".bashrc";
     bashrcOthers = fileOf withOthers ".bashrc";
     bashrcSecrets = fileOf withSecrets ".bashrc";
+    secretList = secretListOf base;
+    secretListSecrets = secretListOf withSecrets;
+    secretsFile = secretsFileLine base;
+    secretsFileSecrets = secretsFileLine withSecrets;
     inputrc = base.home.file.".inputrc".source or base.xdg.configFile."readline/inputrc".source;
   }
   ''
@@ -460,11 +487,23 @@ pkgs.runCommand "common-files"
     ! grep -qE 'exec +herdr|herdr --session' "$bashrc" || { echo "the bashrc holds the herdr hook, which is Task 5.2's" >&2; status=1; }
     grep -qi 'auto-attach' "$bashrc" || { echo "the seam has no name in the bashrc" >&2; status=1; }
 
-    # The secrets: none by default, and the item names quoted when there are.
-    # `claude` reads them when it starts; no shell loads one at startup, and
-    # ai-unlock exports none.
-    grep -qxF '_ravnix_secrets=()' "$bashrc" || { echo "no empty secret table by default" >&2; status=1; }
-    grep -qF "_ravnix_secrets=('OTHER_TOKEN=Other' 'PLANE_TOKEN=Plane - token (it'\'''s here)')" "$bashrcSecrets" || { echo "the item names are not quoted for the shell, in name order" >&2; status=1; }
+    # The secrets: a list in the user's profile, none by default, and the
+    # item names verbatim when there are, one NAME=item a line in name order
+    # and never a value. The bashrc names the list by its path in the
+    # profile and holds no list of its own. `claude` reads it when it
+    # starts; no shell loads one at startup, and ai-unlock exports none.
+    for f in "$bashrc" "$bashrcSecrets"; do
+      ! grep -qE '^_ravnix_secrets=' "$f" || { echo "the bashrc still holds the secret table" >&2; status=1; }
+    done
+    grep -qxF -- "$secretsFile" "$bashrc" || { echo "the bashrc does not name the list of secrets in the profile: $secretsFile" >&2; status=1; }
+    grep -qxF -- "$secretsFileSecrets" "$bashrcSecrets" || { echo "the bashrc with secrets does not name the list in the profile: $secretsFileSecrets" >&2; status=1; }
+    [ -z "$secretList" ] || [ ! -s "$secretList" ] || { echo "no empty secret list by default:" >&2; cat "$secretList" >&2; status=1; }
+    printf '%s\n' 'OTHER_TOKEN=Other' "PLANE_TOKEN=Plane - token (it's here)" > secrets.expected
+    if [ -n "$secretListSecrets" ] && [ -f "$secretListSecrets" ]; then
+      diff secrets.expected "$secretListSecrets" >&2 || { echo "the list does not hold the item names verbatim, NAME=item a line in name order" >&2; status=1; }
+    else
+      echo "the profile gets no list of secrets with secretEnv set" >&2; status=1
+    fi
     for f in "$bashrc" "$bashrcSecrets"; do
       ! grep -qE '_ravnix_load_secrets|_ravnix_read_secrets|declare -A _ravnix_secret_env' "$f" || { echo "the bashrc still loads secrets into every shell" >&2; status=1; }
     done

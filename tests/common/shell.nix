@@ -52,6 +52,14 @@ let
       *) exit 1 ;;
     esac
   '';
+  # An rbw whose sync and unlock succeed and that knows no configuration,
+  # for ai-unlock: it unlocks the vault and reads no item.
+  unlockingRbw = pkgs.writeShellScript "rbw" ''
+    case "$1" in
+      sync | unlock) exit 0 ;;
+      *) exit 1 ;;
+    esac
+  '';
   # The Claude Code of the host: a claude that writes the secrets it was given
   # to a file. It stands in for packages.claude-code, which the VM does not
   # need (it carries the download attribute the module asks for), and the
@@ -310,12 +318,21 @@ pkgs.testers.runNixOSTest {
         as_user("cd ~/p && git add new && echo more >> new && git diff | delta | grep -q more")
 
     with subtest("claude gets the secrets of the vault, and nothing else does"):
-        # The table is ravnix.shell.secretEnv of the host, forwarded to the
-        # user's shell. rbw and claude are stand-ins first on PATH.
-        table = as_user("bash -ic 'declare -p _ravnix_secrets' 2>/dev/null")
-        for n in SECRETS:
-            assert '"' + n + "=Item for " + n + '"' in table, table
-        as_user("mkdir -p ~/.local/bin && install -m755 ${fakeRbw} ~/.local/bin/rbw "
+        # The list is ravnix.shell.secretEnv of the host, in the user's
+        # profile, which the shell names by its path there (not by the store
+        # path of one generation). It holds names and item names, NAME=item a
+        # line in name order, and no value.
+        secrets_file = "/etc/profiles/per-user/" + USER + "/share/ravnix/secret-env"
+        assert as_user("bash -ic 'echo $_ravnix_secrets_file' 2>/dev/null").strip() == secrets_file
+        listed = as_user("cat " + secrets_file)
+        assert listed == "".join(n + "=Item for " + n + "\n" for n in sorted(SECRETS)), listed
+        # rbw and claude are stand-ins first on PATH. With an rbw that
+        # unlocks the locked vault, ai-unlock names the secrets claude reads.
+        as_user("mkdir -p ~/.local/bin && install -m755 ${unlockingRbw} ~/.local/bin/rbw")
+        unlocked = as_user("bash -ic ai-unlock 2>&1")
+        assert "claude reads " + " ".join(sorted(SECRETS)) + " from the vault" in unlocked, unlocked
+        assert "vm-secret-for:" not in unlocked, unlocked
+        as_user("install -m755 ${fakeRbw} ~/.local/bin/rbw "
                 "&& install -m755 ${decoyClaude} ~/.local/bin/claude")
         # The decoy shadows the host's claude on the PATH, and the function
         # is told the host's by the path in the user's profile, which follows
