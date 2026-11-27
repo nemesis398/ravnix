@@ -10,6 +10,11 @@
 # `bwm` and `bwm -C`, after a daemon started either way), with the menu
 # replaced by a recorder of the mode, and requires copy exactly in the rounds
 # of a `bwm -C` (tests/desktop/helpers/bwm-clipboard-mode.py).
+#
+# The same probe drives the copy menu's two keys: bwm's real dmenu_select runs a
+# stand-in for fuzzel that exits 0 (Enter) or 10 (fuzzel's custom-1, which the
+# config binds to Shift+Enter), and bwm's real dmenu_run must copy the user name
+# on 0 and the password on 10 in copy mode, and type as before in typing mode.
 {
   self,
   inputs,
@@ -29,7 +34,10 @@ let
 in
 pkgs.runCommand "desktop-bitwarden-menu-clipboard-mode"
   {
-    nativeBuildInputs = [ hostPkgs.coreutils ];
+    nativeBuildInputs = [
+      hostPkgs.coreutils
+      hostPkgs.gnugrep
+    ];
     package = host.pkgs.ravnix.bitwarden-menu;
     probe = ./helpers/bwm-clipboard-mode.py;
   }

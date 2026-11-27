@@ -23,7 +23,10 @@
 #                              lists it as "Bitwarden Menu". Super+Shift+P
 #                              runs `bwm`, which types what is picked, and
 #                              Super+Shift+Ctrl+P `bwm -C`, which copies it
-#                              instead. The main menu's "View/Type
+#                              instead: there Enter copies an item's user
+#                              name and Shift+Enter its password (the package
+#                              patches bwm; `fuzzelCommand` binds the key).
+#                              The main menu's "View/Type
 #                              individual entries" shows an item's fields.
 #                              The radial menu's Passwords slot launches
 #                              this entry; all of them do nothing while the
@@ -74,6 +77,19 @@ let
 
   # The values the user sets, and where; an assertion each, so that the first
   # build names every missing one.
+  # bwm's fuzzel call, with Shift+Enter bound to custom-1 (fuzzel exits 10 on
+  # it; the package's patch of bwm reads that as "copy the password" in the
+  # copy menu). fuzzel binds Shift+Return to execute-input (use what is typed
+  # instead of the selection) and refuses a second binding, so that one is
+  # freed first. Set here, on bwm's command line, so that the launcher's own
+  # fuzzel (modules/desktop/fuzzel.nix) keeps its keys.
+  fuzzelCommand = lib.concatStringsSep " " [
+    "fuzzel"
+    "--dmenu"
+    "--override=key-bindings.execute-input=none"
+    "'--override=key-bindings.custom-1=Shift+Return Shift+KP_Enter'"
+  ];
+
   personal = {
     server = "the address of your Bitwarden or Vaultwarden server";
     email = "the mail address of your vault account";
@@ -105,7 +121,7 @@ in
                   in
                   {
                     dmenu = {
-                      dmenu_command = "fuzzel --dmenu";
+                      dmenu_command = fuzzelCommand;
                       pinentry = lib.getExe' pkgs.pinentry-qt "pinentry-qt";
                     };
                     vault = {

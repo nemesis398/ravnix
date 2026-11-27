@@ -211,7 +211,7 @@ let
     if iniOf on == null then pkgs.writeText "none" "" else pkgs.writeText "config.ini" (iniOf on).text;
   expected = builtins.toJSON {
     dmenu = {
-      dmenu_command = "fuzzel --dmenu";
+      dmenu_command = "fuzzel --dmenu --override=key-bindings.execute-input=none '--override=key-bindings.custom-1=Shift+Return Shift+KP_Enter'";
     };
     vault = {
       server_1 = values.server;
