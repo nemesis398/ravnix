@@ -48,6 +48,9 @@ Config :: struct {
 	// askpass: what checks a password typed for a password key
 	// (password.odin); the tests put a fake here.
 	check_password: Password_Check,
+	// askpass: what makes the process undumpable before a password popup
+	// (password.odin); nil, or a failure, refuses with no popup.
+	forbid_dumps:   Dump_Guard,
 }
 
 // Why there is no popup. Each one skips pam_u2f.
@@ -84,6 +87,10 @@ Skip :: enum {
 	// askpass, a password key: the count of wrong passwords cannot be made,
 	// read or trusted (another owner, others may read it, a link, malformed).
 	No_Wrong_Count,
+	// askpass, a password key: the process could not be made undumpable
+	// (prctl PR_SET_DUMPABLE or RLIMIT_CORE), so a crash could dump the
+	// password.
+	No_Dump_Guard,
 }
 
 // Whether a sudo came over ssh, how that was told, and the client's address
@@ -137,6 +144,7 @@ default_config :: proc() -> Config {
 		timeout = TIMEOUT,
 		min_read = MIN_READ,
 		check_password = pam_check_password,
+		forbid_dumps = forbid_core_dumps,
 	}
 }
 

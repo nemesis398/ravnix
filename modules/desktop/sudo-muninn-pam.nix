@@ -24,13 +24,15 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 let
   wanted =
     config.ravnix.shape == "laptop" && lib.any (k: k.use == "sudo-password") config.ravnix.skAgent.keys;
-  unix = "${pkgs.pam}/lib/security/pam_unix.so";
+  # The pam_unix of every default service: that of security.pam.package,
+  # from which NixOS also builds the unix_chkpwd wrapper, so the module and
+  # its helper never come from two builds of PAM.
+  unix = config.security.pam.pam_unixModulePath;
 in
 {
   config = lib.mkIf wanted {

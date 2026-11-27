@@ -227,6 +227,12 @@ buffer on the stack. The check holds only when PAM asked for the password
 once and both `pam_authenticate` and `pam_acct_mgmt` said yes, so a service
 that lets anyone in without asking holds nothing.
 
+Before the popup, the process makes itself undumpable (`prctl
+PR_SET_DUMPABLE 0`) and sets its core size to 0 (`RLIMIT_CORE`): a crash
+while it holds the password leaves no dump for `coredumpctl`, and no other
+process of the user can ptrace it or read its `/proc/PID/mem`. When either
+call fails, it refuses with no popup.
+
 The count of wrong passwords is `/run/user/UID/ravnix-tap-ask/password-fails`
 (the runtime directory found as above, not `XDG_RUNTIME_DIR`): a 0700
 directory and a 0600 file, one Unix time per line. Both must be the user's,

@@ -43,6 +43,25 @@ MAX_WRONG_FILE :: 1024
 // Password_Check says whether password is user's, by PAM's service.
 Password_Check :: #type proc(service, user: string, password: []byte) -> bool
 
+// Dump_Guard makes the process undumpable, and says whether it could.
+Dump_Guard :: #type proc() -> bool
+
+PR_SET_DUMPABLE :: 4
+
+// forbid_core_dumps makes the process undumpable before it reads a password:
+// no core dump with the password in it after a crash (systemd-coredump would
+// keep one for coredumpctl), and no other process of the user can ptrace it
+// or read its /proc/PID/mem while it holds the password. The core size
+// limit goes to 0 as well, since a kernel with suid_dumpable 2 still dumps
+// an undumpable process. fuzzel and unix_chkpwd inherit the limit.
+forbid_core_dumps :: proc() -> bool {
+	if linux.syscall(linux.SYS_prctl, PR_SET_DUMPABLE, 0, 0, 0, 0) < 0 {
+		return false
+	}
+	none := linux.RLimit{}
+	return linux.setrlimit(.CORE, &none) == .NONE
+}
+
 is_password_prompt :: proc(prompt: string) -> bool {
 	return strings.has_prefix(prompt, PASSWORD_PROMPT)
 }
@@ -118,8 +137,13 @@ password_of :: proc(res: Popup_Result, min_read: time.Duration) -> (answer: Answ
 // password_askpass is the popup for a password key and the check. The count
 // stays locked while PAM checks, and a wrong answer is counted before the
 // check, so neither a second popup at once nor a kill during the check gets
-// a try that is not counted.
+// a try that is not counted. Before the popup, the process is made
+// undumpable, or nothing is asked.
 password_askpass :: proc(cfg: Config, req: Request, allocator: runtime.Allocator) -> (d: Decision) {
+	if cfg.forbid_dumps == nil || !cfg.forbid_dumps() {
+		d.skip, d.answer = .No_Dump_Guard, .Deny
+		return
+	}
 	res := run_popup(password_command(cfg, req, allocator), popup_env(cfg, req, allocator), "", cfg.timeout, allocator)
 	defer mem.zero_explicit(raw_data(res.storage), len(res.storage))
 	password: []byte

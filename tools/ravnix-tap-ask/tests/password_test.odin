@@ -41,6 +41,7 @@ password_fixture :: proc(t: ^testing.T, f: ^Fixture) {
 	context.allocator = virtual.arena_allocator(&f.arena)
 	write(t, join(f, "root/etc/pam.d", tap.PAM_SERVICE), "auth required pam_unix.so\naccount required pam_unix.so\n")
 	f.cfg.check_password = fake_check
+	f.cfg.forbid_dumps = tap.forbid_core_dumps
 	checks, checked_service, checked_user, checked_password = 0, "", "", nil
 }
 
@@ -338,4 +339,48 @@ password_count_it_cannot_trust_refuses :: proc(t: ^testing.T) {
 	write(t, dir, "")
 	expect_refused(t, &f, "a file for the directory")
 	testing.expect_value(t, checks, 0)
+}
+
+PR_GET_DUMPABLE :: 3
+
+// The process that holds the password makes no core dump (systemd-coredump
+// would keep it for coredumpctl) and cannot be read through ptrace or
+// /proc/PID/mem: it is undumpable, with no core size, before the popup.
+@(test)
+password_mode_is_undumpable :: proc(t: ^testing.T) {
+	f: Fixture
+	password_fixture(t, &f)
+	defer destroy(&f)
+	context.allocator = virtual.arena_allocator(&f.arena)
+	d := ask(t, &f, RIGHT, PW_PROMPT)
+	testing.expect_value(t, d, tap.Decision{skip = .None, answer = .Allow})
+	testing.expect_value(t, linux.syscall(linux.SYS_prctl, PR_GET_DUMPABLE, 0, 0, 0, 0), 0)
+	limit: linux.RLimit
+	testing.expect_value(t, linux.getrlimit(.CORE, &limit), linux.Errno.NONE)
+	testing.expect_value(t, limit.cur, 0)
+	testing.expect_value(t, limit.max, 0)
+}
+
+no_dump_guard :: proc() -> bool {
+	return false
+}
+
+// When the process cannot be made undumpable, nothing is asked or checked.
+@(test)
+password_refuses_when_it_cannot_forbid_dumps :: proc(t: ^testing.T) {
+	f: Fixture
+	password_fixture(t, &f)
+	defer destroy(&f)
+	context.allocator = virtual.arena_allocator(&f.arena)
+	f.cfg.forbid_dumps = no_dump_guard
+	no_popup(&f)
+	d := ask(t, &f, RIGHT, PW_PROMPT)
+	testing.expect_value(t, d, tap.Decision{skip = .No_Dump_Guard, answer = .Deny})
+	testing.expect(t, !popup_started(&f), "the popup ran")
+	testing.expect_value(t, checks, 0)
+	testing.expect_value(t, fails_text(&f), "")
+	// Without a guard at all, the same.
+	f.cfg.forbid_dumps = nil
+	testing.expect_value(t, ask(t, &f, RIGHT, PW_PROMPT).skip, tap.Skip.No_Dump_Guard)
+	testing.expect(t, !popup_started(&f), "the popup ran")
 }
