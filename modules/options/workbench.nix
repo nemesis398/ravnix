@@ -29,6 +29,31 @@ let
   };
   badComponent = f: lib.any (c: c == "." || c == "..") (lib.splitString "/" f);
 
+  # A line of the Nextcloud clients' exclude list: not empty, and no control
+  # character (a line break would make it two lines). The rest, what the
+  # client would skip or never match, is refused by assertions below, each
+  # with its own message.
+  excludePattern = types.strMatching "[^[:cntrl:]]+" // {
+    description = "exclude pattern of the Nextcloud client, one line";
+  };
+  # Why a pattern is refused, or null.
+  excludeProblem =
+    p:
+    if builtins.match "[[:space:]]*" p != null then
+      "is blank"
+    else if builtins.match "[[:space:]].*|.*[[:space:]]" p != null then
+      "starts or ends with a space, which the client trims"
+    else if lib.hasPrefix "/" p then
+      "starts with a /, which the client never matches; a path starts at the account root without one"
+    else if lib.hasPrefix "#" p then
+      "starts with a #, which the client reads as a comment"
+    else if lib.hasPrefix "]" p then
+      "starts with a ], which makes the client delete the local copy"
+    else if badComponent p then
+      "has a . or .. component, which never matches"
+    else
+      null;
+
   feed = types.submodule {
     options = {
       url = mkOption {
@@ -82,6 +107,30 @@ in
                 The folders to keep a copy of, as paths in the account. Each
                 is copied to the same path under `localRoot`. `/` is the
                 whole account.
+              '';
+            };
+
+            exclude = mkOption {
+              type = types.listOf excludePattern;
+              default = [ ".git" ];
+              example = [
+                ".git"
+                "Documents/Vault/.obsidian/plugins/remotely-save"
+              ];
+              description = ''
+                What the Nextcloud clients leave out of the sync, as patterns
+                the way the desktop client reads them, relative to the root of
+                the account. A pattern without a `/` (`.git`, `*.tmp`) matches
+                a name at any depth. A pattern with a `/` is a path from the
+                account root (`Documents/Vault/.obsidian/workspace.json`); a
+                trailing `/` makes a pattern match directories only.
+                Excluding stops the sync of a file but deletes no copy: a copy
+                that is already there stays, and deleting it by hand does not
+                reach the server. A pattern that starts with `/`, `#` or `]`,
+                that has a `.` or `..` component, that is blank or has a line
+                break, fails the build, since the client would skip it, never
+                match it or read it as something else. Git repositories are
+                never synced, so the default is `.git` alone.
               '';
             };
 
@@ -244,6 +293,12 @@ in
         assertion = !badComponent f;
         message = "ravnix.nextcloud.folders has \"${f}\", which has a . or .. component; name the folder itself.";
       }) config.ravnix.nextcloud.folders
+    )
+    ++ lib.optionals (config.ravnix.nextcloud != null) (
+      map (p: {
+        assertion = excludeProblem p == null;
+        message = "ravnix.nextcloud.exclude has ${builtins.toJSON p}, which ${excludeProblem p}.";
+      }) config.ravnix.nextcloud.exclude
     )
     ++ map (name: {
       assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9_-]*" name != null;

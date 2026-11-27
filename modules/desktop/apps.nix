@@ -236,6 +236,30 @@ let
     theme = { inherit (theme) palette roles font; };
   };
 
+  # The Nextcloud client's list of what it leaves out (R25), from
+  # ravnix.nextcloud.exclude: the patterns as they are, relative to the
+  # account root, which is the sync folder (~/Nextcloud). The client anchors a
+  # file of this name at the sync folder, and a pattern with a `/` is matched
+  # from there. The user's list replaces the client's own in the client
+  # instead of adding to it, so the client's own (lock files, temporary
+  # files) follows the patterns.
+  nextcloudExclude = pkgs.runCommand "nextcloud-sync-exclude.lst" { } ''
+    {
+      cat ${
+        pkgs.writeText "ravnix-nextcloud-exclude-header" ''
+          # Written by ravnix from ravnix.nextcloud.exclude, which owns this
+          # file. It is a link into the store, so the GUI (Settings, General,
+          # Edit ignored files) cannot save it: change the option instead.
+          # The patterns are relative to the account root, ~/Nextcloud. The
+          # client's own list follows, because a list of the user replaces it.
+        ''
+      }
+      printf '%s\n' ${lib.escapeShellArgs config.ravnix.nextcloud.exclude}
+      echo
+      cat ${nextcloudClient}/etc/Nextcloud/sync-exclude.lst
+    } >$out
+  '';
+
   # Helium's frame in the theme (packages/helium-theme): an unpacked Chromium
   # theme in the roles and the accent, which the wrapper of the Helium on the
   # PATH loads at every start (--load-extension), so there is no click at
@@ -535,6 +559,12 @@ in
         enable = true;
         package = nextcloudClient;
         startInBackground = true;
+      };
+
+      # The exclude list of the client; with no ravnix.nextcloud the client
+      # keeps its own.
+      xdg.configFile."Nextcloud/sync-exclude.lst" = lib.mkIf (config.ravnix.nextcloud != null) {
+        source = nextcloudExclude;
       };
 
       # The userstyles for Stylus, Mocha and the accent preset, to import in

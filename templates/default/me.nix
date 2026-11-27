@@ -489,6 +489,14 @@
         "/Notes"
       ];
       localRoot = null;
+      # What the Nextcloud clients leave out, as the desktop client reads
+      # patterns, relative to the root of the account: a name without a "/"
+      # matches at any depth (".git", "*.tmp"), a path with a "/" starts at
+      # the account root and has no leading "/" (for a local-only file of a
+      # notes vault: "Notes/.obsidian/workspace.json"). The list is written to
+      # the laptop's client as well as given to the server's. A copy that is
+      # already there is not deleted by excluding it. The default is [ ".git" ].
+      exclude = [ ".git" ];
     };
 
     # Your mail accounts in aerc, each by a name of your choice: IMAP with TLS
