@@ -201,7 +201,9 @@
       # laptop in a string, and the line of its .pub file. Not a real key.
       # `label` is what the laptop's popup names before each signature;
       # `use = "sudo"` makes a key the server's sudo key instead of a git key
-      # (it needs users.users.<name>.uid set on the server).
+      # (it needs users.users.<name>.uid set on the server). One plain key
+      # (ssh-keygen -t ed25519) may have `use = "sudo-password"`: the fallback
+      # without the security key, signed after the laptop's password.
       keys = [
         {
           handle = "/home/alice/.ssh/keys/github-sk";

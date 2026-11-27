@@ -10,6 +10,19 @@
 # as before. Root by the deploy key (hosts/server/deploy.nix) stays as it is.
 # Without a sudo key nothing here applies, on either shape.
 #
+# The fallback without the security key: one key of use = "sudo-password",
+# a plain key whose popup on the laptop asks for the laptop's password
+# (ravnix-tap-ask checks it with the laptop's PAM) instead of Allow and a
+# touch. Its public half follows the security keys' in the key file.
+# pam_rssh asks the agent to sign with each key it holds that is in the file,
+# in the agent's order, and goes on to the next when one fails to sign; with
+# the security key unplugged, the security key's signature fails and the
+# password key's is asked for. The password is typed on the laptop alone,
+# never on the server, so an agent on the server never sees it or the key.
+# What it gives up: the key sits decrypted in the laptop's agent, so a
+# program of the user's on the laptop can sign with it without a popup.
+# Only one such key, and like the sudo keys it may sign in nowhere.
+#
 # What pam_rssh is given, and why:
 #   - The keys: /etc/ravnix/sudo-keys, a file in the store linked from /etc,
 #     so root's and read-only, holding exactly the public halves of the sudo
@@ -94,10 +107,13 @@ let
   bare = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
   indexed = lib.imap0 (i: k: k // { index = i; }) cfg.keys;
   sudoKeys = lib.filter (k: k.use == "sudo") indexed;
+  passwordKeys = lib.filter (k: k.use == "sudo-password") indexed;
+  # What the key file holds: the security keys first, then the password key.
+  fileKeys = sudoKeys ++ passwordKeys;
   inherit (import ../options/types.nix { inherit lib; }) isSecurityKey;
   notSecurityKeys = lib.filter (k: !isSecurityKey k.publicKey) sudoKeys;
   typeOf = key: lib.head (lib.splitString " " key);
-  server = config.ravnix.shape == "server" && sudoKeys != [ ];
+  server = config.ravnix.shape == "server" && fileKeys != [ ];
 
   # Every key line the server signs in with, or offers a git host: each
   # user's authorized keys, the deploy keys, the keys for git and the
@@ -107,7 +123,7 @@ let
   signInLines =
     lib.concatMap (u: u.openssh.authorizedKeys.keys) (lib.attrValues config.users.users)
     ++ config.ravnix.server.deployKeys
-    ++ map (k: k.publicKey) (lib.filter (k: k.use != "sudo") cfg.keys)
+    ++ map (k: k.publicKey) (lib.filter (k: k.use == "git") cfg.keys)
     ++ [ config.ravnix.user.signingKey ];
   wordsOf = line: lib.filter (w: builtins.isString w && w != "") (builtins.split "[[:space:]]+" line);
   blobOf = key: lib.elemAt (lib.splitString " " key) 1;
@@ -121,7 +137,19 @@ in
         message = "ravnix.skAgent.keys[${toString k.index}] has use = \"sudo\" and is an ${typeOf k.publicKey} key${
           lib.optionalString (lib.hasPrefix "sk-" (typeOf k.publicKey)) " whose base64 holds another type"
         }, not a security key's (sk-, in its type word and its base64 alike): the server's sudo would take its signature without a touch at the laptop. Make the sudo key with ssh-keygen -t ed25519-sk.";
-      }) notSecurityKeys;
+      }) notSecurityKeys
+      ++ [
+        {
+          assertion = lib.length passwordKeys <= 1;
+          message = "ravnix.skAgent.keys has ${toString (lib.length passwordKeys)} keys with use = \"sudo-password\" (${
+            lib.concatMapStringsSep ", " (k: "[${toString k.index}]") passwordKeys
+          }): the server's sudo takes at most one plain key, the one whose popup asks for the laptop's password. Keep one.";
+        }
+      ]
+      ++ map (k: {
+        assertion = sudoKeys != [ ];
+        message = "ravnix.skAgent.keys[${toString k.index}] has use = \"sudo-password\", and no key has use = \"sudo\": the server's sudo would take the laptop's password alone, with no security key to come first. The password key is the fallback for the security key's sudo key: list that one too (ssh-keygen -t ed25519-sk), or drop the password key.";
+      }) passwordKeys;
     }
 
     (lib.mkIf server {
@@ -133,12 +161,12 @@ in
       ]
       ++ map (k: {
         assertion = !signsIn k;
-        message = "ravnix.skAgent.keys[${toString k.index}] is a sudo key, and the same key signs in on the server or is offered to a git host: it is among users.users.*.openssh.authorizedKeys.keys, ravnix.server.deployKeys, the keys with use = \"git\" or ravnix.user.signingKey. The laptop shows \"${k.label}\" for every signature the server asks of it, so a login with it would look like a sudo there. The sudo key is to sign in nowhere: give it a key of its own.";
-      }) sudoKeys;
+        message = "ravnix.skAgent.keys[${toString k.index}] is a sudo key (use = \"${k.use}\"), and the same key signs in on the server or is offered to a git host: it is among users.users.*.openssh.authorizedKeys.keys, ravnix.server.deployKeys, the keys with use = \"git\" or ravnix.user.signingKey. The laptop shows \"${k.label}\" for every signature the server asks of it, so a login with it would look like a sudo there. The sudo key is to sign in nowhere: give it a key of its own.";
+      }) fileKeys;
 
       # hosts/server/deploy.nix builds the same file and compares the two.
       environment.etc."ravnix/sudo-keys".source = pkgs.writeText "ravnix-sudo-keys" (
-        lib.concatLines (map (k: bare k.publicKey) sudoKeys)
+        lib.concatLines (map (k: bare k.publicKey) fileKeys)
       );
 
       security.pam.rssh = {

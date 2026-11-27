@@ -19,6 +19,11 @@
 # a git host shows in the forge's log. huginn's user logs in to muninn with
 # a key of its own, nixpkgs' ECDSA test key, which is not on the list.
 # The git key's label has quotes, a $( and an & in it, as a label may.
+# A third key has use "sudo-password" and comes first in the list; it is a
+# handle written the same way, with the application "ssh:pw", so that its
+# public half is another one (the real one is a plain key, but its order and
+# its prompt do not depend on that, and a plain key would need a private key
+# in this repository).
 # ravnix-tap-ask is stood in for by a script that logs how its askpass was
 # called, waits while /tmp/askpass/hold is there, and exits with the number
 # in /tmp/askpass/answer: the popup's Allow is 0, its Deny 1.
@@ -37,7 +42,9 @@
 #     and with confirm: a signature by either key runs the askpass, forced,
 #     with SSH_ASKPASS_PROMPT=confirm and one argument, ssh-agent's
 #     "Allow use of key LABEL?" and the key's fingerprint; the git key's is
-#     made on its exit 0, and neither is made on its exit 1; the sudo key's,
+#     made on its exit 0, and neither is made on its exit 1; the password
+#     key's prompt names it "ravnix-password: LABEL", and the agent holds it
+#     after the other keys, though the list names it first; the sudo key's,
 #     allowed, goes on to the token, which is not there, and fails only
 #     after the askpass answered; no copy of a handle is left; a handle that is
 #     missing, or whose public half is not the listed one, is not loaded and
@@ -93,6 +100,15 @@ let
     publicKey = snakeoil.snakeOilEd25519PublicKey;
     pub = pkgs.writeText "stand-in.pub" "${publicKey}\n";
   };
+  # The password key, first in the list.
+  third = rec {
+    handle = "${home}/.ssh/keys/third-pw";
+    # The option's default for a password key.
+    label = "sudo on the server (password)";
+    private = "${skHandle}/password";
+    publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDPQXmEVMVLmeFRyafKMVWgPDkv8/uRBTwmcEDatZzMDAAAABnNzaDpwdw== password-stand-in";
+    pub = pkgs.writeText "third.pub" "${publicKey}\n";
+  };
   second = rec {
     handle = "${home}/.ssh/keys/second-sk";
     # The option's default for a sudo key.
@@ -105,7 +121,7 @@ let
     pub = pkgs.writeText "second.pub" "${publicKey}\n";
   };
 
-  # The sudo key's handle. A handle holds no secret (the public key, the
+  # The sudo key's handle and the password key's. A handle holds no secret (the public key, the
   # application, the flags, the token's key handle and a reserved string),
   # so one is written for a known public key; the build checks that
   # ssh-keygen -y gives exactly the listed public half and that ssh-add
@@ -121,6 +137,10 @@ let
       ''
         mkdir "$out"
         python3 -I ${./helpers/sk-handle.py} ${lib.escapeShellArg snakeoil.snakeOilEd25519PublicKey} ssh: "$out/handle"
+        python3 -I ${./helpers/sk-handle.py} ${lib.escapeShellArg snakeoil.snakeOilEd25519PublicKey} ssh:pw "$out/password"
+        want=${lib.escapeShellArg (bare third.publicKey)}
+        [ "$(cut -d' ' -f1,2 "$out/password.pub")" = "$want" ]
+        [ "$(ssh-keygen -y -f "$out/password" </dev/null)" = "$want" ]
         want=${lib.escapeShellArg (bare second.publicKey)}
         check() {
           if [ "$2" != "$want" ]; then
@@ -176,6 +196,10 @@ let
     warnings = lib.mkForce [ ];
     ravnix.editor.languages = lib.mkForce [ "nix" ];
     ravnix.skAgent.keys = lib.mkForce [
+      {
+        inherit (third) handle publicKey;
+        use = "sudo-password";
+      }
       { inherit (standIn) handle publicKey label; }
       {
         inherit (second) handle publicKey;
@@ -296,14 +320,18 @@ pkgs.testers.runNixOSTest {
     KEYS = "${keys}"
     STAND_IN = "${standIn.handle}"
     SECOND = "${second.handle}"
+    THIRD = "${third.handle}"
+    # The comment the agent holds each key under, the one its prompt names.
     LABELS = ${builtins.toJSON {
       ${bare standIn.publicKey} = standIn.label;
       ${bare second.publicKey} = second.label;
+      ${bare third.publicKey} = "ravnix-password: ${third.label}";
     }}
     GIT_LABEL = LABELS["${bare standIn.publicKey}"]
     SUDO_LABEL = LABELS["${bare second.publicKey}"]
+    PASSWORD_LABEL = LABELS["${bare third.publicKey}"]
     ASKPASS = "/tmp/askpass"
-    LISTED = sorted(["${bare standIn.publicKey}", "${bare second.publicKey}"])
+    LISTED = sorted(["${bare standIn.publicKey}", "${bare second.publicKey}", "${bare third.publicKey}"])
     # How huginn reaches muninn: the login key alone, and no ssh configuration.
     SSH = (
         "ssh -F /dev/null -i ~/.ssh/login -o IdentitiesOnly=yes -o IdentityAgent=none"
@@ -512,12 +540,13 @@ pkgs.testers.runNixOSTest {
         as_user(huginn, SSH + " muninn true")
         as_user(muninn, "install -D -m 600 " + KEYS + "/default ~/.ssh/id_ed25519 && chmod 700 ~/.ssh")
         as_user(muninn, "install -m 600 " + KEYS + "/bitwarden ~/.ssh/bitwarden")
-        FORGE_KEYS = ["${standIn.pub}", "${second.pub}"] + [KEYS + "/" + n + ".pub" for n in ("extra", "bitwarden", "default")]
+        FORGE_KEYS = ["${standIn.pub}", "${second.pub}", "${third.pub}"] + [KEYS + "/" + n + ".pub" for n in ("extra", "bitwarden", "default")]
         forge_accepts(*FORGE_KEYS)
         forge.succeed("su - git -c 'git init -q --bare alice/project.git'")
         STAND_IN_FP = fingerprint("${standIn.pub}")
         SECOND_FP = fingerprint("${second.pub}")
-        OTHER_FPS = [SECOND_FP] + [fingerprint(KEYS + "/" + n + ".pub") for n in ("extra", "bitwarden", "default")]
+        THIRD_FP = fingerprint("${third.pub}")
+        OTHER_FPS = [SECOND_FP, THIRD_FP] + [fingerprint(KEYS + "/" + n + ".pub") for n in ("extra", "bitwarden", "default")]
         # The stand-in askpass allows, until a check says otherwise.
         as_user(huginn, "mkdir -m 700 " + ASKPASS)
         answer(0)
@@ -552,7 +581,7 @@ pkgs.testers.runNixOSTest {
     with subtest("a missing handle is not loaded, and the loading unit names it"):
         huginn.wait_for_unit("sk-agent.service", user=USER)
         huginn.wait_until_succeeds("systemctl --user -M " + USER + "@ is-failed sk-agent-keys.service")
-        loader_logged(STAND_IN, SECOND)
+        loader_logged(STAND_IN, SECOND, THIRD)
         assert held() == [], held()
 
     with subtest("one handle there: the agent holds it, and the unit names the other"):
@@ -568,8 +597,9 @@ pkgs.testers.runNixOSTest {
         loader_logged("is not the key")
         assert held() == ["${bare standIn.publicKey}"], held()
 
-    with subtest("both handles there: the agent holds both and nothing else"):
+    with subtest("every handle there: the agent holds them all and nothing else"):
         as_user(huginn, "install -m 600 ${second.private} " + SECOND)
+        as_user(huginn, "install -m 600 ${third.private} " + THIRD)
         state = after_loading(lambda: huginn.systemctl("restart sk-agent.service", user=USER))
         assert state == "active", state
         assert held() == LISTED, held()
@@ -627,10 +657,28 @@ pkgs.testers.runNixOSTest {
         new = agent_log()[len(before):]
         print("the agent, on the sudo key's signature:\n" + new)
         assert "sshkey_sign: device not found" in new, new
+        # The password key's prompt, as ssh-agent gives it to the askpass,
+        # carries the prefix ravnix-tap-ask asks for the password by.
+        answer(1)
+        as_user(huginn, "rm -f ~/signed.sig")
+        status, out = as_user(huginn, sign("${third.pub}") + " </dev/null 2>&1", check=False)
+        assert status != 0, out
+        entries = asked()
+        assert entries == [prompt("${third.pub}", PASSWORD_LABEL)], entries
+        line = entries[0].split("\n")[1]
+        assert line.startswith("Allow use of key ravnix-password: ${third.label}"), line
+        answer(0)
+
+    with subtest("the agent holds the password key after the others, though the list names it first"):
+        # pam_rssh on the server tries the keys in the agent's order, so the
+        # security keys' signatures are asked for first.
+        out = as_user(huginn, "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-add -l")
+        order = [line.split()[1] for line in out.splitlines()]
+        assert order == [STAND_IN_FP, SECOND_FP, THIRD_FP], (order, out)
 
     with subtest("loading the keys again drops a key that was added by hand"):
         as_user(huginn, "SSH_AUTH_SOCK=" + sock(huginn) + " ssh-add -q " + KEYS + "/extra")
-        assert len(held()) == 3, held()
+        assert len(held()) == len(LISTED) + 1, held()
         state = after_loading(lambda: huginn.systemctl("restart sk-agent-keys.service", user=USER))
         assert state == "active", state
         assert held() == LISTED, held()
