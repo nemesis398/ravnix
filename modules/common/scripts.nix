@@ -129,7 +129,17 @@ in
       "ravnix/secret-env".text =
         "# Written by ravnix from ravnix.shell.secretEnv: NAME=item, the item being the\n"
         + "# name or id of the Bitwarden item. with-secret-env reads each with rbw get; no value is here.\n"
-        + lib.concatStrings (lib.mapAttrsToList (name: item: "${name}=${item}\n") config.ravnix.shell.secretEnv);
+        # The names are checked to be shell names, and so hold no "="; an item
+        # with a line break would end its line and make the rest a line of its
+        # own, a name that the option never checked, so it is refused here.
+        + lib.concatStrings (
+          lib.mapAttrsToList (
+            name: item:
+            lib.throwIf (lib.hasInfix "\n" item || lib.hasInfix "\r" item)
+              "ravnix.shell.secretEnv.${name}: the item name holds a line break"
+              "${name}=${item}\n"
+          ) config.ravnix.shell.secretEnv
+        );
       "ravnix/vault-check.baseline" = lib.mkIf (cfg.vaultCheck.baseline != "") {
         text = cfg.vaultCheck.baseline;
       };

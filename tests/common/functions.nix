@@ -3,10 +3,10 @@
 # sudo, xdg-open, bat and chafa log what they are given. The scenarios are in
 # helpers/functions.test.bash.
 #
-# And the list of secrets those tests stand in for, as bash.nix writes it: a
-# file in the profile with one "NAME=item" a line and no value, which the
-# bashrc names by its profile path before the functions, and no table of
-# secrets in the bashrc itself.
+# And the list of secrets those tests stand in for, as scripts.nix writes it:
+# ~/.config/ravnix/secret-env, two comment lines and one "NAME=item" a line
+# with no value, which the bashrc names by that path before the functions,
+# and no table of secrets in the bashrc itself.
 {
   self,
   inputs,
@@ -23,7 +23,7 @@ let
       lib
       ;
   };
-  listOf = c: lib.findFirst (p: (p.name or "") == "secret-env") null c.home.packages;
+  listOf = c: c.xdg.configFile."ravnix/secret-env";
   base = (hm [ ]).config;
   withSecrets =
     (hm [
@@ -40,11 +40,9 @@ let
     let
       list = listOf (hm [ { ravnix.shell.secretEnv.A_TOKEN = item; } ]).config;
     in
-    list != null && !(builtins.tryEval list.drvPath).success;
+    !(builtins.tryEval list.text).success;
   failures =
-    lib.optional (listOf base == null) "no list of secrets in home.packages by default"
-    ++ lib.optional (listOf withSecrets == null) "no list of secrets in home.packages"
-    ++ lib.optional (!breaks "Item\nB_TOKEN=Other") "an item with a newline is taken"
+    lib.optional (!breaks "Item\nB_TOKEN=Other") "an item with a newline is taken"
     ++ lib.optional (!breaks "Item\rB") "an item with a carriage return is taken"
     ++ lib.optional (breaks "Item = with an equals sign") "an item with \"=\" is refused";
 in
@@ -60,22 +58,22 @@ pkgs.runCommand "common-functions"
       pkgs.gawk
       pkgs.gnugrep
     ];
-    listBase = "${listOf base}/share/ravnix/secret-env";
-    listSecrets = "${listOf withSecrets}/share/ravnix/secret-env";
+    listBase = "${(listOf base).source}";
+    listSecrets = "${(listOf withSecrets).source}";
     bashrc = base.home.file.".bashrc".source;
     bashrcSecrets = withSecrets.home.file.".bashrc".source;
-    expectedPath = "${base.home.profileDirectory}/share/ravnix/secret-env";
+    expectedPath = "${base.xdg.configHome}/ravnix/secret-env";
   }
   ''
     export HOME="$TMPDIR"
     status=0
-    [ -f "$listBase" ] && [ ! -s "$listBase" ] || { echo "the list of no secrets is not an empty file" >&2; status=1; }
+    [ -f "$listBase" ] && ! grep -v '^#' "$listBase" >&2 || { echo "the list of no secrets is not only comments" >&2; status=1; }
     printf '%s\n' 'OTHER_TOKEN=Other' "PLANE_TOKEN=Plane - token (it's here) = A" > list.expected
-    cmp list.expected "$listSecrets" || { echo "the list is not NAME=item a line, in name order" >&2; status=1; }
+    grep -v '^#' "$listSecrets" | cmp list.expected - || { echo "the list is not NAME=item a line, in name order" >&2; status=1; }
     for f in "$bashrc" "$bashrcSecrets"; do
       var=$(grep -nxF "_ravnix_secrets_file=$expectedPath" "$f" | head -1 | cut -d: -f1)
       fn=$(grep -n '^claude() {' "$f" | head -1 | cut -d: -f1)
-      [ -n "$var" ] && [ -n "$fn" ] && [ "$var" -lt "$fn" ] || { echo "$f names no list in the profile before the function" >&2; status=1; }
+      [ -n "$var" ] && [ -n "$fn" ] && [ "$var" -lt "$fn" ] || { echo "$f names no list in ~/.config before the function" >&2; status=1; }
       ! grep -q '_ravnix_secrets=' "$f" || { echo "$f still holds a table of secrets" >&2; status=1; }
       ! grep -qF 'Plane - token' "$f" || { echo "$f holds an item name" >&2; status=1; }
     done

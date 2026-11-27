@@ -7,17 +7,20 @@
 #
 # First, the file the Fedora one sourced (a loader of its own that a human
 # wrote, with its variable names in it) is gone. Which variable comes from
-# which Bitwarden item is ravnix.shell.secretEnv, and bash.nix writes it into
-# the user's profile as a list of lines
+# which Bitwarden item is ravnix.shell.secretEnv, and scripts.nix writes it to
+# ~/.config/ravnix/secret-env, below two comment lines, as the lines
 #
 #   NAME=item name
 #
-# in name order, and names that file in _ravnix_secrets_file. The list holds
-# names and item names only, never a value; the names are checked to hold no
-# "=". Both functions read the list each time they run (_ravnix_secret_list,
-# below), and never as code: a shell lives for days (a herdr pane), and the
-# profile path follows every switch, so a shell that started before the list
-# changed still gets the list of now, as it gets the claude of now.
+# in name order. It is the one list: with-secret-env (claude-bg,
+# claude-artifacts) reads the same file, and bash.nix names it in
+# _ravnix_secrets_file. The list holds names and item names only, never a
+# value; the names are checked to hold no "=", and an item with a line break
+# is refused. Both functions read the list each time they run
+# (_ravnix_secret_list, below), and never as code: a shell lives for days (a
+# herdr pane), and home-manager links the file of the current generation at
+# that path on every switch, so a shell that started before the list changed
+# still gets the list of now, as it gets the claude of now.
 #
 # Second, a secret goes into one process and no other. Fedora's ai-unlock
 # exported every token into the shell it ran in, and every new shell loaded
@@ -185,10 +188,10 @@ ai-unlock() {
 #     both unset and this function cannot choose the binary: `claude` starts
 #     the first claude on the PATH, with no read of the list or the vault, and
 #     that process holds only what Claude Code's own environment holds.
-#   - Otherwise it reads the list of secrets as the profile holds it now
-#     (_ravnix_secret_list). With no list, or an empty one, it starts claude
-#     without secrets; a list that is missing or cannot be read is said on
-#     stderr first.
+#   - Otherwise it reads the list of secrets as ~/.config/ravnix/secret-env
+#     holds it now (_ravnix_secret_list). With no list, or an empty one, it
+#     starts claude without secrets; a list that is missing or cannot be
+#     read is said on stderr first.
 #   - With the vault locked it starts claude without the secrets and says
 #     which variables are missing and what unlocks them. It never asks for a
 #     password itself, so `claude --version` in a script does not stop at a

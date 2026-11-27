@@ -41,13 +41,13 @@ run() {
 			for f in "$1"/functions.bash "$1"/secrets.bash; do
 				. "$f" || exit 99
 			done
-			# The list of secrets as bash.nix writes it into the profile, one
-			# "NAME=item" a line, and the variable that names it.
+			# The list of secrets as scripts.nix writes it, to
+			# ~/.config/ravnix/secret-env: two comment lines, then one
+			# "NAME=item" a line; and the variable that names it.
 			secret_list() {
-				_ravnix_secrets_file=$HOME/profile/share/ravnix/secret-env
+				_ravnix_secrets_file=$HOME/.config/ravnix/secret-env
 				mkdir -p "${_ravnix_secrets_file%/*}"
-				: >"$_ravnix_secrets_file"
-				(($# == 0)) || printf "%s\n" "$@" >"$_ravnix_secrets_file"
+				printf "%s\n" "# Written by ravnix from ravnix.shell.secretEnv." "# No value is here." "$@" >"$_ravnix_secrets_file"
 			}
 			shift
 			eval "$1"
@@ -1558,9 +1558,9 @@ claude_without_the_list_starts_without_secrets_and_says_so() {
 	fake_claude
 	printf 'token-one' >"$scratch/rbw/items/Item One"
 	echo 3 >"$scratch/claude.rc"
-	run '_ravnix_secrets_file=$HOME/profile/share/ravnix/secret-env; claude --version; echo "status $?"'
+	run '_ravnix_secrets_file=$HOME/.config/ravnix/secret-env; claude --version; echo "status $?"'
 	expect_out 'status 3'
-	expect_err 'profile/share/ravnix/secret-env'
+	expect_err '.config/ravnix/secret-env'
 	never_called 'rbw\|get'
 	called 'claude|--version'
 	claude_env_lacks A_TOKEN
@@ -1626,12 +1626,14 @@ claude_skips_a_malformed_line_of_the_list_and_reads_the_others() {
 	claude_env_has A_TOKEN token-one
 	claude_env_has B_TOKEN token-two
 	claude_env_lacks C_TOKEN
+	# secret_list writes the two comment lines of scripts.nix first, so the
+	# lines given are 3 to 11.
 	local n
-	for n in 4 5 6 7 8; do
-		expect_err "line $n" || return 1
+	for n in 6 7 8 9 10; do
+		expect_err "line $n of" || return 1
 	done
-	for n in 1 2 3 9; do
-		expect_no_err "line $n" || return 1
+	for n in 1 2 3 4 5 11; do
+		expect_no_err "line $n of" || return 1
 	done
 	[[ "$(grep -c '^rbw|get|' "$calls")" == 2 ]]
 	# ai-unlock names what claude will get, the good lines only.

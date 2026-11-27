@@ -319,13 +319,17 @@ pkgs.testers.runNixOSTest {
 
     with subtest("claude gets the secrets of the vault, and nothing else does"):
         # The list is ravnix.shell.secretEnv of the host, in the user's
-        # profile, which the shell names by its path there (not by the store
-        # path of one generation). It holds names and item names, NAME=item a
-        # line in name order, and no value.
-        secrets_file = "/etc/profiles/per-user/" + USER + "/share/ravnix/secret-env"
+        # ~/.config/ravnix/secret-env, a home-manager link that follows every
+        # switch and that with-secret-env reads too; the shell names it by
+        # that path (not by the store path of one generation). Below its
+        # comments it holds names and item names, NAME=item a line in name
+        # order, and no value.
+        secrets_file = "/home/" + USER + "/.config/ravnix/secret-env"
         assert as_user("bash -ic 'echo $_ravnix_secrets_file' 2>/dev/null").strip() == secrets_file
         listed = as_user("cat " + secrets_file)
-        assert listed == "".join(n + "=Item for " + n + "\n" for n in sorted(SECRETS)), listed
+        entries = [l for l in listed.splitlines() if l and not l.startswith("#")]
+        assert entries == [n + "=Item for " + n for n in sorted(SECRETS)], listed
+        assert "vm-secret-for:" not in listed, listed
         # rbw and claude are stand-ins first on PATH. With an rbw that
         # unlocks the locked vault, ai-unlock names the secrets claude reads.
         as_user("mkdir -p ~/.local/bin && install -m755 ${unlockingRbw} ~/.local/bin/rbw")

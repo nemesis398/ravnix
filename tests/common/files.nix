@@ -400,18 +400,12 @@ let
   ];
 
   fileOf = c: path: c.home.file.${path}.source;
-  # The list of secrets that bash.nix puts into the user's profile, as the
-  # file in its package (none: ""), and the line of the bashrc that names it
-  # by its path in the profile.
-  secretListOf =
-    c:
-    let
-      p = lib.findFirst (p: lib.getName p == "secret-env") null c.home.packages;
-    in
-    if p == null then "" else "${p}/share/ravnix/secret-env";
+  # The list of secrets, the one file that scripts.nix writes and
+  # home-manager links to ~/.config/ravnix/secret-env, and the line of the
+  # bashrc that names it by that path, which follows every switch.
+  secretListOf = c: "${c.xdg.configFile."ravnix/secret-env".source}";
   secretsFileLine =
-    c:
-    "_ravnix_secrets_file=${lib.escapeShellArg "${c.home.profileDirectory}/share/ravnix/secret-env"}";
+    c: "_ravnix_secrets_file=${lib.escapeShellArg "${c.xdg.configHome}/ravnix/secret-env"}";
 in
 pkgs.runCommand "common-files"
   {
@@ -487,23 +481,20 @@ pkgs.runCommand "common-files"
     ! grep -qE 'exec +herdr|herdr --session' "$bashrc" || { echo "the bashrc holds the herdr hook, which is Task 5.2's" >&2; status=1; }
     grep -qi 'auto-attach' "$bashrc" || { echo "the seam has no name in the bashrc" >&2; status=1; }
 
-    # The secrets: a list in the user's profile, none by default, and the
-    # item names verbatim when there are, one NAME=item a line in name order
-    # and never a value. The bashrc names the list by its path in the
-    # profile and holds no list of its own. `claude` reads it when it
-    # starts; no shell loads one at startup, and ai-unlock exports none.
+    # The secrets: a list in ~/.config/ravnix/secret-env, the file that
+    # with-secret-env reads too, only comments by default, and the item names
+    # verbatim when there are, one NAME=item a line in name order and never a
+    # value. The bashrc names the list by that path and holds no list of its
+    # own. `claude` reads it when it starts; no shell loads one at startup,
+    # and ai-unlock exports none.
     for f in "$bashrc" "$bashrcSecrets"; do
       ! grep -qE '^_ravnix_secrets=' "$f" || { echo "the bashrc still holds the secret table" >&2; status=1; }
     done
-    grep -qxF -- "$secretsFile" "$bashrc" || { echo "the bashrc does not name the list of secrets in the profile: $secretsFile" >&2; status=1; }
-    grep -qxF -- "$secretsFileSecrets" "$bashrcSecrets" || { echo "the bashrc with secrets does not name the list in the profile: $secretsFileSecrets" >&2; status=1; }
-    [ -z "$secretList" ] || [ ! -s "$secretList" ] || { echo "no empty secret list by default:" >&2; cat "$secretList" >&2; status=1; }
+    grep -qxF -- "$secretsFile" "$bashrc" || { echo "the bashrc does not name the list of secrets in ~/.config: $secretsFile" >&2; status=1; }
+    grep -qxF -- "$secretsFileSecrets" "$bashrcSecrets" || { echo "the bashrc with secrets does not name the list in ~/.config: $secretsFileSecrets" >&2; status=1; }
+    ! grep -v '^#' "$secretList" >&2 || { echo "the list names a secret by default" >&2; status=1; }
     printf '%s\n' 'OTHER_TOKEN=Other' "PLANE_TOKEN=Plane - token (it's here)" > secrets.expected
-    if [ -n "$secretListSecrets" ] && [ -f "$secretListSecrets" ]; then
-      diff secrets.expected "$secretListSecrets" >&2 || { echo "the list does not hold the item names verbatim, NAME=item a line in name order" >&2; status=1; }
-    else
-      echo "the profile gets no list of secrets with secretEnv set" >&2; status=1
-    fi
+    grep -v '^#' "$secretListSecrets" | diff secrets.expected - >&2 || { echo "the list does not hold the item names verbatim, NAME=item a line in name order" >&2; status=1; }
     for f in "$bashrc" "$bashrcSecrets"; do
       ! grep -qE '_ravnix_load_secrets|_ravnix_read_secrets|declare -A _ravnix_secret_env' "$f" || { echo "the bashrc still loads secrets into every shell" >&2; status=1; }
     done
