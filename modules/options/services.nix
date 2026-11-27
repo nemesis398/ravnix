@@ -6,17 +6,15 @@ let
   inherit (lib) mkOption types;
   hosts = config.ravnix.hosts;
 
+  declared = if hosts == { } then "none" else lib.concatStringsSep ", " (lib.attrNames hosts);
+
   unknownHost =
     name: host:
-    "ravnix.services.${name}.host is \"${host}\", which is not a host in ravnix.hosts (declared: ${
-      if hosts == { } then "none" else lib.concatStringsSep ", " (lib.attrNames hosts)
-    }).";
+    "ravnix.services.${name}.host is \"${host}\", which is not a host in ravnix.hosts (declared: ${declared}).";
 
   unknownClient =
     name: client:
-    "ravnix.services.${name}.clients has \"${client}\", which is not a host in ravnix.hosts (declared: ${
-      if hosts == { } then "none" else lib.concatStringsSep ", " (lib.attrNames hosts)
-    }).";
+    "ravnix.services.${name}.clients has \"${client}\", which is not a host in ravnix.hosts (declared: ${declared}).";
 
   needsPlace = name: "ravnix.services.${name} sets no publicUrl, so it needs both host and port.";
 
