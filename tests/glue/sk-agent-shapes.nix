@@ -82,24 +82,50 @@ let
     );
   };
 
-  # A git key and the password key, the plain key that huginn's password
-  # stands in for the touch with (use = "sudo-password").
+  # The password key first, the plain key that huginn's password stands in
+  # for the touch with (use = "sudo-password"), then a git key and the sudo
+  # key it is the fallback for.
   withPassword = {
     users.users.${user}.uid = 1000;
     ravnix.skAgent.keys = lib.mkForce [
-      {
-        handle = "/home/${user}/.ssh/keys/git-sk";
-        publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tGitKeyExampleOnly git";
-      }
       {
         handle = "/home/${user}/.ssh/keys/muninn-sudo-pw";
         publicKey = "ssh-ed25519 ${passwordBlob} muninn-sudo-pw";
         use = "sudo-password";
       }
+      {
+        handle = "/home/${user}/.ssh/keys/git-sk";
+        publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tGitKeyExampleOnly git";
+      }
+      {
+        handle = "/home/${user}/.ssh/keys/sudo-sk";
+        publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tSudoKeyExampleOnly sudo";
+        use = "sudo";
+      }
+    ];
+  };
+
+  # A git key and a sudo key whose labels carry the password key's prefix:
+  # ravnix-tap-ask would ask for the laptop's password for them.
+  prefixed = {
+    users.users.${user}.uid = 1000;
+    ravnix.skAgent.keys = lib.mkForce [
+      {
+        handle = "/home/${user}/.ssh/keys/git-sk";
+        publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tGitKeyExampleOnly git";
+        label = "ravnix-password: git";
+      }
+      {
+        handle = "/home/${user}/.ssh/keys/sudo-sk";
+        publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tSudoKeyExampleOnly sudo";
+        use = "sudo";
+        label = "ravnix-password: sudo on the server";
+      }
     ];
   };
 
   laptop = buildLaptop [ ];
+  laptopPrefixed = buildLaptop [ prefixed ];
   laptopPassword = buildLaptop [ withPassword ];
   serverPassword = build [
     self.nixosModules.server
@@ -194,7 +220,7 @@ let
       "a plain key in ravnix.skAgent.keys gets no warning that names it"
     ++ check (lib.any (lib.hasPrefix "ravnix.skAgent.keys[0].publicKey is an sk-ssh-ed25519@openssh.com key whose base64 holds another type") serverDisguised.config.warnings)
       "a key with a security key's type word on a plain key's base64 gets no warning"
-    ++ check (!lib.any (lib.hasInfix "keys[1]") serverPasswordWarned.config.warnings)
+    ++ check (!lib.any (lib.hasInfix "keys[0]") serverPasswordWarned.config.warnings)
       "the password key, plain by design, gets a warning: ${toString serverPasswordWarned.config.warnings}"
     ++ check (lib.elem "SSH_ASKPASS_REQUIRE=force" agentEnv)
       "sk-agent does not force its askpass, so with no display it refuses every key it must confirm: ${toString agentEnv}"
@@ -202,6 +228,10 @@ let
     ++ check (includesOurs serverMixed) "a server with a git key and a sudo key does not include the sk-agent configuration"
     ++ check (failedOf serverMixed == [ ]) "a server with a git key and a sudo key fails: ${lib.concatStringsSep "; " (failedOf serverMixed)}"
     ++ check (failedOf laptopPassword == [ ]) "a laptop with a password key fails: ${lib.concatStringsSep "; " (failedOf laptopPassword)}"
+    ++ check (lib.any (m: lib.hasPrefix "ravnix.skAgent.keys[0] " m && lib.hasInfix "ravnix-password: " m) (failedOf laptopPrefixed))
+      "a git key whose label starts with \"ravnix-password: \" is not refused: ${lib.concatStringsSep "; " (failedOf laptopPrefixed)}"
+    ++ check (lib.any (m: lib.hasPrefix "ravnix.skAgent.keys[1] " m && lib.hasInfix "ravnix-password: " m) (failedOf laptopPrefixed))
+      "a sudo key whose label starts with \"ravnix-password: \" is not refused: ${lib.concatStringsSep "; " (failedOf laptopPrefixed)}"
     ++ check (failedOf serverPassword == [ ]) "a server with a password key fails: ${lib.concatStringsSep "; " (failedOf serverPassword)}"
     ++ check (lib.any (lib.hasInfix "use") (failedOf serverSudoOnly))
       "a server with git hosts and only a sudo key is not refused: ssh could offer the git hosts no key";
@@ -236,17 +266,20 @@ pkgs.runCommand "glue-sk-agent-shapes" { } (
       if grep -q 'ssh-keygen [^|]*"$handle"' "$load"; then exit 1; fi
 
       # The password key is loaded under "ravnix-password: LABEL", the comment
-      # that makes ravnix-tap-ask ask for huginn's password; every other key
-      # under its label alone.
+      # that makes ravnix-tap-ask ask for huginn's password, and after every
+      # other key, though the list names it first; every other key under its
+      # label alone.
       load=${lib.head (lib.splitString " " passwordLoaderStart)}
       labels=$(sed -n 's/^[[:space:]]*mapfile -t labels <//p' "$load")
       [ -f "$labels" ]
-      [ "$(wc -l <"$labels")" = 2 ]
+      [ "$(wc -l <"$labels")" = 3 ]
       [ "$(sed -n 1p "$labels")" = git ]
-      [ "$(sed -n 2p "$labels")" = "ravnix-password: sudo on the server (password)" ]
+      [ "$(sed -n 2p "$labels")" = "sudo on the server" ]
+      [ "$(sed -n 3p "$labels")" = "ravnix-password: sudo on the server (password)" ]
+      grep -q "^handles=(.*/git-sk .*/sudo-sk .*/muninn-sudo-pw)$" "$load"
 
-      # A git key and the password key: the git hosts are offered the git key
-      # alone.
+      # A git key, a sudo key and the password key: the git hosts are offered
+      # the git key alone.
       config=${lib.removePrefix "Include " (firstLine serverPassword)}
       files=$(sed -n 's/^  IdentityFile //p' "$config")
       [ "$(printf '%s\n' "$files" | wc -l)" = 1 ]

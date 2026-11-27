@@ -5,7 +5,7 @@
 # key needs, so it is useless without the key itself, and every signature
 # takes a touch on it. Nothing here is a secret; the handles stay files on
 # the laptop, and only their paths and public halves are written here.
-{ lib, ... }:
+{ config, lib, ... }:
 let
   inherit (lib) mkOption types;
   ravnix = import ./types.nix { inherit lib; };
@@ -21,6 +21,20 @@ let
     };
 in
 {
+  # ravnix-tap-ask asks for the laptop's password when a key's comment
+  # starts with this, and the loader gives it to the password key alone
+  # (modules/glue/sk-agent.nix): another key with such a label would get the
+  # password popup in place of Allow and a touch.
+  config.assertions = lib.concatLists (
+    lib.imap0 (
+      i: k:
+      lib.optional (k.use != "sudo-password" && lib.hasPrefix "ravnix-password: " k.label) {
+        assertion = false;
+        message = "ravnix.skAgent.keys[${toString i}] (${k.handle}) has use = \"${k.use}\" and a label that starts with \"ravnix-password: \": the laptop's popup would ask for the laptop's password for it, in place of Allow and a touch. Only the password key's popup does that; give this key another label.";
+      }
+    ) config.ravnix.skAgent.keys
+  );
+
   options.ravnix.skAgent = {
     socket = mkOption {
       type = types.str;
@@ -78,7 +92,9 @@ in
                 What the key is for, in words: the laptop's popup shows it
                 before each signature the agent makes with this key, so a
                 touch can be told apart (a git push from a sudo on the
-                server). One line of at most 60 characters.
+                server). One line of at most 60 characters. Only a
+                `sudo-password` key's may start with `ravnix-password: `,
+                the prefix the popup asks for the laptop's password by.
               '';
             };
             use = mkOption {

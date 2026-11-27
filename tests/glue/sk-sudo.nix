@@ -493,6 +493,14 @@ let
       ];
       says = "security.pam.rssh is on in a form other";
     };
+    "a password key and no sudo key" = {
+      # Above withSudo's mkForce, which would add its sudo key to these.
+      module.ravnix.skAgent.keys = lib.mkOverride 40 [
+        gitKey
+        passwordKey
+      ];
+      says = "and no key has use = \"sudo\"";
+    };
     "/etc/ravnix as a whole from somewhere else" = {
       module.environment.etc."ravnix".source = "/home/${user}/ravnix-etc";
       says = "security.pam.rssh";

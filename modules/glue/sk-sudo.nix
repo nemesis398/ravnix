@@ -145,7 +145,11 @@ in
             lib.concatMapStringsSep ", " (k: "[${toString k.index}]") passwordKeys
           }): the server's sudo takes at most one plain key, the one whose popup asks for the laptop's password. Keep one.";
         }
-      ];
+      ]
+      ++ map (k: {
+        assertion = sudoKeys != [ ];
+        message = "ravnix.skAgent.keys[${toString k.index}] has use = \"sudo-password\", and no key has use = \"sudo\": the server's sudo would take the laptop's password alone, with no security key to come first. The password key is the fallback for the security key's sudo key: list that one too (ssh-keygen -t ed25519-sk), or drop the password key.";
+      }) passwordKeys;
     }
 
     (lib.mkIf server {

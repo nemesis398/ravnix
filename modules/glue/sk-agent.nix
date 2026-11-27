@@ -158,7 +158,7 @@ let
   # A public key as ssh-add -L and ssh-keygen -y print it, without the
   # comment: its type and its base64.
   bare = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
-  listed = map (k: bare k.publicKey) cfg.keys;
+  listed = map (k: bare k.publicKey) loaded;
   # The keys ssh on the server offers the git hosts: a sudo key is not one.
   gitKeys = lib.filter (k: k.use == "git") cfg.keys;
   gitListed = map (k: bare k.publicKey) gitKeys;
@@ -171,7 +171,14 @@ let
   # that prefix is asked for the password for its own key, which signs
   # nothing the server's sudo accepts.
   comment = k: if k.use == "sudo-password" then "ravnix-password: ${k.label}" else k.label;
-  labels = pkgs.writeText "sk-agent-labels" (lib.concatLines (map comment cfg.keys));
+  # The order the loader adds the keys in, which is the agent's: the
+  # password key after every other, wherever the list names it. pam_rssh on
+  # the server tries the keys in the agent's order (modules/glue/sk-sudo.nix),
+  # so with the security key plugged in its signature is asked for first and
+  # the password popup never comes up.
+  loaded =
+    lib.filter (k: k.use != "sudo-password") cfg.keys ++ lib.filter (k: k.use == "sudo-password") cfg.keys;
+  labels = pkgs.writeText "sk-agent-labels" (lib.concatLines (map comment loaded));
 
   load = pkgs.writeShellApplication {
     name = "sk-agent-load";
@@ -184,7 +191,7 @@ let
       export SSH_AUTH_SOCK=$sock
       # Nobody is there to type a passphrase: a handle that wants one fails.
       export SSH_ASKPASS_REQUIRE=never
-      handles=(${lib.escapeShellArgs (map (k: k.handle) cfg.keys)})
+      handles=(${lib.escapeShellArgs (map (k: k.handle) loaded)})
       publics=(${lib.escapeShellArgs listed})
       # One label a line, as a label is one line: words, whatever they hold.
       mapfile -t labels <${labels}
