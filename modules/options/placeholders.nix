@@ -40,10 +40,11 @@ let
                 "authority"
               ]
               || where == "ravnix.backup.nas" && name == "repository"
+              # Derived from ravnix.hosts and ravnix.services, which are
+              # reported where the user set them.
+              || where == "ravnix" && name == "serviceRoutes"
             )
-          ) (
-            strings "${where}.${name}" v
-          )
+          ) (strings "${where}.${name}" v)
         ) value
       )
     else if builtins.isList value then

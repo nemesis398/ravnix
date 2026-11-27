@@ -84,7 +84,7 @@ in
                 else
                   throw (unknownHost name config.host);
               defaultText = lib.literalExpression ''if publicUrl != null && (host == null || port == null) then "<the host and port of publicUrl>" else "''${ravnix.hosts.''${host}.address}:''${toString port}"'';
-              description = "The service's host and port as a URL writes them, an IPv6 address in brackets, for clients that speak something other than http (ssh-ng, for one). Derived from host and port; a service behind a publicUrl that names neither has the host and port written in that URL. Read-only.";
+              description = "The service's host and port as a URL writes them, an IPv6 address in brackets, for clients that speak something other than http (ssh-ng, for one). Derived from host and port; a service behind a publicUrl that does not set both has the host and port written in that URL. Read-only.";
             };
 
             url = mkOption {
