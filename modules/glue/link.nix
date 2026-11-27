@@ -204,8 +204,9 @@ in
     };
     obsidian = lib.mkOption {
       type = lib.types.str;
-      # Touches no package: Obsidian is unfree, and only the laptop reads it
-      # (the laptop's branch sets the store path).
+      # Touches no package, on any shape: Obsidian is unfree, and a host that
+      # installs none must not need allowUnfree for it. The desktop, which
+      # installs Obsidian, sets the store path (modules/desktop/apps.nix).
       default = "obsidian-cli";
       internal = true;
       description = ''
@@ -276,7 +277,6 @@ in
 
     (lib.mkIf (os.ravnix.shape == "laptop") {
       ravnix.link.command = laptopLink;
-      ravnix.link.programs.obsidian = lib.mkDefault (lib.getExe' pkgs.obsidian "obsidian-cli");
       home-manager.users.${user} =
         { lib, ... }:
         {

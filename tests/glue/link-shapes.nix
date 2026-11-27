@@ -49,6 +49,19 @@ let
     { nixpkgs.config.allowUnfree = false; }
   ];
   strictEval = builtins.tryEval (builtins.seq (builtins.stringLength strict.config.ravnix.link.programs.obsidian) true);
+  # The same for a laptop shape that installs no Obsidian (the glue and the
+  # shape, without the desktop's apps, as the VM tests build one): its daemon
+  # is evaluated whole, which reads every link option.
+  strictLaptop = build [
+    self.nixosModules.glue
+    {
+      ravnix.shape = "laptop";
+      nixpkgs.config.allowUnfree = false;
+    }
+  ];
+  strictLaptopEval = builtins.tryEval (
+    builtins.deepSeq strictLaptop.config.home-manager.users.${user}.systemd.user.services.ravnix-link-daemon.Service.ExecStart true
+  );
 
   check = cond: msg: lib.optional (!cond) msg;
   # A store path in a pattern is refused, so the context goes first.
@@ -142,6 +155,7 @@ let
     ++ check (!(h.services.openssh.settings.StreamLocalBindUnlink or false)) "the laptop's sshd is changed for the link"
 
     ++ check strictEval.success "a server without allowUnfree does not evaluate its link options (obsidian is unfree)"
+    ++ check strictLaptopEval.success "a laptop without the desktop's apps and without allowUnfree does not evaluate its link daemon (obsidian is unfree)"
 
     # One socket name, in the option and in the tool.
     ++ check (m.ravnix.link.socket == "ravnix-link.sock") "ravnix.link.socket is ${m.ravnix.link.socket}"

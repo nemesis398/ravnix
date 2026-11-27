@@ -310,6 +310,16 @@ in
   ]
   ++ lib.optional apps.packetTracer pkgs.cisco-packet-tracer_9;
 
+  # The link's daemon runs obsidian-cli of the Obsidian installed above, never
+  # the Electron launcher beside it (modules/glue/link.nix, where the option
+  # keeps a plain name so that a host without Obsidian reads no unfree package).
+  # Only where the glue declares the option (ravnix.link.programs is the
+  # glue's; ravnix.link.vault and the rest are not): a desktop without it has
+  # no link daemon.
+  ravnix.link = lib.optionalAttrs (options ? ravnix.link.programs) {
+    programs.obsidian = lib.mkDefault (lib.getExe' pkgs.obsidian "obsidian-cli");
+  };
+
   environment.sessionVariables = {
     # nixpkgs' Electron and Chromium wrappers start in native Wayland when
     # this is set (obsidian, bazecor, helium); otherwise they use
