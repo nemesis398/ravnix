@@ -75,8 +75,6 @@
 let
   cfg = config.ravnix.apps.bitwardenMenu;
 
-  # The values the user sets, and where; an assertion each, so that the first
-  # build names every missing one.
   # bwm's fuzzel call, with Shift+Enter bound to custom-1 (fuzzel exits 10 on
   # it; the package's patch of bwm reads that as "copy the password" in the
   # copy menu). fuzzel binds Shift+Return to execute-input (use what is typed
@@ -90,6 +88,8 @@ let
     "'--override=key-bindings.custom-1=Shift+Return Shift+KP_Enter'"
   ];
 
+  # The values the user sets, and where; an assertion each, so that the first
+  # build names every missing one.
   personal = {
     server = "the address of your Bitwarden or Vaultwarden server";
     email = "the mail address of your vault account";

@@ -1,6 +1,6 @@
 # Where each service runs. A service names a host of ravnix.hosts (or, behind
-# a name of its own, a publicUrl), and clients read only its url, so moving a service is a change of one
-# line.
+# a name of its own, a publicUrl), and clients read only its url, so moving a
+# service is a change of one line.
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
