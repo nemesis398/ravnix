@@ -508,3 +508,33 @@ the_daemons_programs_are_marked_and_a_marked_client_refuses :: proc(t: ^testing.
 	testing.expect_value(t, code.code, 1)
 	testing.expect(t, contains(code.err, "loop"), code.err)
 }
+
+// R17: an Obsidian run still going at its timeout is no success. The
+// Electron app, started where the CLI should have run, stays up until
+// the user closes it; the daemon counted that as done. An xdg-open that
+// still runs is a link opened, and stays done.
+@(test)
+an_obsidian_run_still_going_at_its_timeout_is_a_failure :: proc(t: ^testing.T) {
+	request := link.Request {
+		kind = .Obsidian,
+		op   = .Rename,
+		path = "a.md",
+		name = "b",
+	}
+	ran := link.Program_Run {
+		started = true,
+		running = true,
+	}
+	failure := link.judge(request, ran, "obsidian-cli")
+	testing.expect(t, failure != "", "a running obsidian was judged done")
+	testing.expect(t, contains(failure, "timeout"), failure)
+	testing.expect(t, contains(failure, "obsidian-cli"), failure)
+
+	request.kind = .Open
+	testing.expect_value(t, link.judge(request, ran, "xdg-open"), "")
+
+	// An Error: line still wins over everything, running or not.
+	request.kind = .Obsidian
+	ran.output = "Loading\nError: no such file\n"
+	testing.expect_value(t, link.judge(request, ran, "obsidian-cli"), "Error: no such file")
+}

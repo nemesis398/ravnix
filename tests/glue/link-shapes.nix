@@ -62,6 +62,8 @@ let
   deliver = (units m).ravnix-link-deliver or null;
   daemon = (units h).ravnix-link-daemon or null;
 
+  obsidianArg = if daemon == null then null else builtins.match ".*--obsidian ([^ ]+) .*" (execOf daemon);
+
   # The tool's own name of the socket, as protocol.odin declares it.
   toolSocket = lib.head (
     builtins.match ''.*SOCKET_NAME :: "([^"]+)".*'' (builtins.readFile ../../tools/ravnix-link/protocol.odin)
@@ -112,6 +114,18 @@ let
       && infix "--xdg-open ${lib.getExe' pkgs.xdg-utils "xdg-open"}" (execOf daemon)
       && infix "--notify-send ${lib.getExe' pkgs.libnotify "notify-send"}" (execOf daemon)
     ) "ravnix-link-daemon does not run the daemon with xdg-utils' xdg-open and libnotify's notify-send"
+    # R17: the CLI beside the Electron launcher, never the launcher itself.
+    ++ check (
+      daemon != null && obsidianArg != null && suffix "/bin/obsidian-cli" (lib.head obsidianArg)
+    ) "ravnix-link-daemon's --obsidian is not the obsidian-cli of the Obsidian package (${toString obsidianArg})"
+    # R17: Obsidian's CLI is switched on in its own config at activation,
+    # on the laptop only.
+    ++ check (
+      h.home-manager.users.${user}.home.activation ? ravnixObsidianCli
+    ) "the laptop does not switch on Obsidian's CLI at activation"
+    ++ check (
+      !(m.home-manager.users.${user}.home.activation ? ravnixObsidianCli)
+    ) "the server switches on Obsidian's CLI"
     ++ check (
       daemon != null && infix "--systemd-run ${lib.getExe' pkgs.systemd "systemd-run"}" (execOf daemon)
     ) "ravnix-link-daemon does not start its programs in scopes of their own, so a restart of it ends them"

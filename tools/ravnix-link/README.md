@@ -202,7 +202,7 @@ at a time, a line at a time, and runs:
 | --- | --- | --- |
 | open | `xdg-open TARGET` | it exits 0, or still runs after 5 s (it has handed the link to an application) |
 | notify | `notify-send [-u U] [-a APP] -- SUMMARY [BODY]` | it exits 0 within 10 s |
-| obsidian | `obsidian OP path=P [to=P\|name=N]`, stdin from `/dev/null` | it exits 0 within 60 s and prints no line that starts with `Error:` (Obsidian's CLI exits 0 on its own errors) |
+| obsidian | `obsidian-cli OP path=P [to=P\|name=N]` (the module's `--obsidian`; the Electron app `obsidian` is not the CLI), stdin from `/dev/null` | it exits 0 within 60 s and prints no line that starts with `Error:` (Obsidian's CLI exits 0 on its own errors); a run still going at the 60 s timeout is a failure that names the timeout, not done |
 | vault-commit | nothing | refused: the commit is the server's |
 
 `ravnix-link vault-commit MESSAGE PATH...` with `--forward`, as the
@@ -350,7 +350,7 @@ runs `deliver` from boot. The server's sshd gets `StreamLocalBindUnlink`,
 so a connection can forward the socket again after one that dropped left it
 behind. On the laptop, the user unit `ravnix-link-daemon` runs `daemon` in
 the graphical session, with xdg-utils' `xdg-open`, libnotify's
-`notify-send`, the `obsidian` on the user's PATH and systemd's
+`notify-send`, the `obsidian-cli` of the Obsidian package the desktop installs and systemd's
 `systemd-run`. `ravnix.link.socket` is the socket's name in
 `$XDG_RUNTIME_DIR` on both hosts. The laptop's `ravnix-link` has its copy
 of the vault (`ravnix.link.vault`) and the forward over ssh to
