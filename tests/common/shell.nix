@@ -281,6 +281,17 @@ pkgs.testers.runNixOSTest {
         assert "__atuin_widget_run 0" in after, out
         assert not [l for l in after.splitlines() if l.startswith('"\\C-r"')], out
 
+    with subtest("atuin has a narrow config beside the wide one, and the shell picks by width"):
+        # Both directories hold settings atuin loads; the function that points
+        # `atuin search -i` at the narrow one is defined in an interactive shell.
+        for d in ["atuin", "atuin-narrow"]:
+            as_user("ATUIN_CONFIG_DIR=~/.config/" + d + " ATUIN_SESSION=$(atuin uuid) atuin history list")
+        assert as_user("grep -c 'type = \"user\"' ~/.config/atuin/config.toml ~/.config/atuin-narrow/config.toml").split() == [
+            "/home/" + USER + "/.config/atuin/config.toml:1",
+            "/home/" + USER + "/.config/atuin-narrow/config.toml:0",
+        ]
+        assert as_user("bash -ic 'type -t atuin' 2>/dev/null").strip() == "function"
+
     with subtest("the prompt is drawn as starship draws it"):
         import re
         as_user("rm -rf ~/p ~/plain && mkdir ~/plain && mkdir ~/p && cd ~/p && git init -q -b main && touch new")

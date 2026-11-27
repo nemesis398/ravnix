@@ -6,10 +6,72 @@
 # History syncs only through the atuin service the user places with
 # ravnix.services.atuin; without one nothing leaves the machine. The shell
 # init is written in bash.nix.
-{ config, lib, ... }:
+#
+# Ctrl-R opens the search in the narrow layout under 120 columns of terminal.
+# atuin has one fixed column list and no per-width one, so a second config
+# directory holds the same settings with a shorter list, and the function in
+# bash.nix points the one `atuin search -i` at it through ATUIN_CONFIG_DIR.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   service = config.ravnix.services.atuin or null;
   sync = service != null && service.enable;
+
+  # The command is last and takes the width that is left; atuin ignores a
+  # width on that column.
+  wideColumns = [
+    {
+      type = "time";
+      width = 8;
+    }
+    {
+      type = "host";
+      width = 12;
+    }
+    {
+      type = "user";
+      width = 8;
+    }
+    {
+      type = "directory";
+      width = 30;
+    }
+    {
+      type = "exit";
+      width = 3;
+    }
+    { type = "command"; }
+  ];
+  # What a half-wide terminal has room for.
+  narrowColumns = [
+    {
+      type = "time";
+      width = 8;
+    }
+    {
+      type = "host";
+      width = 8;
+    }
+    {
+      type = "exit";
+      width = 3;
+    }
+    { type = "command"; }
+  ];
+
+  settings = config.programs.atuin.settings;
+  narrowSettings = settings // {
+    ui = settings.ui // {
+      columns = narrowColumns;
+    };
+  };
+
+  catppuccin = config.catppuccin.atuin;
+  themeName = "catppuccin-${catppuccin.flavor}-${catppuccin.accent}";
 in
 {
   catppuccin.atuin.enable = true;
@@ -84,35 +146,19 @@ in
         common_prefix = [ "sudo" ];
       };
 
-      # time, host, user, directory, exit, command: the command is last and
-      # takes the width that is left. atuin ignores a width on that column.
-      ui.columns = [
-        {
-          type = "time";
-          width = 10;
-        }
-        {
-          type = "host";
-          width = 20;
-        }
-        {
-          type = "user";
-          width = 10;
-        }
-        {
-          type = "directory";
-          width = 35;
-        }
-        {
-          type = "exit";
-          width = 5;
-        }
-        { type = "command"; }
-      ];
+      ui.columns = wideColumns;
 
       # The synchronous SQLite query is fast enough for a personal history.
       daemon.enabled = false;
     }
     // lib.optionalAttrs sync { sync_address = service.url; };
+  };
+
+  # The same settings, the narrow columns, and the theme the settings name.
+  xdg.configFile = {
+    "atuin-narrow/config.toml".source = (pkgs.formats.toml { }).generate "atuin-narrow-config.toml" narrowSettings;
+  }
+  // lib.optionalAttrs (config.catppuccin.enable && catppuccin.enable) {
+    "atuin-narrow/themes/${themeName}.toml".source = "${config.catppuccin.sources.atuin}/${catppuccin.flavor}/${themeName}.toml";
   };
 }
