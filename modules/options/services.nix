@@ -75,14 +75,18 @@ in
               type = types.str;
               readOnly = true;
               default =
-                if config.host == null || config.port == null then
+                # Behind a publicUrl the URL is the place: its host and port as
+                # written there (none means https's 443).
+                if config.publicUrl != null && (config.host == null || config.port == null) then
+                  lib.head (lib.splitString "/" (lib.removePrefix "https://" config.publicUrl))
+                else if config.host == null || config.port == null then
                   throw (needsPlace name)
                 else if hosts ? ${config.host} then
                   "${inUrl hosts.${config.host}.address}:${toString config.port}"
                 else
                   throw (unknownHost name config.host);
-              defaultText = lib.literalExpression ''"''${ravnix.hosts.''${host}.address}:''${toString port}"'';
-              description = "The service's host and port as a URL writes them, an IPv6 address in brackets, for clients that speak something other than http (ssh-ng, for one). Derived like url. Read-only.";
+              defaultText = lib.literalExpression ''if publicUrl != null && (host == null || port == null) then "<the host and port of publicUrl>" else "''${ravnix.hosts.''${host}.address}:''${toString port}"'';
+              description = "The service's host and port as a URL writes them, an IPv6 address in brackets, for clients that speak something other than http (ssh-ng, for one). Derived from host and port; a service behind a publicUrl that names neither has the host and port written in that URL. Read-only.";
             };
 
             url = mkOption {
@@ -106,26 +110,30 @@ in
       name:
       let
         service = config.ravnix.services.${name};
-        clients = lib.filter (client: client != service.host) (lib.unique (lib.sort lib.lessThan service.clients));
+        clients = lib.filter (client: client != service.host) (
+          lib.unique (lib.sort lib.lessThan service.clients)
+        );
       in
-      lib.optionals (service.enable && service.publicUrl == null && service.host != null && service.port != null) (
-        map (
-          client:
-          if !(hosts ? ${client}) then
-            throw (unknownClient name client)
-          else if !(hosts ? ${service.host}) then
-            throw (unknownHost name service.host)
-          else
-            {
-              service = name;
-              from = client;
-              fromAddress = hosts.${client}.address;
-              to = service.host;
-              toAddress = hosts.${service.host}.address;
-              inherit (service) protocol port;
-            }
-        ) clients
-      )
+      lib.optionals
+        (service.enable && service.publicUrl == null && service.host != null && service.port != null)
+        (
+          map (
+            client:
+            if !(hosts ? ${client}) then
+              throw (unknownClient name client)
+            else if !(hosts ? ${service.host}) then
+              throw (unknownHost name service.host)
+            else
+              {
+                service = name;
+                from = client;
+                fromAddress = hosts.${client}.address;
+                to = service.host;
+                toAddress = hosts.${service.host}.address;
+                inherit (service) protocol port;
+              }
+          ) clients
+        )
     ) (lib.attrNames config.ravnix.services);
   };
 
@@ -135,8 +143,13 @@ in
   config.assertions =
     lib.mapAttrsToList (name: service: {
       assertion =
-        service.publicUrl != null || (service.host != null && service.port != null && hosts ? ${service.host});
-      message = if service.host == null || service.port == null then needsPlace name else unknownHost name service.host;
+        service.publicUrl != null
+        || (service.host != null && service.port != null && hosts ? ${service.host});
+      message =
+        if service.host == null || service.port == null then
+          needsPlace name
+        else
+          unknownHost name service.host;
     }) config.ravnix.services
     ++ lib.concatLists (
       lib.mapAttrsToList (
