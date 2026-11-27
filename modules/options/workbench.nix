@@ -45,12 +45,38 @@ let
       "starts or ends with a space, which the client trims"
     else if lib.hasPrefix "/" p then
       "starts with a /, which the client never matches; a path starts at the account root without one"
+    else if p == "*" then
+      "is a lone *, which the client skips"
     else if lib.hasPrefix "#" p then
       "starts with a #, which the client reads as a comment"
     else if lib.hasPrefix "]" p then
       "starts with a ], which makes the client delete the local copy"
     else if badComponent p then
       "has a . or .. component, which never matches"
+    else
+      null;
+
+  # A path pattern has a `/` before its last character (a trailing `/` only
+  # means directories). muninn's run for a folder takes the folder's prefix
+  # off the path patterns under it (modules/workbench/nextcloud-sync.nix), so
+  # the client reads the rest, not the pattern as written. Why that rest is
+  # refused for a folder, or null: it must be a pattern on its own, and it
+  # must still be a path, or muninn would match it at any depth where the
+  # desktop client matches it at one level.
+  isPath = p: lib.hasInfix "/" (lib.removeSuffix "/" p);
+  prefixOf = folder: "${lib.removePrefix "/" folder}/";
+  restProblem =
+    folder: p:
+    let
+      prefix = prefixOf folder;
+      rest = lib.removePrefix prefix p;
+    in
+    if folder == "/" || !isPath p || !lib.hasPrefix prefix p || rest == "" then
+      null
+    else if excludeProblem rest != null then
+      "leaves ${builtins.toJSON rest} for muninn's run on ${folder}, which ${excludeProblem rest}"
+    else if !isPath rest then
+      "is one component below ${folder}, where muninn would match ${builtins.toJSON rest} at any depth and the desktop client at that level only; write it as the bare pattern ${builtins.toJSON rest} if any depth is meant, or name a deeper path"
     else
       null;
 
@@ -127,10 +153,20 @@ in
                 Excluding stops the sync of a file but deletes no copy: a copy
                 that is already there stays, and deleting it by hand does not
                 reach the server. A pattern that starts with `/`, `#` or `]`,
-                that has a `.` or `..` component, that is blank or has a line
-                break, fails the build, since the client would skip it, never
-                match it or read it as something else. Git repositories are
-                never synced, so the default is `.git` alone.
+                that is a lone `*`, that has a `.` or `..` component, that is
+                blank or has a line break, fails the build, since the client
+                would skip it, never match it or read it as something else.
+                muninn runs the client once per folder, with the path
+                patterns under the folder written relative to it, so the same
+                holds for what is left of a pattern after the folder's name
+                (`Documents/]x` under the folder `/Documents`), and a path
+                pattern exactly one component below a folder
+                (`Documents/secret.txt`, `Documents/*.tmp`) fails the build
+                for that folder: muninn would match it at any depth where the
+                desktop client matches it at that level only. Write it as a
+                bare pattern (`secret.txt`) if any depth is meant. Git
+                repositories are never synced, so the default is `.git`
+                alone.
               '';
             };
 
@@ -299,6 +335,15 @@ in
         assertion = excludeProblem p == null;
         message = "ravnix.nextcloud.exclude has ${builtins.toJSON p}, which ${excludeProblem p}.";
       }) config.ravnix.nextcloud.exclude
+    )
+    ++ lib.optionals (config.ravnix.nextcloud != null) (
+      lib.concatMap (
+        folder:
+        map (p: {
+          assertion = excludeProblem p != null || restProblem folder p == null;
+          message = "ravnix.nextcloud.exclude has ${builtins.toJSON p}, which ${restProblem folder p}.";
+        }) config.ravnix.nextcloud.exclude
+      ) config.ravnix.nextcloud.folders
     )
     ++ map (name: {
       assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9_-]*" name != null;

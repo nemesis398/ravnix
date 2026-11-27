@@ -51,6 +51,11 @@
 # its own exclude file: the bare patterns, and each path pattern under the
 # run's folder with the folder's name and its `/` taken off. A path pattern
 # outside the folder is left out, since nothing there is synced by that run.
+# What is left of a path pattern after the strip is read by the client as a
+# line of its own, so ravnix.nextcloud.exclude refuses, for each folder, a
+# pattern whose rest would be a comment, a `]` line, a lone `*`, or padded with
+# spaces, and one whose rest has no `/` left, which would match at any depth
+# here and at one level on the desktop (modules/options/workbench.nix).
 # A pattern whose first components are wildcards (`*/Vault/x`) is not
 # recognized as under a folder, so it applies to a run only for the folder `/`.
 {
