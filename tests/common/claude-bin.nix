@@ -136,15 +136,22 @@ pkgs.runCommand "common-claude-bin"
     printf '#!%s\necho DECOY "$@"\n' "$(command -v bash)" > decoy/claude
     chmod +x decoy/claude
     ln -s "$packageOther/bin/claude" profile/bin/claude
+    # The functions claude calls come along, and _ravnix_secrets_file stays
+    # unset on purpose: no list, so claude starts without secrets and reads
+    # no vault. What the function says on stderr goes to started.err (each
+    # call runs in a command substitution, so it is read after the last), and
+    # a function it calls that is missing would say "command not found" there.
     started() { # FILE
       line=$(grep '^_ravnix_claude_bin=' "$1")
       line=''${line//"$expectedOther"/"$PWD/profile/bin/claude"}
-      fn=$(sed -n '/^claude() {$/,/^}$/p' "$1")
-      PATH="$PWD/decoy:$PATH" bash -c '_ravnix_secrets=(); '"$line"'; '"$fn"'; claude --version'
+      fn=$(sed -n -e '/^_ravnix_secret_name() {$/,/^}$/p' -e '/^_ravnix_secret_list() {$/,/^}$/p' -e '/^claude() {$/,/^}$/p' "$1")
+      PATH="$PWD/decoy:$PATH" bash -c 'unset _ravnix_secrets_file; '"$line"'; '"$fn"'; claude --version' 2>>started.err
     }
+    : >started.err
     [ "$(started "$bashrcOther")" = "stand-in --version" ] || { echo "with another package the function started: $(started "$bashrcOther")" >&2; status=1; }
     [ "$(started "$bashrcOff")" = "DECOY --version" ] || { echo "with Claude Code off the function started: $(started "$bashrcOff")" >&2; status=1; }
     [ "$(started "$bashrcNoPackage")" = "DECOY --version" ] || { echo "without a package the function started: $(started "$bashrcNoPackage")" >&2; status=1; }
+    ! grep -q 'command not found' started.err || { echo "a function claude calls is missing: $(cat started.err)" >&2; status=1; }
 
     [ "$status" = 0 ]
     touch $out

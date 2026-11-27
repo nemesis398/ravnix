@@ -62,35 +62,70 @@ _ravnix_rbw_db() {
     printf '%s/rbw%s/%s:%s.json\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "${RBW_PROFILE:+-$RBW_PROFILE}" "$encoded" "$email"
 }
 
+# _ravnix_secret_name NAME: whether ravnix.shell.secretEnv would take NAME,
+# by its own rules (modules/options/shell.nix): a name in capital letters,
+# digits and underscores ([A-Z_][A-Z0-9_]*), and none of the names and
+# families it refuses, because the shell, the loader, Claude Code or one of
+# ravnix's tools read them. The two lists are the option's, word for word;
+# tests/common/functions.nix compares them with the option's message and
+# fails when they part. A name in small letters is refused too, so no line
+# can name one of the functions' own variables, which all start with
+# "_ravnix_".
+_ravnix_secret_name() {
+    local _ravnix_reserved
+    local _ravnix_reserved_names=(
+        PATH HOME USER LOGNAME SHELL PWD OLDPWD TERM IFS ENV CDPATH GLOBIGNORE
+        SHELLOPTS PROMPT_COMMAND PS0 PS1 PS2 PS4 UID EUID PPID HISTFILE
+        XDG_RUNTIME_DIR CLAUDECODE VAULT_DIR MACHINE_NOTE AI_MEMORY_LINT
+        SEARXNG_URL SEARX_TIMEOUT XDG_CONFIG_HOME XDG_STATE_HOME TMPDIR
+        DBUS_SESSION_BUS_ADDRESS XDG_DATA_HOME HERDR_PANE_ID SWAYSOCK I3SOCK
+        LANGUAGETOOL_RBW_ITEM ENERGY_ONLINE_FILE ENERGY_CHARGE_MODE
+        ENERGY_TOOLS_PATH TZ KUMA_PUSH_URL MIMIR_CHECK SSH_ASKPASS_PROMPT
+    ) _ravnix_reserved_prefixes=(
+        BASH LD_ RAVNIX_ WITH_SECRET_ENV_ CLAUDE_BG_ CCNA_DECK_ SAP_DECK_
+        AGENT_DOCTOR_ CLAUDE_TELEMETRY_ VAULT_CHECK_ CHROME_DEVTOOLS_HELIUM
+        MACHINE_FACTS_ CHARGE_MODE_
+    )
+    [[ $1 =~ ^[A-Z_][A-Z0-9_]*$ ]] || return 1
+    for _ravnix_reserved in "${_ravnix_reserved_names[@]}"; do
+        [[ $1 == "$_ravnix_reserved" ]] && return 1
+    done
+    for _ravnix_reserved in "${_ravnix_reserved_prefixes[@]}"; do
+        [[ $1 == "$_ravnix_reserved"* ]] && return 1
+    done
+    return 0
+}
+
 # _ravnix_secret_list WHO: the list of secrets as it is now, into the array
-# `secrets` of the caller, which declares it local: "NAME=item" each, in the
-# order of the file. The file is read by mapfile, a builtin, so no process
-# starts, and each line is data and never evaluated. A blank line or one that
-# starts with "#" is skipped; so is, with its number on stderr, a line that is
-# not a shell name, "=" and an item that is not empty. A name ends at the
-# first "=", so it never holds one, and the item is the rest, "=" and all.
-# With _ravnix_secrets_file unset or empty (no bash.nix, or the shells Claude
-# Code starts, whose snapshot has no variables) the list is empty. A file
-# that is missing or cannot be read is an empty list too, said on stderr
-# under the name WHO, and the status is 1; it never stops claude.
+# `_ravnix_entries` of the caller, which declares it local: "NAME=item" each,
+# in the order of the file. The file is read by mapfile, a builtin, so no
+# process starts, and each line is data and never evaluated. A blank line or
+# one that starts with "#" is skipped; so is, with its number on stderr, a
+# line that is not a name ravnix.shell.secretEnv takes (_ravnix_secret_name),
+# "=" and an item that is not empty. A name ends at the first "=", so it
+# never holds one, and the item is the rest, "=" and all. With
+# _ravnix_secrets_file unset or empty (no bash.nix, or the shells Claude Code
+# starts, whose snapshot has no variables) the list is empty. A file that is
+# missing or cannot be read is an empty list too, said on stderr under the
+# name WHO, and the status is 1; it never stops claude.
 _ravnix_secret_list() {
-    local file=${_ravnix_secrets_file-} line name item n=0 lines=()
-    secrets=()
-    [[ -n $file ]] || return 0
-    if [[ ! -f $file || ! -r $file ]] || ! { mapfile -t lines <"$file"; } 2>/dev/null; then
-        printf '%s: no list of secrets can be read at %s, so claude gets none.\n' "$1" "$file" >&2
+    local _ravnix_file=${_ravnix_secrets_file-} _ravnix_line _ravnix_name _ravnix_item _ravnix_n=0 _ravnix_lines=()
+    _ravnix_entries=()
+    [[ -n $_ravnix_file ]] || return 0
+    if [[ ! -f $_ravnix_file || ! -r $_ravnix_file ]] || ! { mapfile -t _ravnix_lines <"$_ravnix_file"; } 2>/dev/null; then
+        printf '%s: no list of secrets can be read at %s, so claude gets none.\n' "$1" "$_ravnix_file" >&2
         return 1
     fi
-    for line in "${lines[@]}"; do
-        n=$((n + 1))
-        [[ -z $line || $line == '#'* ]] && continue
-        name=${line%%=*}
-        item=${line#*=}
-        if [[ $line != *=* || -z $item || ! $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-            printf '%s: line %d of %s is not NAME=item, so it is skipped.\n' "$1" "$n" "$file" >&2
+    for _ravnix_line in "${_ravnix_lines[@]}"; do
+        _ravnix_n=$((_ravnix_n + 1))
+        [[ -z $_ravnix_line || $_ravnix_line == '#'* ]] && continue
+        _ravnix_name=${_ravnix_line%%=*}
+        _ravnix_item=${_ravnix_line#*=}
+        if [[ $_ravnix_line != *=* || -z $_ravnix_item ]] || ! _ravnix_secret_name "$_ravnix_name"; then
+            printf '%s: line %d of %s is not NAME=item with a name ravnix.shell.secretEnv takes, so it is skipped.\n' "$1" "$_ravnix_n" "$_ravnix_file" >&2
             continue
         fi
-        secrets+=("$line")
+        _ravnix_entries+=("$_ravnix_line")
     done
     return 0
 }
@@ -143,19 +178,19 @@ ai-unlock() {
     if [[ -n $db && -e $db ]]; then
         rm -f -- "$db".stale-*
     fi
-    local secrets entry names=()
+    local _ravnix_entries _ravnix_entry _ravnix_names=()
     if ! _ravnix_secret_list ai-unlock; then
         printf 'ai-unlock: unlocked.\n'
         return 0
     fi
-    if ((${#secrets[@]} == 0)); then
+    if ((${#_ravnix_entries[@]} == 0)); then
         printf 'ai-unlock: unlocked. ravnix.shell.secretEnv names no secrets for claude to load.\n'
         return 0
     fi
-    for entry in "${secrets[@]}"; do
-        names+=("${entry%%=*}")
+    for _ravnix_entry in "${_ravnix_entries[@]}"; do
+        _ravnix_names+=("${_ravnix_entry%%=*}")
     done
-    printf 'ai-unlock: unlocked. claude reads %s from the vault when it starts.\n' "${names[*]}"
+    printf 'ai-unlock: unlocked. claude reads %s from the vault when it starts.\n' "${_ravnix_names[*]}"
 }
 
 # claude [ARGUMENTS]: Claude Code, with the secrets of ravnix.shell.secretEnv
@@ -221,57 +256,57 @@ claude() {
     # xtrace: it would print the secrets (see above). Not functrace: with
     # `set -T` a DEBUG trap of the caller is inherited by the subshell below
     # and runs before each of its commands, with the values in reach.
-    local - bin launch secrets
+    local - _ravnix_bin _ravnix_launch _ravnix_entries
     set +a +x +T
-    # bin is the file to start with the secrets, empty when there is none;
-    # launch is the command for every start without them. With a configured
-    # binary launch is that path itself, so a missing one fails as a command
+    # _ravnix_bin is the file to start with the secrets, empty when there is none;
+    # _ravnix_launch is the command for every start without them. With a configured
+    # binary _ravnix_launch is that path itself, so a missing one fails as a command
     # that is not there, and no other claude takes its place.
     if [[ -n ${_ravnix_claude_bin-} ]]; then
-        bin=$_ravnix_claude_bin
-        [[ -f $bin && -x $bin ]] || bin=
-        launch=("$_ravnix_claude_bin")
+        _ravnix_bin=$_ravnix_claude_bin
+        [[ -f $_ravnix_bin && -x $_ravnix_bin ]] || _ravnix_bin=
+        _ravnix_launch=("$_ravnix_claude_bin")
     else
-        bin=$(type -P claude) || bin=
-        launch=(command claude)
+        _ravnix_bin=$(type -P claude) || _ravnix_bin=
+        _ravnix_launch=(command claude)
     fi
     # Inside Claude Code, and without a claude to start, there is nothing to
     # read the list or the vault for.
-    if [[ -n ${CLAUDECODE-} || -z $bin ]]; then
-        "${launch[@]}" "$@"
+    if [[ -n ${CLAUDECODE-} || -z $_ravnix_bin ]]; then
+        "${_ravnix_launch[@]}" "$@"
         return
     fi
     _ravnix_secret_list claude || true
-    if ((${#secrets[@]} == 0)); then
-        "${launch[@]}" "$@"
+    if ((${#_ravnix_entries[@]} == 0)); then
+        "${_ravnix_launch[@]}" "$@"
         return
     fi
     if ! command -v rbw >/dev/null 2>&1 || ! rbw unlocked >/dev/null 2>&1; then
-        local entry names=()
-        for entry in "${secrets[@]}"; do
-            names+=("${entry%%=*}")
+        local _ravnix_entry _ravnix_names=()
+        for _ravnix_entry in "${_ravnix_entries[@]}"; do
+            _ravnix_names+=("${_ravnix_entry%%=*}")
         done
-        printf 'claude: the vault is locked, so it starts without %s. Run ai-unlock first to give it those.\n' "${names[*]}" >&2
-        "${launch[@]}" "$@"
+        printf 'claude: the vault is locked, so it starts without %s. Run ai-unlock first to give it those.\n' "${_ravnix_names[*]}" >&2
+        "${_ravnix_launch[@]}" "$@"
         return
     fi
     (
-        pairs=()
-        for entry in "${secrets[@]}"; do
-            name=${entry%%=*}
-            item=${entry#*=}
-            if value=$(rbw get -- "$item" 2>/dev/null </dev/null); then
-                pairs+=("$name=$value")
+        _ravnix_pairs=()
+        for _ravnix_entry in "${_ravnix_entries[@]}"; do
+            _ravnix_name=${_ravnix_entry%%=*}
+            _ravnix_item=${_ravnix_entry#*=}
+            if _ravnix_value=$(rbw get -- "$_ravnix_item" 2>/dev/null </dev/null); then
+                _ravnix_pairs+=("$_ravnix_name=$_ravnix_value")
             else
-                printf 'claude: %s: rbw cannot read the item "%s"\n' "$name" "$item" >&2
+                printf 'claude: %s: rbw cannot read the item "%s"\n' "$_ravnix_name" "$_ravnix_item" >&2
             fi
         done
         # Only now, when no child is left to start: and never a bare `export`,
         # which would list the whole environment.
-        if ((${#pairs[@]})); then
-            export "${pairs[@]}"
+        if ((${#_ravnix_pairs[@]})); then
+            export "${_ravnix_pairs[@]}"
         fi
-        unset entry name item value pairs secrets
-        exec "$bin" "$@"
+        unset _ravnix_entry _ravnix_name _ravnix_item _ravnix_value _ravnix_pairs _ravnix_entries
+        exec "$_ravnix_bin" "$@"
     )
 }

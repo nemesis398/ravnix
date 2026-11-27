@@ -5,7 +5,11 @@
 # their arguments in $scratch/calls. Run it with git, jq, file, script, awk
 # and sort on PATH:
 #
-#   bash tests/common/helpers/functions.test.bash modules/common/bash
+#   bash tests/common/helpers/functions.test.bash modules/common/bash RESERVED
+#
+# RESERVED is what ravnix.shell.secretEnv refuses, as functions.nix reads it
+# from the option's message: the names, and each family as PREFIX*, separated
+# by spaces.
 #
 # It prints PASS or FAIL per test and exits non-zero if any test failed.
 
@@ -16,7 +20,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/tests/lib.sh
 . "$here/../../../scripts/tests/lib.sh"
 
-dir="$(cd "${1:?usage: functions.test.bash MODULE_BASH_DIR}" && pwd)"
+dir="$(cd "${1:?usage: functions.test.bash MODULE_BASH_DIR RESERVED}" && pwd)"
+reserved_names="${2-}"
 bin="$scratch/bin"
 calls="$scratch/calls"
 mkdir -p "$bin"
@@ -674,8 +679,8 @@ claude_env_lacks() {
 	done <"$scratch/${claude_label:-claude}.env"
 }
 
-# The list bash.nix writes from ravnix.shell.secretEnv into the profile,
-# "NAME=item" a line in name order, for two secrets (secret_list is defined by
+# The list scripts.nix writes from ravnix.shell.secretEnv to
+# ~/.config/ravnix/secret-env, "NAME=item" a line in name order, for two secrets (secret_list is defined by
 # run, in the shell under test).
 two_secrets='secret_list "A_TOKEN=Item One" "B_TOKEN=Item Two"'
 
@@ -1047,7 +1052,11 @@ claude_leaves_no_loader_variable_behind_even_under_allexport() {
 	local rec seen=0
 	while IFS= read -r -d '' rec; do
 		case $rec in
-		name=* | item=* | value=* | entry=* | bin=* | line=* | secrets=* | _ravnix_secrets=* | _ravnix_secrets_file=*) echo "  leaked: ${rec%%=*}" && return 1 ;;
+		name=* | item=* | value=* | entry=* | bin=* | line=* | secrets=* | _ravnix_secrets=* | _ravnix_secrets_file=* | _ravnix_[a-z]*=*)
+			# A variable the test's own environment holds as it is (the
+			# build's `name`, under nix) is not the function's.
+			env | grep -qxF -- "$rec" || { echo "  leaked: ${rec%%=*}" && return 1; }
+			;;
 		*token-one* | *token-two*) seen=$((seen + 1)) ;;
 		esac
 	done <"$scratch/claude.env"
@@ -1446,8 +1455,8 @@ claude_leaves_no_loader_variable_behind_with_a_configured_binary_under_allexport
 	local rec seen=0
 	while IFS= read -r -d '' rec; do
 		case $rec in
-		name=* | item=* | value=* | entry=* | bin=* | launch=* | pairs=* | line=* | secrets=* | _ravnix_secrets=* | _ravnix_secrets_file=* | _ravnix_claude_bin=*)
-			echo "  leaked: ${rec%%=*}" && return 1
+		name=* | item=* | value=* | entry=* | bin=* | launch=* | pairs=* | line=* | secrets=* | _ravnix_secrets=* | _ravnix_secrets_file=* | _ravnix_[a-z]*=*)
+			env | grep -qxF -- "$rec" || { echo "  leaked: ${rec%%=*}" && return 1; }
 			;;
 		*token-one* | *token-two*) seen=$((seen + 1)) ;;
 		esac
@@ -1513,8 +1522,9 @@ claude_starts_whatever_the_profile_holds_at_each_call() {
 
 # --- the list of secrets, read at each call ---------------------------------
 
-# bash.nix writes the list into the profile, which follows every switch, and
-# both functions read it when they run: a shell that started before the list
+# scripts.nix writes the list to ~/.config/ravnix/secret-env, which
+# home-manager links anew on every switch, and both functions read it when
+# they run: a shell that started before the list
 # changed (a herdr pane lives for days) gives claude the list of now.
 claude_and_ai_unlock_read_the_list_at_each_call() {
 	setup
@@ -1638,6 +1648,67 @@ claude_skips_a_malformed_line_of_the_list_and_reads_the_others() {
 	[[ "$(grep -c '^rbw|get|' "$calls")" == 2 ]]
 	# ai-unlock names what claude will get, the good lines only.
 	expect_out 'A_TOKEN B_TOKEN'
+}
+
+# A line whose name ravnix.shell.secretEnv refuses is skipped by its number:
+# a name in small letters (bin among them, which claude once held the binary
+# in) and names the shell or the loader read (PATH, LD_PRELOAD, BASH_ENV).
+# None reaches claude's environment, and claude still starts its binary.
+claude_skips_a_name_the_option_refuses_and_starts_the_right_binary() {
+	setup
+	fake_rbw
+	fake_claude
+	fake_configured_claude
+	local claude_label=configured n
+	printf 'token-one' >"$scratch/rbw/items/Item One"
+	printf 'token-two' >"$scratch/rbw/items/Item Two"
+	run "$set_bin"'; secret_list "bin=Item Two" "PATH=Item Two" "LD_PRELOAD=Item Two" "BASH_ENV=Item Two" "a_token=Item Two" "A_TOKEN=Item One"
+		claude --version; echo "status $?"'
+	expect_out 'status 0'
+	called 'configured|--version'
+	not_called claude
+	claude_env_has A_TOKEN token-one
+	claude_env_lacks bin
+	claude_env_lacks a_token
+	claude_env_lacks LD_PRELOAD
+	claude_env_lacks BASH_ENV
+	if claude_env_has PATH token-two >/dev/null; then
+		echo "  configured had the secret as its PATH"
+		return 1
+	fi
+	for n in 3 4 5 6 7; do
+		expect_err "line $n of" || return 1
+	done
+	expect_no_err "line 8 of"
+	[[ "$(grep -c '^rbw|get|' "$calls")" == 1 ]]
+}
+
+# Every name the option refuses, as functions.nix reads them from the
+# option's message (a family PREFIX* as PREFIXX), is skipped by its number.
+claude_skips_every_name_the_option_refuses() {
+	local list=() names=() r n
+	read -ra list <<<"$reserved_names"
+	if ((${#list[@]} < 2)); then
+		echo "  no reserved names were given (the second argument)"
+		return 1
+	fi
+	setup
+	fake_rbw
+	fake_claude
+	printf 'token-one' >"$scratch/rbw/items/Item One"
+	for r in "${list[@]}"; do
+		[[ $r == *'*' ]] && r=${r%'*'}X
+		names+=("$r=Item One")
+	done
+	run "secret_list $(printf '%q ' "${names[@]}") A_TOKEN=Item\\ One"'
+		claude; echo "status $?"'
+	expect_out 'status 0'
+	claude_env_has A_TOKEN token-one
+	for ((n = 3; n < 3 + ${#names[@]}; n++)); do
+		expect_err "line $n of" || return 1
+	done
+	expect_no_err "line $((3 + ${#names[@]})) of"
+	[[ "$(grep -c '^rbw|get|' "$calls")" == 1 ]]
 }
 
 # A name ends at the first "=": what follows is the item, "=" and all, so a
@@ -1768,6 +1839,8 @@ tests=(
 	claude_with_an_unreadable_list_starts_without_secrets_and_says_so
 	ai_unlock_without_the_list_unlocks_and_says_so
 	claude_skips_a_malformed_line_of_the_list_and_reads_the_others
+	claude_skips_a_name_the_option_refuses_and_starts_the_right_binary
+	claude_skips_every_name_the_option_refuses
 	claude_takes_the_name_up_to_the_first_equals_sign
 	claude_never_evaluates_a_line_of_the_list
 )

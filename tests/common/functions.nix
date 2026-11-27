@@ -41,8 +41,29 @@ let
       list = listOf (hm [ { ravnix.shell.secretEnv.A_TOKEN = item; } ]).config;
     in
     !(builtins.tryEval list.text).success;
+  # What ravnix.shell.secretEnv refuses, as its own message lists it: the
+  # names, and each family as PREFIX*. Read from the option, so that the list
+  # parser of secrets.bash is held to the option's list and not to a copy.
+  eval = import ../options/helpers/eval.nix { inherit lib self; };
+  refusal = lib.findFirst (lib.hasInfix "read themselves") null (
+    eval [ { ravnix.shell.secretEnv.PATH = "item"; } ]
+  ).failed;
+  reserved = lib.splitString ", " (lib.head (builtins.match ".*read themselves [(]([^)]*)[)].*" refusal));
+  # The same lists as secrets.bash holds them, in _ravnix_reserved_names and
+  # _ravnix_reserved_prefixes.
+  bashText = builtins.readFile ../../modules/common/bash/secrets.bash;
+  bashList =
+    var:
+    let
+      found = lib.filter builtins.isList (builtins.split "${var}=[(]([^)]*)[)]" bashText);
+    in
+    if found == [ ] then [ ] else lib.filter (w: builtins.isString w && w != "") (builtins.split "[[:space:]]+" (lib.head (lib.head found)));
+  bashReserved =
+    bashList "_ravnix_reserved_names" ++ map (p: "${p}*") (bashList "_ravnix_reserved_prefixes");
   failures =
-    lib.optional (!breaks "Item\nB_TOKEN=Other") "an item with a newline is taken"
+    lib.optional (lib.sort lib.lessThan reserved != lib.sort lib.lessThan bashReserved)
+      "secrets.bash refuses ${toString bashReserved}, the option ${toString reserved}"
+    ++ lib.optional (!breaks "Item\nB_TOKEN=Other") "an item with a newline is taken"
     ++ lib.optional (!breaks "Item\rB") "an item with a carriage return is taken"
     ++ lib.optional (breaks "Item = with an equals sign") "an item with \"=\" is refused";
 in
@@ -63,6 +84,7 @@ pkgs.runCommand "common-functions"
     bashrc = base.home.file.".bashrc".source;
     bashrcSecrets = withSecrets.home.file.".bashrc".source;
     expectedPath = "${base.xdg.configHome}/ravnix/secret-env";
+    reserved = toString reserved;
   }
   ''
     export HOME="$TMPDIR"
@@ -79,6 +101,6 @@ pkgs.runCommand "common-functions"
     done
     [ "$status" = 0 ]
 
-    bash ${self}/tests/common/helpers/functions.test.bash ${self}/modules/common/bash
+    bash ${self}/tests/common/helpers/functions.test.bash ${self}/modules/common/bash "$reserved"
     touch $out
   ''
