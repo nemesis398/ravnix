@@ -113,6 +113,71 @@ got = shown("hide_folders = No Folder\n")
 want = [n for n in ALL if n != "in no folder"]
 check(got == want, "hide_folders = No Folder: %r, want %r" % (got, want))
 
+# Which item bwm acts on for a pick. view_all_entries numbers the list it is
+# given (the filtered one), and the number it prints must name the same item
+# when the pick is read back: in the main menu (dmenu_run) and in "View/Type
+# Individual entries" (dmenu_view). The real view_all_entries runs; only the
+# menu of bwview is replaced by a function that takes the line of a named item
+# from the text bwm would show (a script with one pick per menu call), and the
+# typing and viewing by recorders. The hidden items come first in ENTRIES, so an index into
+# the unfiltered list names another item. "Edit entries" numbers and reads
+# vault.entries both ways, which agree.
+import bwm.bwview as bwview  # noqa: E402
+
+
+def acted(config, picks):
+    """What bwm types or views for `picks`, one name or option per menu call."""
+    path = os.path.join(scratch, "config.ini")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("[dmenu]\ndmenu_command = fuzzel --dmenu\n[vault]\n" + config)
+    bwm.reload_config(path)
+    queue = list(picks)
+    acts = []
+
+    def select(num_lines, prompt="Entries", inp=None, **kwargs):
+        want = queue.pop(0)
+        for line in inp.split("\n"):
+            parts = line.split(" - ")
+            if line == want or (len(parts) > 1 and parts[1].rsplit("/", 1)[-1] == want):
+                return line
+        problems.append("%r: %r is not in the menu:\n%s" % (config, want, inp))
+        return None
+
+    vault = main.Vault(
+        url="https://vault.invalid",
+        email="",
+        passw="",
+        twofactor="",
+        entries=list(ENTRIES),
+        folders=dict(FOLDERS),
+    )
+    real = (bwview.dmenu_select, main.type_entry, main.view_entry, main.type_text)
+    bwview.dmenu_select = select
+    main.type_entry = lambda entry, autotype="": acts.append(("type", entry["name"]))
+    main.view_entry = lambda entry, folders: acts.append(("view", entry["name"])) or ""
+    main.type_text = lambda text: None
+    try:
+        main.dmenu_run(vault)
+    except Exception:
+        problems.append("dmenu_run raised with %r:\n%s" % (config, traceback.format_exc()))
+    finally:
+        bwview.dmenu_select, main.type_entry, main.view_entry, main.type_text = real
+    return acts
+
+
+VIEW = "View/Type Individual entries"
+for config, visible in (
+    ("", ALL),
+    ("hide_folders = Hidden\n", [n for n in ALL if n != "in hidden"]),
+    ("hide_folders = Hidden\n  Also hidden\n", ["in shown", "in no folder", "in a folder that is gone"]),
+):
+    for name in visible:
+        got = acted(config, [name])
+        check(got == [("type", name)], "%r: main menu pick %r acts on %r" % (config, name, got))
+        got = acted(config, [VIEW, name])
+        check(got == [("view", name)], "%r: view menu pick %r shows %r" % (config, name, got))
+        print("  %-40r pick %-26r acts on the same item" % (config, name))
+
 for p in problems:
     print("  " + p)
 print("bwm hide_folders: %d problems" % len(problems))

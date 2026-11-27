@@ -67,6 +67,17 @@ let
   # bwm's own obj_name does everywhere else; an item whose folder is gone is
   # shown. It fails the build when upstream changes the line, so a fixed bwm
   # is noticed (tests/desktop/bitwarden-menu-hide-folders.nix).
+  #
+  # The pick of the main menu was read from the other list. `view_all_entries`
+  # prints the index of each item in the list it is given, here `entries_hid`,
+  # but `dmenu_run` looked the number up in `vault.entries` (bwm 0.6.0): with a
+  # hidden folder that held items, a number named another item, and bwm typed
+  # or copied that one. The pick now reads `entries_hid`. The other menus that
+  # number a list read the same list they numbered: `dmenu_view` gets
+  # `entries_hid` and indexes it, `dmenu_edit` gets `vault.entries` and
+  # indexes it (it lists the hidden folders too, as bwm intends); bwm 0.6.0 has
+  # no search menu of its own, the filter is the launcher's. The check picks
+  # each visible item from the main menu and the view menu.
   patched = bitwarden-menu.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
       substituteInPlace bwm/menu.py \
@@ -81,7 +92,10 @@ let
       substituteInPlace bwm/bwm.py \
         --replace-fail \
           'entries_hid = [i for i in vault.entries if i["folder"] not in hid_fold]' \
-          'entries_hid = [i for i in vault.entries if vault.folders.get(i.get("folderId"), {}).get("name") not in hid_fold]'
+          'entries_hid = [i for i in vault.entries if vault.folders.get(i.get("folderId"), {}).get("name") not in hid_fold]' \
+        --replace-fail \
+          'entry = vault.entries[int(sel.split("(", 1)[0])]' \
+          'entry = entries_hid[int(sel.split("(", 1)[0])]'
       # `bwm -C` (copy, not type) is meant for one invocation, but the daemon
       # keeps it (`CLIPBOARD = dargs.get("clipboard") or CLIPBOARD`) and a
       # plain `bwm` sends it nothing: after one copy every menu copied. The

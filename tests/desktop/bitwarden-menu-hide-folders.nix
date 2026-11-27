@@ -14,7 +14,12 @@
 # requires that dmenu_run does not raise, and that exactly the items of the
 # hidden folders are missing from the main menu and from "View/Type Individual
 # entries", for no `hide_folders`, one folder, several, a name that is no
-# folder, and "No Folder".
+# folder, and "No Folder". It then picks each visible item, in the main menu and
+# in "View/Type Individual entries", with the real view_all_entries numbering
+# the list and only its menu replaced, and requires that the item bwm types or
+# views is the one picked: dmenu_run read the number from vault.entries, not
+# from the filtered list it was numbered in, so with hidden items ahead of the
+# visible ones a pick named another item.
 {
   self,
   inputs,
