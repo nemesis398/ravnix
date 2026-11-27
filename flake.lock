@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1795714808,
-        "narHash": "sha256-neCh/Gxhi+6zQ99wmJSip+IJQtYjEli/FZQZjMLTDTQ=",
+        "lastModified": 1795727744,
+        "narHash": "sha256-l8AKWWKu/3KENX1m18AdeheZxfcJXyT60TuD1xIVFOk=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "7e237045687542aaaee664a97d5b9eb7e7350604",
+        "rev": "66d53dbab85a82db577b50855453da3aa2108df3",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.4.0",
+        "ref": "v0.5.0",
         "repo": "galdr",
         "type": "github"
       }
