@@ -123,19 +123,26 @@ let
   # has under 120 columns at the moment of the key. atuin has one fixed list,
   # so atuin.nix writes a second config directory and this points the search
   # at it through ATUIN_CONFIG_DIR, for that call only; every other call
-  # reads the usual settings. The width is read from the terminal itself, so a
+  # reads the usual settings, and so does a call that sets ATUIN_CONFIG_DIR
+  # itself. The width is read from the terminal itself, so a
   # resize counts, and when there is none, $COLUMNS, else the wide list.
   atuinNarrowDir = "${config.xdg.configHome}/atuin-narrow";
   atuinWidth = ''
     # --- ravnix atuin width begin
     atuin() {
-        if [[ $1 == search ]]; then
-            local arg cols
+        if [[ ''${1-} == search && -z ''${ATUIN_CONFIG_DIR-} ]]; then
+            local arg cols size
             for arg in "''${@:2}"; do
                 if [[ $arg == -i || $arg == --interactive ]]; then
-                    read -r _ cols < <(${pkgs.coreutils}/bin/stty size </dev/tty 2>/dev/null)
-                    [[ $cols =~ ^[0-9]+$ ]] || cols=''${COLUMNS:-120}
-                    if ((cols < 120)); then
+                    # 0 columns is unknown, as is anything that is not digits.
+                    size=$({ ${pkgs.coreutils}/bin/stty size </dev/tty; } 2>/dev/null) || size=
+                    cols=''${size#* }
+                    [[ $cols =~ ^[0-9]{1,6}$ ]] || cols=0
+                    if ((10#$cols == 0)); then
+                        cols=''${COLUMNS-}
+                        [[ $cols =~ ^[0-9]{1,6}$ ]] || cols=0
+                    fi
+                    if ((10#$cols > 0 && 10#$cols < 120)); then
                         ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinNarrowDir} command atuin "$@"
                         return
                     fi

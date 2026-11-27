@@ -148,17 +148,22 @@ else
       import fcntl, os, pty, struct, subprocess, sys, termios
       NARROW = "time:8 host:8 exit:3 command"
       WIDE = "time:8 host:12 user:8 directory:30 exit:3 command"
-      def run(cols, script):
+      errs = []
+      def run(cols, script, extra=None, ctty=True):
+          # ctty False: a session without a controlling terminal, /dev/tty fails.
           m, s = pty.openpty()
           fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
           def pre():
               os.setsid()
-              fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+              if ctty:
+                  fcntl.ioctl(0, termios.TIOCSCTTY, 0)
           env = dict(os.environ, PATH=os.environ["BIN"] + ":" + os.environ["PATH"])
           env.pop("COLUMNS", None); env.pop("ATUIN_CONFIG_DIR", None)
-          p = subprocess.run(["bash", "-c", ". ./widget.bash; " + script], stdin=s, stdout=subprocess.PIPE,
+          env.update(extra or {})
+          p = subprocess.run(["bash", "-c", ". ./widget.bash; " + script], stdin=(s if ctty else subprocess.DEVNULL), stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, preexec_fn=pre, env=env, text=True)
           os.close(m); os.close(s)
+          errs.append(p.stderr)
           if p.returncode:
               sys.exit("bash failed at %d columns: %s" % (cols, p.stderr))
           return p.stdout.splitlines()
@@ -180,10 +185,41 @@ else
       # The first word decides: `search` as an argument of another command is no search.
       out = run(60, "atuin history list -i")
       expect("history list -i", out[0].split(" |")[0], WIDE)
+      # A directory the user set is kept, under 120 columns too.
+      out = run(60, "atuin search -i", {"ATUIN_CONFIG_DIR": os.environ["CUSTOM"]})
+      expect("user ATUIN_CONFIG_DIR kept", out[0].split(" |")[0], WIDE)
+      out = run(60, "atuin search -i", {"ATUIN_CONFIG_DIR": ""})
+      expect("empty ATUIN_CONFIG_DIR", out[0].split(" |")[0], NARROW)
+      # No terminal: COLUMNS counts when it is digits, anything else is the wide list,
+      # and nothing in it is ever evaluated; stderr stays empty.
+      errs.clear()
+      out = run(60, "atuin search -i", {"COLUMNS": "80"}, ctty=False)
+      expect("no terminal, COLUMNS=80", out[0].split(" |")[0], NARROW)
+      out = run(60, "atuin search -i", {"COLUMNS": "200"}, ctty=False)
+      expect("no terminal, COLUMNS=200", out[0].split(" |")[0], WIDE)
+      out = run(60, "atuin search -i", ctty=False)
+      expect("no terminal, no COLUMNS", out[0].split(" |")[0], WIDE)
+      marker = os.environ["MARKER"]
+      for v in ["a[$(touch " + marker + ")]", "$(touch " + marker + ")", "1 + 1", "-5", "x", "", "99999999999999999999"]:
+          out = run(60, "atuin search -i", {"COLUMNS": v}, ctty=False)
+          expect("no terminal, COLUMNS=%r" % v, out[0].split(" |")[0], WIDE)
+      expect("COLUMNS is never evaluated", os.path.exists(marker), False)
+      expect("no stderr without a terminal", [e for e in errs if e], [])
+      # A terminal that reports 0 columns is unknown: COLUMNS, then the wide list.
+      out = run(0, "atuin search -i", {"COLUMNS": "200"})
+      expect("0 columns, COLUMNS=200", out[0].split(" |")[0], WIDE)
+      out = run(0, "atuin search -i", {"COLUMNS": "80"})
+      expect("0 columns, COLUMNS=80", out[0].split(" |")[0], NARROW)
+      out = run(0, "atuin search -i")
+      expect("0 columns, no COLUMNS", out[0].split(" |")[0], WIDE)
+      # A bare atuin is fine under set -u.
+      out = run(60, "set -u; atuin")
+      expect("bare atuin under set -u", out[0].split(" |")[0], WIDE)
       if bad:
           sys.exit("\n".join(bad))
       PY
-      BIN=$PWD/bin python3 -I drive.py
+      mkdir -p custom; cp "$HOME/.config/atuin/config.toml" custom/
+      CUSTOM=$PWD/custom MARKER=$PWD/marker BIN=$PWD/bin python3 -I drive.py
 
       # Both directories are settings atuin itself loads, with the same
       # settings but the columns.
