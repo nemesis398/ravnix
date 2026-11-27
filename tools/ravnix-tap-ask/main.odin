@@ -37,8 +37,11 @@ popup, Deny, no answer in 30 s, or the popup failed, so pam_u2f is skipped;
 
 askpass is ssh-agent's SSH_ASKPASS for a key loaded with ssh-add -c: with
 SSH_ASKPASS_PROMPT=confirm it shows the agent's PROMPT in the same popup, on
-the user's own session, and exits 0 on Allow and 1 otherwise. It prints
-nothing on standard output.`
+the user's own session, and exits 0 on Allow and 1 otherwise. For a key whose
+comment starts with "ravnix-password: " it asks for the user's password
+instead, exits 0 only when the PAM service ravnix-sudo-muninn takes it, and
+asks no more for 60 s after three wrong ones. It prints nothing on standard
+output.`
 
 // run is the whole command, for the arguments after the program's name and
 // the PAM values of the environment, and returns the exit status.

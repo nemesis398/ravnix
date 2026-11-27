@@ -26,6 +26,9 @@ MAX_PROMPT_LINES :: 6
 // nothing for a passphrase.
 CONFIRM_HINT :: "confirm"
 
+// A prompt that starts with PASSWORD_PROMPT is a password key's
+// (password.odin): its popup asks for the password, after the same checks.
+//
 // prepare_askpass reads what the popup needs, or why there is none, for
 // args (the arguments after "askpass") and hint (SSH_ASKPASS_PROMPT). The
 // user is cfg.uid's; its session and lock screen are found as the sudo mode
@@ -45,6 +48,7 @@ prepare_askpass :: proc(cfg: Config, args: []string, hint: string, allocator: ru
 	if req.skip != .None {
 		return
 	}
+	req.password = is_password_prompt(args[0])
 	ok: bool
 	req.uid = cfg.uid
 	req.user, req.gid, req.home, ok = lookup_uid(cfg, cfg.uid)
@@ -60,6 +64,10 @@ prepare_askpass :: proc(cfg: Config, args: []string, hint: string, allocator: ru
 	req.wayland, ok = wayland_of(cfg, req.uid, req.runtime_dir)
 	if !ok {
 		req.skip = .No_Session
+		return
+	}
+	if req.password {
+		req.skip = prepare_password(cfg, req, allocator)
 	}
 	return
 }
@@ -146,6 +154,9 @@ askpass :: proc(cfg: Config, args: []string, hint: string, allocator: runtime.Al
 	if d.skip != .None {
 		d.answer = .Deny
 		return
+	}
+	if req.password {
+		return password_askpass(cfg, req, allocator)
 	}
 	res := run_popup(askpass_command(cfg, req, allocator), popup_env(cfg, req, allocator), ENTRIES, cfg.timeout, allocator)
 	d.answer = answer_of(res, cfg.min_read)

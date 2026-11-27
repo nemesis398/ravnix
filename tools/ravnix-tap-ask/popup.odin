@@ -3,6 +3,7 @@
 package ravnix_tap_ask
 
 import "base:runtime"
+import "core:mem"
 import "core:os"
 import "core:sync"
 import "core:sys/linux"
@@ -24,6 +25,9 @@ Popup_Result :: struct {
 	too_much:     bool,
 	// From the start to its exit.
 	elapsed:      time.Duration,
+	// The whole buffer stdout is in, which no read moves: what zeroes it
+	// zeroes every byte the popup printed (a password, password.odin).
+	storage:      []byte,
 }
 
 // Starting a process is not thread safe in Odin, and the tests run in
@@ -63,10 +67,13 @@ run_popup :: proc(command, env: []string, input: string, timeout: time.Duration,
 	_, _ = os.write_string(stdin_w, input)
 	close_all(stdin_w)
 
-	out := make([dynamic]byte, 0, 64, allocator)
+	buf: [512]byte
+	defer mem.zero_explicit(&buf, size_of(buf))
+	// Room for the most it reads, so that the buffer never moves and leaves
+	// a copy behind.
+	out := make([dynamic]byte, 0, MAX_OUTPUT + len(buf), allocator)
 	deadline := time.tick_add(start, timeout)
 	pid_fd := linux.Fd(process.handle)
-	buf: [512]byte
 	loop: for {
 		remaining := time.tick_diff(time.tick_now(), deadline)
 		if remaining <= 0 {
@@ -118,6 +125,7 @@ run_popup :: proc(command, env: []string, input: string, timeout: time.Duration,
 	res.elapsed = time.tick_since(start)
 	res.exit_code = state.exit_code
 	res.stdout = out[:]
+	res.storage = ([^]byte)(raw_data(out))[:cap(out)]
 	return
 }
 

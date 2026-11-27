@@ -195,6 +195,49 @@ Allow, then touch the key. Deny, Esc or 30 s: no signature.
 
 The FIDO key is not looked for: without it, the signature after Allow fails.
 
+### The password key
+
+For a key whose comment starts with `ravnix-password: ` (the loader gives
+that comment to a key of `use = "sudo-password"`, the server's sudo key for
+when the security key is not there), the popup asks for the user's own
+password instead of Allow or Deny, and the agent signs only when the PAM
+service `ravnix-sudo-muninn` takes it (`modules/desktop/sudo-muninn-pam.nix`:
+`pam_unix` alone, through `unix_chkpwd`, as the user). Every other comment
+gets Allow and Deny as above, whatever else it says. A client of the agent's
+socket that adds a key of its own with that prefix only gets the password
+asked for its own key, and never sees the password.
+
+The same checks come first (a confirm, the prompt whole, the user, no lock
+screen, the session's Sway), then two more, each a refusal with no popup:
+`/etc/pam.d/ravnix-sudo-muninn` is a regular file (libpam alone would fall
+back to `other`), and fewer than three wrong passwords in the last 60 s.
+
+fuzzel runs with `--dmenu --password --prompt-only=password: `, so it shows
+each character as `*`, reads nothing and prints what was typed. The answer
+is a password only when it is one line of 1 to 512 bytes with no NUL (which
+would cut what PAM gets) and came a second or more after the popup opened.
+Esc, nothing typed, more, two lines, a NUL, too soon, a crash and no answer
+in 30 s refuse with no check and are not counted.
+
+The password goes from fuzzel's standard output into a buffer that no read
+moves, from there into PAM's conversation, in memory of malloc's that PAM
+zeroes and frees, and nowhere else: no argument, no environment, no file, no
+log line. The buffer is zeroed right after the check, and so is the read
+buffer on the stack. The check holds only when PAM asked for the password
+once and both `pam_authenticate` and `pam_acct_mgmt` said yes, so a service
+that lets anyone in without asking holds nothing.
+
+The count of wrong passwords is `/run/user/UID/ravnix-tap-ask/password-fails`
+(the runtime directory found as above, not `XDG_RUNTIME_DIR`): a 0700
+directory and a 0600 file, one Unix time per line. Both must be the user's,
+reached by no link, with no bits for group or others; anything else, or a
+line that is no time, refuses every password prompt until the file is
+fixed or gone. A wrong answer is written before PAM checks it, and the file
+stays locked (`flock`) during the check, so a kill during the check counts
+and two popups at once cannot both get the third try. The right password
+empties it. A time in the future counts, so a clock that went back keeps
+the lock longer instead of opening it.
+
 ## Why fuzzel, and why Odin
 
 fuzzel and not zenity. fuzzel is already the menu behind every popup of the
@@ -255,6 +298,22 @@ input, and answer as the test says. The tests cover:
   an invalid UTF-8 one; one byte over 400, ssh-agent's 1023, seven lines,
   while 400 bytes and six lines are shown; controls, bidi and zero-width
   characters as `?`, and a forged popup line kept indented; bad usage exits 1.
+- **The password key**: the right password signs, checked once, by the
+  service `ravnix-sudo-muninn` for the agent's user, and zeroed afterwards;
+  it is in no argument or environment of fuzzel, which reads nothing; the
+  count is 0700 and 0600 and empty after it. Three wrong ones refuse and
+  count; the fourth try gets no popup, the right password neither; the wrong
+  answers 60 s old ask again; two wrong and the right one clear the count;
+  a count from the future still refuses. Esc, nothing typed, a too-soon
+  answer, 600 and 10000 bytes, a NUL, two lines, a crash, a failed exit, no
+  answer and no fuzzel neither check nor count. A locked screen; no PAM
+  service file, or a directory in its place; the real libpam without a
+  service, an empty password, a NUL or no user refuses. Only the exact
+  prefix at the start of the prompt asks for a password (`:x`, another
+  case, a second space, the prefix later in the comment or on a later line
+  keep Allow and Deny). A count it cannot trust refuses with no popup:
+  malformed lines, no newline at the end, too big, 0644, a link, a 0755
+  directory, a file in the directory's place.
 - **The popup itself**: the command shown safely (controls, bidi, zero-width
   and tag characters replaced, other scripts kept); the message; setpriv's
   drop to the user's uid and gid; fuzzel's flags; its input; its environment
@@ -316,5 +375,16 @@ the run reads every file a real one reads and stops before the popup.
   and a "Confirm user presence" text, and kill it when the signature is
   done. askpass refuses that at once, with no popup; the popup's own last
   line says to touch the key.
+- **The password key signs without a touch.** Anything that runs as the
+  user on the laptop can read that key from sk-agent's memory or its file
+  and sign without any popup; the popup and the count only keep the server's
+  side from ever seeing the password. The real PAM check is covered only by
+  its refusals in the sandbox, which has no `/etc/pam.d`; that the right
+  password passes through `unix_chkpwd` is for a machine.
+- **The count of wrong passwords is the user's.** It sits in the user's own
+  runtime directory, so the user (or a program of theirs) can empty it; it
+  slows down a wrong guess typed into the popup, not a program that runs
+  `unix_chkpwd` itself. A file it cannot trust refuses until it is removed,
+  which the next logout does.
 - **An open fuzzel blocks the askpass popup too**: a signature while another
   menu is open is refused.
