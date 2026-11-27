@@ -21,6 +21,11 @@
 # of the module, and pam_rssh with no sudo key at all. With a sudo key, sudo
 # keeps no ticket: a later or narrower timestamp_timeout, a sudoers that
 # includes other files, another /etc/sudoers and sudo-rs are refused.
+# Beside the security keys, the file may hold one key more, a plain one, and
+# only one whose use is "sudo-password" (huginn's password stands in for the
+# touch): it comes after the security keys, a second such key fails on either
+# shape and at the deploy assertion, and so does one that signs in somewhere
+# (a git key, a deploy key), and a plain key of another use still fails.
 #
 # On a running server (one VM, the server shape), with a stand-in agent that
 # signs as a security key would (an sk-ssh-ed25519 key made of nixpkgs' test
@@ -33,7 +38,12 @@
 # socket;
 # and a willing agent with the listed key somewhere else is never asked, also
 # with SSH_AUTH_SOCK naming it, while the socket holds another key or
-# nothing. The key file is root's, and the account cannot write it.
+# nothing. The key file is root's, and the account cannot write it. With the
+# password key in the agent as well: while the security key signs, sudo
+# takes its signature and the askpass is not run; with the security key's
+# signature refused (no security key plugged in), pam_rssh goes on to the
+# password key, whose signature the stand-in makes only after a stand-in
+# askpass allows it, and sudo opens; with the askpass refusing, it stays shut.
 {
   self,
   inputs,
@@ -67,6 +77,18 @@ let
     handle = "/home/${user}/.ssh/keys/sudo2-sk";
     publicKey = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20ExampleOnlySudoKeyTwo alice@example.org";
     use = "sudo";
+  };
+  # The fallback by huginn's password: a plain key, which the laptop's agent
+  # signs with after the password is typed there.
+  passwordKey = {
+    handle = "/home/${user}/.ssh/keys/muninn-sudo-pw";
+    publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyPasswordKeyOneExampleOnlyPasswordKey pw";
+    use = "sudo-password";
+  };
+  passwordKey2 = {
+    handle = "/home/${user}/.ssh/keys/muninn-sudo-pw2";
+    publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyPasswordKeyTwoExampleOnlyPasswordKey pw2";
+    use = "sudo-password";
   };
   plainSudoKey = {
     handle = "/home/${user}/.ssh/keys/plain";
@@ -142,6 +164,21 @@ let
       sudoKey
       gitKey
       sudoKey2
+    ];
+  };
+  passwordHost = server {
+    imports = [ withSudo ];
+    ravnix.skAgent.keys = lib.mkForce [
+      gitKey
+      sudoKey
+      passwordKey
+    ];
+  };
+  laptopPasswords = laptop {
+    ravnix.skAgent.keys = lib.mkForce [
+      sudoKey
+      passwordKey
+      passwordKey2
     ];
   };
   laptopSudo = laptop { ravnix.skAgent.keys = lib.mkForce [ gitKey sudoKey ]; };
@@ -407,6 +444,55 @@ let
       };
       says = "sudo is not nixpkgs' sudo";
     };
+    "two password keys" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        sudoKey
+        passwordKey
+        passwordKey2
+      ];
+      says = "keys with use = \"sudo-password\"";
+    };
+    "two password keys, at the deploy assertion" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        sudoKey
+        passwordKey
+        passwordKey2
+      ];
+      says = "security.pam.rssh is on in a form other";
+    };
+    "a password key that is also a git key" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        sudoKey
+        passwordKey
+        {
+          handle = "/home/${user}/.ssh/keys/pw-as-git";
+          publicKey = "${bare passwordKey.publicKey} as-git";
+        }
+      ];
+      says = "signs in on the server";
+    };
+    "a password key that is also a deploy key" = {
+      module = {
+        ravnix.skAgent.keys = lib.mkForce [
+          gitKey
+          sudoKey
+          passwordKey
+        ];
+        ravnix.server.deployKeys = lib.mkForce [ "${bare passwordKey.publicKey} deploy" ];
+      };
+      says = "signs in on the server";
+    };
+    "a password key beside a plain sudo key, at the deploy assertion" = {
+      module.ravnix.skAgent.keys = lib.mkForce [
+        gitKey
+        plainSudoKey
+        passwordKey
+      ];
+      says = "security.pam.rssh is on in a form other";
+    };
     "/etc/ravnix as a whole from somewhere else" = {
       module.environment.etc."ravnix".source = "/home/${user}/ravnix-etc";
       says = "security.pam.rssh";
@@ -464,6 +550,13 @@ let
     ++ check (lib.hasInfix "Defaults timestamp_timeout=0" (sudoConfig sudoHost))
       "sudo keeps a ticket, so a sudo within its time takes no touch"
     ++ check (failedOf twoSudo == [ ]) "a server with two sudo keys fails: ${toString (failedOf twoSudo)}"
+    ++ check (failedOf passwordHost == [ ]) "a server with a sudo key and a password key fails: ${toString (failedOf passwordHost)}"
+    ++ check (map (l: l.name) (rsshLines passwordHost) == [ "sudo" ])
+      "with a password key, pam_rssh is not in sudo's PAM file alone, and once: ${builtins.toJSON (rsshLines passwordHost)}"
+    ++ check (map (k: k.label) (lib.filter (k: k.use == "sudo-password") passwordHost.config.ravnix.skAgent.keys) == [ "sudo on the server (password)" ])
+      "a password key's label is not \"sudo on the server (password)\" by default"
+    ++ check (lib.any (lib.hasInfix "keys with use = \"sudo-password\"") (failedOf laptopPasswords))
+      "a laptop with two password keys is not refused"
     ++ check (failedOf laptopSudo == [ ]) "a laptop with a sudo key fails: ${toString (failedOf laptopSudo)}"
     ++ check (!laptopSudo.config.security.pam.rssh.enable) "a laptop with a sudo key turns pam_rssh on"
     ++ check (etcKeys laptopSudo == null) "a laptop with a sudo key has /etc/ravnix/sudo-keys"
@@ -479,7 +572,11 @@ let
   # ed25519 keys it is given as security keys (sk-ssh-ed25519, application
   # ssh:) and signs as a security key signs, with the user-presence flag set
   # and a counter, but takes no touch. "forge" signs other data than it was
-  # asked to. Each request is a line of its log.
+  # asked to; "nosk" refuses every security key's signature, as the laptop's
+  # agent does with no security key plugged in. A key given as plain:PATH is
+  # held as a plain ssh-ed25519 key, and signed with only after the program
+  # SSH_ASKPASS names, run with a confirm prompt as ssh-agent runs it, exits
+  # 0. Each request is a line of its log.
   standInAgent = pkgs.writers.writePython3Bin "sk-stand-in" {
     libraries = [ pkgs.python3Packages.cryptography ];
     flakeIgnore = [
@@ -491,12 +588,14 @@ let
     import os
     import socket
     import struct
+    import subprocess
     import sys
     import threading
 
     from cryptography.hazmat.primitives import serialization
 
     SK = b"sk-ssh-ed25519@openssh.com"
+    PLAIN = b"ssh-ed25519"
     APP = b"ssh:"
 
 
@@ -522,12 +621,16 @@ let
     mode, path, log = sys.argv[1:4]
     keys = []
     for name in sys.argv[4:]:
-        with open(name, "rb") as f:
+        plain = name.startswith("plain:")
+        with open(name[len("plain:"):] if plain else name, "rb") as f:
             private = serialization.load_ssh_private_key(f.read(), None)
         raw = private.public_key().public_bytes(
             serialization.Encoding.Raw, serialization.PublicFormat.Raw
         )
-        keys.append((string(SK) + string(raw) + string(APP), private))
+        if plain:
+            keys.append((string(PLAIN) + string(raw), private))
+        else:
+            keys.append((string(SK) + string(raw) + string(APP), private))
     counter = [0]
     lock = threading.Lock()
 
@@ -558,6 +661,20 @@ let
                     found = [k for b, k in keys if b == blob]
                     if not found:
                         note("sign unknown")
+                        answer(conn, bytes([5]))
+                        continue
+                    if blob.startswith(string(PLAIN)):
+                        prompt = "Allow use of key ravnix-password: stand-in?\nKey fingerprint SHA256:stand-in"
+                        allowed = subprocess.run([os.environ["SSH_ASKPASS"], prompt]).returncode == 0
+                        note("sign plain " + ("allowed" if allowed else "refused"))
+                        if not allowed:
+                            answer(conn, bytes([5]))
+                            continue
+                        sig = found[0].sign(data)
+                        answer(conn, bytes([14]) + string(string(PLAIN) + string(sig)))
+                        continue
+                    if mode == "nosk":
+                        note("sign refused")
                         answer(conn, bytes([5]))
                         continue
                     note("sign " + mode)
@@ -597,6 +714,15 @@ let
         threading.Thread(target=serve, args=(conn,), daemon=True).start()
   '';
 
+  # Stand-ins for the laptop's askpass for the password key: one allows (the
+  # password was right), one refuses. Each logs its prompt.
+  askpass =
+    code:
+    pkgs.writeShellScript "askpass-${toString code}" ''
+      printf '%s\n' "$1" >>/tmp/askpass.log
+      exit ${toString code}
+    '';
+
   vm = pkgs.testers.runNixOSTest {
     name = "glue-sk-sudo";
     node.pkgs = lib.mkForce (pkgs.extend self.overlays.default);
@@ -612,6 +738,11 @@ let
           handle = "/home/${user}/.ssh/keys/sudo-sk";
           publicKey = skStandIn;
           use = "sudo";
+        }
+        {
+          handle = "/home/${user}/.ssh/keys/muninn-sudo-pw";
+          publicKey = snakeoil.snakeOilEd25519PublicKey;
+          use = "sudo-password";
         }
       ];
       # No git key, so no git hosts: sk-agent refuses hosts that no key
@@ -643,6 +774,10 @@ let
       SOCK = "/run/user/1000/sk-agent.sock"
       ELSEWHERE = "/run/user/1000/elsewhere.sock"
       LISTED = "${bare skStandIn}"
+      PASSWORD = "${bare snakeoil.snakeOilEd25519PublicKey}"
+      ALLOWS = "${askpass 0}"
+      REFUSES = "${askpass 1}"
+      ASKED = "/tmp/askpass.log"
       KEY = "${snakeoil.snakeOilEd25519PrivateKey}"
       OTHER = "/tmp/other-key"
 
@@ -657,11 +792,12 @@ let
       agents = []
 
 
-      def agent(path, key, mode="good"):
+      def agent(path, key, mode="good", askpass=REFUSES):
           name = "stand-in-%d" % len(agents)
           log = "/tmp/" + name + ".log"
           muninn.succeed(
               "systemd-run --unit=" + name + " -p User=" + USER
+              + " -E SSH_ASKPASS=" + askpass
               + " sk-stand-in " + mode + " " + path + " " + log + " " + key
           )
           muninn.wait_until_succeeds("test -S " + path)
@@ -704,8 +840,9 @@ let
       muninn.wait_for_unit("user@1000.service")
       muninn.succeed("ssh-keygen -q -t ed25519 -N ''' -f " + OTHER + " && chmod 644 " + OTHER)
 
-      with subtest("the key file is root's, holds the listed key, and the account cannot write it"):
-          assert muninn.succeed("cat /etc/ravnix/sudo-keys").strip() == LISTED
+      with subtest("the key file is root's, holds the listed keys, and the account cannot write it"):
+          held = muninn.succeed("cat /etc/ravnix/sudo-keys").strip().split("\n")
+          assert held == [LISTED, PASSWORD], held
           assert muninn.succeed("stat -L -c %U /etc/ravnix/sudo-keys").strip() == "root"
           status, _ = as_user("test -w /etc/ravnix/sudo-keys || test -w /etc/ravnix")
           assert status != 0, "the account can write the sudo key file"
@@ -731,6 +868,31 @@ let
           assert status == 0, out
           assert requests(log).count("sign good") == 3, (requests(log), out)
           assert lines.count("0") == 2, out
+          stop_agents()
+
+      with subtest("with the security key signing, sudo does not ask for the password"):
+          muninn.execute("rm -f " + ASKED)
+          log = agent(SOCK, KEY + " plain:" + KEY, askpass=ALLOWS)
+          opens()
+          assert requests(log).count("sign good") == 1, requests(log)
+          assert not any(r.startswith("sign plain") for r in requests(log)), requests(log)
+          muninn.fail("test -e " + ASKED)
+          stop_agents()
+
+      with subtest("without the security key, the password key signs once the askpass allows"):
+          log = agent(SOCK, KEY + " plain:" + KEY, "nosk", askpass=ALLOWS)
+          opens()
+          signs = [r for r in requests(log) if r.startswith("sign")]
+          assert signs == ["sign refused", "sign plain allowed"], requests(log)
+          asked = muninn.succeed("cat " + ASKED)
+          assert asked.startswith("Allow use of key ravnix-password: "), asked
+          stop_agents()
+
+      with subtest("without the security key, and the askpass refusing, sudo stays shut"):
+          log = agent(SOCK, KEY + " plain:" + KEY, "nosk", askpass=REFUSES)
+          stays_shut("password refused")
+          signs = [r for r in requests(log) if r.startswith("sign")]
+          assert signs == ["sign refused", "sign plain refused"], requests(log)
           stop_agents()
 
       with subtest("a signature over something else is refused"):

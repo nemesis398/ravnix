@@ -3,8 +3,10 @@
 # whose socket the main connection forwards. Every signature takes an Allow
 # in a popup on the laptop that names the key, then a touch on the security
 # key, so the server can use the key only while someone is there to answer.
-# A key whose use is "sudo" is loaded the same way; ssh offers it to no git
-# host, and the server's sudo asks for it (modules/glue/sk-sudo.nix). The values are ravnix.skAgent
+# A key whose use is "sudo" or "sudo-password" is loaded the same way, the
+# latter under the comment "ravnix-password: LABEL", so that its popup asks
+# for the laptop's password; ssh offers neither to a git host, and the
+# server's sudo asks for them (modules/glue/sk-sudo.nix). The values are ravnix.skAgent
 # (modules/options/sk-agent.nix); which end a host is comes from
 # ravnix.shape, and a host does nothing for an end it is not.
 #
@@ -163,7 +165,13 @@ let
   isSecurityKey = k: (import ../options/types.nix { inherit lib; }).isSecurityKey k.publicKey;
   typeOf = key: lib.head (lib.splitString " " key);
 
-  labels = pkgs.writeText "sk-agent-labels" (lib.concatLines (map (k: k.label) cfg.keys));
+  # The comment each key is loaded under. The password key's carries the
+  # prefix that makes ravnix-tap-ask ask for the laptop's password instead
+  # of Allow/Deny (tools/ravnix-tap-ask): a key some other client adds with
+  # that prefix is asked for the password for its own key, which signs
+  # nothing the server's sudo accepts.
+  comment = k: if k.use == "sudo-password" then "ravnix-password: ${k.label}" else k.label;
+  labels = pkgs.writeText "sk-agent-labels" (lib.concatLines (map comment cfg.keys));
 
   load = pkgs.writeShellApplication {
     name = "sk-agent-load";
@@ -337,7 +345,8 @@ in
         lib.concatLists (
           lib.imap0 (
             i: k:
-            lib.optional (!isSecurityKey k) "ravnix.skAgent.keys[${toString i}].publicKey is an ${typeOf k.publicKey} key${
+            # The password key is plain by design (modules/glue/sk-sudo.nix).
+            lib.optional (!isSecurityKey k && k.use != "sudo-password") "ravnix.skAgent.keys[${toString i}].publicKey is an ${typeOf k.publicKey} key${
               lib.optionalString (lib.hasPrefix "sk-" (typeOf k.publicKey)) " whose base64 holds another type"
             }, not a security key's: the server can sign in with it through the laptop's agent without a touch."
           ) cfg.keys

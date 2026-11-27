@@ -66,8 +66,14 @@ in
             label = mkOption {
               type = types.strMatching "[^\n]{1,60}";
               example = "git: GitHub and Forgejo";
-              default = if config.use == "sudo" then "sudo on the server" else "git";
-              defaultText = lib.literalExpression ''if use == "sudo" then "sudo on the server" else "git"'';
+              default =
+                {
+                  git = "git";
+                  sudo = "sudo on the server";
+                  sudo-password = "sudo on the server (password)";
+                }
+                .${config.use};
+              defaultText = lib.literalExpression ''{ git = "git"; sudo = "sudo on the server"; sudo-password = "sudo on the server (password)"; }.''${use}'';
               description = ''
                 What the key is for, in words: the laptop's popup shows it
                 before each signature the agent makes with this key, so a
@@ -79,6 +85,7 @@ in
               type = types.enum [
                 "git"
                 "sudo"
+                "sudo-password"
               ];
               default = "git";
               description = ''
@@ -86,7 +93,17 @@ in
                 offers it to `ravnix.skAgent.hosts`. `sudo`: the server's sudo
                 accepts a signature by it through the forwarded agent (and
                 only by such a key), and ssh offers it to no host. Only a
-                security key (`sk-` type) may be `sudo`.
+                security key (`sk-` type) may be `sudo`. `sudo-password`:
+                the fallback for when the security key is not there, a plain
+                key (`ssh-keygen -t ed25519`) that the laptop's agent signs
+                with only after the laptop's own password is typed into its
+                popup there, never on the server; the server's sudo accepts
+                its signature as a `sudo` key's, tried after them, and ssh
+                offers it to no host. At most one key may be
+                `sudo-password`, and like a `sudo` key it may sign in
+                nowhere. It costs this: a program of the user's on the
+                laptop could read the key and sudo on the server without a
+                popup.
               '';
             };
           };

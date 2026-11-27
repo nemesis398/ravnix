@@ -43,8 +43,9 @@
 # require-sigs, and nix.extraOptions with no such line and no file it
 # includes); no sudo, sudo-rs or doas rule lets anyone in without a
 # password; sudo takes no signature from an ssh agent for one, except, with
-# a sudo key, a security key's signature through the laptop's forwarded
-# agent in exactly the form modules/glue/sk-sudo.nix gives, with no sudo
+# a sudo key, a security key's signature (or that of the one plain key of
+# use = "sudo-password", whose popup asks for huginn's password) through the
+# laptop's forwarded agent in exactly the form modules/glue/sk-sudo.nix gives, with no sudo
 # ticket (which says what that lets a process of the account do); and the account is in no group
 # that is root by another door.
 {
@@ -151,10 +152,11 @@ let
   # or authentication turned off.
   passwordless = text: lib.hasInfix "NOPASSWD" text || lib.hasInfix "!authenticate" text;
   # pam_rssh, in the one form modules/glue/sk-sudo.nix gives it and no
-  # other: only with a sudo key (ravnix.skAgent.keys, use = "sudo"), and then
-  # only in sudo's PAM file, once, as nixpkgs' pam_rssh with the root-owned
-  # store file /etc/ravnix/sudo-keys that holds exactly the sudo keys, each a
-  # security key's, and the forwarded agent's socket of the account's fixed
+  # other: only with a sudo key (ravnix.skAgent.keys, use = "sudo" or
+  # "sudo-password"), and then only in sudo's PAM file, once, as nixpkgs'
+  # pam_rssh with the root-owned store file /etc/ravnix/sudo-keys that holds
+  # exactly the sudo keys, each a security key's but for at most one plain
+  # key of use = "sudo-password", and the forwarded agent's socket of the account's fixed
   # uid. Everything else would let sudo take a signature from an agent the
   # account controls, or from a key without a touch: the account's login
   # keys, a file or command the account can steer, SSH_AUTH_SOCK (rbw's
@@ -170,7 +172,14 @@ let
   # user, a group or a command, would win), sudoers includes no other file,
   # and /etc/sudoers is security.sudo's text and nothing else.
   skAgent = config.ravnix.skAgent;
-  sudoKeys = map (k: k.publicKey) (lib.filter (k: k.use == "sudo") skAgent.keys);
+  # The key file's keys: the security keys of use = "sudo", then the keys of
+  # use = "sudo-password". Of all of them, one at most may be no security
+  # key's, and only one of use = "sudo-password" (the plain key huginn's
+  # password stands in for the touch with, modules/glue/sk-sudo.nix).
+  fileKeys = lib.filter (k: k.use == "sudo") skAgent.keys ++ lib.filter (k: k.use == "sudo-password") skAgent.keys;
+  sudoKeys = map (k: k.publicKey) fileKeys;
+  plainFileKeys = lib.filter (k: !isSecurityKey k.publicKey) fileKeys;
+  plainOk = lib.length plainFileKeys <= 1 && lib.all (k: k.use == "sudo-password") plainFileKeys;
   inherit (import ../../modules/options/types.nix { inherit lib; }) isSecurityKey;
   bareKey = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
   rssh = config.security.pam.rssh;
@@ -330,7 +339,7 @@ let
     if sudoKeys == [ ] then
       lib.optional (rssh.enable || rsshLines != [ ]) "pam_rssh with no sudo key"
     else
-      lib.optional (!lib.all isSecurityKey sudoKeys) "a sudo key that is no security key's"
+      lib.optional (!plainOk) "a sudo key that is no security key's, other than one plain key of use = \"sudo-password\""
       ++ lib.optional (account.uid == null) "users.users.${user}.uid is not set"
       ++ lib.optional (!nixpkgsSudo) "sudo is not nixpkgs' sudo (security.sudo on, security.sudo-rs off)"
       ++ lib.optional (nixpkgsSudo && !noTicket) "sudo may keep a ticket (every timestamp_timeout in its sudoers is to be Defaults timestamp_timeout=0, with no file included, and /etc/sudoers security.sudo's)"
@@ -418,7 +427,7 @@ in
     }
     {
       assertion = rsshOk;
-      message = "security.pam.rssh is on in a form other than modules/glue/sk-sudo.nix gives it: ${lib.concatStringsSep "; " rsshProblems}. pam_rssh is allowed only with a sudo key (ravnix.skAgent.keys with use = \"sudo\", each a security key's, sk- in its type word and its base64 alike), and then only for sudo, once, as auth sufficient ${rsshSo}, with auth_key_file=/etc/ravnix/sudo-keys (the store file of exactly those keys, a link, root's) and ssh_agent_addr=${agentSocket} (the forwarded agent, with users.users.${user}.uid set), no key command, and in no other PAM file, and with nixpkgs' sudo keeping no ticket (Defaults timestamp_timeout=0), so that every sudo asks the laptop. Any other form lets sudo take a signature the account controls: from its own keys or a file or command it steers, from SSH_AUTH_SOCK (rbw's agent, which signs without a touch), or from a key that needs no touch. Found: ${
+      message = "security.pam.rssh is on in a form other than modules/glue/sk-sudo.nix gives it: ${lib.concatStringsSep "; " rsshProblems}. pam_rssh is allowed only with a sudo key (ravnix.skAgent.keys with use = \"sudo\", each a security key's, sk- in its type word and its base64 alike, and beside them at most one plain key, of use = \"sudo-password\"), and then only for sudo, once, as auth sufficient ${rsshSo}, with auth_key_file=/etc/ravnix/sudo-keys (the store file of exactly those keys, a link, root's) and ssh_agent_addr=${agentSocket} (the forwarded agent, with users.users.${user}.uid set), no key command, and in no other PAM file, and with nixpkgs' sudo keeping no ticket (Defaults timestamp_timeout=0), so that every sudo asks the laptop. Any other form lets sudo take a signature the account controls: from its own keys or a file or command it steers, from SSH_AUTH_SOCK (rbw's agent, which signs without a touch), or from a key that needs no touch. Found: ${
         if rsshLines == [ ] then "no pam_rssh line" else lib.concatMapStringsSep "; " (l: "${l.name}: ${l.args}") rsshLines
       }.";
     }
