@@ -1,8 +1,10 @@
 # bash as the Fedora laptop has it, ported from its .bashrc: the history, the
 # aliases, the functions, the tools' shell integrations in the order they need
 # (bash-preexec, starship, zoxide, fzf, atuin), the readline keyboard layer,
-# and ai-unlock with the `claude` function. The functions are real files in
-# ./bash, so shellcheck reads them and the tests source them.
+# and ai-unlock with the `claude` function, which read the list of secrets in
+# ~/.config/ravnix/secret-env at each call: the one file scripts.nix writes
+# and with-secret-env reads too. The functions are real files in ./bash, so
+# shellcheck reads them and the tests source them.
 #
 # The order of the interactive part is the Fedora one, and it matters:
 # the seam first (ravnix.shell.autoAttach), then the SWAYSOCK repair, the
@@ -71,12 +73,18 @@ let
     ) aliases
   );
 
-  # Which variable comes from which rbw item (ravnix.shell.secretEnv), as
-  # "NAME=item" in name order. The names are checked to be shell names, and
-  # so hold no "="; the items are quoted.
-  secretTable = lib.concatStringsSep " " (
-    lib.mapAttrsToList (name: item: lib.escapeShellArg "${name}=${item}") cfg.secretEnv
-  );
+  # Which variable comes from which rbw item (ravnix.shell.secretEnv): the
+  # list ~/.config/ravnix/secret-env, "NAME=item" a line in name order below
+  # two comment lines, which scripts.nix writes and which with-secret-env
+  # (claude-bg, claude-artifacts) reads too, one list with one writer. The
+  # bashrc only names it, and `claude` and ai-unlock read it each time they
+  # run (bash/secrets.bash). Not an array in the bashrc: a shell reads that
+  # once and lives for days (a herdr pane), and would keep the list of the
+  # generation it started in. The file is a home-manager link at the same
+  # path after every switch and holds the current list, as the profile holds
+  # the current claude (claudeBin below). It holds names and item names,
+  # never a value; scripts.nix refuses an item with a line break.
+  secretListPath = "${config.xdg.configHome}/ravnix/secret-env";
 
   # The claude that the `claude` function starts: the one in home-manager's own
   # profile, by its absolute path, so the secrets from rbw and every fallback
@@ -173,9 +181,10 @@ let
 
     # ─── Secrets ────────────────────────────────────────────────────────────
     # ravnix.shell.secretEnv: which variable comes from which rbw item, for
-    # `claude`; ai-unlock only unlocks the vault. And the claude it starts, by
-    # path (empty: the first on the PATH).
-    _ravnix_secrets=(${secretTable})
+    # `claude`, as the list in ~/.config/ravnix/secret-env that it reads at
+    # each call, as with-secret-env does; ai-unlock only unlocks the vault.
+    # And the claude it starts, by path (empty: the first on the PATH).
+    _ravnix_secrets_file=${lib.escapeShellArg secretListPath}
     _ravnix_claude_bin=${lib.escapeShellArg claudeBin}
     ${builtins.readFile ./bash/secrets.bash}
   '';
