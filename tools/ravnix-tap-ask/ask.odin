@@ -45,6 +45,12 @@ Config :: struct {
 	popup_path: string,
 	timeout:    time.Duration,
 	min_read:   time.Duration,
+	// askpass: what checks a password typed for a password key
+	// (password.odin); the tests put a fake here.
+	check_password: Password_Check,
+	// askpass: what makes the process undumpable before a password popup
+	// (password.odin); nil, or a failure, refuses with no popup.
+	forbid_dumps:   Dump_Guard,
 }
 
 // Why there is no popup. Each one skips pam_u2f.
@@ -73,6 +79,18 @@ Skip :: enum {
 	Not_Confirm,
 	// askpass: no prompt, more than one, an empty one, or invalid UTF-8.
 	Bad_Prompt,
+	// askpass, a password key: /etc/pam.d has no ravnix-sudo-muninn, so
+	// nothing could check the password.
+	No_Pam_Service,
+	// askpass, a password key: MAX_WRONG wrong passwords in WRONG_WINDOW.
+	Too_Many_Wrong,
+	// askpass, a password key: the count of wrong passwords cannot be made,
+	// read or trusted (another owner, others may read it, a link, malformed).
+	No_Wrong_Count,
+	// askpass, a password key: the process could not be made undumpable
+	// (prctl PR_SET_DUMPABLE or RLIMIT_CORE), so a crash could dump the
+	// password.
+	No_Dump_Guard,
 }
 
 // Whether a sudo came over ssh, how that was told, and the client's address
@@ -113,6 +131,9 @@ Request :: struct {
 	runtime_dir: string,
 	// askpass: ssh-agent's prompt, line by line, made safe to show.
 	prompt:      []string,
+	// askpass: the key's comment starts with PASSWORD_PREFIX, so the popup
+	// asks for the user's password and not for Allow or Deny.
+	password:    bool,
 }
 
 default_config :: proc() -> Config {
@@ -122,6 +143,8 @@ default_config :: proc() -> Config {
 		popup_path = "/run/current-system/sw/bin",
 		timeout = TIMEOUT,
 		min_read = MIN_READ,
+		check_password = pam_check_password,
+		forbid_dumps = forbid_core_dumps,
 	}
 }
 
@@ -807,6 +830,8 @@ Answer :: enum {
 	Timeout,
 	// The popup did not start, failed, or printed what fuzzel never prints.
 	Failed,
+	// askpass, a password key: PAM said the password is not the user's.
+	Wrong,
 }
 
 // answer_of reads what the popup did.
