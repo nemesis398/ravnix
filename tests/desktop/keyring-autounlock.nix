@@ -159,6 +159,15 @@ let
       ++ lib.optional (
         !has t.partOf "graphical-session.target"
       ) "${name}: the target outlives the graphical session, so the next login would not unlock"
+      # graphical-session.target does not stop at a logout of the Sway
+      # session, but graphical-session-pre.target does (sway-powermenu stops
+      # sway-session.target, which stops it). On huginn the target stayed
+      # active across a logout, so a password login the second time ran no
+      # unlock, the keyring stayed locked, and typing its password into the
+      # prompt made gnome-keyring re-key it to the login password.
+      ++ lib.optional (
+        !has t.partOf "graphical-session-pre.target"
+      ) "${name}: the target outlives a logout, so the next login in the same boot would not unlock and a typed password would re-key the keyring to the login password"
       # PartOf a target implies After it unless the unit says otherwise, and
       # after graphical-session.target is a cycle with before its pre target.
       ++
@@ -174,6 +183,9 @@ let
       ++ lib.optional (
         layoutOf host != null && !has (layoutOf host).partOf "graphical-session.target"
       ) "${name}: ${layoutTarget} outlives the graphical session"
+      ++ lib.optional (
+        layoutOf host != null && !has (layoutOf host).partOf "graphical-session-pre.target"
+      ) "${name}: ${layoutTarget} outlives a logout, so the next login's layout would not wait for the unlock"
       ++ lib.optional (!host.config.services.gnome.gnome-keyring.enable) "${name}: gnome-keyring is off"
       # No secret in the store: the unit loads the credential by name, from
       # the user's credstore, and sets none itself.

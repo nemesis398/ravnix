@@ -524,7 +524,11 @@ in
       description = "What the login layout waits for";
       wants = cfg.sessionLayout.after;
       after = cfg.sessionLayout.after;
-      partOf = [ "graphical-session.target" ];
+      # The pre target stops at a logout, the session target does not.
+      partOf = [
+        "graphical-session.target"
+        "graphical-session-pre.target"
+      ];
     };
 
     # The XDG autostart (Handy, the Nextcloud client, any /etc/xdg/autostart

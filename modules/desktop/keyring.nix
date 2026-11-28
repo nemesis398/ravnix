@@ -42,8 +42,12 @@
 # would make it the anchor of its transaction, which systemd keeps while
 # the target is active, and run the oneshot again. The service does not
 # stay active (no RemainAfterExit), so the decrypted password does not stay
-# in its credentials directory. The target is part of graphical-session.target and
-# stops with it, so the next login runs the service again.
+# in its credentials directory. The target is part of
+# graphical-session-pre.target, which stops at a logout, so the next login
+# runs the service again. (graphical-session.target does not stop then: a
+# target that was only part of it stayed active, the second login of a boot
+# ran no unlock, the keyring stayed locked, and typing its password into the
+# prompt made gnome-keyring re-key it to the login password.)
 #
 # The service needs nothing of the graphical session, only the session bus.
 # Its first call may start the Secret Service: the daemon that PAM started
@@ -101,7 +105,13 @@ in
         "graphical-session-pre.target"
         "xdg-desktop-autostart.target"
       ];
-      partOf = [ "graphical-session.target" ];
+      # graphical-session-pre.target too: it is the one that stops at a logout
+      # (graphical-session.target stays active), and without it the target
+      # outlived the logout, so a second login in the same boot ran no unlock.
+      partOf = [
+        "graphical-session.target"
+        "graphical-session-pre.target"
+      ];
     };
 
     systemd.user.services.ravnix-keyring-unlock = {
