@@ -202,4 +202,9 @@ in
       }
     '';
   };
+
+  # What the checkout's gate (scripts/check.sh --fast, run by its hooks and the
+  # Claude Code Stop hook) needs on the PATH: it stops without shellcheck, and
+  # a host that leaves the editor's bash language out has none.
+  home.packages = lib.optional (dev.checkout != null) pkgs.shellcheck;
 }
