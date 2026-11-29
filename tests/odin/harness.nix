@@ -179,6 +179,8 @@ pkgs.runCommand "odin-harness"
     inherit tool baselines;
     bash = "${pkgs.bash}/bin/bash";
     failing = "${pkgs.coreutils}/bin/false";
+    find = "${pkgs.findutils}/bin/find";
+    ls = "${pkgs.coreutils}/bin/ls";
     sleeping = "${pkgs.coreutils}/bin/sleep";
   }
   ''
@@ -374,6 +376,53 @@ pkgs.runCommand "odin-harness"
     expect "a CPU below x86-64-v2 fails" fail "as x86-64-v2" \
       callgrind-measure --check-glibc-state v1-help "$diagnostics"
     expect "the check wants two files" 2 "usage" callgrind-measure --check-glibc-state "$help"
+
+    # The order a directory lists its entries in is not in the count. A
+    # filesystem lists them in an order of its own (btrfs by creation, ext4
+    # by hash, tmpfs newest first), and a program that sorts what it read
+    # does more or less work by that order: ravnix-disk-guard counted
+    # 961,755 on btrfs and 985,925 on tmpfs, the same binary on one CPU.
+    # Two trees with the same names, made in opposite orders on tmpfs, list
+    # differently; under the bench, the program sees both in name order.
+    shm="$(mktemp -d -p /dev/shm harness.XXXXXX)"
+    names=(alpha beta-10 beta-2 dm-y mid nvme-x sub usb-1 zeta .hidden)
+    # tree DIR NAME...: DIR with an entry for each NAME, made in the order
+    # given: the directory sub, holding a file for each other NAME in the
+    # same order, and a file for every other one.
+    tree() {
+      local dir=$1 name inner
+      shift
+      mkdir -p "$dir"
+      for name in "$@"; do
+        if [ "$name" = sub ]; then
+          mkdir "$dir/sub"
+          for inner in "$@"; do [ "$inner" = sub ] || : >"$dir/sub/$inner"; done
+        else
+          : >"$dir/$name"
+        fi
+      done
+    }
+    tree "$shm/forward" "''${names[@]}"
+    mapfile -t backward < <(printf '%s\n' "''${names[@]}" | LC_ALL=C sort -r)
+    tree "$shm/backward" "''${backward[@]}"
+    listing() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f '; }
+    differ "two trees made in opposite orders list differently" "$(listing "$shm/forward")" "$(listing "$shm/backward")"
+    callgrind-measure out.forward "$shm/forward" - "$find" . -mindepth 1 -printf '%P\n' >/dev/null
+    callgrind-measure out.backward "$shm/backward" - "$find" . -mindepth 1 -printf '%P\n' >/dev/null
+    same "the program reads both in one order" "$(tr '\n' ' ' <out.forward/stdout)" "$(tr '\n' ' ' <out.backward/stdout)"
+    same "and that order is the names'" "$(grep -v / out.forward/stdout | tr '\n' ' ')" \
+      "$(printf '%s\n' "''${names[@]}" | LC_ALL=C sort | tr '\n' ' ')"
+    same "a program that sorts what it read counts the same on both" \
+      "$(callgrind-measure out.ls-forward "$shm/forward" - "$ls" -A -R >/dev/null && cat out.ls-forward/instructions)" \
+      "$(callgrind-measure out.ls-backward "$shm/backward" - "$ls" -A -R >/dev/null && cat out.ls-backward/instructions)"
+    # The check of the order, on a directory that is in name order and on
+    # one that is not.
+    expect "a copy in name order passes the order check" 0 "in name order" \
+      callgrind-measure --check-order "$shm/backward"
+    expect "a copy out of name order fails the order check" fail "lists zeta before" \
+      callgrind-measure --check-order "$shm/forward"
+    expect "the order check wants one directory" 2 "usage" callgrind-measure --check-order
+    rm -rf -- "$shm"
 
     # The comparison with the baseline.
     b="$baselines"

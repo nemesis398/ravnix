@@ -172,9 +172,30 @@ itself which path to take is neither pinned nor checked: Odin's
 `core:sys/info`, by AVX2, AES-NI and the SHA extensions, and other `core`
 packages may do the same. A tool whose hot path does that counts
 differently on hosts whose valgrind CPUs differ in those features, and the
-bench does not notice. Such a tool must say so in its own `README.md`. The
-proof across hosts is a run of `template-bench` and `odin-harness` on the
-server host, muninn, once it exists.
+bench does not notice. Such a tool must say so in its own `README.md`.
+
+The filesystem is in the count as well, through the order in which it
+lists a directory's entries: btrfs by creation, ext4 by a hash, tmpfs
+newest first. A program that sorts what it read does more or less work by
+that order, so `ravnix-disk-guard`, which reads its `by-id` fixture and
+sorts the names, counted 961,755 on btrfs and 985,925 on tmpfs, the same
+binary on one CPU (2026-11-29). That was the +2.35 % between huginn, which
+builds on btrfs, and muninn, which builds on ext4, first taken for a
+difference of their CPUs. The bench therefore lays its working copy out on
+tmpfs, under `/dev/shm`, which the build sandbox mounts, and makes each
+directory's entries in reverse name order, so every host lists them in name
+order. Before each run it checks that every directory of the copy lists
+its entries in name order, byte by byte, and fails with the two entries
+that are not (`callgrind-measure --check-order DIR` runs the check alone).
+`odin-harness` shows that two trees made in opposite orders give a program
+one order and one count.
+
+The proof across hosts: on 2026-11-29, all 17 benches, measured with this
+layout on huginn (Ryzen 7 8845HS, btrfs, Linux 7.2) and on muninn (Ryzen 7
+5700X, ext4, Linux 6.18), counted the same on both, and
+`ravnix-disk-guard-bench`, which had failed on muninn at +3.23 %, passed
+there at +0.87 % against the same baseline. No baseline was recorded
+anew for the change.
 
 ### What fails, and what does not
 

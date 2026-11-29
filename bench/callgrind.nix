@@ -89,14 +89,28 @@ let
   # What glibc's diagnostics show when the cache pin holds.
   expectedState = lib.mapAttrsToList (n: v: "x86.cpu_features.${lib.removePrefix "x86_" n}=${v}") cachePin;
 
+  # A filesystem lists a directory's entries in an order of its own: btrfs
+  # by creation, ext4 by a hash, tmpfs newest first. A program that sorts
+  # what it read does more or less work by that order, so the count of the
+  # same binary on one CPU moved by 2.5 % between btrfs and tmpfs
+  # (ravnix-disk-guard: 961,755 against 985,925, on 2026-11-29). The
+  # working copy of the bench therefore lives on tmpfs, under this
+  # directory, which the build sandbox mounts as one, and each directory's
+  # entries are made in reverse name order, so every host lists them in
+  # name order. callgrind-measure checks on every run that they do.
+  workRoot = "/dev/shm";
+
   # callgrind-measure OUT BENCH STDIN PROGRAM [ARG...]
   # callgrind-measure --check-glibc-state HELP DIAGNOSTICS
+  # callgrind-measure --check-order DIR
   measure = pkgs.writeShellApplication {
     name = "callgrind-measure";
     runtimeInputs = [
       valgrind
       jq
       pkgs.coreutils
+      pkgs.diffutils
+      pkgs.findutils
       pkgs.gawk
       pkgs.gnugrep
       pkgs.gnused
@@ -106,6 +120,7 @@ let
       usage() {
         echo "usage: callgrind-measure OUT BENCH STDIN PROGRAM [ARG...]" >&2
         echo "       callgrind-measure --check-glibc-state HELP DIAGNOSTICS" >&2
+        echo "       callgrind-measure --check-order DIR" >&2
         echo "  STDIN is a file in BENCH to read on standard input, or - for none." >&2
         exit 2
       }
@@ -143,6 +158,50 @@ let
         fi
       }
 
+      # entries DIR: the names in DIR, each ended by a NUL, in the order the
+      # filesystem lists them, which is the order a program reads them in.
+      entries() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f\0'; }
+
+      # lay_out SRC DST: a copy of the directory SRC at DST, with each
+      # directory's entries made in reverse name order, so that tmpfs, which
+      # lists a directory newest first, lists them in name order. A symlink
+      # is copied as the link.
+      lay_out() {
+        local src=$1 dst=$2 name
+        mkdir -- "$dst"
+        while IFS= read -r -d "" name; do
+          if [[ -d "$src/$name" && ! -L "$src/$name" ]]; then
+            lay_out "$src/$name" "$dst/$name"
+          else
+            cp -P -- "$src/$name" "$dst/$name"
+          fi
+        done < <(entries "$src" | LC_ALL=C sort -rz)
+      }
+
+      # check_order DIR: whether DIR and every directory under it list their
+      # entries in name order, byte by byte, as lay_out makes them on tmpfs.
+      check_order() {
+        local LC_ALL=C dir prev name
+        while IFS= read -r -d "" dir; do
+          prev=""
+          while IFS= read -r -d "" name; do
+            if [[ -n "$prev" && ! "$prev" < "$name" ]]; then
+              echo "callgrind-measure: $dir lists $prev before $name, so the working copy is not in name order," \
+                "and a program that reads the directory would count differently on another host. The bench lays" \
+                "its copy out on tmpfs at ${workRoot}, which lists a directory newest first." >&2
+              return 1
+            fi
+            prev=$name
+          done < <(entries "$dir")
+        done < <(find "$1" -type d -print0)
+      }
+
+      if [[ "''${1:-}" == --check-order ]]; then
+        (($# == 2)) || usage
+        check_order "$2" || exit 1
+        echo "callgrind-measure: $2 is in name order"
+        exit 0
+      fi
       if [[ "''${1:-}" == --check-glibc-state ]]; then
         (($# == 3)) || usage
         check_state "$2" "$3" || exit 1
@@ -178,10 +237,15 @@ let
       tool="$(basename -- "$program")"
       scratch="$(mktemp -d)"
       trap 'rm -rf -- "$scratch"' EXIT
+      [[ -d ${workRoot} && -w ${workRoot} ]] ||
+        fail "${workRoot} is not a writable directory; the bench lays its working copy out on tmpfs there, which the build sandbox mounts"
+      layout="$(mktemp -d -p ${workRoot} callgrind.XXXXXX)"
+      trap 'rm -rf -- "$scratch" "$layout"' EXIT
       # Every run gets a fresh copy of the bench directory at the same path,
       # so a program that writes into its working directory starts the
-      # second run as it started the first.
-      work="$scratch/bench"
+      # second run as it started the first, and the copy lists every
+      # directory in name order (workRoot says why).
+      work="$layout/bench"
 
       # The pin. CALLGRIND_MEASURE_HOST_TUNABLES, in GLIBC_TUNABLES syntax,
       # stands for what another host would start from, for the harness. Its
@@ -242,8 +306,9 @@ let
         local n=$1 status=0 total
         shift
         rm -rf -- "$work"
-        cp -r -- "$bench" "$work"
+        lay_out "$bench" "$work"
         chmod -R u+w -- "$work"
+        check_order "$work" || exit 1
         (
           cd "$work"
           isolated ${valgrind}/bin/valgrind --tool=callgrind --vgdb=no --fair-sched=yes \
