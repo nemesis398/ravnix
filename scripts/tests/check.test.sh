@@ -439,10 +439,20 @@ expect_one_link() {
 }
 # A PATH without any nix on it.
 path_without_nix() {
-	local path="" dir dirs=()
+	local path="" dir dirs=() links tool
 	IFS=: read -r -a dirs <<<"$PATH"
 	for dir in "${dirs[@]}"; do
-		[[ -x "$dir/nix" ]] || path="$path${path:+:}$dir"
+		if [[ -x "$dir/nix" ]]; then
+			# A directory that holds nix beside the system's other tools, as
+			# NixOS's /run/current-system/sw/bin does: dropping it would drop
+			# dirname and git too. Its other tools stay, as links.
+			links="$(mktemp -d -p "$scratch")"
+			for tool in "$dir"/*; do
+				[[ "${tool##*/}" == nix ]] || ln -s -- "$tool" "$links/"
+			done
+			dir=$links
+		fi
+		path="$path${path:+:}$dir"
 	done
 	printf '%s\n' "$path"
 }
@@ -2192,13 +2202,7 @@ a_failing_flake_check_skips_the_claude_code_check() {
 the_full_gate_without_nix_fails_before_any_step() {
 	new_repo
 	rm "$bin/nix"
-	local path="" dir
-	# PATH without any nix.
-	IFS=: read -r -a dirs <<<"$PATH"
-	for dir in "${dirs[@]}"; do
-		[[ -x "$dir/nix" ]] || path="$path${path:+:}$dir"
-	done
-	capture in_repo env PATH="$path" scripts/check.sh
+	capture in_repo env PATH="$(path_without_nix)" scripts/check.sh
 	expect_status 1
 	expect_err "nix not found"
 	expect_no_out "==> boundary"
