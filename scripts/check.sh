@@ -113,6 +113,18 @@
 #     and a push that bumps Claude Code would otherwise go out unverified. A
 #     mismatch (exit 1) always fails, and removes the pair from the record.
 #
+# Every nix call of the gate runs with --builders '', so nix builds all of
+# it on this machine, with the sandbox, and nix takes that setting from any
+# user, trusted or not. A remote builder may build without the sandbox, as
+# ravnix's own builder container does (modules/services/nix-builder.nix):
+# there 10 of 218 checks failed on 2026-11-29 that pass here, on what they
+# assume of /build, PATH, the network and signals, and the callgrind
+# benches counted another CPU's instructions. The full gate took 10 min 50 s
+# on the laptop this way with RAVNIX_CHECK_JOBS=4, against 29 min through
+# that container, with 6 at a time. RAVNIX_CHECK_REMOTE=1 leaves nix the
+# builders it is configured with; empty or 0 is the default, and any other
+# value fails the gate before its first step.
+#
 # The gate stops at the first failing step and exits with that step's status,
 # and with 0 when every step passed.
 #
@@ -179,6 +191,19 @@ if [[ "$mode" == full && -n "${RAVNIX_CHECK_JOBS:-}" ]]; then
 	check_jobs=1000000000
 	((${#RAVNIX_CHECK_JOBS} > 9)) || check_jobs=$RAVNIX_CHECK_JOBS
 fi
+
+# Where nix builds what the gate asks for (the header says why here).
+builders=(--builders '')
+case "${RAVNIX_CHECK_REMOTE:-}" in
+'' | 0) ;;
+1) builders=() ;;
+*)
+	printf 'check.sh: %s\n' \
+		"RAVNIX_CHECK_REMOTE is $(printf %q "$RAVNIX_CHECK_REMOTE"); 1 lets nix build on the builders it is configured" \
+		"with, and empty or 0, the default, builds everything on this machine, with the sandbox." >&2
+	exit 2
+	;;
+esac
 
 work="$(mktemp -d -p "${TMPDIR:-/tmp}" ravnix-check.XXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
@@ -429,10 +454,10 @@ step_shellcheck() {
 	return "$status"
 }
 
-# nix as every slow step and the style step's build run it: flakes on, and
-# the lock file never written.
+# nix as every slow step and the style step's build run it: flakes on, the
+# builds where $builders says, and the lock file never written.
 nix_() {
-	nix --extra-experimental-features 'nix-command flakes' "$@" --no-update-lock-file
+	nix --extra-experimental-features 'nix-command flakes' "$@" "${builders[@]}" --no-update-lock-file
 }
 
 # Lists the checks of checks.SYSTEM by name, which evaluates none of them:
@@ -470,17 +495,18 @@ check_attr() {
 # step and not nix: the step stops nix on its way out (stop_nix). The flake
 # step runs every nix this way, also the ones it waits for at once
 # (run_nix), so the same stop covers all of them. `nix config show` reads
-# no flake and refuses --no-update-lock-file, so it goes without.
+# no flake and refuses --no-update-lock-file, so it goes without, and
+# builds nothing, so it goes without $builders too.
 start_nix() {
-	local mark="$1" to="$2" line lock=(--no-update-lock-file)
+	local mark="$1" to="$2" line lock=(--no-update-lock-file) where=("${builders[@]}")
 	shift 2
-	[[ "$1" != config ]] || lock=()
+	[[ "$1" != config ]] || lock=() where=()
 	(
 		if [[ -n "$mark" ]]; then
 			exec > >(while IFS= read -r line; do printf '[%s] %s\n' "$mark" "$line"; done) 2>&1
 		fi
 		[[ -z "$to" ]] || exec >"$to"
-		exec nix --extra-experimental-features 'nix-command flakes' "$@" "${lock[@]}"
+		exec nix --extra-experimental-features 'nix-command flakes' "$@" "${where[@]}" "${lock[@]}"
 	) &
 }
 

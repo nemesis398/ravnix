@@ -14,6 +14,10 @@ src="$(cd "$here/../.." && pwd)"
 # shellcheck source=scripts/tests/lib.sh
 . "$here/lib.sh"
 
+# The gate reads these from its environment; a test sets them where it
+# means to.
+unset RAVNIX_CHECK_JOBS RAVNIX_CHECK_REMOTE
+
 # The style check the fake nix "builds" for the gate's style step.
 style_prog="$(style_check_program)"
 
@@ -116,6 +120,17 @@ fake_nix() {
 d="${0%/*}"
 printf '%s' "$*" | tr '\n' ' ' >>"$d/nix.log"
 echo >>"$d/nix.log"
+# Where this call may build: "builders=VALUE" for the last --builders VALUE,
+# or "configured" without one, which leaves nix its own builders. The query
+# of the system builds nothing and is not logged here.
+if [[ "$*" != *'config show system'* ]]; then
+	b=configured prev=""
+	for a; do
+		[[ "$prev" != --builders ]] || b="builders=$a"
+		prev="$a"
+	done
+	printf '%s\n' "$b" >>"$d/builders.log"
+fi
 interrupted() {
 	echo "error: interrupted by the user" >&2
 	exit 1
@@ -762,7 +777,7 @@ the_style_check_is_built_from_the_index_into_the_git_directory() {
 	expect_one_link
 	local line
 	line="$(cat -- "$bin/nix.log")"
-	[[ "$line" == "--extra-experimental-features nix-command flakes build --out-link $link --print-out-paths path:$tmp/"*"/index#check-style --no-update-lock-file" ]] || {
+	[[ "$line" == "--extra-experimental-features nix-command flakes build --out-link $link --print-out-paths path:$tmp/"*"/index#check-style --builders  --no-update-lock-file" ]] || {
 		echo "  unexpected build of the style check: $line"
 		return 1
 	}
@@ -1329,7 +1344,7 @@ each_check_is_built_in_a_nix_process_of_its_own() {
 			;;
 		*" build "*".drv^*"*)
 			builds_=$((builds_ + 1))
-			[[ "$line" == *" build --no-link --print-build-logs --keep-going /nix/store/fake"*"-check.drv^* --no-update-lock-file" ]] || {
+			[[ "$line" == *" build --no-link --print-build-logs --keep-going /nix/store/fake"*"-check.drv^* --builders  --no-update-lock-file" ]] || {
 				echo "  unexpected build of a check: $line"
 				return 1
 			}
@@ -1880,6 +1895,77 @@ a_bad_job_count_fails_before_any_step() {
 	expect_status 0
 }
 
+# Every nix call builds here, with the sandbox, unless RAVNIX_CHECK_REMOTE=1
+# leaves nix its configured builders.
+
+# expect_builders WHERE: the gate called nix at least once, the style
+# step's build of check-style among the calls, and each call's line in
+# builders.log is WHERE; the query of the system has none.
+expect_builders() {
+	local calls lines
+	calls="$(rg -vcF 'config show system' "$bin/nix.log" 2>/dev/null || echo 0)"
+	lines="$(rg -cxF -- "$1" "$bin/builders.log" 2>/dev/null || echo 0)"
+	[[ -s "$bin/style.sources" ]] || {
+		echo "  the style step never built check-style through nix"
+		return 1
+	}
+	((calls > 0 && lines == calls)) || {
+		printf '  expected all %s nix calls to build at "%s", got:\n%s\n' \
+			"$calls" "$1" "$(cat -- "$bin/builders.log" 2>/dev/null)"
+		return 1
+	}
+}
+
+every_nix_call_builds_here_by_default() {
+	new_repo
+	gate
+	expect_status 0
+	expect_builders "builders="
+	# 0 is the default too.
+	new_repo
+	capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" RAVNIX_CHECK_REMOTE=0 scripts/check.sh
+	expect_status 0
+	expect_builders "builders="
+}
+
+the_fast_gate_builds_check_style_here() {
+	new_repo
+	gate --fast
+	expect_status 0
+	expect_builders "builders="
+}
+
+remote_one_leaves_nix_its_configured_builders() {
+	new_repo
+	capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" RAVNIX_CHECK_REMOTE=1 scripts/check.sh
+	expect_status 0
+	expect_builders configured
+	! rg -qF -- '--builders' "$bin/nix.log" || {
+		echo "  a call still names --builders: $(rg -F -- '--builders' "$bin/nix.log")"
+		return 1
+	}
+}
+
+a_bad_remote_value_fails_before_any_step() {
+	new_repo
+	local value mode
+	for mode in --fast full; do
+		for value in 2 yes true remote ' 1' 01 -1; do
+			if [[ "$mode" == full ]]; then
+				capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" RAVNIX_CHECK_REMOTE="$value" scripts/check.sh
+			else
+				capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" RAVNIX_CHECK_REMOTE="$value" scripts/check.sh --fast
+			fi
+			expect_status 2
+			expect_err "RAVNIX_CHECK_REMOTE"
+			expect_no_out "==> boundary"
+		done
+	done
+	# Empty is the default.
+	capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" RAVNIX_CHECK_REMOTE= scripts/check.sh
+	expect_status 0
+}
+
 # The claude-code step.
 
 a_claude_code_mismatch_fails_the_full_gate() {
@@ -2223,6 +2309,10 @@ tests=(
 	a_build_that_ignores_sigterm_is_killed
 	any_positive_job_count_is_taken
 	a_bad_job_count_fails_before_any_step
+	every_nix_call_builds_here_by_default
+	the_fast_gate_builds_check_style_here
+	remote_one_leaves_nix_its_configured_builders
+	a_bad_remote_value_fails_before_any_step
 	a_claude_code_mismatch_fails_the_full_gate
 	an_unreachable_manifest_fails_the_full_gate_and_says_so
 	a_verifier_that_cannot_run_fails_the_full_gate

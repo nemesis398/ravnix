@@ -82,6 +82,7 @@ it.
 scripts/check.sh --fast                      # what pre-commit and the Stop hook run
 scripts/check.sh                             # the full gate, as pre-push runs it
 RAVNIX_CHECK_JOBS=2 scripts/check.sh         # two checks at once, up to 4.3 GB of RAM each
+RAVNIX_CHECK_REMOTE=1 scripts/check.sh       # build on nix's remote builders, not only here
 nix build .#checks.x86_64-linux.NAME         # one Nix check
 ```
 
