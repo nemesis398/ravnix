@@ -21,6 +21,19 @@ set -uo pipefail
 
 log() { logger -t output-wake -- "$*"; }
 
+# kanshi matches its profiles when the set of outputs changes and does not look
+# again when the wake settles it. 2026-11-29: a suspend that began as the
+# external display came back left kanshi on its catch-all profile, both screens
+# on top of each other, until `kanshictl switch` ran by hand. A reload makes it
+# match once more. A failing kanshictl never fails a wake whose outputs are on.
+reload_kanshi() {
+  if timeout 5 kanshictl reload >/dev/null 2>&1; then
+    log "kanshi reloaded after resume"
+  else
+    log "kanshictl reload FAILED after resume; the outputs keep the layout kanshi found"
+  fi
+}
+
 for _ in $(seq 40); do
   states=$(timeout 3 swaymsg -rt get_outputs 2>/dev/null |
     jq -r '[.[] | "\(.name)=\(if .power then "on" else "off" end)"] | join(" ")' 2>/dev/null)
@@ -35,6 +48,7 @@ for _ in $(seq 40); do
     else
       log "outputs already on after resume: $states"
     fi
+    reload_kanshi
     exit 0
   fi
   sleep 0.5

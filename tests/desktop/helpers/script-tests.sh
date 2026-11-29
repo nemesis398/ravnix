@@ -999,6 +999,54 @@ askoff_run NOTIFY_SEND=/nonexistent/notify-send --
 askoff_check "no notify-send"
 ok "sway-ask without ravnix.desktop.ask says why and exits 1"
 
+# ── output-wake: after a resume the kanshi profile is matched again ─────────
+# 2026-11-29: a suspend that began as the external display came back left kanshi
+# on its catch-all profile, and both screens sat on top of each other until
+# `kanshictl switch` ran by hand. kanshi does not look again by itself, so the
+# wake does: `kanshictl reload` after the outputs are on. A failing kanshictl
+# never turns a good wake into a failed one.
+ow=$(script output-wake)
+owfakes=$work/output-wake-fakes
+owlog=$work/output-wake.log
+mkdir -p "$owfakes"
+cat >"$owfakes/swaymsg" <<'FAKE'
+#!/bin/sh
+case "$*" in
+  *get_outputs*) echo "$FAKE_OUTPUTS" ;;
+  *) echo "swaymsg $*" >>"$FAKE_LOG" ;;
+esac
+FAKE
+# shellcheck disable=SC2016 # the fakes expand these when they run, not here
+printf '#!/bin/sh\necho "kanshictl $*" >>"$FAKE_LOG"\nexit "${FAKE_KANSHICTL_RC:-0}"\n' >"$owfakes/kanshictl"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "logger $*" >>"$FAKE_LOG"\n' >"$owfakes/logger"
+chmod +x "$owfakes/swaymsg" "$owfakes/kanshictl" "$owfakes/logger"
+# The wrapper puts the real Sway first on PATH, where no fake could win, so the
+# test runs the script without that one line; every command it calls is a fake
+# or comes from the build's own tools.
+mkdir -p "$work/output-wake-bare"
+sed '/^export PATH=/d' "$ow" >"$work/output-wake-bare/output-wake"
+chmod +x "$work/output-wake-bare/output-wake"
+ow=$work/output-wake-bare/output-wake
+grep -q '^export PATH=' "$ow" && bad "the output-wake copy of the test still sets PATH"
+ow_on='[{"name":"DP-2","power":true},{"name":"eDP-1","power":true}]'
+ow_off='[{"name":"DP-2","power":false},{"name":"eDP-1","power":true}]'
+ow_run() { # ow_run OUTPUTS KANSHICTL_RC: sets ow_rc, fills $owlog
+  : >"$owlog"
+  FAKE_LOG=$owlog FAKE_OUTPUTS=$1 FAKE_KANSHICTL_RC=$2 PATH=$owfakes:$PATH "$ow" </dev/null >/dev/null 2>&1
+  ow_rc=$?
+}
+ow_run "$ow_on" 0
+[ $ow_rc = 0 ] || bad "output-wake with every output on exits $ow_rc"
+[ "$(grep -c '^kanshictl reload$' "$owlog")" = 1 ] || bad "output-wake with every output on did not run kanshictl reload once: $(cat "$owlog")"
+ow_run "$ow_off" 0
+[ $ow_rc = 0 ] || bad "output-wake with an output off exits $ow_rc"
+[ "$(grep -v '^logger' "$owlog" | tr '\n' '|')" = 'swaymsg output * power on|kanshictl reload|' ] || bad "output-wake with an output off did not power on and then reload kanshi: $(cat "$owlog")"
+ow_run "$ow_on" 1
+[ $ow_rc = 0 ] || bad "output-wake exits $ow_rc when kanshictl fails, though the outputs are on"
+grep -q '^logger.*kanshictl' "$owlog" || bad "output-wake says nothing about a kanshictl that failed: $(cat "$owlog")"
+ok "output-wake reloads kanshi after the resume"
+
 # The decoys, called waybar and swaylock like the real programs, were in reach of
 # every kill and signal above and must have survived them all.
 kill -0 "$decoy_waybar" 2>/dev/null || bad "a process called waybar was killed or signalled: the scripts do not stay with WAYBAR_MATCH"

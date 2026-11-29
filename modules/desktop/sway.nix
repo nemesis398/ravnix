@@ -127,6 +127,7 @@ let
         jq
         coreutils
         swayPackage
+        kanshi
       ] { };
       sway-airplane = bash "sway-airplane" [
         util-linux
