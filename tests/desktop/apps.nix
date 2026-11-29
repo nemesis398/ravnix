@@ -320,6 +320,9 @@ let
     ++ lib.optional (
       !hm.gtk.enable
     ) "home-manager gtk.enable is off: the GTK theme, icons and cursor do not apply"
+    ++ lib.optional (
+      hm.programs.yazi.package.drvPath != host.pkgs.ravnix.yazi-square.drvPath
+    ) "yazi is not packages/yazi-square, so its popups have rounded corners"
     ++ lib.optional (!hm.qt.enable) "home-manager qt.enable is off: the Qt theme does not apply"
     ++
       lib.optional (hm.qt.platformTheme.name or null != "qtct")

@@ -489,6 +489,8 @@ in
       programs.mpv.enable = true;
       programs.yazi = {
         enable = true;
+        # Square popups: yazi hard-codes rounded ones (packages/yazi-square).
+        package = pkgs.ravnix.yazi-square;
         # The shell is the common module's; yazi's `y` wrapper stays out of it.
         enableBashIntegration = false;
       };
