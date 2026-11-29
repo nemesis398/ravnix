@@ -197,6 +197,7 @@ let
       ] { };
       sway-settings = bash "sway-settings" [
         swayPackage
+        systemd
         jq
         fuzzel
         pulseaudio
@@ -485,6 +486,13 @@ in
         ''}
       '';
     };
+
+    # A closed lid suspends, with a monitor connected too. logind's default
+    # ("docked": ignore) counts a monitor in standby as a dock, so a laptop shut
+    # the evening before stayed on all night, then suspended in the morning when
+    # the monitor's link came back (2026-11-29). Staying on with the lid shut is a
+    # choice of the session: sway-settings, the Lid close row.
+    services.logind.settings.Login.HandleLidSwitchDocked = "suspend";
 
     # A stable, colon-free path for the primary GPU, matched by its PCI
     # address so that a renumbered cardN cannot break it.

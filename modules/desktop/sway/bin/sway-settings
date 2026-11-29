@@ -21,10 +21,15 @@
 #                  mice stay on). A sway reload resets inputs to the config, so
 #                  `sway-settings reapply` (exec_always) puts "off" back; the
 #                  state lives in $XDG_RUNTIME_DIR, so a reboot turns it on.
+#   Lid close      suspend (the default, also with a monitor connected) / stay
+#                  on. Stay on is a user unit that holds a handle-lid-switch
+#                  inhibitor, so it ends with the login: a reboot or a logout
+#                  suspends on a closed lid again. `sway-settings lid` runs it
+#                  without the menu.
 #   Night light    wlsunset auto / day / night, through sway-nightlight.
 #   Energy         `energy menu`.
 #
-# Usage: sway-settings [menu|reapply]
+# Usage: sway-settings [menu|reapply|lid [status|stay-on|suspend]]
 set -uo pipefail
 
 RUN="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -35,7 +40,7 @@ SHARP_MIN_WIDTH=3200
 READABLE_SCALE=1.5   # 2 was too big
 
 I_DISPLAY=$'\U000F0379' I_MIRROR=$'\U000F037A' I_AUDIO=$'\U000F057E'
-I_DND=$'\U000F009B' I_TOUCHPAD=$'\U000F07F8' I_NIGHT=$'\U000F0594' I_ENERGY=$'\U000F0084'
+I_DND=$'\U000F009B' I_LID=$'\U000F0322' I_TOUCHPAD=$'\U000F07F8' I_NIGHT=$'\U000F0594' I_ENERGY=$'\U000F0084'
 
 notify() { notify-send -a settings -u low -h string:x-dunst-stack-tag:settings "$1" "$2"; }
 pick() { fuzzel --dmenu --prompt "$1" --width 44 --lines "$2"; }
@@ -101,6 +106,29 @@ touchpad_set() {
   if [ "$1" = off ]; then echo off >"$TOUCHPAD_STATE"; else rm -f "$TOUCHPAD_STATE"; fi
 }
 
+# ── lid ──────────────────────────────────────────────────────────────────────
+# logind suspends on a closed lid (ravnix sets HandleLidSwitchDocked to suspend,
+# so a connected monitor no longer counts as a reason to stay on). One user unit
+# holding a handle-lid-switch inhibitor is the way to stay on: no root, and it
+# ends with the login.
+LID_UNIT=ravnix-lid-stay-on.service
+lid_state() { if systemctl --user is-active --quiet "$LID_UNIT"; then echo stay-on; else echo suspend; fi; }
+lid_set() {
+  case "$1" in
+    stay-on)
+      [ "$(lid_state)" = stay-on ] && return 0
+      systemd-run --user --quiet --unit="${LID_UNIT%.service}" \
+        --description="Lid close: stay on (sway-settings)" \
+        systemd-inhibit --what=handle-lid-switch --who=sway-settings \
+        --why="Lid close: stay on, chosen in the settings menu" --mode=block sleep infinity \
+        || { notify "Lid close" "could not hold the lid switch: the lid still suspends"; return 1; } ;;
+    suspend)
+      [ "$(lid_state)" = suspend ] && return 0
+      systemctl --user stop "$LID_UNIT" ;;
+    *) return 2 ;;
+  esac
+}
+
 # ── night light (sway-nightlight counts its SIGUSR1 cycles per wlsunset PID) ─
 NIGHT_MODES=(auto day night)
 night_step() {
@@ -116,8 +144,8 @@ night_step() {
 # ── the menu ─────────────────────────────────────────────────────────────────
 menu() {
   local ext pan rows=() choice
-  local r_disp="" r_mirror="" r_audio="" r_dnd r_tp r_night r_energy
-  local disp="" mirror=off spk hdmi cur dnd tp step night
+  local r_disp="" r_mirror="" r_audio="" r_dnd r_tp r_lid r_night r_energy
+  local disp="" mirror=off spk hdmi cur dnd tp lid step night
   ext=$(external); pan=$(panel)
 
   if [ -n "$ext" ] && [ "$(jq -r .current_mode.width <<<"$ext")" -ge "$SHARP_MIN_WIDTH" ]; then
@@ -142,11 +170,13 @@ menu() {
   r_dnd="$I_DND  Do not disturb: $dnd"
   tp=$(touchpad_state)
   r_tp="$I_TOUCHPAD  Touchpad: $tp"
+  lid=$(lid_state)
+  if [ "$lid" = stay-on ]; then r_lid="$I_LID  Lid close: stay on"; else r_lid="$I_LID  Lid close: suspend"; fi
   step=$(night_step)
   if [ "$step" -ge 0 ]; then night=${NIGHT_MODES[$step]}; else night="not running"; fi
   r_night="$I_NIGHT  Night light: $night"
   r_energy="$I_ENERGY  Energy …"
-  rows+=("$r_dnd" "$r_tp" "$r_night" "$r_energy")
+  rows+=("$r_dnd" "$r_tp" "$r_lid" "$r_night" "$r_energy")
 
   choice=$(printf '%s\n' "${rows[@]}" | pick "  Settings   " "${#rows[@]}") || exit 0
   case "$choice" in
@@ -165,6 +195,9 @@ menu() {
     "$r_tp")
       if [ "$tp" = on ]; then touchpad_set off; notify "Touchpad" "off (Magic Trackpad and mouse still work)"
       else touchpad_set on; notify "Touchpad" "on"; fi ;;
+    "$r_lid")
+      if [ "$lid" = stay-on ]; then lid_set suspend && notify "Lid close" "suspend"
+      else lid_set stay-on && notify "Lid close" "stay on: the laptop keeps running with the lid shut, until you switch it back or log out"; fi ;;
     "$r_night")
       [ "$step" -ge 0 ] || { notify "Night light" "wlsunset is not running"; exit 1; }
       local sub target i
@@ -185,5 +218,11 @@ case "${1:-menu}" in
     # exec_always: a sway reload re-enabled the touchpad from the config.
     [ "$(cat "$TOUCHPAD_STATE" 2>/dev/null)" = off ] && touchpad_set off
     exit 0 ;;
-  *) echo "usage: sway-settings [menu|reapply]" >&2; exit 2 ;;
+  lid)
+    case "${2:-status}" in
+      status) lid_state ;;
+      stay-on | suspend) lid_set "$2" ;;
+      *) echo "usage: sway-settings lid [status|stay-on|suspend]" >&2; exit 2 ;;
+    esac ;;
+  *) echo "usage: sway-settings [menu|reapply|lid [status|stay-on|suspend]]" >&2; exit 2 ;;
 esac

@@ -1047,6 +1047,52 @@ ow_run "$ow_on" 1
 grep -q '^logger.*kanshictl' "$owlog" || bad "output-wake says nothing about a kanshictl that failed: $(cat "$owlog")"
 ok "output-wake reloads kanshi after the resume"
 
+# ── sway-settings lid: a closed lid suspends unless this user said otherwise ─
+# 2026-11-29: logind's "docked" rule ignored a closed lid while a monitor stood
+# connected, and the user asked for suspend as the default with a switch in the
+# settings menu. The switch is a user unit that holds a handle-lid-switch
+# inhibitor: it dies with the login, so a reboot or a logout suspends again.
+ss=$(script sway-settings)
+ssfakes=$work/settings-fakes
+sslog=$work/settings.log
+mkdir -p "$ssfakes" "$work/settings-bare"
+# shellcheck disable=SC2016 # the fakes expand these when they run, not here
+printf '#!/bin/sh\necho "systemctl $*" >>"$FAKE_LOG"\ncase "$*" in *is-active*) exit "${FAKE_ACTIVE_RC:-3}" ;; esac\nexit "${FAKE_SYSTEMCTL_RC:-0}"\n' >"$ssfakes/systemctl"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "systemd-run $*" >>"$FAKE_LOG"\nexit "${FAKE_RUN_RC:-0}"\n' >"$ssfakes/systemd-run"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "notify-send $*" >>"$FAKE_LOG"\n' >"$ssfakes/notify-send"
+chmod +x "$ssfakes/systemctl" "$ssfakes/systemd-run" "$ssfakes/notify-send"
+sed '/^export PATH=/d' "$ss" >"$work/settings-bare/sway-settings"
+chmod +x "$work/settings-bare/sway-settings"
+ss=$work/settings-bare/sway-settings
+ss_run() { # ss_run ACTIVE_RC ARGS...: sets ss_rc and ss_out, fills $sslog
+  local active=$1
+  shift
+  : >"$sslog"
+  ss_out=$(FAKE_LOG=$sslog FAKE_ACTIVE_RC=$active PATH=$ssfakes:$PATH "$ss" "$@" </dev/null 2>&1)
+  ss_rc=$?
+}
+ss_run 3 lid status
+[ "$ss_out" = suspend ] && [ $ss_rc = 0 ] || bad "sway-settings lid status with no inhibitor unit says [$ss_out] ($ss_rc), not suspend"
+ss_run 0 lid status
+[ "$ss_out" = stay-on ] && [ $ss_rc = 0 ] || bad "sway-settings lid status with the inhibitor unit active says [$ss_out] ($ss_rc), not stay-on"
+ss_run 3 lid stay-on
+[ $ss_rc = 0 ] || bad "sway-settings lid stay-on exits $ss_rc"
+grep -q '^systemd-run --user .*--unit=ravnix-lid-stay-on .*systemd-inhibit --what=handle-lid-switch ' "$sslog" || bad "sway-settings lid stay-on did not start a user unit that holds a handle-lid-switch inhibitor: $(cat "$sslog")"
+ss_run 0 lid stay-on
+[ $ss_rc = 0 ] || bad "sway-settings lid stay-on exits $ss_rc when it is already on"
+! grep -q '^systemd-run' "$sslog" || bad "sway-settings lid stay-on started a second unit while one is active: $(cat "$sslog")"
+ss_run 0 lid suspend
+grep -q '^systemctl --user stop ravnix-lid-stay-on.service$' "$sslog" || bad "sway-settings lid suspend did not stop the inhibitor unit: $(cat "$sslog")"
+ss_run 3 lid suspend
+[ $ss_rc = 0 ] || bad "sway-settings lid suspend exits $ss_rc when nothing is on"
+FAKE_RUN_RC=1 ss_run 3 lid stay-on
+[ $ss_rc != 0 ] || bad "sway-settings lid stay-on exits 0 though systemd-run failed, and the lid would still suspend"
+ss_run 3 lid frobnicate
+[ $ss_rc = 2 ] || bad "sway-settings lid with an unknown word exits $ss_rc, not 2"
+ok "sway-settings lid"
+
 # The decoys, called waybar and swaylock like the real programs, were in reach of
 # every kill and signal above and must have survived them all.
 kill -0 "$decoy_waybar" 2>/dev/null || bad "a process called waybar was killed or signalled: the scripts do not stay with WAYBAR_MATCH"
