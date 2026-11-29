@@ -605,6 +605,51 @@ in
       };
     }
 
+    # Yazi's corners, the second half (packages/yazi-square has the popups).
+    # Yazi draws the status bar, the tabs and the row under the cursor with
+    # Nerd Font half circles (U+E0B6 and U+E0B4), and the catppuccin flavor
+    # sets the status bar's again, so they come out rounded. catppuccin/nix
+    # installs the flavor as theme.toml itself, which programs.yazi.theme
+    # would collide with, so this rewrites that one file: the caps go, and the
+    # tab separators and the indicator padding, which the flavor leaves to
+    # yazi's rounded defaults, are set to nothing. The build fails when a cap
+    # is left or a key is missing or doubled.
+    (
+      { config, ... }:
+      let
+        cfg = config.catppuccin;
+        flavorFile = "${cfg.sources.yazi}/${cfg.yazi.flavor}/catppuccin-${cfg.yazi.flavor}-${cfg.yazi.accent}.toml";
+        squareTheme =
+          pkgs.runCommand "yazi-theme-square.toml"
+            {
+              nativeBuildInputs = [
+                pkgs.gnused
+                pkgs.gnugrep
+              ];
+            }
+            ''
+              sed -e 's/\xee\x82\xb6//g' -e 's/\xee\x82\xb4//g' \
+                -e '/^\[tabs\]/a sep_inner = { open = "", close = "" }' \
+                -e '/^\[tabs\]/a sep_outer = { open = "", close = "" }' \
+                -e '/^\[indicator\]/a padding = { open = "", close = "" }' \
+                ${flavorFile} > $out
+              if grep -qP '\xee\x82[\xb4\xb6]' $out; then
+                echo "yazi theme: a half-circle cap is left" >&2; exit 1
+              fi
+              for key in sep_inner sep_outer padding sep_left sep_right; do
+                [ "$(grep -c "^$key *=" $out)" = 1 ] || {
+                  echo "yazi theme: $key is missing or doubled" >&2; exit 1
+                }
+              done
+            '';
+      in
+      {
+        xdg.configFile."yazi/theme.toml" = lib.mkIf (
+          cfg.enable && cfg.yazi.enable && config.programs.yazi.enable
+        ) { source = lib.mkForce squareTheme; };
+      }
+    )
+
     # Helium's native-messaging hosts (see nativeHostsDir above).
     (
       { config, lib, ... }:

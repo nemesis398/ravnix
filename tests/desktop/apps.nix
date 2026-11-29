@@ -523,6 +523,7 @@ pkgs.runCommand "desktop-apps"
     # The Sway config as generated, which the bindings and the login layout
     # read, and the one place that names the apps by their .desktop id.
     swayConfig = hm.xdg.configFile."sway/config".source;
+    yaziTheme = hm.xdg.configFile."yazi/theme.toml".source;
     closureStorePaths = "${closure}/store-paths";
     closureRegistration = "${closure}/registration";
     systemToplevel = "${config.system.build.toplevel}";
@@ -538,6 +539,15 @@ pkgs.runCommand "desktop-apps"
     while IFS= read -r line; do
       [ -n "$line" ] && fail "$line"
     done < "$evalFailuresPath"
+
+    # --- yazi's theme has no rounded cap (U+E0B6, U+E0B4) and sets the
+    # separators and the indicator padding the flavor leaves to yazi's defaults
+    if grep -qP '\xee\x82[\xb4\xb6]' "$yaziTheme"; then
+      fail "yazi's theme.toml still has a half-circle cap, which is a rounded corner"
+    fi
+    for key in sep_inner sep_outer padding sep_left sep_right; do
+      [ "$(grep -c "^$key *=" "$yaziTheme")" = 1 ] || fail "yazi's theme.toml has no single $key"
+    done
 
     # --- every app resolves on PATH or as a .desktop file
     while IFS= read -r line; do
