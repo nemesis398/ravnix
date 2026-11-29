@@ -767,7 +767,7 @@ exec wl-paste --type image --watch cliphist store
 # app_id follows the rule above.
 set $layout-browser 1  helium                          "$browser"
 set $layout-term    2  com.mitchellh.ghostty           "$work"
-set $layout-notes   3  obsidian                        "$notes"
+set $layout-notes   3  md.obsidian.Obsidian           "$notes"
 set $layout-music   10 chrome-music.apple.com__-Default "$music"
 #
 # What stands before sway-session-layout on the next line is nothing, or a

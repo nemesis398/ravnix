@@ -579,6 +579,12 @@ pkgs.runCommand "desktop-apps"
       [ -e "$profile/share/applications/$id.desktop" ] || fail "sway: gtk-launch $id: there is no $id.desktop in the profile"
     done
 
+    # The login layout finds a window by its exact app_id, which is what
+    # `swaymsg -t get_tree` reports, and for Obsidian that is the Flatpak-style
+    # md.obsidian.Obsidian. Plain `obsidian` never matches: the layout waits 30
+    # seconds, gives up, and never places the window.
+    grep -qE '^set +[$]layout-notes +3 +md[.]obsidian[.]Obsidian +' "$swayConfig" || fail "sway: the notes row of the login layout does not name Obsidian by its app_id md.obsidian.Obsidian, so the layout never finds its window"
+
     # Handy's launcher pins the iGPU through Mesa's EGL vendor file and RADV's
     # ICD file, and names no GPU by cardN (the numbers can swap between boots).
     # The script is read here, in the build, and not at evaluation.
