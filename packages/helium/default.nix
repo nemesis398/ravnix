@@ -191,9 +191,12 @@ let
   features = "UseOzonePlatform,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL";
 
   # Where Chromium looks for a Widevine library it did not bundle: a hint file
-  # in the profile, naming the directory.
+  # in the profile, naming the directory. Written beside it and renamed over
+  # it, so a hint that is a symlink (a profile copied from another machine can
+  # hold one into ~/.config/chromium) is replaced, not written through: a
+  # dangling one made no file, and Helium then found no library.
   widevineHint = lib.optionalString (widevineCdm != null) ''
-    --run 'hint="''${XDG_CONFIG_HOME:-$HOME/.config}/net.imput.helium/WidevineCdm"; { mkdir -p "$hint" && printf "{\"Path\":\"%s\"}" "${widevineCdm}/share/google/chrome/WidevineCdm" > "$hint/latest-component-updated-widevine-cdm"; } 2>/dev/null || true' \
+    --run 'hint="''${XDG_CONFIG_HOME:-$HOME/.config}/net.imput.helium/WidevineCdm"; { mkdir -p "$hint" && printf "{\"Path\":\"%s\"}" "${widevineCdm}/share/google/chrome/WidevineCdm" > "$hint/.hint.$$" && mv -f "$hint/.hint.$$" "$hint/latest-component-updated-widevine-cdm"; } 2>/dev/null || rm -f "$hint/.hint.$$" 2>/dev/null || true' \
   '';
 
   # DevTools in the theme, or nothing at all, so the stock build's wrapper

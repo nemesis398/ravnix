@@ -96,5 +96,31 @@ pkgs.runCommand "desktop-helium"
       || fail "Helium with the library does not start when its configuration directory cannot be written: '$got'"
     chmod u+w "$TMPDIR/ro"
 
+    # A hint that is a symlink, as a profile copied from another machine can
+    # hold (one into ~/.config/chromium, which is not there), is replaced by
+    # a file of its own: written through, the dangling link made no file and
+    # the browser found no library, and a live link would have rewritten the
+    # other browser's hint.
+    for kind in dangling live; do
+      cfg=$TMPDIR/stale-$kind
+      mkdir -p "$cfg/net.imput.helium/WidevineCdm" "$TMPDIR/other-$kind"
+      other=$TMPDIR/other-$kind/latest-component-updated-widevine-cdm
+      [ "$kind" = dangling ] || printf 'theirs' > "$other"
+      ln -s "$other" "$cfg/net.imput.helium/WidevineCdm/latest-component-updated-widevine-cdm"
+      XDG_CONFIG_HOME=$cfg HOME=$cfg ${withDrm}/bin/helium --version > /dev/null 2>&1 \
+        || fail "Helium does not start over a $kind hint link"
+      h=$cfg/net.imput.helium/WidevineCdm/latest-component-updated-widevine-cdm
+      [ -f "$h" ] && [ ! -L "$h" ] || fail "a $kind hint link is still a link, or gone: $(ls -l "$h" 2>&1)"
+      grep -q '"Path":"/nix/store/.*-widevine-cdm-.*/share/google/chrome/WidevineCdm"' "$h" \
+        || fail "over a $kind hint link, the hint names no library: $(cat "$h" 2>&1)"
+      if [ "$kind" = dangling ]; then
+        [ ! -e "$other" ] || fail "the wrapper wrote through the dangling link to $other"
+      else
+        [ "$(cat "$other")" = theirs ] || fail "the wrapper rewrote the hint the live link pointed at"
+      fi
+      [ -z "$(ls -A "$cfg/net.imput.helium/WidevineCdm" | grep -vx latest-component-updated-widevine-cdm)" ] \
+        || fail "the wrapper left a stray file beside the hint: $(ls -A "$cfg/net.imput.helium/WidevineCdm")"
+    done
+
     [ "$failed" = 0 ] && touch $out || exit 1
   ''

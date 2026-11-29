@@ -39,7 +39,11 @@ window of every web app (`modules/desktop/webapps.nix`).
   through a hint file, `WidevineCdm/latest-component-updated-widevine-cdm` in
   the profile, naming the directory; the wrapper writes it at every start, into
   `${XDG_CONFIG_HOME:-~/.config}/net.imput.helium`, which is where Helium keeps
-  its profile. Apple Music in a web app streams full tracks only under DRM
+  its profile. It writes a file beside the hint and renames it over the hint,
+  so a hint that is a symlink is replaced rather than written through: a
+  profile copied from another machine held one into `~/.config/chromium`,
+  which was not there, and Helium offered no Widevine until the link was
+  gone. Apple Music in a web app streams full tracks only under DRM
   (30-second previews otherwise), and Sidra, the Electron client it replaces,
   existed for that reason. `tests/desktop/helium.nix` proves both halves: a
   page asks for `com.widevine.alpha`, the build without the library is refused,
