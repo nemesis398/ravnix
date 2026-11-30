@@ -357,6 +357,59 @@ kill "$lockers_parent" 2>/dev/null
 wait "$lockers_parent" 2>/dev/null
 ok "keep-awake unlock handler, default pattern"
 
+# ── keep-awake hands swayidle to Sway ────────────────────────────────────────
+# swayidle has to be Sway's child: a child of whoever ran keep-awake shares
+# that one's environment and cgroup. energy-watch runs `keep-awake set off` on
+# every unplug, so its swayidle died with each restart of the watcher, and
+# kept the watcher's SWAYSOCK after a logout (2026-11-30: lock-screen's
+# swaymsg could not connect, and the lock came up without its image). So
+# keep-awake asks Sway to run it again, and only Sway's run starts swayidle;
+# without a Sway to ask, it starts swayidle itself. The script's own PATH
+# puts the real swaymsg and swayidle first, so the stand-ins come in through
+# SWAYMSG_BIN and SWAYIDLE_BIN; the pkill then looks for the stand-in's name
+# only, and a decoy called swayidle must survive it all.
+ka=$work/keep-awake
+mkdir -p "$ka/bin" "$ka/decoy"
+sh_path=$(command -v sh)
+# The single quotes are meant: the stand-ins expand $* and KA_SWAYMSG_RC
+# when they run.
+# shellcheck disable=SC2016
+printf '#!%s\nprintf "%%s\\n" "$*" >>"%s/swaymsg.log"\nexit "${KA_SWAYMSG_RC:-0}"\n' "$sh_path" "$ka" >"$ka/bin/swaymsg"
+printf '#!%s\nprintf "%%s\\n" "$*" >>"%s/swayidle.log"\n' "$sh_path" "$ka" >"$ka/bin/rt-swayidle"
+printf '#!%s\nwhile :; do sleep 1; done\n' "$sh_path" >"$ka/decoy/swayidle"
+chmod +x "$ka/bin/swaymsg" "$ka/bin/rt-swayidle" "$ka/decoy/swayidle"
+ka_env() { SWAYMSG_BIN=$ka/bin/swaymsg SWAYIDLE_BIN=$ka/bin/rt-swayidle "$@"; }
+"$ka/decoy/swayidle" &
+decoy_swayidle=$!
+ka_wait() { for _ in $(seq 50); do [ -s "$1" ] && return 0; sleep 0.1; done; return 1; }
+ka_run() { ka_env "$keep" "$@"; }
+rm -f "$XDG_RUNTIME_DIR/keep-awake"
+
+ka_run start || bad "keep-awake start fails with a Sway to hand swayidle to"
+sleep 0.5
+[ ! -e "$ka/swayidle.log" ] || bad "keep-awake started swayidle itself though Sway took the job: $(cat "$ka/swayidle.log")"
+[ "$(wc -l <"$ka/swaymsg.log" 2>/dev/null)" = 1 ] || bad "keep-awake did not ask Sway once: $(cat "$ka/swaymsg.log" 2>/dev/null)"
+handed=$(sed -n 's/^exec //p' "$ka/swaymsg.log" 2>/dev/null)
+if [ -z "$handed" ]; then
+  bad "keep-awake asked Sway for no exec: $(cat "$ka/swaymsg.log" 2>/dev/null)"
+else
+  # What Sway runs: through sh, as Sway does.
+  ka_env sh -c "$handed"
+  ka_wait "$ka/swayidle.log" || bad "Sway's run of keep-awake did not start swayidle: $handed"
+  grep -q 'lock-screen' "$ka/swayidle.log" || bad "the swayidle of Sway's run has no lock handler: $(cat "$ka/swayidle.log")"
+  [ "$(wc -l <"$ka/swaymsg.log")" = 1 ] || bad "Sway's run of keep-awake asked Sway again: $(cat "$ka/swaymsg.log")"
+fi
+
+rm -f "$ka/swaymsg.log" "$ka/swayidle.log"
+KA_SWAYMSG_RC=1 ka_run set on || bad "keep-awake set on fails without a Sway"
+ka_wait "$ka/swayidle.log" || bad "without a Sway to ask, keep-awake did not start swayidle itself"
+! grep -q 'timeout' "$ka/swayidle.log" || bad "keep-awake on started a swayidle with idle timeouts: $(cat "$ka/swayidle.log")"
+
+kill -0 "$decoy_swayidle" 2>/dev/null || bad "a process called swayidle was killed: keep-awake does not stay with SWAYIDLE_BIN"
+kill "$decoy_swayidle" 2>/dev/null
+wait "$decoy_swayidle" 2>/dev/null
+ok "keep-awake hands swayidle to Sway"
+
 # ── waybar-mode cycles full, focus, none ─────────────────────────────────────
 mode=$(script waybar-mode)
 printf '#!/bin/sh\necho launched >>"%s/launches"\n' "$XDG_RUNTIME_DIR" >"$stubs/waybar-launch"

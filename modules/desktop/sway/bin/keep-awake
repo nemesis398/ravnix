@@ -32,6 +32,15 @@
 # with the screens still off whenever the keypress `resume` missed (2026-11-04;
 # the reason is in output-wake).
 #
+# SWAYIDLE IS SWAY'S CHILD. keep-awake asks Sway to run it again
+# (`swaymsg exec`), and only that run starts swayidle, so swayidle has Sway's
+# environment and lives in Sway's cgroup, whoever called keep-awake. A
+# swayidle that energy-watch started (it runs `keep-awake set off` on every
+# unplug) died with each restart of the watcher, which left the screen without
+# an idle lock and a lock before sleep, and it kept the watcher's SWAYSOCK
+# after a logout, so lock-screen's swaymsg could not connect (2026-11-30).
+# Without a Sway to ask, keep-awake starts swayidle itself, as before.
+#
 # LOCKING goes through `lock-screen` (the backdrop tool), not a bare
 # `swaylock -f`: it locks over the backdrop image and redraws the wallpaper
 # after the unlock. It gives the image at most 2 s and falls back to plain
@@ -64,26 +73,38 @@ SUSPEND='! command -v energy >/dev/null || energy idle-suspend'
 # processes, so that a test can name the ones it started and touch no other
 # (tests/desktop/helpers/script-tests.sh).
 WAYBAR_MATCH=${WAYBAR_MATCH:-'^waybar( |$)'}
+# SWAYMSG_BIN and SWAYIDLE_BIN replace the two programs, whose packaged copies
+# come first on this script's PATH; the pkill below looks for SWAYIDLE_BIN's
+# name, so that a test reaches only its own stand-in.
+SWAYMSG_BIN=${SWAYMSG_BIN:-swaymsg}
+SWAYIDLE_BIN=${SWAYIDLE_BIN:-swayidle}
+SWAYIDLE_NAME=$(basename -- "$SWAYIDLE_BIN")
 # SC2016: the swayidle command lines are handed over as single-quoted strings on
 # purpose: swayidle runs each one through sh later, and $USER has to expand
 # there, in the session that runs it, not here.
 # shellcheck disable=SC2016
 launch_swayidle() {
-  pkill -x swayidle 2>/dev/null || true
+  # Sway runs `keep-awake start` again with KEEP_AWAKE_IN_SWAY set, and that run
+  # starts swayidle; the state file already says which mode.
+  if [ -z "${KEEP_AWAKE_IN_SWAY:-}" ] &&
+    "$SWAYMSG_BIN" exec "KEEP_AWAKE_IN_SWAY=1 exec $(printf '%q' "$(realpath -- "$0")") start" >/dev/null 2>&1; then
+    return 0
+  fi
+  pkill -x "$SWAYIDLE_NAME" 2>/dev/null || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    pgrep -x swayidle >/dev/null 2>&1 || break
+    pgrep -x "$SWAYIDLE_NAME" >/dev/null 2>&1 || break
     sleep 0.1
   done
   if on; then
     # keep-awake: no idle timeouts; still lock before sleep / on manual lock
-    setsid -f swayidle -w \
+    setsid -f "$SWAYIDLE_BIN" -w \
       before-sleep "$LOCK; $FIXCRTC" \
       after-resume 'output-wake' \
       lock         "$LOCK" \
       unlock       'pkill -u "$USER" -USR1 -f "${SWAYLOCK_MATCH:-^swaylock( |$)}"' >/dev/null 2>&1
   else
     # normal: the sway config's original idle behaviour
-    setsid -f swayidle -w \
+    setsid -f "$SWAYIDLE_BIN" -w \
       timeout 300  "$LOCK" \
       timeout 360  'swaymsg "output * power off"' \
       resume       'swaymsg "output * power on"; swaymsg "output * enable"' \
