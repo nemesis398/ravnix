@@ -563,7 +563,14 @@ in
     # unit has no PATH to give it.
     systemd.user.services.sway-game-mode = {
       description = ''Sway mode "game" while a game window has focus'';
-      partOf = [ "graphical-session.target" ];
+      # Part of sway-session.target as well: a logout stops it, while
+      # graphical-session.target stays active, and a unit that outlived the
+      # logout would keep the SWAYSOCK of the sway that is gone
+      # (tests/desktop/session-units.nix).
+      partOf = [
+        "graphical-session.target"
+        "sway-session.target"
+      ];
       after = [ "graphical-session.target" ];
       wantedBy = [ "sway-session.target" ];
       serviceConfig = {

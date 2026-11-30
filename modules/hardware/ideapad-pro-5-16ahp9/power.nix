@@ -145,7 +145,14 @@ in
   # is not setuid, and charge-mode would fail from its battery click.
   systemd.user.services.energy-watch = {
     description = "Energy settings watcher (refresh rate, keep-awake, focus bar)";
-    partOf = [ "graphical-session.target" ];
+    # Part of sway-session.target as well: a logout stops it, while
+    # graphical-session.target stays active, and a unit that outlived the
+    # logout would keep the SWAYSOCK of the sway that is gone
+    # (tests/desktop/session-units.nix).
+    partOf = [
+      "graphical-session.target"
+      "sway-session.target"
+    ];
     after = [ "graphical-session.target" ];
     wantedBy = [ "sway-session.target" ];
     enableDefaultPath = false;

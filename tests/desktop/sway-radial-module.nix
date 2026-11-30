@@ -220,8 +220,11 @@ let
       (unitOf plain).Install.WantedBy != [ "sway-session.target" ]
     ) "the unit is not wanted by sway-session.target"
     ++ lib.optional (
-      (unitOf plain).Unit.PartOf != [ "graphical-session.target" ]
-    ) "the unit is not part of graphical-session.target"
+      (unitOf plain).Unit.PartOf != [
+        "graphical-session.target"
+        "sway-session.target"
+      ]
+    ) "the unit is not part of graphical-session.target and sway-session.target"
     ++ lib.optional (
       lib.toList (unitOf plain).Service.Restart != [ "on-failure" ]
     ) "the unit does not restart on failure"

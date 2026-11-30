@@ -141,7 +141,14 @@ in
         systemd.user.services.sway-radial = {
           Unit = {
             Description = "Radial menu for the four-finger pinch";
-            PartOf = [ "graphical-session.target" ];
+            # Part of sway-session.target as well: a logout stops it, while
+            # graphical-session.target stays active, and a unit that outlived
+            # the logout would keep the SWAYSOCK of the sway that is gone
+            # (tests/desktop/session-units.nix).
+            PartOf = [
+              "graphical-session.target"
+              "sway-session.target"
+            ];
             After = [ "graphical-session.target" ];
             # The file is a link into the store, so a new menu is a new link
             # and the program's watch may or may not see it; a restart does.
