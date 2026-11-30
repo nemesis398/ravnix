@@ -9,9 +9,9 @@ call them by name.
 
 | Command | Does |
 | --- | --- |
-| `backdrop wallpaper` | draws the wallpaper of every active output, hands it to sway (`swaymsg output NAME bg PATH fill`), and makes sure each output has its lock image cached |
-| `backdrop lock-args` | prints swaylock's `-i OUTPUT:PATH` arguments, one per line, rendering a lock image first when its cache key changed; also names the outputs seen before that are not connected now, so a monitor docked while locked gets its image |
-| `backdrop render KIND OUT.png WxH SCALE` | one image to a file (`KIND` is `wall` or `lock`), for looking at a layout without touching the session; `WxH` is the physical size |
+| `backdrop wallpaper` | draws the wallpaper of every active output, hands it to sway (`swaymsg output NAME bg PATH fill`), and caches each output's lock image, drawn in the same pass from the same facts |
+| `backdrop lock-args` | prints swaylock's `-i OUTPUT:PATH` arguments, one per line, drawing the bare lock image first where none is cached; also names the outputs seen before that are not connected now, so a monitor docked while locked gets its image |
+| `backdrop render KIND OUT.png WxH SCALE` | one image to a file (`KIND` is `wall`, `lock` or `bare`), for looking at a layout without touching the session; `WxH` is the physical size |
 | `lock-screen` | `swaylock -f` over the images `lock-args` names, then, once unlocked, `backdrop wallpaper` once more |
 
 `modules/desktop/backdrop.nix` installs the package into the user's profile and
@@ -26,7 +26,8 @@ physical resolution (the lock ring's radius is logical too).
 | Image | Holds |
 | --- | --- |
 | wallpaper | Base, or the user's own picture scaled until it covers the output and cropped at the middle. On it: the ravnix mark in the middle and the phyllon mark in the top left corner, at the same size and both in the accent; the NixOS logo in Mauve and Blue (the two ravens' colors, whatever the accent) with the system facts, drawn through fastfetch, in the top right; and the user's tool logos, if any, in Surface1 and Surface2 alternately, spread evenly around the rest |
-| lock image | Base, or the same picture, and the ravnix mark alone, sized to sit inside the 110 px lock ring (its inner edge is at 105 px). It never runs fastfetch and never draws a logo, so nothing about the machine can be read on a locked screen |
+| lock image | the wallpaper without the facts: the same picture, marks, NixOS logo and tool logos in the same places, so no user, host, uptime or battery can be read on a locked screen. The ravnix mark sits inside the 110 px lock ring (its inner edge is at 105 px), and no tool logo comes near the ring. `backdrop wallpaper` draws it in the same pass as the wallpaper, because where the NixOS logo and the tool logos go depends on the facts |
+| bare lock image | Base, or the same picture, and the ravnix mark alone. `lock-args` draws it where no lock image is cached yet (a fresh cache, or a look that changed since the last wallpaper): it runs no fastfetch, so it fits in `lock-screen`'s 2 s, and it never replaces a lock image the wallpaper drew. The next wallpaper puts the whole lock image in its place |
 
 The NixOS logo is a vector, `assets/nixos-logomark.svg`, the logomark of
 NixOS/nixos-artwork (CC BY 4.0, credited in `AUTHORS`). Its two sets of arms
@@ -153,13 +154,18 @@ nix build .#checks.x86_64-linux.desktop-backdrop -L
   near one. 31 logos on the laptop's panel do not.
 - A narrow or portrait output gets the same layout in fractions of its size, so
   the marks and the facts can touch below about 700 px of width. The lock image
-  is not affected.
+  has no facts, so only its marks can touch.
 - Wide and combining characters are counted by their East Asian width, so a
   glyph that the font draws wider or narrower than that (an emoji, a Nerd Font
   icon from a fallback font) shifts the rest of its line.
 - A picture with bright areas under the facts is hard to read: the facts are drawn
   as they are, without a backing, because the style has none. The picture is the
   user's choice.
+- The lock image shows the tool logos and the NixOS logo, so a passer-by sees
+  which tools and which system the user works with; the facts stay off it.
+  Where the logos sit is the layout of the last wallpaper, so a change of the
+  tools reaches the lock at the next `backdrop wallpaper` (kanshi runs one on
+  every sway reload).
 - The lock image is made from the first frame of an animated picture, and its
   rotation follows the EXIF orientation.
 - `lock-screen` sends the output of the redraw after an unlock to nowhere, as

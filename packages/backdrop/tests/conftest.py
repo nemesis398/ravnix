@@ -378,3 +378,8 @@ def wall(shared):
 @pytest.fixture(scope="session")
 def lock(shared):
     return shared.render("lock")[0]
+
+
+@pytest.fixture(scope="session")
+def bare(shared):
+    return shared.render("bare")[0]

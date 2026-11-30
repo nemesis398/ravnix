@@ -325,11 +325,18 @@ def test_facts_with_no_logo_get_none(lab):
     assert not where(area, rgb(LOGO_LIGHT)).any() and not where(area, rgb(LOGO_DARK)).any()
 
 
-def test_the_lock_has_no_logo(lock):
-    # The lock holds the ravnix mark in the accent, which is Mauve here; the
-    # logo's other color is not on it, and nothing is outside the mark.
-    assert not where(lock, rgb(LOGO_LIGHT)).any()
-    assert not (lock[FIELD] != rgb("base")).any()
+def test_the_lock_has_the_logo_of_the_wallpaper(wall, lock):
+    # The lock keeps the logo where the wallpaper has it, to the pixel.
+    dark, light, both = arms(wall)
+    assert light.sum() > 20000
+    assert (lock[FIELD][both] == wall[FIELD][both]).all()
+
+
+def test_the_bare_lock_has_no_logo(bare):
+    # The bare lock holds the ravnix mark in the accent, which is Mauve here;
+    # the logo's other color is not on it, and nothing is outside the mark.
+    assert not where(bare, rgb(LOGO_LIGHT)).any()
+    assert not (bare[FIELD] != rgb("base")).any()
 
 
 def test_the_logo_does_not_move_when_a_fact_changes(lab):

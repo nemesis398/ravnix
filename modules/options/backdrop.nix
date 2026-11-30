@@ -20,8 +20,8 @@
         logo with the system facts in the top right.
 
         The marks and the facts are drawn on your picture as they are on Base,
-        and the lock image is the picture with the ravnix mark alone, which
-        sits inside the lock ring. A picture that is missing, unreadable or
+        and the lock image is the wallpaper without the facts, with the ravnix
+        mark inside the lock ring. A picture that is missing, unreadable or
         larger than 64 megapixels is replaced by the default, with one line in
         the journal.
       '';
@@ -32,8 +32,8 @@
       default = [ ];
       example = lib.literalExpression "[ ./backdrop-logos/odin.svg ./backdrop-logos/rust.svg ]";
       description = ''
-        SVG logos of the tools you work with, drawn on the wallpaper (never on
-        the lock image) in two Surface grays that alternate, spread evenly
+        SVG logos of the tools you work with, drawn on the wallpaper and the
+        lock image in two Surface grays that alternate, spread evenly
         around the marks and the facts. Each logo is drawn as a single-color
         shape, so its own colors do not matter, and fits a box of 88 by 44
         logical pixels. Mind each logo's license and trademark: ravnix ships

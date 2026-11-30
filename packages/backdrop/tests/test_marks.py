@@ -39,7 +39,7 @@ def assets(lab, ravnix_mark=None, phyllon=True):
         (lab.assets / "ravnix-mark.svg").write_bytes(ravnix_mark)
 
 
-def wordmark(lab, kind="lock"):
+def wordmark(lab, kind="bare"):
     """The image as it is without a ravnix mark: the wordmark."""
     plain = lab.root / "plain-assets"
     if not plain.exists():
@@ -65,34 +65,34 @@ def test_the_package_ships_the_mark_of_the_brand_guide():
 
 
 def test_the_shipped_mark_is_drawn_and_not_the_wordmark(lab):
-    for kind in ("lock", "wall"):
+    for kind in ("bare", "wall"):
         img, proc = lab.render(kind, name=kind + ".png")
         assert lab.journal(proc) == []
         assert (img != wordmark(lab, kind)).any(), kind
 
 
-def test_the_shipped_mark_reaches_as_far_as_the_phyllon_mark_inside_the_ring(lock):
-    r = reach(not_base(lock), W / 2, H / 2)
+def test_the_shipped_mark_reaches_as_far_as_the_phyllon_mark_inside_the_ring(bare):
+    r = reach(not_base(bare), W / 2, H / 2)
     assert 0.97 * MARK_REACH * S <= r <= 1.02 * MARK_REACH * S
     assert r <= RING_INNER * S
 
 
-def test_the_shipped_mark_has_its_eyes_cut_out(lock):
+def test_the_shipped_mark_has_its_eyes_cut_out(bare):
     # Each eye is Base in the middle and the accent a little outside it, in
     # all four directions, so the eyes show as holes and the ravens are the
     # right way round (the upper one looks left).
-    k = reach(not_base(lock), W / 2, H / 2) / TIP  # px per unit of the SVG
+    k = reach(not_base(bare), W / 2, H / 2) / TIP  # px per unit of the SVG
     for ex, ey in EYES:
         cx, cy = W / 2 + ex * k, H / 2 + ey * k
-        assert tuple(lock[round(cy), round(cx)]) == rgb("base"), (ex, ey)
+        assert tuple(bare[round(cy), round(cx)]) == rgb("base"), (ex, ey)
         for dx, dy in ((8, 0), (-8, 0), (0, 8), (0, -8)):
-            px = lock[round(cy + dy * k), round(cx + dx * k)]
+            px = bare[round(cy + dy * k), round(cx + dx * k)]
             assert tuple(px) == rgb("mauve"), (ex, ey, dx, dy)
 
 
 def test_the_shipped_mark_replaces_the_wordmark_in_the_accent(lab):
     assets(lab, DISC)
-    for kind in ("wall", "lock"):
+    for kind in ("wall", "bare"):
         img, proc = lab.render(kind, name=kind + ".png")
         assert lab.journal(proc) == []
         # A disc of 46 of the box's 100 units: solid at the center and at
@@ -110,7 +110,7 @@ def test_the_shipped_mark_is_drawn_in_one_color_whatever_it_says(lab):
         b'<rect width="100" height="50" fill="red"/><rect y="50" width="100" height="50" fill="lime"/></svg>'
     )
     assets(lab, colored)
-    img, _ = lab.render("lock")
+    img, _ = lab.render("bare")
     assert where(img, rgb("mauve")).sum() > 10000
     assert not where(img, (255, 0, 0)).any() and not where(img, (0, 255, 0)).any()
 
@@ -118,7 +118,7 @@ def test_the_shipped_mark_is_drawn_in_one_color_whatever_it_says(lab):
 def test_a_broken_mark_falls_back_to_the_wordmark_with_one_line(lab):
     default = wordmark(lab)
     assets(lab, b"<svg this is not xml")
-    img, proc = lab.render("lock")
+    img, proc = lab.render("bare")
     assert (img == default).all()
     lines = lab.journal(proc)
     assert len(lines) == 1 and "ravnix-mark.svg" in lines[0], lines
@@ -127,7 +127,7 @@ def test_a_broken_mark_falls_back_to_the_wordmark_with_one_line(lab):
 def test_an_empty_mark_falls_back_to_the_wordmark_with_one_line(lab):
     default = wordmark(lab)
     assets(lab, b"")
-    img, proc = lab.render("lock")
+    img, proc = lab.render("bare")
     assert (img == default).all()
     assert len(lab.journal(proc)) == 1
 
@@ -146,7 +146,7 @@ def test_a_missing_phyllon_mark_leaves_the_rest_of_the_wallpaper(lab):
 def test_a_mark_that_draws_nothing_falls_back_to_the_wordmark_with_one_line(lab):
     default = wordmark(lab)
     assets(lab, b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"/>')
-    img, proc = lab.render("lock")
+    img, proc = lab.render("bare")
     assert (img == default).all()
     lines = lab.journal(proc)
     assert len(lines) == 1 and "ravnix-mark.svg" in lines[0], lines
@@ -163,9 +163,9 @@ def test_the_lock_image_is_made_again_when_the_mark_ships(lab):
 def test_the_wordmark_is_in_the_font_of_the_theme(lab):
     # Another family changes the shape of the mark; the corners stay on the circle.
     assets(lab)
-    a, _ = lab.render("lock", name="a.png")
+    a, _ = lab.render("bare", name="a.png")
     lab.write_config(font="DejaVu Sans")
-    b, _ = lab.render("lock", name="b.png")
+    b, _ = lab.render("bare", name="b.png")
     assert (a != b).any()
     r = reach(not_base(b), W / 2, H / 2)
     assert 0.93 * MARK_REACH * S <= r <= RING_INNER * S

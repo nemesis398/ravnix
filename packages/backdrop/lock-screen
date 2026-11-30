@@ -3,8 +3,10 @@
 # wallpaper so its fastfetch panel is current. Called by keep-awake's swayidle
 # (lock, timeout, before-sleep) in place of a bare `swaylock -f`.
 #
-# Locking never waits on the image: backdrop gets 2 s, and if it fails, is
-# missing or is slow, swaylock starts without an image (flat Base). If swaylock
+# The image is the wallpaper without its facts, which `backdrop wallpaper`
+# keeps cached; where it has not yet, backdrop draws the bare one, the mark
+# alone. Locking never waits on the image: backdrop gets 2 s, and if it fails,
+# is missing or is slow, swaylock starts without an image (flat Base). If swaylock
 # rejects the image arguments, it is tried once more without them. What
 # backdrop says on stderr goes to ours, which is the journal under sway.
 

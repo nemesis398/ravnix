@@ -2,13 +2,15 @@
 # backdrop: draws the desktop wallpaper and the swaylock image, Catppuccin Mocha.
 #
 #   backdrop wallpaper   render the full image per active output, hand it to swaybg
-#                        (through sway), then make sure each has its lock image cached
+#                        (through sway), then cache each output's lock image, drawn
+#                        in the same pass
 #   backdrop lock-args   print swaylock's `-i output:path` args, one per line,
-#                        rendering a lock image first if its cache key changed;
+#                        rendering the bare lock image first where none is cached;
 #                        also names every output seen before that is not connected
 #                        now, so one docked while locked gets its image too
-#   backdrop render KIND OUT.png WxH SCALE   one image to a file (KIND wall|lock),
-#                        for looking at a layout without touching the session
+#   backdrop render KIND OUT.png WxH SCALE   one image to a file (KIND
+#                        wall|lock|bare), for looking at a layout without touching
+#                        the session
 #
 # The wallpaper is Base, or the user's own image scaled until it covers the
 # output. On it: the ravnix mark in the middle, the phyllon mark top left at the
@@ -24,10 +26,18 @@
 # glyphs stay. The swatches of the Palette row, and the glyph logo when it
 # stays, are rectangles on whole pixels (draw_block) so that they meet without
 # a seam. The Palette row shows all eight of the terminal's colors, the state
-# hues among them: it is a picture of the terminal's colors, not a state. The
-# lock image is Base (or the same image) and the ravnix mark alone, sized to
-# sit inside swaylock's ring, so nothing about the machine can be read on a
-# locked screen. It never runs fastfetch and never draws a logo.
+# hues among them: it is a picture of the terminal's colors, not a state.
+#
+# The lock image is the wallpaper as it is before the facts are drawn on it:
+# the same picture, marks, NixOS logo and tool logos in the same places, and no
+# facts, so that no user, host, uptime or battery can be read on a locked
+# screen. Where the NixOS logo goes and where the tool logos may go depends on
+# the facts, so `wallpaper` draws the lock image in the same pass, from the same
+# facts, and lock-args only names it. Where there is none yet (a fresh cache, or
+# a look that changed since the last wallpaper), lock-args draws the bare lock
+# image: Base (or the picture) and the ravnix mark alone. It runs no fastfetch,
+# so it fits in lock-screen's 2 s. The ravnix mark is sized to sit inside
+# swaylock's ring, and no tool logo comes near it (OBSTACLE_GAP).
 #
 # The ravnix mark is assets/ravnix-mark.svg, a copy of the brand guide's
 # one-color mark. When it is missing, cannot be read or draws nothing, the
@@ -137,7 +147,7 @@ MAX_IMAGE_PIXELS = 64_000_000
 # The largest output and scale that render() draws.
 MAX_SIDE, MAX_SCALE = 16384, 8
 
-USAGE = "usage: backdrop wallpaper | lock-args | render wall|lock OUT.png WxH SCALE"
+USAGE = "usage: backdrop wallpaper | lock-args | render wall|lock|bare OUT.png WxH SCALE"
 
 
 class Fail(Exception):
@@ -915,13 +925,17 @@ def panel_boxes(lines, px, py, advance, line_h, width):
 # --- One image -------------------------------------------------------------------
 
 
-def render(kind, path, width, height, scale, theme, image, tools, assets):
+def draw(bare, width, height, scale, theme, image, tools, assets):
+    # (wall, lock): the wallpaper and the lock image as surfaces. The lock image
+    # is the wallpaper before the facts are drawn on it, with the ravnix mark.
+    # When bare, wall is None and the lock image is the background and the
+    # ravnix mark alone, and the facts are never asked for.
     surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
     cr = cairo.Context(surface)
     cr.set_source_rgba(*rgb(theme.base))
     cr.paint()
 
-    # The image and the buffer behind it; both live until the surface is written.
+    # The image and the buffer behind it; both live until it is painted.
     loaded = load_image(image, theme) if image is not None else None
     if loaded is not None:
         draw_image(cr, loaded[0], width, height)
@@ -932,54 +946,83 @@ def render(kind, path, width, height, scale, theme, image, tools, assets):
     corner = (margin + size / 2, margin + size / 2)
     mark = ravnix_mark(assets)
 
-    if kind == "wall":
-        lines = facts(theme)
-        # The logo of the facts is the vector, when there is one: the block
-        # glyphs come out of the lines and the vector takes their place.
-        logo, found, extent = None, [], None
-        split, cells_of_logo, split_extent = take_logo(lines)
-        if cells_of_logo:
-            logo = nixos_logo(assets, theme)
-            if logo is not None:
-                lines, found, extent = split, cells_of_logo, split_extent
-        px, py, fsize = PANEL_X * width, PANEL_Y * height, PANEL_FONT * height
-        fsize, advance, line_h = fit_panel(cr, theme, lines, px, width, fsize)
-        box = logo_box(found, round(px), round(py), advance, line_h) if found else None
-        rect = None
-        if box is not None:
-            col, first, last = extent
-            rect = logo_rect(logo, box, (round(px) + col * advance, round(py) + first * line_h,
-                                         round(py) + (last + 1) * line_h))
-        usable = load_tools(tools)
-        if usable:
-            obstacles = [(*center, size / 2), (*corner, size / 2)]
-            panel = panel_boxes(lines, px, py, advance, line_h, width)
-            if box is not None:
-                panel.append((box[0], box[1], width, box[3]))
-            spots = tool_spots(len(usable), width, height, obstacles, panel, scale)
-            if len(spots) < len(usable):
-                log(f"no room for {len(usable) - len(spots)} of the {len(usable)} tool logos")
-            for i, ((handle, ink), (x, y)) in enumerate(zip(usable, spots, strict=False)):
-                draw_tool(cr, handle, ink, x, y, scale, theme.surface1 if i % 2 else theme.surface2)
-        try:
-            phyllon = svg_handle((assets / "phyllon-mark.svg").read_bytes())
-            draw_mark_svg(cr, phyllon, *corner, size, theme.accent)
-        except (OSError, GLib.Error) as e:
-            log(f"cannot draw the phyllon mark: {first_line(e)}")
-        if rect is not None:
-            draw_logo(cr, logo, rect)
-        draw_panel(cr, theme, lines, px, py, fsize)
+    if bare:
+        draw_ravnix(cr, theme, *center, scale, mark)
+        surface.flush()
+        return None, surface
 
+    lines = facts(theme)
+    # The logo of the facts is the vector, when there is one: the block
+    # glyphs come out of the lines and the vector takes their place.
+    logo, found, extent = None, [], None
+    split, cells_of_logo, split_extent = take_logo(lines)
+    if cells_of_logo:
+        logo = nixos_logo(assets, theme)
+        if logo is not None:
+            lines, found, extent = split, cells_of_logo, split_extent
+    px, py, fsize = PANEL_X * width, PANEL_Y * height, PANEL_FONT * height
+    fsize, advance, line_h = fit_panel(cr, theme, lines, px, width, fsize)
+    box = logo_box(found, round(px), round(py), advance, line_h) if found else None
+    rect = None
+    if box is not None:
+        col, first, last = extent
+        rect = logo_rect(logo, box, (round(px) + col * advance, round(py) + first * line_h,
+                                     round(py) + (last + 1) * line_h))
+    usable = load_tools(tools)
+    if usable:
+        obstacles = [(*center, size / 2), (*corner, size / 2)]
+        panel = panel_boxes(lines, px, py, advance, line_h, width)
+        if box is not None:
+            panel.append((box[0], box[1], width, box[3]))
+        spots = tool_spots(len(usable), width, height, obstacles, panel, scale)
+        if len(spots) < len(usable):
+            log(f"no room for {len(usable) - len(spots)} of the {len(usable)} tool logos")
+        for i, ((handle, ink), (x, y)) in enumerate(zip(usable, spots, strict=False)):
+            draw_tool(cr, handle, ink, x, y, scale, theme.surface1 if i % 2 else theme.surface2)
+    try:
+        phyllon = svg_handle((assets / "phyllon-mark.svg").read_bytes())
+        draw_mark_svg(cr, phyllon, *corner, size, theme.accent)
+    except (OSError, GLib.Error) as e:
+        log(f"cannot draw the phyllon mark: {first_line(e)}")
+    if rect is not None:
+        draw_logo(cr, logo, rect)
+
+    # Everything so far is on both images; the facts go on the wallpaper only.
+    lock = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+    lcr = cairo.Context(lock)
+    surface.flush()
+    lcr.set_source_surface(surface, 0, 0)
+    lcr.paint()
+    draw_ravnix(lcr, theme, *center, scale, mark)
+    lock.flush()
+
+    draw_panel(cr, theme, lines, px, py, fsize)
     draw_ravnix(cr, theme, *center, scale, mark)
     surface.flush()
-    write_png(surface, Path(path))
+    return surface, lock
 
 
-def write_png(surface, path):
+def render(kind, path, width, height, scale, theme, image, tools, assets):
+    # One image to a file: kind is wall, lock or bare.
+    wall, lock = draw(kind == "bare", width, height, scale, theme, image, tools, assets)
+    write_png(wall if kind == "wall" else lock, Path(path))
+
+
+def write_png(surface, path, replace=True):
+    # Whole or not at all. Without replace, a file already at path stays: the
+    # bare lock image must never land on the lock image a wallpaper has just
+    # drawn.
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         surface.write_to_png(str(tmp))
-        tmp.replace(path)
+        if replace:
+            tmp.replace(path)
+        else:
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                pass
+            tmp.unlink()
     except (OSError, cairo.Error) as e:
         tmp.unlink(missing_ok=True)
         raise Fail(f"cannot write {path}: {getattr(e, 'strerror', None) or e}") from None
@@ -1000,9 +1043,11 @@ def outputs():
 
 
 def lock_key(width, height, scale, config, image, assets):
-    # Anything that changes the lock image: this script, the look, the user's
-    # image and the ravnix mark. Not the tools, the facts or the phyllon mark:
-    # the lock image holds none of them.
+    # What the bare lock image is drawn from: this script, the look, the user's
+    # image and the ravnix mark. A change of any of them shows on the next lock
+    # even before the next wallpaper. The tools, the facts, the phyllon mark and
+    # the NixOS logo are not in it: every wallpaper draws the lock image afresh,
+    # and kanshi runs one on every sway reload, which a change of them comes with.
     h = hashlib.sha256(f"{width}x{height}@{scale}".encode())
     h.update(Path(__file__).read_bytes())
     look = {k: config.get(k) for k in ("palette", "accent", "font", "image")}
@@ -1080,13 +1125,18 @@ class Look:
     def render(self, kind, path, w, h, s):
         render(kind, path, w, h, s, self.theme, self.image, self.tools, self.assets)
 
+    def draw(self, w, h, s, bare=False):
+        return draw(bare, w, h, s, self.theme, self.image, self.tools, self.assets)
+
     def lock_path(self, w, h, s):
         return CACHE / f"lock-{lock_key(w, h, s, self.config, self.image, self.assets)}.png"
 
     def lock_image(self, w, h, s):
+        # The cached lock image, or the bare one where there is none.
         path = self.lock_path(w, h, s)
         if not path.exists():
-            self.render("lock", path, w, h, s)
+            _, bare = self.draw(w, h, s, bare=True)
+            write_png(bare, path, replace=False)
         return path
 
 
@@ -1125,10 +1175,13 @@ def cmd_wallpaper(look):
     with open(CACHE / "wallpaper.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         active = outputs()
+        locks = []
         for name, w, h, s in active:
             # A new file name every time, so swaybg is sure to load the new image.
             path = CACHE / f"wall-{name}-{os.getpid()}.png"
-            look.render("wall", path, w, h, s)
+            wall, lock = look.draw(w, h, s)
+            write_png(wall, path)
+            locks.append((look.lock_path(w, h, s), lock))
             try:
                 subprocess.run(["swaymsg", "output", name, "bg", str(path), "fill"],
                                capture_output=True, text=True, check=True, timeout=5)
@@ -1139,11 +1192,12 @@ def cmd_wallpaper(look):
                     old.unlink(missing_ok=True)
         # kanshi runs this on every docking, so the lock image of a monitor
         # exists before the next lock and lock-args never has to render it in
-        # its budget. After the wallpapers, so a docking shows its background
-        # without waiting.
+        # its budget. Written after the wallpapers, so a docking shows its
+        # background without waiting, and every time, as the facts it was laid
+        # out from may have moved the logos.
         seen = remember(active)
-        for _, w, h, s in active:
-            look.lock_image(w, h, s)
+        for path, lock in locks:
+            write_png(lock, path)
         prune_lock_images(look, seen)
         prune_stale_temporaries()
 
@@ -1166,7 +1220,7 @@ def main(argv):
         run, args = cmd_wallpaper, ()
     elif argv == ["lock-args"]:
         run, args = cmd_lock_args, ()
-    elif len(argv) == 5 and argv[0] == "render" and argv[1] in ("wall", "lock"):
+    elif len(argv) == 5 and argv[0] == "render" and argv[1] in ("wall", "lock", "bare"):
         run, args = cmd_render, tuple(argv[1:])
     else:
         raise Fail(USAGE, 2)

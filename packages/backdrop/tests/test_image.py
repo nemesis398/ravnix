@@ -85,9 +85,9 @@ def test_the_marks_and_the_facts_sit_on_the_image(lab):
     assert r >= 0.93 * MARK_REACH * S
 
 
-def test_the_lock_is_the_image_with_the_mark_alone(lab):
+def test_the_bare_lock_is_the_image_with_the_mark_alone(lab):
     lab.write_config(image=str(banded_png(lab.work / "square.png")))
-    img, _ = lab.render("lock")
+    img, _ = lab.render("bare")
     outside = ~window(img, **CENTER)
     assert (img[outside] == rgb("sky")).all(), "something but the image outside the mark"
     assert where(img, rgb("mauve")).sum() > 3000
@@ -100,7 +100,7 @@ def test_a_jpeg(lab):
     pb.fill((r << 24) | (g << 16) | (b << 8) | 0xFF)
     pb.savev(str(lab.work / "photo.jpg"), "jpeg", ["quality"], ["95"])
     lab.write_config(image=str(lab.work / "photo.jpg"))
-    img, proc = lab.render("lock")
+    img, proc = lab.render("bare")
     assert lab.journal(proc) == []
     sample = img[20:60, 20:60].reshape(-1, 3).mean(axis=0)
     assert np.abs(sample - np.array(rgb("lavender"))).max() < 6
@@ -110,7 +110,7 @@ def test_a_translucent_png_lands_on_base(lab):
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
     surf.write_to_png(str(lab.work / "clear.png"))  # fully transparent
     lab.write_config(image=str(lab.work / "clear.png"))
-    img, proc = lab.render("lock")
+    img, proc = lab.render("bare")
     assert lab.journal(proc) == []
     assert (img[0] == rgb("base")).all()
 
@@ -172,7 +172,7 @@ def unreadable(lab):
 
 
 @pytest.mark.parametrize("make", [garbage, truncated, empty, a_directory, huge, unreadable])
-@pytest.mark.parametrize("kind", ["wall", "lock"])
+@pytest.mark.parametrize("kind", ["wall", "lock", "bare"])
 def test_an_unusable_image_falls_back_with_one_line(lab, kind, make):
     default = lab.render(kind, name="default.png")[0]
     bad = make(lab)
@@ -189,7 +189,7 @@ def test_an_image_path_with_odd_characters(lab):
     odd = lab.work / "my wall 'paper' äö.png"
     banded_png(odd)
     lab.write_config(image=str(odd))
-    img, proc = lab.render("lock")
+    img, proc = lab.render("bare")
     assert lab.journal(proc) == []
     assert (img[0, 0] == rgb("sky")).all()
 

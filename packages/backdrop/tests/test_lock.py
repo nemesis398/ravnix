@@ -1,97 +1,134 @@
-"""backdrop render lock: the mark alone, inside swaylock's ring."""
+"""backdrop render lock: the wallpaper without its facts.
+
+The lock image is the wallpaper as it is before the facts are drawn on it: the
+same picture, the same marks, the same NixOS logo and the same tool logos in
+the same places, and none of the facts (the user, the host, the uptime, the
+battery), so that none of them can be read on a locked screen. `backdrop
+wallpaper` draws it in the same pass as the wallpaper, from the same facts, so
+the two agree; lock-args only names it."""
 
 import numpy as np
 
 from conftest import (
     H,
-    bbox,
+    LOGO_DARK,
+    LOGO_LIGHT,
     MARK_REACH,
     RING_INNER,
     S,
     W,
+    bbox,
+    blobs,
+    load_png,
     not_base,
     reach,
     rgb,
+    tinted,
     where,
+    window,
 )
 
-
-def test_the_mark_sits_inside_the_ring(lock):
-    r = reach(not_base(lock), W / 2, H / 2)
-    assert r <= RING_INNER * S, "the mark would run under the ring"
-    assert r >= 0.93 * MARK_REACH * S, "the mark is smaller than it should be"
+# swaylock's ring is 110 px out and 10 px thick (modules/desktop/swaylock.nix),
+# so it covers 105 to 115 px from the center, in logical px.
+RING_OUTER = 115
 
 
-def test_everything_outside_the_mark_is_base(lock):
-    ys, xs = np.nonzero(not_base(lock))
-    assert len(xs) > 3000
-    assert np.hypot(xs - W / 2, ys - H / 2).max() <= RING_INNER * S
-    # Base in every corner and along every edge: no fact, logo or clock.
-    edge = np.concatenate([lock[0], lock[-1], lock[:, 0], lock[:, -1]])
-    assert (edge == rgb("base")).all()
+def facts_diff(wall, lock):
+    """The mask of the pixels where the wallpaper and the lock differ."""
+    return np.any(wall != lock, axis=-1)
 
 
-def test_the_mark_is_centered_in_the_accent(lock):
-    accent = where(lock, rgb("mauve"))
-    assert accent.sum() > 3000
-    x0, y0, x1, y1 = bbox(not_base(lock))
-    assert abs((x0 + x1) / 2 - W / 2) < 0.03 * MARK_REACH * S
-    assert abs((y0 + y1) / 2 - H / 2) < 0.03 * MARK_REACH * S
+def test_the_lock_is_the_wallpaper_without_the_facts(lab):
+    lab.write_config(tools=lab.logos("bar", "disc", "tri", "bar", "disc"))
+    wall, _ = lab.render("wall")
+    lock, proc = lab.render("lock")
+    assert lab.journal(proc) == []
+    diff = facts_diff(wall, lock)
+    assert diff.sum() > 5000, "the facts are still on the lock"
+    # Where they differ, the lock is the background: the facts are gone and
+    # nothing else is.
+    assert (lock[diff] == rgb("base")).all()
+    # The facts sit right of the NixOS logo, top right; everything else, the
+    # logo among it, is the wallpaper's to the pixel.
+    logo = bbox(where(wall[: int(0.40 * H)], rgb(LOGO_LIGHT)) & ~diff[: int(0.40 * H)])
+    x0, y0, x1, y1 = bbox(diff)
+    assert x0 >= logo[2], "the lock lost part of the NixOS logo"
+    assert y1 <= 0.40 * H and x0 >= W // 2
 
 
-def test_nothing_but_the_accent_and_its_edges(lock):
-    # The only colors are Base, the accent and the blends between them.
-    base, accent = np.array(rgb("base")), np.array(rgb("mauve"))
-    ys, xs = np.nonzero(not_base(lock))
-    px = lock[ys, xs].astype(float)
-    # A blend of two colors lies on the segment between them.
-    t = (px - base) @ (accent - base) / ((accent - base) @ (accent - base))
-    off = np.abs(px - (base + np.outer(t, accent - base))).max()
-    assert off < 2.5, "a color other than the accent shows on the lock image"
+def test_the_lock_keeps_the_marks_the_logo_and_the_tools(lab):
+    lab.write_config(tools=lab.logos("bar", "disc", "tri", "bar", "disc"))
+    lock, _ = lab.render("lock")
+    # The phyllon mark top left, the NixOS logo top right, the ravnix mark in
+    # the middle.
+    assert where(lock[: int(0.40 * H), : int(0.45 * W)], rgb("mauve")).sum() > 3000
+    assert where(lock[: int(0.40 * H), W // 2 :], rgb(LOGO_LIGHT)).sum() > 20000
+    center = window(lock, cx=W / 2, cy=H / 2, half=130 * S)
+    assert where(lock, rgb("mauve"))[center].sum() > 3000
+    # All five tool logos, in the two Surface grays.
+    grays = where(lock, rgb("surface1")) | where(lock, rgb("surface2"))
+    assert len(blobs(grays)) == 5, blobs(grays)
 
 
-def test_no_phyllon_mark_no_logo_no_facts_on_the_lock(lock):
-    top_left = lock[: int(0.40 * H), : int(0.45 * W)]
-    top_right = lock[: int(0.40 * H), W // 2 :]
-    assert not not_base(top_left).any()
-    assert not not_base(top_right).any()
+def test_the_place_of_the_facts_is_empty_on_the_lock(wall, lock):
+    # Right of the NixOS logo, as far down as the facts go, the wallpaper has
+    # text and the lock has nothing at all (no tool logo goes there either).
+    top = slice(0, int(0.40 * H))
+    # Both colors of the arms: on the lock, no key and no swatch shares them.
+    arms = where(lock[top, W // 2 :], rgb(LOGO_DARK)) | where(lock[top, W // 2 :], rgb(LOGO_LIGHT))
+    right = W // 2 + bbox(arms)[2] + 2  # past its antialiased edge
+    text = bbox(tinted(wall[top, right:], rgb("text"), rgb("base")))
+    assert text is not None, "no facts on the wallpaper"
+    area = slice(0, text[3] + 1), slice(right, W)
+    assert not_base(wall[area]).sum() > 5000
+    assert not not_base(lock[area]).any()
 
 
-def test_facts_cannot_reach_the_lock(lab):
-    # The lock image never asks for the facts: with none to read, it still
-    # renders, and it is the same image.
-    plain, _ = lab.render("lock", name="a.png")
+def test_nothing_runs_under_swaylocks_ring(lock):
+    # Inside the ring's outer edge there is the ravnix mark and nothing else,
+    # and the mark stays inside the ring's inner edge.
+    near = window(lock, cx=W / 2, cy=H / 2, half=(RING_OUTER + 40) * S)
+    ys, xs = np.nonzero(not_base(lock) & near)
+    d = np.hypot(xs - W / 2, ys - H / 2)
+    assert d.max() <= RING_INNER * S or d[d > RING_INNER * S].min() > RING_OUTER * S
+    assert reach(not_base(lock) & window(lock, cx=W / 2, cy=H / 2, half=RING_OUTER * S), W / 2, H / 2) >= (
+        0.93 * MARK_REACH * S
+    )
+
+
+def test_wallpaper_draws_the_lock_image_from_the_same_facts(lab):
+    lab.write_config(tools=lab.logos("bar", "disc", "tri"))
+    lab.run("wallpaper")
+    [cached] = (lab.cache / "backdrop").glob("lock-*.png")
+    rendered, _ = lab.render("lock")
+    assert (load_png(cached) == rendered).all()
+
+
+def test_wallpaper_replaces_a_bare_lock_image(lab):
+    # A lock in a fresh cache gets the bare image, which needs no facts; the
+    # next wallpaper puts the whole lock image in its place.
+    first = lab.run("lock-args").stdout.splitlines()[1].split(":", 1)[1]
+    assert not where(load_png(first), rgb(LOGO_LIGHT)).any()
+    lab.run("wallpaper")
+    second = lab.run("lock-args").stdout.splitlines()[1].split(":", 1)[1]
+    assert second == first
+    assert where(load_png(second), rgb(LOGO_LIGHT)).sum() > 20000
+
+
+def test_lock_args_never_ask_for_the_facts(lab):
+    # lock-args has 2 s inside lock-screen: with no lock image cached, it draws
+    # the bare one, which runs no fastfetch. A missing facts file would say so
+    # on stderr if it were read.
     lab.extra_env["BACKDROP_FACTS"] = str(lab.work / "does-not-exist")
-    again, proc = lab.render("lock", name="b.png")
-    assert (plain == again).all()
+    proc = lab.run("lock-args")
     assert lab.journal(proc) == []
 
 
-def test_tools_do_not_reach_the_lock(lab):
-    plain, _ = lab.render("lock", name="a.png")
-    lab.write_config(tools=lab.logos("bar", "disc", "tri"))
-    with_tools, _ = lab.render("lock", name="b.png")
-    assert (plain == with_tools).all()
-
-
-def test_accent_follows_the_option(lab):
-    lab.write_config(accent="teal")
-    img, _ = lab.render("lock")
-    assert where(img, rgb("teal")).sum() > 3000
-    assert not where(img, rgb("mauve")).any()
-
-
-def test_the_mark_scales_with_the_output(lab):
-    img, _ = lab.render("lock", size=(2560, 1600), scale=2)
-    assert img.shape == (1600, 2560, 3)
-    r = reach(not_base(img), 1280, 800)
-    assert 0.93 * MARK_REACH * 2 <= r <= RING_INNER * 2
-
-
-def test_the_mark_stays_inside_the_ring_at_every_scale(lab):
-    for scale in (1, 1.25, 1.5, 1.75, 3):
-        size = (int(1000 * scale), int(700 * scale))
-        img, _ = lab.render("lock", size=size, scale=scale, name="s%s.png" % scale)
-        r = reach(not_base(img), size[0] / 2, size[1] / 2)
-        assert r <= RING_INNER * scale, scale
-        assert r >= 0.9 * MARK_REACH * scale, scale
+def test_lock_args_leave_the_wallpapers_lock_image_alone(lab):
+    # The bare image is only ever written where there is none: once the
+    # wallpaper has drawn the lock image, lock-args do not put it back.
+    lab.run("wallpaper")
+    [cached] = (lab.cache / "backdrop").glob("lock-*.png")
+    before = cached.read_bytes()
+    lab.run("lock-args")
+    assert cached.read_bytes() == before
