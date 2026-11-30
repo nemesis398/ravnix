@@ -11,6 +11,13 @@
 # still holds. Everything else keeps rbw's agent; commit signing goes
 # through SSH_AUTH_SOCK and is not touched.
 #
+# A keepalive every 30 s keeps the connection through a long pre-push hook.
+# git connects before it runs the hook, and ravnix's hook runs the full gate:
+# eight minutes and more with every check cached, during which nothing went
+# over the connection, until it was gone and git died writing the push with
+# exit 141 (SIGPIPE) and no message at all. Three unanswered keepalives, 90 s,
+# end a connection that is really dead.
+#
 # Over ssh only. An HTTPS remote of github.com authenticates with gh's
 # token, through the credential helper programs.gh installs (modules/common/
 # git.nix), once `gh auth login` has run: such a push needs no key at all.
@@ -77,6 +84,8 @@ let
         ControlMaster auto
         ControlPath /run/user/%i/ssh-git-%C
         ControlPersist 10m
+        ServerAliveInterval 30
+        ServerAliveCountMax 3
     '';
   sshConfig = pkgs.writeText "ravnix-git-hosts.conf" (pin "Match host" + pin "Match final host");
 in

@@ -97,7 +97,7 @@ pkgs.runCommand "laptop-git-hosts"
     cp config plain
     printf 'Host gitalias\n  HostName %s\n' "$first" >>plain
     printf 'Host gitfallback\n  HostName %s\n  IdentityAgent /run/user/1000/fallback.sock\n  IdentitiesOnly no\n  ControlPath none\n' "$first" >>plain
-    { cat plain; printf 'Host *\n  IdentityAgent /run/user/1000/star.sock\n  IdentitiesOnly no\n  ControlMaster no\n  ControlPath ~/.ssh/master-%%r@%%n:%%p\n  ControlPersist no\n  ForwardAgent yes\n'; } >star
+    { cat plain; printf 'Host *\n  IdentityAgent /run/user/1000/star.sock\n  IdentitiesOnly no\n  ControlMaster no\n  ControlPath ~/.ssh/master-%%r@%%n:%%p\n  ControlPersist no\n  ForwardAgent yes\n  ServerAliveInterval 0\n  ServerAliveCountMax 1\n'; } >star
     { cat plain; printf 'Host %s\n  IdentityAgent /run/user/1000/named.sock\n  IdentitiesOnly no\n  ControlMaster no\n  ForwardAgent yes\n' ${lib.escapeShellArg (toString hosts)}; } >named
     chmod 600 config plain star named inc-* 2>/dev/null || true
     g() { local f=$1; shift; ssh -G -F "$PWD/$f" "$@" 2>&1 || echo "ssh -G failed: $?"; }
@@ -122,6 +122,11 @@ pkgs.runCommand "laptop-git-hosts"
           grep -qx 'controlmaster auto' <<<"$got" || fail "${n}: no ControlMaster: $(grep '^controlmaster' <<<"$got")"
           grep -qx 'controlpersist 600' <<<"$got" || fail "${n}: ControlPersist is not 10 minutes"
           grep -q '^controlpath /run/user/' <<<"$got" || fail "${n}: the ControlPath is not in the runtime directory: $(grep '^controlpath' <<<"$got")"
+          # The connection stays alive through a long pre-push hook: git
+          # connects before the hook, and a gate of eight minutes and more
+          # left it idle until it was gone, so the push died with exit 141.
+          grep -qx 'serveraliveinterval 30' <<<"$got" || fail "${n}: no keepalive every 30 s: $(grep '^serveralive' <<<"$got")"
+          grep -qx 'serveralivecountmax 3' <<<"$got" || fail "${n}: ServerAliveCountMax is not 3: $(grep '^serveralivecountmax' <<<"$got")"
         ''
       ) cases
     ) (lib.attrNames variants)}
