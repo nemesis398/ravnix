@@ -33,7 +33,8 @@
 #   - polkit refuses, before any authentication, a subject outside a local
 #     active session (an ssh login, the laptop-access link), root excepted:
 #     the rule is in /etc/polkit-1/rules.d/10-nixos.rules with the option on
-#     and not with it off;
+#     and not with it off, and it is the file's last rule, so that a rule that
+#     grants without authentication (fwupd-refresh's) decides first;
 #   - the option changes nothing but these lines: every PAM file with the
 #     option on, without its pam_u2f and ravnix-tap-ask lines, is the file
 #     with the option off, line for line, and no service is added or lost;
@@ -229,6 +230,20 @@ let
     ++ lib.concatMap (
       l: check (lib.hasInfix l (polkitRules c)) "${name}: polkit's rules lack ${l}"
     ) remoteRule;
+  # The refusal is the last rule, after every rule that grants an action
+  # without authentication: polkit stops at the first rule that decides, and
+  # a refusal before them took fwupd-refresh's metadata refresh (a system
+  # unit, outside any session) away, so the timer failed with "Failed to
+  # obtain auth" on every new metadata (2026-11-30).
+  refusalLast =
+    name: c:
+    let
+      parts = lib.splitString "subject.local" (polkitRules c);
+      after = lib.last parts;
+    in
+    check (lib.length parts == 2) "${name}: polkit's rules name subject.local other than once"
+    ++ check (!lib.hasInfix "polkit.addRule" after) "${name}: a polkit rule comes after the refusal of remote subjects, so the refusal decides first"
+    ++ check (lib.hasInfix ''subject.user == "fwupd-refresh"'' (polkitRules c)) "${name}: fwupd-refresh's polkit rule is not in 10-nixos.rules";
   noPolkitRule =
     name: c:
     check (!lib.hasInfix "subject.local" (polkitRules c)) "${name}: polkit's rules refuse remote subjects";
@@ -289,6 +304,7 @@ let
     ++ check (!lib.any isU2f (linesOf laptopOn "cups")) "laptop: cups's stack has pam_u2f"
     ++ gate "laptop" laptopOn
     ++ polkitRule "laptop" laptopOn
+    ++ refusalLast "laptop" laptopOn
     ++ noPolkitRule "laptop with the option off" laptopOff
     ++ gate "another origin" otherOrigin
     ++ onlyTheseLines

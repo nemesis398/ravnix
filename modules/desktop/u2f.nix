@@ -56,7 +56,9 @@
 # runs pam_u2f, and the cue goes to the link. So polkit refuses, before any
 # authentication, a subject outside a local, active session (an ssh login
 # has no seat, so it is not local); root is left alone, since it gains
-# nothing. A local request is one from the user's session on the laptop,
+# nothing, and so is what another rule grants without authentication (the
+# refusal is the last rule: fwupd-refresh, a system unit, refreshes the
+# firmware metadata that way). A local request is one from the user's session on the laptop,
 # where Sway's polkit agent shows its dialog, the action named, before the
 # key blinks. polkit counts a process outside any session (a unit of the
 # user's systemd) as the user's display session, so such a request is local.
@@ -161,8 +163,13 @@ in
     # polkit refuses a subject outside a local, active session (POLKIT,
     # above). polkit runs the rules files in the order of their names, and
     # NixOS's 10-nixos.rules comes before polkit's 50-default.rules, whose
-    # rule makes wheel the admin; the first rule that decides wins.
-    security.polkit.extraConfig = ''
+    # rule makes wheel the admin; the first rule that decides wins. Inside
+    # 10-nixos.rules it comes last (mkAfter), after the rules that grant an
+    # action without authentication, which it is not meant to take away:
+    # fwupd-refresh's metadata refresh is a system unit outside any session,
+    # and with the refusal first its timer failed with "Failed to obtain auth"
+    # on every new metadata.
+    security.polkit.extraConfig = lib.mkAfter ''
       // ravnix (modules/desktop/u2f.nix): no polkit authentication, and so no
       // tap, for a subject outside a local, active session, such as an ssh
       // login. Root is left alone.
