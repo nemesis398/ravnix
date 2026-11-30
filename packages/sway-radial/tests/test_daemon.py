@@ -104,6 +104,21 @@ def test_opening_no_device_is_an_error_naming_the_uaccess_rule(caplog):
     assert any(r.levelname == "ERROR" for r in caplog.records)
 
 
+def test_opening_no_device_first_names_a_trackpad_that_is_not_there(caplog):
+    # The ordinary cause is no trackpad at all: the laptop's own pad gets no
+    # uaccess on purpose, so away from the desk libinput opens nothing. The
+    # message must say so, and that a pad connected later is picked up, before
+    # it sends anyone looking for a missing udev rule.
+    caplog.set_level(logging.INFO)
+    d = Daemon()
+    d._input = _StubInput([])
+    d._watch_input(_StubGlib())
+    text = caplog.text
+    assert "connected" in text
+    assert "picked up" in text
+    assert text.index("connected") < text.index("uaccess")
+
+
 class _FakeGlib:
     """Records timer traffic instead of running a main loop."""
 

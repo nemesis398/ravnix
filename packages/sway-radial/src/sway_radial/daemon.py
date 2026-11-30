@@ -328,12 +328,16 @@ class Daemon:
             )
         else:
             # ERROR, not INFO. This is the whole silent failure: libinput opened
-            # nothing, said so to nobody, and the menu will never appear.
+            # nothing, said so to nobody, and the menu will never appear. The
+            # usual reason comes first: no trackpad this user may read is
+            # connected (the laptop's own pad gets no uaccess, on purpose), and
+            # the udev context picks one up when it arrives.
             log.error(
                 "watching libinput on fd %d, but it opened no device, so the "
-                "menu can never open. That is almost always a missing uaccess "
-                "udev rule: getfacl on the trackpad's /dev/input/event node "
-                "should list your user.",
+                "menu cannot open yet. Either no trackpad you may read is "
+                "connected, and one connected later is picked up; or it is "
+                "connected and a uaccess udev rule is missing: getfacl on the "
+                "trackpad's /dev/input/event node should list your user.",
                 fd,
             )
 
