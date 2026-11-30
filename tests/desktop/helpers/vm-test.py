@@ -17,13 +17,26 @@ def as_user(command, check=True):
     return machine.succeed(full) if check else machine.execute(full)
 
 
+def sway_socket():
+    return machine.succeed(f"ls {RUN}/sway-ipc.{UID}.*.sock | head -n1").strip()
+
+
 def swaymsg_command(*args):
-    sock = machine.succeed(f"ls {RUN}/sway-ipc.{UID}.*.sock | head -n1").strip()
-    return "swaymsg -s " + shlex.quote(sock) + " " + " ".join(shlex.quote(a) for a in args)
+    return "swaymsg -s " + shlex.quote(sway_socket()) + " " + " ".join(shlex.quote(a) for a in args)
+
+
+# The message types of Sway's IPC, by swaymsg's names; without -t it is a
+# command, type 0.
+IPC_TYPES = {"get_workspaces": 1, "get_outputs": 3, "get_tree": 4}
 
 
 def swaymsg(*args):
-    return json.loads(as_user(swaymsg_command(*args)))
+    """The reply of `swaymsg ARGS`, read by sway-ipc (helpers/sway-ipc.py),
+    which waits 60 s for it and not swaymsg's 3: a reload on a loaded build
+    machine takes longer than 3 s."""
+    kind, payload = (IPC_TYPES[args[1]], args[2:]) if args[:1] == ("-t",) else (0, args)
+    words = ("sway-ipc", "60", sway_socket(), str(kind), *payload)
+    return json.loads(as_user(" ".join(shlex.quote(w) for w in words)))
 
 
 def workspace_y():
@@ -261,10 +274,16 @@ assert waybars() == 1, "Waybar is not running once"
 reply = swaymsg("reload")
 assert all(r["success"] for r in reply), f"sway reload refused something: {reply}"
 wait_for("one Waybar after the reload", lambda: waybars() == 1)
-machine.sleep(3)
 
 # ── the bar is 32 px in every mode ────────────────────────────────────────────
-assert workspace_y() == 32, f"the full bar is not 32 px high: workspace starts at {workspace_y()}"
+# A wait, not a fixed pause: on a loaded build machine the new Waybar runs
+# well before it has reserved its space, and the workspace still starts at 0.
+wait_for(
+    "the full bar, 32 px high",
+    lambda: workspace_y() == 32,
+    30,
+    left=lambda: f"the workspace starts at {workspace_y()}",
+)
 machine.screenshot("bar-full")
 
 

@@ -919,7 +919,11 @@ let
           cores = 2;
         };
 
-        environment.systemPackages = [ pkgs.grim ];
+        environment.systemPackages = [
+          pkgs.grim
+          # swaymsg without its 3 s limit on a reply (helpers/sway-ipc.py).
+          (pkgs.writers.writePython3Bin "sway-ipc" { } ./helpers/sway-ipc.py)
+        ];
       };
 
     testScript = ''
