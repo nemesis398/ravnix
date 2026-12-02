@@ -33,10 +33,11 @@ rolls_an_idle_pane_with_its_flags :: proc(t: ^testing.T) {
 	testing.expect_value(t, calls_of(fk, "herdr", "agent", "send-keys"), 0)
 	testing.expect_value(t, calls_of(fk, "herdr", "pane", "send-text"), 0)
 	testing.expect_value(t, len(notes(fk)), 0)
-	// The /exit comes after both reads, the start after the shell was seen.
+	// The /exit comes after both reads, the start after the shell was seen
+	// (pane get) and herdr let the old agent go (agent get).
 	order := call_order(fk)
 	testing.expectf(t, strings.contains(order, "read read prompt"), "order: %s", order)
-	testing.expectf(t, strings.contains(order, "process-info get start"), "order: %s", order)
+	testing.expectf(t, strings.contains(order, "process-info get get start"), "order: %s", order)
 }
 
 // Review Focus 3: herdr says idle, the screen shows a dialog. Nothing is
@@ -255,6 +256,52 @@ waits_for_the_shell_and_gives_up_cleanly :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(m, "claude --resume"))
 	}
 	testing.expect_value(t, r.status, 1)
+}
+
+// The shell is back before herdr has seen the old Claude Code leave. A start
+// then would lose its name to herdr's late "agent left" and answer
+// agent_name_not_found, though the session resumed (R27, herdr 0.9.5 on a
+// real server: the start at .772, the old agent's exit noted at .973). The
+// start waits until herdr lets the old agent go.
+@(test)
+waits_until_herdr_lets_the_old_agent_go :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fk := fake_make(t)
+	defer fake_destroy(fk)
+	p := add_pane(fk, {id = "w1:p1", session = SID_A, statuses = {"idle"}, screens = {S_EMPTY}, herdr_lag = 3})
+	write_record(f, "w1:p1", SID_A)
+
+	r := roll.roll(config(fk, f.state), f.a)
+
+	testing.expect_value(t, outcome_of(r, "w1:p1"), roll.Outcome.Rolled)
+	testing.expect_value(t, r.status, 0)
+	testing.expect_value(t, calls_of(fk, "herdr", "agent", "start"), 1)
+	testing.expect(t, p.started)
+	testing.expectf(t, p.gets > p.herdr_lag, "agent get after the exit: %d", p.gets)
+	testing.expectf(t, len(notes(fk)) == 0, "notes: %v", notes(fk))
+}
+
+// herdr never lets the old agent go: nothing is started into the pane, and
+// the user is told which session to resume.
+@(test)
+a_pane_herdr_never_lets_go_gets_no_start :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fk := fake_make(t)
+	defer fake_destroy(fk)
+	add_pane(fk, {id = "w1:p1", session = SID_A, statuses = {"idle"}, screens = {S_EMPTY}, herdr_lag = 1_000_000})
+	write_record(f, "w1:p1", SID_A)
+
+	r := roll.roll(config(fk, f.state), f.a)
+
+	testing.expect_value(t, calls_of(fk, "herdr", "agent", "start"), 0)
+	testing.expect_value(t, outcome_of(r, "w1:p1"), roll.Outcome.Failed)
+	testing.expect_value(t, r.status, 1)
+	testing.expect_value(t, len(notes(fk)), 1)
+	for m in notes(fk) {
+		testing.expect(t, strings.contains(m, "claude --resume " + SID_A))
+	}
 }
 
 // The resumed session stops at a dialog while it starts (the "Resume this

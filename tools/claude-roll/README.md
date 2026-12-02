@@ -80,7 +80,12 @@ second signal: while it says `busy`, the pane waits like a working one.
 anything, an agent that is blocked, gone or not ready. Once it is sent, the
 deadline no longer counts: the session has stopped, so claude-roll waits up
 to 60 s for the shell (`herdr pane process-info` shows the shell in the
-foreground and `herdr pane get` no agent) and starts it again. If the shell
+foreground, `herdr pane get` no agent, and `herdr agent get PANE` answers
+`agent_not_found`) and starts it again. The last condition matters: herdr
+notes the old agent's exit after the process table shows it, and that late
+note clears the name of the agent the pane holds by then, so a start in
+between resumes the session and still fails with `agent_name_not_found`
+(seen once on a live server, 200 ms between the start and the note). If the shell
 does not come, or the start fails, the user gets the session id to resume
 by hand (`claude --resume SESSION`), and the run exits 1. A start that
 herdr reports as `agent_not_ready` (the resumed session waits at a dialog)
@@ -304,10 +309,11 @@ The bench classifies six screens (`bench/`), a full viewport among them.
 ### Where the test data comes from
 
 - `testdata/herdr/*.json`: what herdr 0.9.5 printed on a live server
-  (`agent list`, `pane process-info`, `pane get`, the errors
+  (`agent list`, `agent get`, `pane process-info`, `pane get`, the errors
   `server_not_running`, `agent_not_found`, `pane_not_found`), with paths,
   titles and ids replaced; the replies that need a real roll (`agent start`,
-  `agent prompt`, `agent_blocked`, the start errors) are built from herdr's
+  `agent prompt`, `agent_blocked`, the start errors, `agent_name_not_found`
+  among them) are built from herdr's
   source (`src/api/schema`, `src/app/agents.rs`, `src/cli/agent.rs`).
 - `testdata/screens/idle-suggestion.txt` and `working-spinner.txt`: recorded
   from live Claude Code 2.1.323 panes, with the transcript text replaced; the

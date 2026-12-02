@@ -480,6 +480,11 @@ read_screen :: proc(r: ^Run, p: ^Pane_Result) -> (screen: string, failed: bool) 
 	return "", true
 }
 
+// wait_for_shell waits until the pane is back at its shell and herdr has let
+// the old agent go. herdr notes an agent's exit after the process table
+// shows it (200 ms later in R27), and that late note clears the name of
+// whatever agent the pane holds by then: an agent start in between launches
+// Claude Code and still fails with agent_name_not_found.
 @(private = "file")
 wait_for_shell :: proc(r: ^Run, p: ^Pane_Result) -> bool {
 	until := time.time_add(now(r), r.cfg.shell_wait)
@@ -489,7 +494,12 @@ wait_for_shell :: proc(r: ^Run, p: ^Pane_Result) -> bool {
 			get := run(r, {r.cfg.herdr, "pane", "get", p.pane}, r.cfg.call_timeout)
 			if succeeded(get) {
 				if yes, _ := at_shell(string(info.stdout), string(get.stdout)); yes {
-					return true
+					agent := run(r, {r.cfg.herdr, "agent", "get", p.pane}, r.cfg.call_timeout)
+					if !succeeded(agent) {
+						if code, _ := herdr_error(string(agent.stderr), r.a); code == "agent_not_found" {
+							return true
+						}
+					}
 				}
 			}
 		}

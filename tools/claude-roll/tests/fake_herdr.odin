@@ -19,6 +19,7 @@ import roll ".."
 J_LIST :: #load("../testdata/herdr/agent-list.json", string)
 J_PROMPT :: #load("../testdata/herdr/agent-prompt.json", string)
 J_START :: #load("../testdata/herdr/agent-start.json", string)
+J_GET :: #load("../testdata/herdr/agent-get.json", string)
 J_AT_SHELL :: #load("../testdata/herdr/process-info-shell.json", string)
 J_IN_CLAUDE :: #load("../testdata/herdr/process-info-claude.json", string)
 J_IN_COMMAND :: #load("../testdata/herdr/process-info-command.json", string)
@@ -32,6 +33,7 @@ E_PANE_BUSY :: #load("../testdata/herdr/error-pane-busy.json", string)
 E_START_FAILED :: #load("../testdata/herdr/error-start-failed.json", string)
 E_START_NOT_READY :: #load("../testdata/herdr/error-start-not-ready.json", string)
 E_START_TIMEOUT :: #load("../testdata/herdr/error-start-timeout.json", string)
+E_NAME_LOST :: #load("../testdata/herdr/error-name-lost.json", string)
 
 S_SUGGESTION :: #load("../testdata/screens/idle-suggestion.txt", string)
 S_EMPTY :: #load("../testdata/screens/idle-empty.txt", string)
@@ -67,12 +69,19 @@ Fake_Pane :: struct {
 	appears_at:      int,
 	// herdr no longer knows the agent when it is read.
 	gone_at_read:    bool,
+	// After the exit, herdr still reports the old agent for this many
+	// agent get calls: its detector trails the process table (by 200 ms on
+	// a real server). A start in that time launches Claude Code, and then
+	// herdr's late "agent left" clears the new name, so the start answers
+	// agent_name_not_found.
+	herdr_lag:       int,
 	prompt_error:    string,
 	prompt_hangs:    bool,
 	start_error:     string,
 	// State.
 	lists, reads:    int,
 	polls:           int,
+	gets:            int,
 	exited, started: bool,
 	start_argv:      []string,
 }
@@ -255,6 +264,19 @@ fake_run :: proc(data: rawptr, given: []string, timeout: time.Duration) -> roll.
 			return ok(J_GET_SHELL)
 		}
 		return ok(J_GET_AGENT)
+	case "agent get":
+		p := find_pane(fk, args[2])
+		if p == nil {
+			return fail(E_AGENT_NOT_FOUND)
+		}
+		if !p.exited {
+			return ok(J_GET)
+		}
+		p.gets += 1
+		if p.gets <= p.herdr_lag {
+			return ok(J_GET)
+		}
+		return fail(E_AGENT_NOT_FOUND)
 	case "agent start":
 		p := find_pane(fk, args[6])
 		if p == nil {
@@ -263,6 +285,12 @@ fake_run :: proc(data: rawptr, given: []string, timeout: time.Duration) -> roll.
 		p.start_argv = args
 		if p.start_error != "" {
 			return fail(p.start_error)
+		}
+		if p.exited && p.gets < p.herdr_lag {
+			p.exited = false
+			p.started = true
+			p.statuses = IDLE_ONLY
+			return fail(E_NAME_LOST)
 		}
 		p.exited = false
 		p.started = true
