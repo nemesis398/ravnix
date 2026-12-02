@@ -251,11 +251,16 @@ A program that is not installed (the scope's `systemd-run` included)
 answers `retry`, and the request stays in the queue; 6 hours after it was
 made it fails.
 
-Obsidian closed is no failure, however long it lasts. When the CLI ends
-saying it is *unable to find Obsidian* (and prints no `Error:` line), it
-has done nothing: the daemon writes the request down in `seen` as never
-run and answers `retry` with the reason *Obsidian is not running on the
-laptop*. Nothing on the laptop starts Obsidian for it. The server keeps
+Obsidian closed is no failure, however long it lasts. When the CLI exits
+non-zero with a line that starts *The CLI is unable to find Obsidian*
+(and prints no `Error:` line), it has done nothing. The CLI says that
+whenever it cannot reach Obsidian's socket, so the daemon looks into
+`/proc` for an Obsidian of its user: when one runs, its CLI is switched
+off (or the daemon has no `XDG_RUNTIME_DIR`), and the request fails with
+the setting to switch on (Settings, General, Command line interface).
+When none runs, the daemon writes the request down in `seen` as never
+run (`retry`) and answers `retry` with the reason *Obsidian is not
+running on the laptop*. Nothing on the laptop starts Obsidian for it. The server keeps
 the request queued, with what is queued in the vault after it behind it
 (a commit for 15 minutes at most, below in Once, and in order), writes the reason down once in `acked` for `status` and the command that
 asked, and never fails it for that alone: only `drop` lets it go. It is
@@ -595,6 +600,18 @@ Findings that are not fixed, so nobody mistakes them for covered.
 - A path the laptop does not have, and that git never knew (a file made
   and deleted again on the laptop before the sync), fails the whole
   commit for good, at once, as git's pathspec error.
+- A closed Obsidian is known only by the words of Obsidian 1.14.5's CLI,
+  *The CLI is unable to find Obsidian*, at the start of a line with a
+  non-zero exit. A CLI that says it otherwise fails the request at once,
+  rather than letting it wait.
+- `status` names only the first Obsidian operation that waits for
+  Obsidian, for the commits behind it; another one that waits further
+  down is listed with its reason, not as what the commits wait for.
+- A daemon that dies between the CLI's end and the `retry` record of an
+  operation that found Obsidian closed, or that cannot write that record
+  (it reports so), leaves the request at `started` in `seen`. The next
+  delivery is then answered failed for good, as a request that may have
+  run, though it did not; `drop` it and ask again.
 - Of notify-send's options only the urgency and the application's name
   reach the laptop. `--print-id`, `--wait`, actions, a replaced ID, hints,
   an icon, an expiry and a category are read and dropped.
