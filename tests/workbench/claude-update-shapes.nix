@@ -172,6 +172,15 @@ let
       "the server lacks a user unit of the update: ${toString (lib.attrNames (hm muninn))}"
     ]
     [
+      # A switch must leave the rolls alone: sd-switch restarted a waiting
+      # roll (its deadline 3 h) and waited for it, which held the deploy.
+      (lib.all (u: ((hm muninn).${u}.Unit.X-SwitchMethod or null) == "keep-old") [
+        "claude-roll"
+        "claude-remote-control-roll"
+      ])
+      "a switch can start or restart a roll: no X-SwitchMethod keep-old on the roll units"
+    ]
+    [
       (has (userExec muninn "ravnix-claude-update-finish") "--roll-unit claude-roll.service --roll-unit claude-remote-control-roll.service")
       "the server's finish does not start the roll"
     ]

@@ -421,7 +421,12 @@ in
         # The roll: the herdr panes onto the installed Claude Code. It reads
         # the hooks' records in the same state directory the hooks write.
         claude-roll = {
-          Unit.Description = "Roll the Claude Code sessions in herdr's panes onto the installed version";
+          Unit = {
+            Description = "Roll the Claude Code sessions in herdr's panes onto the installed version";
+            # Only the update starts a roll. A switch that restarted a waiting
+            # one would wait for it, up to the roll's deadline.
+            X-SwitchMethod = "keep-old";
+          };
           Service = {
             Type = "oneshot";
             Environment = userEnv;
@@ -442,7 +447,10 @@ in
         # Remote Control is no herdr pane: restarted on its own, once it
         # holds no session from the phone (tools/claude-roll/README.md).
         claude-remote-control-roll = {
-          Unit.Description = "Restart Claude Code's Remote Control onto the installed version once no session is open";
+          Unit = {
+            Description = "Restart Claude Code's Remote Control onto the installed version once no session is open";
+            X-SwitchMethod = "keep-old";
+          };
           Service = {
             Type = "oneshot";
             Environment = userEnv;
