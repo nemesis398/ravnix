@@ -3,7 +3,9 @@
 // request line with one reply line, after it ran the request: xdg-open for
 // open, notify-send for notify, and obsidian for an Obsidian operation,
 // with nothing on its standard input. It never runs git: vault-commit is
-// the server's.
+// the server's. An Obsidian operation while Obsidian is closed is answered
+// retry, and runs when it is delivered again; the daemon never starts
+// Obsidian.
 //
 // With systemd_run set, each program starts in a transient scope of its
 // own (systemd-run --user --scope), so what it starts (a browser, Obsidian)
@@ -16,7 +18,9 @@
 // request runs and as done or failed after: a request whose id it has seen
 // is answered from there and not run again, whether the client sent it
 // twice, crashed before it wrote down the answer, or the daemon itself
-// stopped while it ran (then the request is failed, not run again).
+// stopped while it ran (then the request is failed, not run again). An
+// Obsidian operation the CLI did not run, since no Obsidian runs, is
+// written down as retry instead: it never ran, so a delivery of it runs it.
 package ravnix_link
 
 import "base:runtime"
@@ -31,8 +35,19 @@ import "core:time"
 // The defaults of the daemon's limits, in milliseconds.
 DEFAULT_OPEN_WAIT :: 5_000 // an xdg-open still running then has opened its link
 DEFAULT_IDLE :: 30_000 // a connection that sends nothing for this long is closed
-DEFAULT_PROGRAM_TIMEOUT :: 60_000 // obsidian may first have to start Obsidian
+// Obsidian's CLI only talks to a running Obsidian and never starts it; with
+// none running it ends at once (OBSIDIAN_CLI_NO_APP). The limit is for an
+// operation the running app is slow with.
+DEFAULT_PROGRAM_TIMEOUT :: 60_000
 NOTIFY_SEND_TIMEOUT :: 10_000
+// What Obsidian's CLI prints, and exits 1 with, when it cannot reach
+// Obsidian's socket ($XDG_RUNTIME_DIR/.obsidian-cli.sock): "The CLI is
+// unable to find Obsidian. Please make sure Obsidian is running and try
+// again." (Obsidian 1.14.5). That is no Obsidian running, or one running
+// with its CLI switched off, or a daemon without XDG_RUNTIME_DIR.
+OBSIDIAN_CLI_NO_APP :: "The CLI is unable to find Obsidian"
+// The failure when the CLI cannot reach an Obsidian that runs.
+OBSIDIAN_CLI_OFF :: "Obsidian runs on the laptop, but its CLI cannot reach it: switch on Settings, General, Command line interface, and check that the daemon has XDG_RUNTIME_DIR"
 // The ids kept in the seen file: the newest of them, when it is rewritten
 // at start with more than twice as many records.
 SEEN_KEEP :: 10_000
@@ -350,8 +365,9 @@ handle :: proc(d: ^Daemon, line: string, allocator: runtime.Allocator) -> Reply 
 		case .Done, .Expired, .Skipped:
 			return Reply{id = r.id, status = .Done}
 		case .Retry:
-		// The daemon writes no retry record; one in the seen file is a
-		// request that never ran, so it runs now.
+		// The daemon writes a retry record for an Obsidian operation the
+		// CLI did not run, since no Obsidian ran: it never ran, so it
+		// runs now.
 		case .Failed:
 			return Reply{id = r.id, status = .Failed, error = strings.clone(rec.error, allocator)}
 		}
@@ -440,6 +456,24 @@ handle :: proc(d: ^Daemon, line: string, allocator: runtime.Allocator) -> Reply 
 		append(&d.drains, ran.pipe)
 		drain(d)
 	}
+	if obsidian_cli_no_app(r, ran) {
+		running := d.cfg.obsidian_running if d.cfg.obsidian_running != nil else obsidian_process_runs
+		if running() {
+			// The CLI cannot reach an Obsidian that runs: waiting would
+			// not help.
+			if nwhy := note(d, Record{id = r.id, status = .Failed, error = OBSIDIAN_CLI_OFF}); nwhy != "" {
+				report(d.cfg, "cannot record how %s ended: %s", describe(r), nwhy)
+			}
+			return Reply{id = r.id, status = .Failed, error = OBSIDIAN_CLI_OFF}
+		}
+		// The CLI found no Obsidian and did nothing: the request waits,
+		// and the seen file says it never ran, so a delivery once
+		// Obsidian runs runs it.
+		if nwhy := note(d, Record{id = r.id, status = .Retry, error = OBSIDIAN_NOT_RUNNING}); nwhy != "" {
+			report(d.cfg, "cannot record that %s waits for Obsidian: %s", describe(r), nwhy)
+		}
+		return Reply{id = r.id, status = .Retry, error = OBSIDIAN_NOT_RUNNING}
+	}
 	reply := Reply {
 		id     = r.id,
 		status = .Done,
@@ -486,6 +520,92 @@ judge :: proc(r: Request, ran: Program_Run, program: string) -> string {
 		return failure
 	}
 	return ""
+}
+
+// obsidian_cli_no_app says whether Obsidian's CLI ended because it found
+// no Obsidian to talk to, so it did nothing: it exited non-zero, and a line
+// of its output starts with OBSIDIAN_CLI_NO_APP. Never a run with an
+// Error: line, which judge fails, nor one that was stopped.
+obsidian_cli_no_app :: proc(r: Request, ran: Program_Run) -> bool {
+	if r.kind != .Obsidian || !ran.started || !ran.exited || ran.running || ran.why != "" || ran.success {
+		return false
+	}
+	found := false
+	rest := ran.output
+	for line in strings.split_lines_iterator(&rest) {
+		l := strings.trim_space(line)
+		if strings.has_prefix(l, "Error:") {
+			return false
+		}
+		found ||= strings.has_prefix(l, OBSIDIAN_CLI_NO_APP)
+	}
+	return found
+}
+
+// obsidian_process_runs says whether a process of the user's is Obsidian,
+// from /proc: the default of Config.obsidian_running.
+obsidian_process_runs :: proc() -> bool {
+	dir, e := linux.open("/proc", {.DIRECTORY, .CLOEXEC})
+	if e != .NONE {
+		return false
+	}
+	defer linux.close(dir)
+	uid := linux.getuid()
+	buf: [8192]u8
+	cmdline: [4096]u8
+	for {
+		n, ge := linux.getdents(dir, buf[:])
+		if ge != .NONE || n <= 0 {
+			return false
+		}
+		offs := 0
+		for ent in linux.dirent_iterate_buf(buf[:n], &offs) {
+			name := linux.dirent_name(ent)
+			if len(name) == 0 || name[0] < '1' || name[0] > '9' {
+				continue
+			}
+			path := strings.concatenate({"/proc/", name}, context.temp_allocator)
+			st: linux.Stat
+			if linux.stat(cstr(path), &st) != .NONE || st.uid != uid {
+				continue
+			}
+			fd, oe := linux.open(cstr(strings.concatenate({path, "/cmdline"}, context.temp_allocator)), {.CLOEXEC})
+			if oe != .NONE {
+				continue
+			}
+			k, _ := linux.read(fd, cmdline[:])
+			linux.close(fd)
+			if k > 0 && is_obsidian_cmdline(string(cmdline[:k])) {
+				return true
+			}
+		}
+	}
+}
+
+// is_obsidian_cmdline says whether a process's command line (its
+// arguments, each ended by a NUL) is Obsidian's: a program named obsidian,
+// or Electron given Obsidian's app.asar, as nixpkgs starts it. Electron
+// rewrites its command line as one string with its arguments joined by
+// spaces, so each argument is split on spaces too; a store path holds none.
+is_obsidian_cmdline :: proc(cmdline: string) -> bool {
+	rest := cmdline
+	first := true
+	for arg in strings.split_iterator(&rest, "\x00") {
+		words := arg
+		for word in strings.split_iterator(&words, " ") {
+			if first {
+				first = false
+				base := word[strings.last_index_byte(word, '/') + 1:]
+				if strings.equal_fold(base, "obsidian") {
+					return true
+				}
+			}
+			if strings.has_suffix(word, "/obsidian/app.asar") || strings.has_suffix(word, "/obsidian/resources/app.asar") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 daemon_close :: proc(d: ^Daemon) {

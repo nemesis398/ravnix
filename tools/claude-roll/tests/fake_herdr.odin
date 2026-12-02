@@ -75,6 +75,8 @@ Fake_Pane :: struct {
 	// herdr's late "agent left" clears the new name, so the start answers
 	// agent_name_not_found.
 	herdr_lag:       int,
+	// After the exit, agent get answers this error instead of the agent.
+	get_error:       string,
 	prompt_error:    string,
 	prompt_hangs:    bool,
 	start_error:     string,
@@ -273,6 +275,9 @@ fake_run :: proc(data: rawptr, given: []string, timeout: time.Duration) -> roll.
 			return ok(J_GET)
 		}
 		p.gets += 1
+		if p.get_error != "" {
+			return fail(p.get_error)
+		}
 		if p.gets <= p.herdr_lag {
 			return ok(J_GET)
 		}

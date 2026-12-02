@@ -300,8 +300,32 @@ a_pane_herdr_never_lets_go_gets_no_start :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.status, 1)
 	testing.expect_value(t, len(notes(fk)), 1)
 	for m in notes(fk) {
-		testing.expect(t, strings.contains(m, "claude --resume " + SID_A))
+		testing.expect(t, strings.contains(m, "claude --resume " + SID_A), m)
+		testing.expect(t, strings.contains(m, "herdr still holds the old agent"), m)
+		testing.expect(t, !strings.contains(m, "did not return to its shell"), m)
 	}
+}
+
+// agent get fails with another error than agent_not_found until the end:
+// the pane is not taken for free, and the log names herdr's last error.
+@(test)
+a_pane_whose_agent_get_keeps_failing_logs_the_error :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fk := fake_make(t)
+	defer fake_destroy(fk)
+	add_pane(fk, {id = "w1:p1", session = SID_A, statuses = {"idle"}, screens = {S_EMPTY}, get_error = E_PANE_NOT_FOUND})
+	write_record(f, "w1:p1", SID_A)
+
+	cfg := config(fk, f.state)
+	r := roll.roll(cfg, f.a)
+
+	testing.expect_value(t, calls_of(fk, "herdr", "agent", "start"), 0)
+	testing.expect_value(t, outcome_of(r, "w1:p1"), roll.Outcome.Failed)
+	log := strings.to_string(cfg.log^)
+	testing.expectf(t, strings.contains(log, "pane_not_found"), "log: %s", log)
+	n := notes(fk)
+	testing.expect(t, len(n) == 1 && strings.contains(n[0], "claude --resume " + SID_A))
 }
 
 // The resumed session stops at a dialog while it starts (the "Resume this

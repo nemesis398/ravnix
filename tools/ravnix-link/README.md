@@ -94,6 +94,9 @@ says the request is queued and exits 0.
   `name=` the new name. Refused: a bare word, `file=`, `vault=`,
   `permanent`, a key twice, any other key, an absolute path, a `..`, `.`
   or empty component. `delete` moves the note to Obsidian's trash.
+  While Obsidian is closed on the laptop, the command says that the
+  operation is queued until Obsidian runs, and exits 0 (below, On the
+  laptop).
 - **`vault-commit MESSAGE [PATH...]`.** Needs `--vault`, which the module
   gives. It runs on the server, not the laptop, in the vault configured
   when it runs (a commit queued before a change of the vault goes to the
@@ -134,7 +137,8 @@ says the request is queued and exits 0.
   that waits for its next attempt runs now. **`deliver`** is the service: it
   delivers when the socket appears, when the queue changes, and on a retry
   after 1 s, then twice as long each time up to a minute. **`status`** lists
-  what waits, oldest first, with what a commit waits for, and the commits
+  what waits, oldest first, with what a commit waits for, an Obsidian
+  operation that waits for Obsidian to run on the laptop, and the commits
   that failed for good, each request by its ID:
 
   ```
@@ -145,6 +149,13 @@ says the request is queued and exits 0.
         attempt 2 failed, again at 2026-11-08T12:01:00Z: error: Couldn't get agent socket
   1 vault commit failed for good (ravnix-link dismiss clears this list):
     2026-11-07T09:00:00Z  vault-commit "vault: Plan": it failed for 24 hours, 30 times; the last time: ...
+  ```
+
+  A commit behind an Obsidian operation that waits for Obsidian says
+  until when it waits for it, and then that it goes ahead of it:
+
+  ```
+      waits behind obsidian delete path=Notizen/Alt.md, which waits until Obsidian runs, at most until 2026-11-08T12:15:04Z; then it goes ahead of it
   ```
 
   A commit from the laptop (below) that waits for the sync says so:
@@ -202,7 +213,7 @@ at a time, a line at a time, and runs:
 | --- | --- | --- |
 | open | `xdg-open TARGET` | it exits 0, or still runs after 5 s (it has handed the link to an application) |
 | notify | `notify-send [-u U] [-a APP] -- SUMMARY [BODY]` | it exits 0 within 10 s |
-| obsidian | `obsidian-cli OP path=P [to=P\|name=N]` (the module's `--obsidian`; the Electron app `obsidian` is not the CLI), stdin from `/dev/null` | it exits 0 within 60 s and prints no line that starts with `Error:` (Obsidian's CLI exits 0 on its own errors); a run still going at the 60 s timeout is a failure that names the timeout, not done |
+| obsidian | `obsidian-cli OP path=P [to=P\|name=N]` (the module's `--obsidian`; the Electron app `obsidian` is not the CLI), stdin from `/dev/null` | it exits 0 within 60 s and prints no line that starts with `Error:` (Obsidian's CLI exits 0 on its own errors); a run still going at the 60 s timeout is a failure that names the timeout, not done. The CLI only talks to a running Obsidian and never starts it: with none running it says *unable to find Obsidian* and exits 1, and the request is answered `retry` (below), not failed |
 | vault-commit | nothing | refused: the commit is the server's |
 
 `ravnix-link vault-commit MESSAGE PATH...` with `--forward`, as the
@@ -238,7 +249,27 @@ answers `retry`.
 
 A program that is not installed (the scope's `systemd-run` included)
 answers `retry`, and the request stays in the queue; 6 hours after it was
-made it fails. A program that hangs is killed at its limit, with what it
+made it fails.
+
+Obsidian closed is no failure, however long it lasts. When the CLI exits
+non-zero with a line that starts *The CLI is unable to find Obsidian*
+(and prints no `Error:` line), it has done nothing. The CLI says that
+whenever it cannot reach Obsidian's socket, so the daemon looks into
+`/proc` for an Obsidian of its user: when one runs, its CLI is switched
+off (or the daemon has no `XDG_RUNTIME_DIR`), and the request fails with
+the setting to switch on (Settings, General, Command line interface).
+When none runs, the daemon writes the request down in `seen` as never
+run (`retry`) and answers `retry` with the reason *Obsidian is not
+running on the laptop*. Nothing on the laptop starts Obsidian for it. The server keeps
+the request queued, with what is queued in the vault after it behind it
+(a commit for 15 minutes at most, below in Once, and in order), writes the reason down once in `acked` for `status` and the command that
+asked, and never fails it for that alone: only `drop` lets it go. It is
+delivered again on the delivery service's retry, after 1 s, then twice as
+long each time up to a minute, so it runs, once, within about a minute of
+Obsidian starting. That trigger is the retry the service already has for
+a laptop that cannot run a request yet: the laptop has no signal that
+reaches the server when Obsidian starts, and a try a minute costs one run
+of the CLI, which ends at once. A program that hangs is killed at its limit, with what it
 started (its process group), and the request failed. Everything it runs
 gets `RAVNIX_LINK_DAEMON=1` in its environment,
 and `ravnix-link` refuses every command but `daemon` and `status` under it:
@@ -302,10 +333,21 @@ The laptop keeps `seen` (the IDs it has started and their outcomes) and
    first of them that is not resolved. The laptop's, every request for the
    laptop, waits behind the first that cannot be delivered, and behind one
    the laptop answers `retry` for a missing xdg-open or notify-send. A
-   missing `obsidian` holds only the vault's stream, so opens and
-   notifications pass it. One the laptop answered `failed` holds nothing.
+   missing `obsidian`, and an Obsidian that is not running, hold only the
+   vault's stream, so opens and notifications pass them. One the laptop answered `failed` holds nothing.
+   An Obsidian operation that waits for Obsidian to run (the laptop
+   answered `retry` with *Obsidian is not running on the laptop*, also
+   while the laptop is away since) holds the commits after it for 15
+   minutes each, counted from when the server got the commit, like a file
+   that has not synced: then the commit goes ahead of it, and its outcome
+   and the service's log say so. The operation stays in its place and runs
+   once Obsidian starts, and the Obsidian operations after it still wait
+   behind it. A commit behind an operation that waits for anything else,
+   the laptop away included, or behind a commit that still waits, keeps
+   the order.
 2. **The commit after the notes.** A `vault-commit` waits for every Obsidian
-   operation and commit queued before it, and for nothing else: an open or
+   operation and commit queued before it (but an operation that waits for
+   Obsidian only for 15 minutes, above), and for nothing else: an open or
    a notification before it does not hold it up. The daemon answers once
    Obsidian on the laptop has done the operation; the sync brings it to the
    server's copy later. So the commit waits, with the request still in the
@@ -381,7 +423,7 @@ agent there:
 
 ## Tests and bench
 
-`ravnix-link-tests` runs 104 tests. The protocol: every kind round-trips with
+`ravnix-link-tests` runs 114 tests. The protocol: every kind round-trips with
 spaces, umlauts and an en dash in its paths; a 10 MB body, a line of 64 KiB
 and one byte, NUL, control characters, invalid UTF-8, lone surrogates,
 unknown keys and kinds, a key twice, deep nesting, trailing bytes, bad IDs
@@ -412,14 +454,27 @@ daemon, a live one with another state directory, a stale socket, one a
 forked child still holds for a moment, a file in its place, a socket path
 too long, a program that is missing, fails, hangs, prints `Error:`, or
 still runs (xdg-open), an xdg-open that ends later and is collected, the
-scopes, a missing user manager, a kept output closed at its end, an obsidian that leaves a process writing on
+scopes, a missing user manager, a kept output closed at its end, an obsidian that finds no Obsidian
+running (answered `retry`, recorded as never run and run once when
+delivered again after Obsidian starts, also after a restart of the daemon,
+while an `Error:` line, another failing message and a run still going
+fail as before), an obsidian that leaves a process writing on
 its output, a timeout that stops what the program started, a program that
 ends with the run that started it, notify-send's arguments, nonsense on the
 socket, a line too long, a request of the server's. The command line: every
 command and its usage errors, notify-send's options as GOption reads them,
 `--topic` with a room that fails, the environment's defaults, the loop
 guard, the exit codes. And the delivery service delivers when the socket
-appears and sleeps while the laptop is away. The commits from the laptop:
+appears and sleeps while the laptop is away. Obsidian closed: the
+operation waits, the vault's requests behind it in order and an open
+passes, `status` says why once, it outlasts the six hours of a missing
+program and `drop` lets it go, the command says it is queued until
+Obsidian runs and exits 0, and the service runs it once soon after the
+stand-in Obsidian starts. A commit behind it waits 14 minutes and goes
+ahead at 15, says so in `status`, its outcome and the log, also when the
+laptop has been away since it answered, while the operation and the one
+after it run later, once and in order; a commit behind an operation for a
+laptop that is away keeps its order after two hours. The commits from the laptop:
 the sums round-trip and a wrong count, case, length or type is refused;
 a commit waits until the vault here has each file as the laptop wrote it
 and each removed path gone, says so in `status`, goes ahead after the
@@ -528,6 +583,9 @@ Findings that are not fixed, so nobody mistakes them for covered.
 - While a commit from the laptop waits for the sync, the server's own
   commits and Obsidian operations queued after it wait too: 15 minutes,
   and up to an hour for a file of the laptop's that git does not know.
+- A commit that goes ahead of an Obsidian operation waiting for Obsidian
+  commits the vault without that operation's result; when the operation
+  runs later, its result waits for the next commit of its paths.
 - A note the laptop changes again between two commits it asks for: the
   first waits for bytes the laptop no longer has, the full 15 minutes,
   then commits the newer version under its message, and the second finds
@@ -542,6 +600,18 @@ Findings that are not fixed, so nobody mistakes them for covered.
 - A path the laptop does not have, and that git never knew (a file made
   and deleted again on the laptop before the sync), fails the whole
   commit for good, at once, as git's pathspec error.
+- A closed Obsidian is known only by the words of Obsidian 1.14.5's CLI,
+  *The CLI is unable to find Obsidian*, at the start of a line with a
+  non-zero exit. A CLI that says it otherwise fails the request at once,
+  rather than letting it wait.
+- `status` names only the first Obsidian operation that waits for
+  Obsidian, for the commits behind it; another one that waits further
+  down is listed with its reason, not as what the commits wait for.
+- A daemon that dies between the CLI's end and the `retry` record of an
+  operation that found Obsidian closed, or that cannot write that record
+  (it reports so), leaves the request at `started` in `seen`. The next
+  delivery is then answered failed for good, as a request that may have
+  run, though it did not; `drop` it and ask again.
 - Of notify-send's options only the urgency and the application's name
   reach the laptop. `--print-id`, `--wait`, actions, a replaced ID, hints,
   an icon, an expiry and a category are read and dropped.

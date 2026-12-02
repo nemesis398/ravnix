@@ -117,12 +117,18 @@ is_sum :: proc(s: string) -> bool {
 
 // How the daemon answers: done and failed are final, so the client records
 // them and never sends the request again; retry means the laptop could not
-// run it now (a program is missing), so it stays queued.
+// run it now (a program is missing, Obsidian is not running), so it stays
+// queued.
 Status :: enum u8 {
 	Done,
 	Failed,
 	Retry,
 }
+
+// The reason of a retry while Obsidian is closed on the laptop: the server
+// keeps such a request queued for as long as it takes, and never fails it
+// for that alone.
+OBSIDIAN_NOT_RUNNING :: "Obsidian is not running on the laptop"
 
 STATUS_NAMES := [Status]string {
 	.Done   = "done",
