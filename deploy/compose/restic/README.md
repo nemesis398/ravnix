@@ -31,8 +31,11 @@ itself up under its own name into the same Internxt repository.
 
 What exists: the server (`docker-compose.yaml`), the host side, and
 `ravnix-retention` (`tools/ravnix-retention`), which turns the retention
-file into the flags of `restic forget`. What follows is the design of what
-does not exist yet: the deploy (Step 5) and the two jobs on the NAS (Step 6).
+file into the flags of `restic forget`; `ravnix-restic-job`
+(`tools/ravnix-restic-job`), the NAS's copy and prune job, and its image and
+the compose service `job` (`packages/ravnix-restic-job-image`). What follows
+is the deploy (Step 5, not done yet) and the design of the job (Step 6, whose
+tool and image are built and not yet deployed).
 
 ## Deploy (Step 5)
 
@@ -59,6 +62,15 @@ does not exist yet: the deploy (Step 5) and the two jobs on the NAS (Step 6).
    repository's password, both from the maintenance container's secrets.
 4. **The server.** `docker compose up -d`. The NAS's firewall allows the port
    from the LAN and the NetBird range only; the router forwards nothing.
+   The same `up` starts the service `job` (Step 6), so before it: load the
+   job's image (`docker load < result`, from the private flake's build,
+   below) and set its tag in `RESTIC_JOB_IMAGE` in `.env`, without which
+   compose stops with an error naming it; and make `state/` and `secrets/`
+   beside the compose file, owned by `RESTIC_UID` and readable by it alone
+   (`mkdir -p state secrets`, `chown RESTIC_UID:RESTIC_GID state secrets`,
+   `chmod 700 state secrets`). A directory that does not exist Docker makes
+   itself, owned by root, and then the job can write neither its ledger nor
+   restic's cache, and rclone not its refreshed token.
 5. **The root-only file, on each host with `secrets = "file"`** (muninn).
    The two secrets are in a file only root can read, written once from the
    password manager, without a secret in a command line, the environment
@@ -128,42 +140,86 @@ does not exist yet: the deploy (Step 5) and the two jobs on the NAS (Step 6).
 
 ## Pruning and the copy to Internxt (Step 6)
 
-Both jobs run on the NAS, in one maintenance container, and open the
-repositories in `/volume1/restic` directly, not through the rest-server,
-which stays append-only: no endpoint on the network can delete.
+One maintenance container, the service `job` of the compose file, does both
+jobs. It opens the repositories in `RESTIC_DATA_DIR` directly, not through
+the rest-server, which stays append-only: no endpoint on the network can
+delete. The run logic is the Odin tool `ravnix-restic-job`
+(`tools/ravnix-restic-job/README.md` has its config keys, exit codes and
+ledger rules and wins where this section is shorter); this section says how
+it is deployed and why.
 
 **The image.** The NAS has no Nix, so the container is an image that Nix
-builds with its whole closure (`dockerTools.buildLayeredImage`): restic and
-rclone from ravnix's nixpkgs, `ravnix-retention`, and the private flake's
-`backups.toml`, which a wrapper names in `RAVNIX_RETENTION_FILE`. The
-private flake builds it, since the retention file is its own, from a
-function ravnix exports, and the deploy loads it with `docker load` as the
-muninn image is loaded. A change of the retention file is a new image. The
-job's run logic, the per-host loop, the order below, the dry run and the
-exit codes, is more than thin glue, so it is an Odin tool (AGENTS.md, rule
-4), a subcommand beside `flags` or a tool of its own, with its tests.
+builds with its whole closure (`dockerTools.buildLayeredImage`,
+`packages/ravnix-restic-job-image`): restic, rclone, `ravnix-restic-job`,
+`ravnix-retention`, curl, coreutils, the time zone database, the CA bundle,
+the retention file and the job's config. The private flake builds it, since
+the hosts and the retention file are its own, from the function ravnix
+exports:
 
-**The secrets** stay on the NAS, in files the container reads, written by
-the deploy from Bitwarden: each host's repository password, and the
-Internxt repository's password and rclone remote (Internxt is reached
-through rclone, as the estate's existing restic jobs reach it). No host
-gets any of them.
+```nix
+ravnix.packages.${system}.ravnix-restic-job-image.override {
+  retentionFile = ./backups.toml;
+  jobConfig = {
+    hosts = [ "huginn" "muninn" ];       # the hosts' ravnix.backup.nas.host
+    estate_names = [ "the-nas" ];        # other jobs' names in the Internxt repository
+    internxt_remote = "internxt:Backups/restic";
+  };
+}
+```
 
-**The hosts it knows.** The job is configured with the list of host
-names, and refuses to start, naming the problem, when:
+`jobConfig` takes the keys of the tool's config (`stale_hours` too) but not
+`data_dir`, `state_dir`, `secrets_dir` or `retention`: the image renders
+those with the container's paths, `/data`, `/state` and `/secrets`. A change
+of the hosts or of the retention file is a new image, and so a new tag in
+`RESTIC_JOB_IMAGE`. The deploy loads it with `docker load < result`, as the
+muninn image is loaded; compose never pulls it. A plain `nix build
+.#ravnix-restic-job-image` builds one with a sample retention file and no
+hosts, which the check `deploy-restic-image` runs `ravnix-restic-job check`
+in.
+
+**The schedule.** The image's entrypoint is a Bash loop, as the Paperless
+exporter's is: it runs `ravnix-restic-job run` once a day at `RESTIC_JOB_AT`
+(default `03:00`, in `Europe/Berlin`), writes the day to `state/job.last`
+before the run, so a failing run is not repeated every minute and a restart
+after the day's run does not run again, and catches up a day it missed while
+the container was down. The hosts back up at their `onCalendar` plus up to
+10 minutes; set `RESTIC_JOB_AT` after that window and before the NAS's own
+`restic-offsite` (05:15 UTC), which shares the Internxt repository: a copy
+or a prune waits for the other's lock (`--retry-lock 30m`) but the two are
+better apart.
+
+**The secrets** stay on the NAS in `secrets/`, beside the compose file, in
+files only `RESTIC_UID` reads, written by the deploy from Bitwarden:
+`HOST.pass` per host (that host's repository password), `internxt.pass`
+(the Internxt repository's), `rclone.conf` (the remote of
+`internxt_remote`; rclone writes a refreshed token into it, so the job's
+copy is writable and the estate's other jobs keep their own) and optionally
+`kuma-push-url`. The job runs as `RESTIC_UID`, never as root, because the
+repositories belong to that uid. No host gets any of them. restic's cache
+is in `state/cache` (`RESTIC_CACHE_DIR=/state/cache` in the image), on the
+disk: `/tmp` is a tmpfs in RAM, and the cache grows with the repositories
+and saves Internxt reads from one run to the next.
+
+**The Internxt repository** is reached only through `rclone serve restic
+--addr unix://SOCK`, which the job starts for its run, and `rest:http+unix://
+SOCK:/` with `-o rest.connections=4`; restic's own `rclone:` backend does
+not work with Internxt. Its chunker polynomial is `2b5f81c3e94a07`, as both
+NAS repositories'.
+
+**The hosts it knows.** The config lists the host names, and the job
+refuses to run, naming the problem, when:
 
 - a name is in the list twice: two machines under one name would be
   pruned as one group, `--group-by host`, and one machine's dailies would
   push out the other's;
-- a name is one of the estate's own: a name that another job backs up
-  under into the Internxt repository, the NAS's own host name among them
-  (the estate's offsite job forgets with `--host <the NAS's name>
-  --group-by host`). The private flake lists those names beside the hosts,
-  and the job checks the list against them before every run;
+- a name is one of `estate_names`: a name that another job backs up under
+  into the Internxt repository, the NAS's own host name among them (the
+  estate's offsite job forgets with `--host <the NAS's name> --group-by
+  host`);
 - a name has snapshots in the Internxt repository that this job did not
   copy: another machine is using it. "Did not copy" is read from a ledger,
-  not from the NAS repository: one file per host,
-  `/volume1/docker/restic/state/copied/HOST`, beside the job's secrets and
+  not from the NAS repository: one file per host, `state/copied/HOST`
+  (`/state/copied/HOST` in the container), beside the job's secrets and
   outside what the rest-server serves, with the Internxt id of every
   snapshot the job has copied there. Every Internxt snapshot of
   `restic snapshots --host HOST` must be in it, or have as its `original`
@@ -185,44 +241,71 @@ names, and refuses to start, naming the problem, when:
   copies (the ids of the Internxt snapshots whose `original` is a snapshot
   of `/data/HOST`), minus the ids that `restic snapshots --host HOST` on
   Internxt no longer lists, because the Internxt prune has forgotten them.
-  Nothing else enters it, and nothing else leaves it: an id that Internxt
-  still lists stays, after the NAS has let its original go. It goes to a
-  new file that is renamed over the old one, so a stop leaves the old
-  ledger or the new one and never half of one. A lost ledger makes every snapshot look foreign, so the job
-  refuses, loudly, until it is rebuilt the way the first run below makes
-  it.
+  Nothing else enters it, and nothing else leaves it. It goes to a new file
+  that is renamed over the old one, so a stop leaves the old ledger or the
+  new one and never half of one. A lost ledger makes every snapshot look
+  foreign, so the job refuses, loudly, until it is rebuilt (Deploy, 7).
 
-**One run**, daily after the hosts' backup window (they back up at
-`onCalendar` with up to 10 minutes of random delay), for each host the job
-is configured with:
+**One run**, for each host in the order of the config. A host's failure
+ends that host's steps and never stops the next host. Each host starts with
+`restic unlock` on its NAS repository and on Internxt, without
+`--remove-all`, so that only stale locks go: a restic that was killed
+leaves its exclusive lock, which on the shared Internxt repository would
+block every later copy and the other machines' backups.
 
-1. **Copy first.** `restic -r INTERNXT copy --from-repo /data/HOST --host
+1. **The chunker polynomial.** The NAS repository's and the Internxt
+   repository's must be equal, else the host is refused ("Checking the
+   chunker parameters" below).
+2. **The ledger check** above.
+3. **Copy first.** `restic -r INTERNXT copy --from-repo /data/HOST --host
    HOST`. restic copies only the snapshots the destination lacks. Copying
    before the NAS prunes means a snapshot that Internxt keeps longer (12
    monthlies against the NAS's 6) has reached Internxt before the NAS lets
-   it go, even after days in which the copy failed. Then the ledger write
-   (above), and only after it a prune.
-2. **Prune the NAS.** `restic -r /data/HOST forget --prune --retry-lock 30m
-   $(ravnix-retention flags --target nas --host HOST)`. The flags carry
-   `--host HOST --group-by host`; a wrong retention file gives no flags and
-   a non-zero exit, and the job stops for that host before restic runs.
-3. **Prune Internxt.** `restic -r INTERNXT forget --prune --retry-lock 30m
-   $(ravnix-retention flags --target internxt --host HOST)`. `--host` keeps
-   the forget to this host's snapshots in the shared repository. The prune
-   that follows is repository-wide, which is safe: it removes only data no
-   snapshot of any host refers to, and it takes restic's exclusive lock, so
-   it waits for another machine's backup or copy that holds its lock.
+   it go, even after days in which the copy failed. A failed copy prunes
+   nothing. Then the ledger write; a failed write prunes nothing either.
+4. **The flags.** `ravnix-retention flags --target nas --host HOST` and
+   `--target internxt`. A non-zero exit, or flags without `--host HOST`,
+   fails the host before either forget runs.
+5. **Prune the NAS.** `restic -r /data/HOST forget --retry-lock 30m FLAGS
+   --prune`. The flags carry `--host HOST --group-by host`.
+6. **Prune Internxt.** `restic -r INTERNXT forget --retry-lock 30m FLAGS
+   --prune`. `--host` keeps the forget to this host's snapshots in the
+   shared repository. The prune that follows is repository-wide, which is
+   safe: it removes only data no snapshot of any host refers to, and it
+   takes restic's exclusive lock, so it waits for another machine's backup
+   or copy that holds its lock. A failed NAS forget skips this one.
+7. **The staleness.** A host whose newest snapshot on the NAS is older than
+   `stale_hours` (48), or which has none, fails, after its copy and prune.
 
-Before the first real prune of each host and target, the job runs the same
-command with `--dry-run` instead of `--prune`, and the output goes into the
-private flake's deploy notes; only then is the real prune turned on.
+**Stopping.** A `docker stop` sends SIGTERM to the entrypoint, PID 1,
+which passes it on to a running job and waits for it; the compose file
+gives the container `stop_grace_period: 2m`. The job asks the running
+restic to end with SIGINT, on which restic removes its lock, kills it 30 s
+later if it has not, starts nothing more, stops rclone, and reports the run
+as `stopped`. The job's own time limits end restic the same way, SIGINT
+first. A lock left by a SIGKILL is stale, and the next run's unlock removes
+it.
 
-**How a run reports.** Not decided: the NAS cannot run `ravnix-notify`
-(it reads the Matrix token from rbw). Either the job writes a status file
-that muninn reads over ssh, at the NAS's `sshTarget` in `ravnix.hosts`, and
-posts to the `backups` room, or
-it pings an Uptime Kuma push monitor. A host whose newest snapshot is older
-than two days is the alarm either way.
+**The dry run is the default.** `RESTIC_JOB_PRUNE` in `.env` is `dry-run`
+until it is set to `on`: the forgets run with `--dry-run` instead of
+`--prune`, the copy and the ledger write happen. Before the first real
+prune, read the output of a dry run for each host and target
+(`docker compose logs job`) into the private
+flake's deploy notes, and only then set `on`.
+
+**How a run reports.** Uptime Kuma, by a push monitor: when
+`secrets/kuma-push-url` exists, the job calls it after every run with
+`status=up` or `status=down` and a message of one item per host (`huginn
+ok`, `muninn stale 52h`), the URL reaching `curl` on its standard input. The
+NAS cannot run `ravnix-notify` (it reads the Matrix token from rbw). Give
+the push monitor a heartbeat of 36 hours: the push comes at the end of a
+run, so two pushes can lie 24 hours plus the longest run apart, and a run
+after some days off, or a first copy to Internxt, takes hours; 36 hours
+keeps such a run from alarming, while a day with no run, and a run that
+stopped before any host (a wrong config, a held lock, a missing program,
+which push nothing), still alarm as a missing push. A host whose newest
+snapshot is older than two days is `down` either way. `docker compose logs
+job` has the reasons.
 
 ### How a host's forget is refused
 
@@ -255,7 +338,8 @@ into it, or start fresh.
 ## Open points
 
 - **The ledger is state.** It must survive like the job's secrets; the
-  NAS's own backup should hold `/volume1/docker/restic/state`. Losing it
+  NAS's own backup should hold `/volume1/docker/restic/state` (the job's
+  `./state`). Losing it
   stops the job, never deletes anything.
 - **A host name in two places.** Each host's evaluation sees only its own
   `ravnix.backup.nas.host`, so the module cannot see that two hosts chose
@@ -274,5 +358,10 @@ into it, or start fresh.
 - **Plain HTTP on the LAN.** The data is encrypted by restic, and the logins
   open only append-only repositories, but a login can be read on the LAN.
   rest-server takes `--tls` with a certificate if that matters.
-- **The image digest.** The compose file pins the tag; pin the digest at
-  deploy time.
+- **The image digest.** The compose file pins the tag of the rest-server;
+  pin the digest at deploy time. The job's image is loaded, not pulled,
+  and has no digest to pin.
+- **Findings of the tool, not fixed:** a signal leaves rclone running until
+  the container ends; `check` needs the network and the lock; a run refused
+  before any host pushes nothing. `tools/ravnix-restic-job/README.md`, "Findings
+  not fixed", has the list.
