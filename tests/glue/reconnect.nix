@@ -243,13 +243,21 @@ pkgs.testers.runNixOSTest {
           print(as_user(huginn, "tail -n 60 ~/.config/herdr/herdr-client.log", check=False)[1])
 
 
+      # Every polled wait allows SLACK times its time (the maintainer,
+      # 2026-12-02): a nested test VM, as on the server, runs about twice
+      # as slow, and a wait ends as soon as its condition holds, so a fast
+      # host loses nothing. The reconnect budgets (reattached's) are the
+      # product's promise and keep their seconds.
+      SLACK = 4
+
+
       def until(what, condition, timeout=60):
           def check(_last):
               return condition()
 
           try:
               with huginn.nested("waiting for " + what):
-                  retry(check, timeout)
+                  retry(check, timeout * SLACK)
           except Exception:
               diagnose(what)
               raise

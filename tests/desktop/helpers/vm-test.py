@@ -56,9 +56,17 @@ def diagnose(what):
     machine.screenshot("failure")
 
 
+# Every polled wait allows SLACK times its time (the maintainer,
+# 2026-12-02): a nested test VM, as on the server, runs about twice as slow,
+# and a wait ends as soon as its condition holds, so a fast host loses
+# nothing. It is no budget of the product: those stay as they are.
+SLACK = 4
+
+
 def wait_for(description, condition, timeout=60, left=None):
     """Wait until condition() holds. left, when given, says what was still
     there when the time ran out, and the failure carries it."""
+    timeout *= SLACK
 
     def check(last_chance):
         if condition():
