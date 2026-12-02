@@ -424,9 +424,18 @@ try_roll :: proc(r: ^Run, p: ^Pane_Result, a: Agent) {
 	}
 	logf(r, "pane %s: sent /exit to session %s", p.pane, session)
 
-	if !wait_for_shell(r, p) {
-		settle(r, p, .Failed, "Claude Code did not return to the shell")
-		tell(r, fmt.tprintf("claude-roll sent /exit to pane %s, but the pane did not return to its shell within %v. If Claude Code is gone, resume session %s by hand: `claude --resume %s`", p.pane, cfg.shell_wait, session, session))
+	if back, at_shell, get_error := wait_for_shell(r, p); !back {
+		if at_shell {
+			// The pane is at its shell, but herdr never answered
+			// agent_not_found: a start would be refused or lose its name.
+			why := get_error if get_error != "" else "it still finds the agent"
+			logf(r, "pane %s: herdr agent get, last: %s", p.pane, why)
+			settle(r, p, .Failed, "herdr still holds the old agent")
+			tell(r, fmt.tprintf("claude-roll sent /exit to pane %s and the pane is back at its shell, but herdr still holds the old agent there after %v, so nothing was started. Resume session %s by hand: `claude --resume %s`", p.pane, cfg.shell_wait, session, session))
+		} else {
+			settle(r, p, .Failed, "Claude Code did not return to the shell")
+			tell(r, fmt.tprintf("claude-roll sent /exit to pane %s, but the pane did not return to its shell within %v. If Claude Code is gone, resume session %s by hand: `claude --resume %s`", p.pane, cfg.shell_wait, session, session))
+		}
 		r.failed = true
 		return
 	}
@@ -484,27 +493,35 @@ read_screen :: proc(r: ^Run, p: ^Pane_Result) -> (screen: string, failed: bool) 
 // the old agent go. herdr notes an agent's exit after the process table
 // shows it (200 ms later in R27), and that late note clears the name of
 // whatever agent the pane holds by then: an agent start in between launches
-// Claude Code and still fails with agent_name_not_found.
+// Claude Code and still fails with agent_name_not_found. When the wait
+// ends without it, shell says whether the last look found the pane at its
+// shell, and get_error what herdr's agent get last answered there instead
+// of agent_not_found ("" when it still found the agent).
 @(private = "file")
-wait_for_shell :: proc(r: ^Run, p: ^Pane_Result) -> bool {
+wait_for_shell :: proc(r: ^Run, p: ^Pane_Result) -> (back: bool, shell: bool, get_error: string) {
 	until := time.time_add(now(r), r.cfg.shell_wait)
 	for {
+		shell = false
 		info := run(r, {r.cfg.herdr, "pane", "process-info", "--pane", p.pane}, r.cfg.call_timeout)
 		if succeeded(info) {
 			get := run(r, {r.cfg.herdr, "pane", "get", p.pane}, r.cfg.call_timeout)
 			if succeeded(get) {
 				if yes, _ := at_shell(string(info.stdout), string(get.stdout)); yes {
+					shell = true
+					get_error = ""
 					agent := run(r, {r.cfg.herdr, "agent", "get", p.pane}, r.cfg.call_timeout)
 					if !succeeded(agent) {
-						if code, _ := herdr_error(string(agent.stderr), r.a); code == "agent_not_found" {
-							return true
+						code, msg := herdr_error(string(agent.stderr), r.a)
+						if code == "agent_not_found" {
+							return true, true, ""
 						}
+						get_error = failure(agent, code, msg)
 					}
 				}
 			}
 		}
 		if time.diff(now(r), until) <= 0 {
-			return false
+			return false, shell, get_error
 		}
 		sleep(r, r.cfg.shell_poll)
 	}
