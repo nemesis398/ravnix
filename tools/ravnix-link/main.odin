@@ -312,6 +312,10 @@ tell :: proc(cfg: Config, r: Request, outcome: Outcome, message: string) -> int 
 		report(cfg, "another ravnix-link run is delivering: %s is queued, and that run or the delivery service sends it", describe(r))
 		return 0
 	case .Retrying:
+		if r.kind == .Obsidian {
+			report(cfg, "%s is queued until Obsidian runs, and runs then: %s", describe(r), message)
+			return 0
+		}
 		report(cfg, "the commit is queued, since it did not go through: %s", message)
 		return 0
 	case .Delivered:
@@ -864,6 +868,11 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 	for e in waiting {
 		r := e.request
 		fmt.fprintfln(out, "  %s  %s  %s", r.created, r.id, describe(r))
+		if r.kind == .Obsidian {
+			if rec, has := snap.records[r.id]; has && rec.status == .Retry {
+				fmt.fprintfln(out, "      waits until Obsidian runs, tried again about every minute: %s", rec.error)
+			}
+		}
 		if r.kind != .Vault_Commit {
 			continue
 		}

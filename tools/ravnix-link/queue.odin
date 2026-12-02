@@ -105,7 +105,7 @@ Outcome :: enum u8 {
 	Expired,
 	Refused, // it could not even be queued
 	Busy, // another run held the delivery's lock; it is queued
-	Retrying, // a commit that failed and runs again
+	Retrying, // a commit that failed and runs again, or an Obsidian operation that waits for Obsidian
 	Delivered, // another run resolved it, and its outcome is no longer recorded
 }
 
@@ -1084,6 +1084,20 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 			report(cfg, "%s failed on the laptop: %s", describe(r), reply.error)
 			note_outcome(cfg, &out, Record{id = r.id, status = .Failed, error = reply.error})
 		case .Retry:
+			// Obsidian closed on the laptop fails nothing, however long it
+			// lasts: the reason is written down once, for status and the
+			// command that asked, and the request is tried again on the
+			// service's backoff (at most a minute) until Obsidian runs.
+			closed := in_vault && reply.error == OBSIDIAN_NOT_RUNNING
+			if closed {
+				if !has || rec.status != .Retry || rec.error != reply.error {
+					report(cfg, "%s waits until Obsidian runs on the laptop", describe(r))
+					note_outcome(cfg, &out, Record{id = r.id, status = .Retry, error = reply.error})
+				}
+				out.pending += 1
+				vault_blocked = true
+				continue
+			}
 			created, _ := parse_timestamp(r.created)
 			if time.diff(created, clock(cfg)) > LAPTOP_RETRY_GIVE_UP {
 				out.failed += 1
@@ -1230,6 +1244,10 @@ outcome_of :: proc(cfg: Config, id: string, out: Flushed) -> (Outcome, string) {
 		return .Delivered, ""
 	}
 	if found && rec.status == .Retry {
+		if rec.next == "" {
+			// An Obsidian operation that waits for Obsidian.
+			return .Retrying, rec.error
+		}
 		return .Retrying, fmt.tprintf("%s; it runs again at %s", rec.error, rec.next)
 	}
 	if !found || !is_final(rec.status) {

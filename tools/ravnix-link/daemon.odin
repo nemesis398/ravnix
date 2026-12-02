@@ -3,7 +3,9 @@
 // request line with one reply line, after it ran the request: xdg-open for
 // open, notify-send for notify, and obsidian for an Obsidian operation,
 // with nothing on its standard input. It never runs git: vault-commit is
-// the server's.
+// the server's. An Obsidian operation while Obsidian is closed is answered
+// retry, and runs when it is delivered again; the daemon never starts
+// Obsidian.
 //
 // With systemd_run set, each program starts in a transient scope of its
 // own (systemd-run --user --scope), so what it starts (a browser, Obsidian)
@@ -31,8 +33,15 @@ import "core:time"
 // The defaults of the daemon's limits, in milliseconds.
 DEFAULT_OPEN_WAIT :: 5_000 // an xdg-open still running then has opened its link
 DEFAULT_IDLE :: 30_000 // a connection that sends nothing for this long is closed
-DEFAULT_PROGRAM_TIMEOUT :: 60_000 // obsidian may first have to start Obsidian
+// Obsidian's CLI only talks to a running Obsidian and never starts it; with
+// none running it ends at once (OBSIDIAN_CLI_NO_APP). The limit is for an
+// operation the running app is slow with.
+DEFAULT_PROGRAM_TIMEOUT :: 60_000
 NOTIFY_SEND_TIMEOUT :: 10_000
+// What Obsidian's CLI prints, and exits 1 with, when no Obsidian runs: "The
+// CLI is unable to find Obsidian. Please make sure Obsidian is running and
+// try again." (Obsidian 1.14.5).
+OBSIDIAN_CLI_NO_APP :: "unable to find Obsidian"
 // The ids kept in the seen file: the newest of them, when it is rewritten
 // at start with more than twice as many records.
 SEEN_KEEP :: 10_000
@@ -440,6 +449,15 @@ handle :: proc(d: ^Daemon, line: string, allocator: runtime.Allocator) -> Reply 
 		append(&d.drains, ran.pipe)
 		drain(d)
 	}
+	if obsidian_not_running(r, ran) {
+		// The CLI found no Obsidian and did nothing: the request waits,
+		// and the seen file says it never ran, so a delivery once
+		// Obsidian runs runs it.
+		if nwhy := note(d, Record{id = r.id, status = .Retry, error = OBSIDIAN_NOT_RUNNING}); nwhy != "" {
+			report(d.cfg, "cannot record that %s waits for Obsidian: %s", describe(r), nwhy)
+		}
+		return Reply{id = r.id, status = .Retry, error = OBSIDIAN_NOT_RUNNING}
+	}
 	reply := Reply {
 		id     = r.id,
 		status = .Done,
@@ -486,6 +504,25 @@ judge :: proc(r: Request, ran: Program_Run, program: string) -> string {
 		return failure
 	}
 	return ""
+}
+
+// obsidian_not_running says whether Obsidian's CLI ended because no
+// Obsidian runs on the laptop, so it did nothing. Only a run that ended
+// counts, and never one with an Error: line, which judge fails.
+obsidian_not_running :: proc(r: Request, ran: Program_Run) -> bool {
+	if r.kind != .Obsidian || !ran.started || ran.running || ran.why != "" {
+		return false
+	}
+	found := false
+	rest := ran.output
+	for line in strings.split_lines_iterator(&rest) {
+		l := strings.trim_space(line)
+		if strings.has_prefix(l, "Error:") {
+			return false
+		}
+		found ||= strings.contains(l, OBSIDIAN_CLI_NO_APP)
+	}
+	return found
 }
 
 daemon_close :: proc(d: ^Daemon) {
