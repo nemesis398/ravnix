@@ -206,9 +206,13 @@ let
   # rewrites at each session with the store path of the build that runs it.
   # This manifest does not use that script. Should a later Claude Code write
   # here, its write fails on the read-only link, which it only logs, and this
-  # manifest stays. The native host runs on the laptop, beside Helium, so
-  # Claude in Chrome reaches only a claude running on the laptop: a herdr pane
-  # on the server cannot see it.
+  # manifest stays. The native host serves a claude running on the laptop.
+  # A claude elsewhere reaches Helium too, through Anthropic's relay
+  # (wss://bridge.claudeusercontent.com) and the extension signed in to the
+  # same claude.ai account: on 2026-12-02 a claude 2.1.319 on muninn, signed
+  # in with /login, drove Helium on huginn that way, with no native host on
+  # the server. A claude signed in by token (CLAUDE_CODE_OAUTH_TOKEN,
+  # setup-token) gets no Chrome tools at all.
   #
   # The activation step below makes the profile and its hosts directory, 0700
   # as Helium makes them, before the link is made: home-manager would create
