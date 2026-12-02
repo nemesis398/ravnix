@@ -885,14 +885,20 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 			continue
 		}
 		// The commit goes ahead of an operation that waits for Obsidian
-		// after SYNC_WAIT.
+		// after SYNC_WAIT. As in flush, a commit that waits (for that
+		// time, or after a failed attempt) holds the commits after it, so
+		// they wait behind it and not for Obsidian.
 		if held != "" {
 			created, _ := parse_timestamp(r.created)
 			if time.diff(created, clock(cfg)) < SYNC_WAIT {
 				until := timestamp(time.time_add(created, SYNC_WAIT), context.temp_allocator)
 				fmt.fprintfln(out, "      waits behind %s, which waits until Obsidian runs, at most until %s; then it goes ahead of it", held, until)
+				held = ""
 			} else {
 				fmt.fprintfln(out, "      goes ahead of %s, which waits until Obsidian runs", held)
+				if rec, has := snap.records[r.id]; has && rec.attempts > 0 {
+					held = ""
+				}
 			}
 		}
 		for x in expects {

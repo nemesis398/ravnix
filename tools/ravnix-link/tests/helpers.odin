@@ -95,6 +95,8 @@ fixture :: proc(t: ^testing.T) -> ^Fixture {
 		stderr       = f.stderr,
 		open_wait_ms = 1500,
 		idle_ms      = 5_000,
+		// No Obsidian runs for a test, whatever runs on the machine.
+		obsidian_running = proc() -> bool {return false},
 	}
 	return f
 }

@@ -80,6 +80,7 @@ Config :: struct {
 	retry_now:          bool, // run a commit that waits for its next attempt now (flush)
 	forward:            string, // the laptop's: the program that carries a commit to the server's receive
 	receive_wait_ms:    int, // how long receive waits for the delivery service
+	obsidian_running:   proc() -> bool, // the daemon's: whether an Obsidian of the user runs; nil is the /proc check
 }
 
 // A line of the queue: its request, or why it is none.
