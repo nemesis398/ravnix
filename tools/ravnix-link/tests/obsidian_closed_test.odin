@@ -4,6 +4,7 @@
 package ravnix_link_tests
 
 import "base:runtime"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -122,7 +123,9 @@ an_operation_obsidian_is_closed_for_never_fails_and_drop_lets_it_go :: proc(t: ^
 	link.flush(f.client)
 	f.client.now = time.time_add(base, 3 * link.LAPTOP_RETRY_GIVE_UP)
 	result, _ := link.flush(f.client)
-	testing.expect_value(t, result.pending, 2)
+	// The commit behind it went ahead after its 15 minutes; the operation
+	// stays.
+	testing.expect_value(t, result.pending, 1)
 	testing.expect_value(t, result.failed, 0)
 	rec, _ := record_of(f, r.id)
 	testing.expect_value(t, rec.status, link.Record_Status.Retry)
@@ -226,4 +229,135 @@ the_service_runs_an_operation_soon_after_obsidian_starts :: proc(t: ^testing.T) 
 	testing.expect_value(t, did_count(f), 1)
 	rec, _ := record_of(f, r.id)
 	testing.expect_value(t, rec.status, link.Record_Status.Done)
+}
+
+// A commit stuck behind an operation that waits for Obsidian goes ahead
+// once it has waited 15 minutes from when the server got it, and says so;
+// the operation stays in its place and runs once when Obsidian starts, and
+// the operation queued after it still waits behind it.
+@(test)
+a_commit_goes_ahead_of_an_operation_obsidian_is_closed_for_after_15_minutes :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "Notizen/a.md")
+	note(f, "Notizen/b.md")
+	set_case(f, OBSIDIAN_CLOSED)
+	base := link.clock(f.client)
+	f.client.now = base
+	waiting := obsidian_request(f, .Delete, "Notizen/a.md")
+	after := obsidian_request(f, .Delete, "Notizen/b.md")
+	commit := commit_request(f, "vault: vorbei")
+	for r in ([]link.Request{waiting, after, commit}) {
+		expect_enqueued(f, r)
+	}
+	start_daemon(f)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 3)
+	testing.expect_value(t, len(git_runs(f, "commit")), 0)
+	r := cli(f, "status")
+	testing.expect(t, contains(r.out, "then it goes ahead of it"), r.out)
+
+	f.client.now = time.time_add(base, link.SYNC_WAIT - time.Minute)
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.pending, 3)
+	testing.expect_value(t, len(git_runs(f, "commit")), 0)
+
+	f.client.now = time.time_add(base, link.SYNC_WAIT)
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.done, 1)
+	testing.expect_value(t, result.pending, 2)
+	testing.expect_value(t, len(git_runs(f, "commit")), 1)
+	testing.expect_value(t, len(runs_of(f, "obsidian")), 3)
+	outcome, message := link.outcome_of(f.client, commit.id, {})
+	testing.expect_value(t, outcome, link.Outcome.Done)
+	testing.expect(t, contains(message, "went ahead of"), message)
+	testing.expect(t, contains(message, link.describe(waiting)), message)
+	testing.expect(t, contains(stderr_text(f), "goes ahead of"), stderr_text(f))
+	rec, _ := record_of(f, waiting.id)
+	testing.expect_value(t, rec.status, link.Record_Status.Retry)
+	_, has := record_of(f, after.id)
+	testing.expect(t, !has)
+
+	// Obsidian starts: the waiting operation runs, once, then the one
+	// after it, and the commit does not run again.
+	set_case_in_vault(f)
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	testing.expect_value(t, run_order(f), "obsidian obsidian obsidian commit obsidian obsidian")
+	ops := runs_of(f, "obsidian")
+	testing.expect_value(t, ops[3][2], "path=Notizen/a.md")
+	testing.expect_value(t, ops[4][2], "path=Notizen/b.md")
+	for x in ([]link.Request{waiting, after}) {
+		rec, _ = record_of(f, x.id)
+		testing.expect_value(t, rec.status, link.Record_Status.Done)
+	}
+	testing.expect(t, !os.exists(join(f, "vault", "Notizen", "a.md")))
+	testing.expect(t, !os.exists(join(f, "vault", "Notizen", "b.md")))
+	link.flush(f.client)
+	testing.expect_value(t, len(runs_of(f, "obsidian")), 5)
+	testing.expect_value(t, len(git_runs(f, "commit")), 1)
+}
+
+// A commit behind an operation that waits for the laptop, which is away,
+// and not for Obsidian, keeps today's order, however long it waits.
+@(test)
+a_commit_behind_an_operation_for_a_laptop_away_keeps_its_order :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "Notizen/a.md")
+	base := link.clock(f.client)
+	f.client.now = base
+	op := obsidian_request(f, .Delete, "Notizen/a.md")
+	commit := commit_request(f, "vault: danach")
+	expect_enqueued(f, op)
+	expect_enqueued(f, commit)
+	f.client.now = time.time_add(base, 2 * time.Hour)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 2)
+	testing.expect_value(t, len(git_runs(f, "commit")), 0)
+
+	set_case_in_vault(f)
+	start_daemon(f)
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	testing.expect_value(t, run_order(f), "obsidian commit")
+	outcome, message := link.outcome_of(f.client, commit.id, {})
+	testing.expect_value(t, outcome, link.Outcome.Done)
+	testing.expect_value(t, message, "")
+}
+
+// The laptop said Obsidian is closed and has been away since: the last it
+// said holds, so the commit behind the operation still goes ahead after
+// its 15 minutes, and a commit queued after that one waits its own.
+@(test)
+the_laptops_last_word_holds_while_it_is_away :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	set_case(f, OBSIDIAN_CLOSED)
+	base := link.clock(f.client)
+	f.client.now = base
+	op := obsidian_request(f, .Delete, "Notizen/a.md")
+	commit := commit_request(f, "vault: davor")
+	expect_enqueued(f, op)
+	expect_enqueued(f, commit)
+	start_daemon(f)
+	link.flush(f.client)
+	stop_daemon(f)
+	f.client.now = time.time_add(base, 10 * time.Minute)
+	later := commit_request(f, "vault: spaeter")
+	expect_enqueued(f, later)
+	f.client.now = time.time_add(base, link.SYNC_WAIT)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.done, 1)
+	testing.expect_value(t, result.pending, 2)
+	rec, _ := record_of(f, commit.id)
+	testing.expect_value(t, rec.status, link.Record_Status.Done)
+	testing.expect(t, contains(rec.error, "went ahead of"), rec.error)
+	_, has := record_of(f, later.id)
+	testing.expect(t, !has)
+	f.client.now = time.time_add(base, link.SYNC_WAIT + 10 * time.Minute)
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.done, 1)
+	testing.expect_value(t, result.pending, 1)
+	testing.expect_value(t, len(git_runs(f, "commit")), 2)
 }

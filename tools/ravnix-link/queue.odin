@@ -465,7 +465,9 @@ give_up :: proc(cfg: Config, out: ^Flushed, r: Request, msg: string) {
 // happened and is done; otherwise it runs again, which commits nothing a
 // second time ("nothing to commit" is done). A failed run is tried again
 // after commit_backoff, until COMMIT_GIVE_UP after the first attempt.
-commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[dynamic]Expectation, out: ^Flushed) -> bool {
+// ahead, when not empty, is the Obsidian operation it goes ahead of, which
+// its done record names.
+commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[dynamic]Expectation, out: ^Flushed, ahead := "") -> bool {
 	now := clock(cfg)
 	vault := cfg.vault
 	if vault == "" {
@@ -508,7 +510,7 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 	if hwhy == "" && has && (rec.status == .Started || rec.status == .Retry && rec.head != "") && head != rec.head && committed_since(cfg, vault, rec.head, head, r.message) {
 		report(cfg, "%s was committed by a run that stopped before it wrote that down", describe(r))
 		out.done += 1
-		note_outcome(cfg, out, Record{id = r.id, status = .Done})
+		note_outcome(cfg, out, Record{id = r.id, status = .Done, error = went_ahead(ahead)})
 		return true
 	}
 	result: Commit_Result
@@ -536,7 +538,7 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 			return true
 		}
 		out.done += 1
-		note_outcome(cfg, out, Record{id = r.id, status = .Done})
+		note_outcome(cfg, out, Record{id = r.id, status = .Done, error = went_ahead(ahead)})
 		return true
 	case .Refused, .Missing:
 		// A path an Obsidian operation was to bring may come with a late
@@ -577,6 +579,21 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 	report(cfg, "%s did not commit (attempt %d), and runs again at %s: %s", describe(r), attempts + 1, next, failure)
 	note_outcome(cfg, out, Record{id = r.id, status = .Retry, error = failure, head = head, attempts = attempts + 1, since = since, next = next})
 	return false
+}
+
+// went_ahead is what the done record of a commit says when it went ahead
+// of the Obsidian operation op, which waits for Obsidian; "" for none.
+went_ahead :: proc(op: string) -> string {
+	if op == "" {
+		return ""
+	}
+	return fmt.tprintf("it went ahead of %s, which waits until Obsidian runs on the laptop", op)
+}
+
+// waits_for_obsidian says whether the record of an Obsidian operation is
+// the laptop's answer that Obsidian is not running.
+waits_for_obsidian :: proc(rec: Record, has: bool) -> bool {
+	return has && rec.status == .Retry && rec.error == OBSIDIAN_NOT_RUNNING
 }
 
 // program_failure says how a program that did not succeed ended.
@@ -938,7 +955,10 @@ retire :: proc(cfg: Config, r: Request) -> string {
 // vault, Obsidian operations and commits go in the queue's order: one that
 // is not resolved (an operation the laptop cannot run yet, a commit that
 // waits for the sync or for its next attempt) holds the vault's requests
-// after it, but not the opens and notifications.
+// after it, but not the opens and notifications. One exception: an
+// Obsidian operation that waits for Obsidian to run on the laptop holds
+// the commits after it for SYNC_WAIT from when the server got each, then
+// they go ahead of it; the operations after it still wait behind it.
 flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 	arena: virtual.Arena
 	if virtual.arena_init_growing(&arena) != nil {
@@ -983,6 +1003,11 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 		buf = make([]u8, MAX_LINE, a),
 	}
 	laptop_blocked, vault_blocked := false, false
+	// The Obsidian operation that holds the vault's stream, when it holds
+	// it only because it waits for Obsidian: what the laptop last answered
+	// for it, also while the laptop is away since. "" when something else
+	// holds the stream, or nothing does.
+	obsidian_hold := ""
 	seen := make(map[string]struct{}, a)
 	reply_timeout := or_default(cfg.reply_timeout_ms, DEFAULT_REPLY_TIMEOUT)
 	for e in snap.entries {
@@ -1004,16 +1029,27 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 			continue
 		}
 		if r.kind == .Vault_Commit {
+			ahead := ""
 			if vault_blocked {
-				out.pending += 1
-				continue
+				created, _ := parse_timestamp(r.created)
+				if obsidian_hold == "" || time.diff(created, clock(cfg)) < SYNC_WAIT {
+					// The commits after this one wait behind it.
+					obsidian_hold = ""
+					out.pending += 1
+					continue
+				}
+				ahead = obsidian_hold
+				if !has {
+					report(cfg, "%s waited %d minutes behind %s, which waits until Obsidian runs on the laptop, and goes ahead of it", describe(r), int(SYNC_WAIT / time.Minute), ahead)
+				}
 			}
 			// A commit may take longer than the daemon keeps a quiet
 			// connection open; the next request for the laptop dials again.
 			hang_up(conn)
 			conn = -1
-			if !commit_step(cfg, r, rec, has, &expects, &out) {
+			if !commit_step(cfg, r, rec, has, &expects, &out, ahead) {
 				vault_blocked = true
+				obsidian_hold = ""
 				out.pending += 1
 			}
 			continue
@@ -1040,7 +1076,10 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 		}
 		if laptop_blocked {
 			out.pending += 1
-			vault_blocked ||= in_vault
+			if in_vault {
+				vault_blocked = true
+				obsidian_hold = describe(r) if waits_for_obsidian(rec, has) else ""
+			}
 			continue
 		}
 		line, ewhy := encode_request(r, a)
@@ -1063,7 +1102,10 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 			conn = -1
 			laptop_blocked = true
 			out.pending += 1
-			vault_blocked ||= in_vault
+			if in_vault {
+				vault_blocked = true
+				obsidian_hold = describe(r) if waits_for_obsidian(rec, has) else ""
+			}
 			continue
 		}
 		out.laptop = true
@@ -1096,6 +1138,7 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 				}
 				out.pending += 1
 				vault_blocked = true
+				obsidian_hold = describe(r)
 				continue
 			}
 			created, _ := parse_timestamp(r.created)
@@ -1255,7 +1298,8 @@ outcome_of :: proc(cfg: Config, id: string, out: Flushed) -> (Outcome, string) {
 	}
 	#partial switch rec.status {
 	case .Done:
-		return .Done, ""
+		// A commit that went ahead of an Obsidian operation says so.
+		return .Done, rec.error
 	case .Expired:
 		return .Expired, ""
 	}

@@ -151,6 +151,13 @@ says the request is queued and exits 0.
     2026-11-07T09:00:00Z  vault-commit "vault: Plan": it failed for 24 hours, 30 times; the last time: ...
   ```
 
+  A commit behind an Obsidian operation that waits for Obsidian says
+  until when it waits for it, and then that it goes ahead of it:
+
+  ```
+      waits behind obsidian delete path=Notizen/Alt.md, which waits until Obsidian runs, at most until 2026-11-08T12:15:04Z; then it goes ahead of it
+  ```
+
   A commit from the laptop (below) that waits for the sync says so:
 
   ```
@@ -249,8 +256,8 @@ saying it is *unable to find Obsidian* (and prints no `Error:` line), it
 has done nothing: the daemon writes the request down in `seen` as never
 run and answers `retry` with the reason *Obsidian is not running on the
 laptop*. Nothing on the laptop starts Obsidian for it. The server keeps
-the request queued, with what is queued in the vault after it behind it,
-writes the reason down once in `acked` for `status` and the command that
+the request queued, with what is queued in the vault after it behind it
+(a commit for 15 minutes at most, below in Once, and in order), writes the reason down once in `acked` for `status` and the command that
 asked, and never fails it for that alone: only `drop` lets it go. It is
 delivered again on the delivery service's retry, after 1 s, then twice as
 long each time up to a minute, so it runs, once, within about a minute of
@@ -323,8 +330,19 @@ The laptop keeps `seen` (the IDs it has started and their outcomes) and
    the laptop answers `retry` for a missing xdg-open or notify-send. A
    missing `obsidian`, and an Obsidian that is not running, hold only the
    vault's stream, so opens and notifications pass them. One the laptop answered `failed` holds nothing.
+   An Obsidian operation that waits for Obsidian to run (the laptop
+   answered `retry` with *Obsidian is not running on the laptop*, also
+   while the laptop is away since) holds the commits after it for 15
+   minutes each, counted from when the server got the commit, like a file
+   that has not synced: then the commit goes ahead of it, and its outcome
+   and the service's log say so. The operation stays in its place and runs
+   once Obsidian starts, and the Obsidian operations after it still wait
+   behind it. A commit behind an operation that waits for anything else,
+   the laptop away included, or behind a commit that still waits, keeps
+   the order.
 2. **The commit after the notes.** A `vault-commit` waits for every Obsidian
-   operation and commit queued before it, and for nothing else: an open or
+   operation and commit queued before it (but an operation that waits for
+   Obsidian only for 15 minutes, above), and for nothing else: an open or
    a notification before it does not hold it up. The daemon answers once
    Obsidian on the laptop has done the operation; the sync brings it to the
    server's copy later. So the commit waits, with the request still in the
@@ -400,7 +418,7 @@ agent there:
 
 ## Tests and bench
 
-`ravnix-link-tests` runs 111 tests. The protocol: every kind round-trips with
+`ravnix-link-tests` runs 114 tests. The protocol: every kind round-trips with
 spaces, umlauts and an en dash in its paths; a 10 MB body, a line of 64 KiB
 and one byte, NUL, control characters, invalid UTF-8, lone surrogates,
 unknown keys and kinds, a key twice, deep nesting, trailing bytes, bad IDs
@@ -447,7 +465,11 @@ operation waits, the vault's requests behind it in order and an open
 passes, `status` says why once, it outlasts the six hours of a missing
 program and `drop` lets it go, the command says it is queued until
 Obsidian runs and exits 0, and the service runs it once soon after the
-stand-in Obsidian starts. The commits from the laptop:
+stand-in Obsidian starts. A commit behind it waits 14 minutes and goes
+ahead at 15, says so in `status`, its outcome and the log, also when the
+laptop has been away since it answered, while the operation and the one
+after it run later, once and in order; a commit behind an operation for a
+laptop that is away keeps its order after two hours. The commits from the laptop:
 the sums round-trip and a wrong count, case, length or type is refused;
 a commit waits until the vault here has each file as the laptop wrote it
 and each removed path gone, says so in `status`, goes ahead after the
@@ -556,6 +578,9 @@ Findings that are not fixed, so nobody mistakes them for covered.
 - While a commit from the laptop waits for the sync, the server's own
   commits and Obsidian operations queued after it wait too: 15 minutes,
   and up to an hour for a file of the laptop's that git does not know.
+- A commit that goes ahead of an Obsidian operation waiting for Obsidian
+  commits the vault without that operation's result; when the operation
+  runs later, its result waits for the next commit of its paths.
 - A note the laptop changes again between two commits it asks for: the
   first waits for bytes the laptop no longer has, the full 15 minutes,
   then commits the newer version under its message, and the second finds

@@ -288,6 +288,9 @@ request_base :: proc(cfg: Config, kind: Kind) -> Request {
 tell :: proc(cfg: Config, r: Request, outcome: Outcome, message: string) -> int {
 	switch outcome {
 	case .Done:
+		if message != "" {
+			report(cfg, "%s is done: %s", describe(r), message)
+		}
 		return 0
 	case .Failed:
 		report(cfg, "%s failed: %s", describe(r), message)
@@ -303,7 +306,7 @@ tell :: proc(cfg: Config, r: Request, outcome: Outcome, message: string) -> int 
 		case .Notify:
 			report(cfg, "the laptop is away: the notification is queued, and dropped if the laptop is not back within %d minutes", int(NOTIFY_TTL / time.Minute))
 		case .Vault_Commit:
-			report(cfg, "the commit is queued: it runs once the Obsidian operations and commits queued before it are done, and the vault here shows what they did")
+			report(cfg, "the commit is queued: it runs once the Obsidian operations and commits queued before it are done, and the vault here shows what they did, or %d minutes after now behind an operation that waits until Obsidian runs on the laptop", int(SYNC_WAIT / time.Minute))
 		case .Open, .Obsidian:
 			report(cfg, "the laptop is away: %s is queued, and runs when it is back", describe(r))
 		}
@@ -865,16 +868,32 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 	if cfg.vault != "" {
 		expects, _ = read_expectations(cfg, context.temp_allocator)
 	}
+	// The first Obsidian operation that waits for Obsidian, so far.
+	held := ""
 	for e in waiting {
 		r := e.request
 		fmt.fprintfln(out, "  %s  %s  %s", r.created, r.id, describe(r))
 		if r.kind == .Obsidian {
+			if rec, has := snap.records[r.id]; held == "" && waits_for_obsidian(rec, has) {
+				held = describe(r)
+			}
 			if rec, has := snap.records[r.id]; has && rec.status == .Retry {
 				fmt.fprintfln(out, "      waits until Obsidian runs, tried again about every minute: %s", rec.error)
 			}
 		}
 		if r.kind != .Vault_Commit {
 			continue
+		}
+		// The commit goes ahead of an operation that waits for Obsidian
+		// after SYNC_WAIT.
+		if held != "" {
+			created, _ := parse_timestamp(r.created)
+			if time.diff(created, clock(cfg)) < SYNC_WAIT {
+				until := timestamp(time.time_add(created, SYNC_WAIT), context.temp_allocator)
+				fmt.fprintfln(out, "      waits behind %s, which waits until Obsidian runs, at most until %s; then it goes ahead of it", held, until)
+			} else {
+				fmt.fprintfln(out, "      goes ahead of %s, which waits until Obsidian runs", held)
+			}
 		}
 		for x in expects {
 			if !x.dropped && x.created <= r.created && !synced(cfg.vault, x) {
