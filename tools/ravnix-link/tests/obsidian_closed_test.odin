@@ -434,6 +434,12 @@ an_obsidian_process_is_known_by_its_command_line :: proc(t: ^testing.T) {
 	testing.expect(t, link.is_obsidian_cmdline("/opt/Obsidian/obsidian\x00--no-sandbox\x00"))
 	testing.expect(t, link.is_obsidian_cmdline("/nix/store/x-electron/libexec/electron/electron\x00/nix/store/y-obsidian-1.14.5/share/obsidian/app.asar\x00"))
 	testing.expect(t, link.is_obsidian_cmdline("/app/obsidian\x00--type=renderer\x00"))
+	// Electron rewrites its command line as one string, its arguments
+	// joined by spaces with no NUL between them, as a live laptop showed:
+	// the main process, and a renderer whose app path is not last.
+	testing.expect(t, link.is_obsidian_cmdline("/nix/store/x-electron/libexec/electron/electron --ozone-platform=wayland /nix/store/y-obsidian-1.14.5/share/obsidian/app.asar"))
+	testing.expect(t, link.is_obsidian_cmdline("/nix/store/x-electron/libexec/electron/electron --type=renderer --app-path=/nix/store/y-obsidian-1.14.5/share/obsidian/app.asar --no-sandbox --lang=en-US"))
+	testing.expect(t, !link.is_obsidian_cmdline("/nix/store/x-electron/libexec/electron/electron --app-path=/nix/store/z-other/share/app.asar"))
 	testing.expect(t, !link.is_obsidian_cmdline("vim\x00Notizen/obsidian.md\x00"))
 	testing.expect(t, !link.is_obsidian_cmdline("/run/current-system/sw/bin/ravnix-link\x00daemon\x00"))
 	testing.expect(t, !link.is_obsidian_cmdline(""))

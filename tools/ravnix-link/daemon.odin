@@ -584,20 +584,25 @@ obsidian_process_runs :: proc() -> bool {
 
 // is_obsidian_cmdline says whether a process's command line (its
 // arguments, each ended by a NUL) is Obsidian's: a program named obsidian,
-// or Electron given Obsidian's app.asar, as nixpkgs starts it.
+// or Electron given Obsidian's app.asar, as nixpkgs starts it. Electron
+// rewrites its command line as one string with its arguments joined by
+// spaces, so each argument is split on spaces too; a store path holds none.
 is_obsidian_cmdline :: proc(cmdline: string) -> bool {
 	rest := cmdline
 	first := true
 	for arg in strings.split_iterator(&rest, "\x00") {
-		if first {
-			first = false
-			base := arg[strings.last_index_byte(arg, '/') + 1:]
-			if strings.equal_fold(base, "obsidian") {
+		words := arg
+		for word in strings.split_iterator(&words, " ") {
+			if first {
+				first = false
+				base := word[strings.last_index_byte(word, '/') + 1:]
+				if strings.equal_fold(base, "obsidian") {
+					return true
+				}
+			}
+			if strings.has_suffix(word, "/obsidian/app.asar") || strings.has_suffix(word, "/obsidian/resources/app.asar") {
 				return true
 			}
-		}
-		if strings.has_suffix(arg, "/obsidian/app.asar") || strings.has_suffix(arg, "/obsidian/resources/app.asar") {
-			return true
 		}
 	}
 	return false
