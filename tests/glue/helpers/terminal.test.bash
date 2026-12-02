@@ -99,7 +99,8 @@ test_terminal_detach_closes_the_window() {
 	expect_status 0
 	expect_calls herdr 1
 	argv herdr 1
-	[[ "${ARGV[*]}" == "--remote ravnix-server" ]] || {
+	# The local client, with no target: the server is a saved machine.
+	[[ ${#ARGV[@]} == 0 ]] || {
 		echo "  herdr got: ${ARGV[*]}"
 		return 1
 	}
@@ -172,7 +173,7 @@ test_terminal_attaches_at_once_after_a_session_and_starts_the_waits_over() {
 	expect_calls herdr 5
 	# 1 and 2 before the session, none after it, then 1 again, not 4.
 	expect_sleeps "1 2 1"
-	expect_err "attaching to the server again"
+	expect_err "attaching again"
 }
 
 test_terminal_without_herdr_keeps_trying_and_says_why() {
@@ -208,6 +209,71 @@ test_terminal_two_windows_at_once_are_two_attaches() {
 		echo "  herdr calls: $(wc -l <"$a/herdr.calls") and $(wc -l <"$b/herdr.calls")"
 		return 1
 	}
+}
+
+# until_calls NAME N: wait up to 10 s for N calls of NAME, made by a job in
+# the background.
+until_calls() {
+	local i
+	for ((i = 0; i < 100; i++)); do
+		[[ "$(calls "$1")" -ge "$2" ]] && return 0
+		sleep 0.1
+	done
+	echo "  expected $2 call(s) of $1 within 10 s, got $(calls "$1")"
+	return 1
+}
+
+test_terminal_saves_the_server_when_no_machine_names_it() {
+	fresh
+	answer herdr-machine 1 out '[{"id":"a1","label":"other","target":"elsewhere","session":"default","enabled":true}]'
+	capture timeout 60 "$TERMINAL"
+	expect_status 0
+	until_calls herdr-machine 2 || return 1
+	argv herdr-machine 1
+	has_args machine list --json || return 1
+	argv herdr-machine 2
+	[[ "${ARGV[*]}" == "machine add ravnix-server --remote-session default --label muninn" ]] || {
+		echo "  the add got: ${ARGV[*]}"
+		return 1
+	}
+}
+
+test_terminal_leaves_a_saved_server_as_it_is() {
+	fresh
+	# Disabled and renamed by the user: still the server's machine.
+	answer herdr-machine 1 out '[{"id":"a1","label":"mine","target":"ravnix-server","session":"default","enabled":false}]'
+	capture timeout 60 "$TERMINAL"
+	expect_status 0
+	sleep 1
+	expect_calls herdr-machine 1
+}
+
+test_terminal_saves_the_server_when_the_list_fails() {
+	fresh
+	answer herdr-machine 1 status 1
+	answer herdr-machine 1 out 'not json'
+	capture timeout 60 "$TERMINAL"
+	expect_status 0
+	until_calls herdr-machine 2 || return 1
+	argv herdr-machine 2
+	has_args machine add ravnix-server || return 1
+}
+
+test_terminal_does_not_wait_for_the_server_to_be_saved() {
+	fresh
+	answer herdr-machine 1 out '[]'
+	# An add that hangs, as one does on a laptop that is offline.
+	answer herdr-machine 2 run 30
+	local t0=$SECONDS
+	capture timeout 60 "$TERMINAL"
+	expect_status 0
+	expect_calls herdr 1
+	((SECONDS - t0 < 10)) || {
+		echo "  the window waited $((SECONDS - t0)) s for the add"
+		return 1
+	}
+	# Nothing of the add on the window: its output is not the user's.
+	expect_no_out "machine"
 }
 
 # --- ravnix-connection -------------------------------------------------------
@@ -431,6 +497,10 @@ tests=(
 	test_terminal_attaches_at_once_after_a_session_and_starts_the_waits_over
 	test_terminal_without_herdr_keeps_trying_and_says_why
 	test_terminal_two_windows_at_once_are_two_attaches
+	test_terminal_saves_the_server_when_no_machine_names_it
+	test_terminal_leaves_a_saved_server_as_it_is
+	test_terminal_saves_the_server_when_the_list_fails
+	test_terminal_does_not_wait_for_the_server_to_be_saved
 	test_connection_forwards_both_sockets_on_a_connection_of_its_own
 	test_connection_checks_the_host_key_whatever_the_configuration_says
 	test_connection_refuses_what_is_no_uid

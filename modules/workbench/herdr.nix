@@ -3,9 +3,10 @@
 # connects and stay when it goes. The configuration is Fedora's, keys and all
 # (the tmux keymap, the Catppuccin theme, agents resumed after a restart); it
 # matters on the server when you ssh in and run `herdr` there. The laptop's
-# main terminal attaches with `herdr --remote`, which draws the UI and reads
-# the keys on the laptop, so the settings are a file of their own
-# (./herdr-settings.nix) that the laptop reads too (modules/glue/terminal.nix).
+# main terminal is herdr's client on the laptop, with the server as a saved
+# machine, which draws the UI and reads the keys on the laptop, so the
+# settings are a file of their own (./herdr-settings.nix) that the laptop
+# reads too (modules/glue/terminal.nix).
 #
 # The server's environment is every pane's environment, so the unit sets the
 # user's shell and a PATH that has the user's profile; the shell's own startup
@@ -38,7 +39,7 @@ in
     {
       programs.herdr = {
         enable = true;
-        # Shared with the laptop, whose `herdr --remote` reads them
+        # Shared with the laptop, whose herdr client reads them
         # (./herdr-settings.nix); the panes' shell is the server's alone,
         # merged in key by key, so a `terminal` table of the shared
         # settings keeps its other keys here (tests/glue/terminal-shapes.nix

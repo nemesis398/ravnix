@@ -11,8 +11,10 @@
 #     inherit lib pkgs;
 #     sockets = [ "ravnix-link.sock" ... ];  # forwarded, by name
 #     openssh = ...;                         # the ssh herdr runs
+#     label = "muninn";                      # the server's name in herdr
+#     session = "default";                   # its herdr session
 #     # for the tests' stand-ins, absolute paths:
-#     herdr = ...; ssh = ...; sleep = ...;
+#     herdr = ...; jq = ...; ssh = ...; sleep = ...;
 #   }
 #   => { terminal = <derivation>; connection = <derivation>; }
 {
@@ -21,7 +23,10 @@
   sockets,
   openssh ? pkgs.openssh,
   alias ? "ravnix-server",
+  label ? "muninn",
+  session ? "default",
   herdr ? lib.getExe pkgs.herdr,
+  jq ? lib.getExe pkgs.jq,
   ssh ? lib.getExe' openssh "ssh",
   sleep ? lib.getExe' pkgs.coreutils "sleep",
 }:
@@ -36,12 +41,15 @@ in
 {
   terminal = pkgs.writeShellApplication {
     name = "ravnix-terminal";
-    # herdr --remote runs ssh itself, from PATH.
+    # herdr runs ssh itself, from PATH, for the saved server.
     runtimeInputs = [ openssh ];
     text = fill {
       herdr = word herdr;
+      jq = word jq;
       sleep = word sleep;
       alias = word alias;
+      label = word label;
+      session = word session;
     } ./ravnix-terminal.bash;
     meta.mainProgram = "ravnix-terminal";
   };

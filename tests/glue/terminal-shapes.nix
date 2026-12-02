@@ -5,18 +5,19 @@
 #
 #   - the laptop's main key runs ravnix-terminal, the main connection is a
 #     unit of the graphical session that restarts forever and forwards both
-#     sockets, and the laptop's herdr reads the server's settings;
+#     sockets, the laptop's herdr reads the server's settings, and the
+#     laptop runs a herdr server of its own (Local) from login on;
 #   - what ssh makes of the generated block (`ssh -G`, which connects
 #     nowhere): the NetBird address and the account, the key of its own and
 #     no agent, a host key that is checked, pinned or not, the keepalive, no
-#     prompt; with herdr's own configuration in front, as `herdr --remote`
-#     runs ssh, the block's keepalive and host key check still win; without
+#     prompt; with herdr's own configuration in front, as herdr runs ssh
+#     for the saved server, the block's keepalive and host key check still win; without
 #     an identity file, ssh's defaults and the agent stay; a key whose path
 #     has a space and a % is the file at that path;
 #   - against an sshd in the build sandbox, which takes no login there (the
 #     sandbox's account has no shell), so what it tells is how far ssh got:
-#     without a pinned host key, the laptop's main connection and main
-#     terminal stop at the host key until ~/.ssh/known_hosts has the server's
+#     without a pinned host key, the laptop's main connection and the
+#     server's machine in herdr stop at the host key until ~/.ssh/known_hosts has the server's
 #     under ravnix-server, remember none, and go on to log in once it has;
 #     with a pinned one, a key in ~/.ssh/known_hosts does not count; and the
 #     main connection checks the host key even when the user's ssh
@@ -91,6 +92,7 @@ let
     builtins.match "(.*\n)?${name}='?${value}'?\n.*" (plain t) != null;
 
   connection = (units h).ravnix-connection or null;
+  localHerdr = (units h).herdr-server or null;
   connectionText = lib.concatMapStrings text (homeNamed "ravnix-connection" h);
   terminalText = lib.concatMapStrings text (homeNamed "ravnix-terminal" h);
   ghostty = (hm h).programs.ghostty.settings;
@@ -116,6 +118,22 @@ let
     ++ check (
       sets "alias" "ravnix-server" terminalText && sets "herdr" "/nix/store/[a-z0-9]{32}-herdr-[^/]*/bin/herdr" terminalText
     ) "ravnix-terminal does not run herdr for ravnix-server"
+    ++ check (
+      sets "label" "muninn" terminalText && sets "session" "default" terminalText
+    ) "ravnix-terminal does not save the server as muninn, session default"
+    # Local in the main key's window: the laptop's own herdr server, from
+    # login on, kept across a switch, with the panes' shell.
+    ++ check (localHerdr != null) "the laptop has no herdr-server unit"
+    ++ check (
+      localHerdr != null
+      && localHerdr.Install.WantedBy == [ "default.target" ]
+      && localHerdr.Service.Restart == "always"
+      && localHerdr.Unit.X-SwitchMethod == "keep-old"
+      && lib.hasSuffix "/herdr server" (execOf localHerdr)
+    ) "the laptop's herdr server does not run from login, or a switch ends it"
+    ++ check (
+      localHerdr != null && lib.any (lib.hasPrefix "SHELL=/") localHerdr.Service.Environment
+    ) "the laptop's herdr server has no shell for its panes"
     ++ check (
       sets "alias" "ravnix-server" connectionText && sets "ssh" "/nix/store/[a-z0-9]{32}-openssh-[^/]*/bin/ssh" connectionText
     ) "ravnix-connection does not run ssh for ravnix-server"
@@ -188,7 +206,9 @@ let
   sshConfig = c: (hm c).home.file.".ssh/config".source;
   ssh = lib.getExe' pkgs.openssh "ssh";
   laptopConnection = c: lib.getExe (lib.head (homeNamed "ravnix-connection" c));
-  laptopTerminal = c: lib.getExe (lib.head (homeNamed "ravnix-terminal" c));
+  # The herdr that ravnix-terminal runs, which saves the server and
+  # connects it (modules/glue/terminal/scripts.nix).
+  laptopHerdr = lib.getExe pkgs.herdr;
 in
 pkgs.runCommand "glue-terminal-shapes"
   {
@@ -251,7 +271,7 @@ pkgs.runCommand "glue-terminal-shapes"
       has "$g" "forwardagent no" "no agent forwarding"
       hasnt "$g" "remoteforward" "the terminal's connection forwards a socket"
 
-      # As herdr --remote runs ssh: its configuration includes the user's
+      # As herdr runs ssh for the saved server: its configuration includes the user's
       # first and adds its own keepalive behind it.
       printf 'Include %s\nServerAliveInterval 15\nServerAliveCountMax 4\n' ${sshConfig h} >herdr-config
       g=$(effective herdr-config) || fail "ssh refuses herdr's configuration: $g"
@@ -295,8 +315,8 @@ pkgs.runCommand "glue-terminal-shapes"
       serverKey="ravnix-server $(cat /build/sshd/host.pub)"
 
       # try KIND CONFIG [BEFORE]: the laptop's ravnix-connection (KIND
-      # connection) or ravnix-terminal (terminal) of a configuration, for
-      # 3 s, against the sshd, with ~/.ssh/config pointing ravnix-server at
+      # connection) of a configuration, or herdr saving the server as the
+      # main key's window does (machine), for 3 s, against the sshd, with ~/.ssh/config pointing ravnix-server at
       # it, BEFORE in front of the configuration. What it said is in
       # $said, what sshd logged in $logged.
       try() {
@@ -306,7 +326,8 @@ pkgs.runCommand "glue-terminal-shapes"
         : >/build/sshd/log
         case $1 in
           connection) XDG_RUNTIME_DIR=/build/run timeout 3 "$4" >/build/said 2>&1 ;;
-          terminal) XDG_RUNTIME_DIR=/build/run timeout 3 script -qec "$4" /dev/null </dev/null >/build/said 2>&1 ;;
+          machine) XDG_RUNTIME_DIR=/build/run timeout 3 "$4" machine add ravnix-server \
+              --remote-session default --label muninn </dev/null >/build/said 2>&1 ;;
         esac
         said=$(cat /build/said)
         logged=$(cat /build/sshd/log)
@@ -329,8 +350,8 @@ pkgs.runCommand "glue-terminal-shapes"
       try connection ${sshConfig h} "" ${laptopConnection h}
       stopped_at_the_host_key "the main connection without a pinned or known host key"
       rm -f /build/.ssh/known_hosts
-      try terminal ${sshConfig h} "" ${laptopTerminal h}
-      stopped_at_the_host_key "the main terminal without a pinned or known host key"
+      try machine ${sshConfig h} "" ${laptopHerdr}
+      stopped_at_the_host_key "the saved server without a pinned or known host key"
       rm -f /build/.ssh/known_hosts
       try connection ${sshConfig h} "Host *
         StrictHostKeyChecking no" ${laptopConnection h}
@@ -339,8 +360,8 @@ pkgs.runCommand "glue-terminal-shapes"
       printf '%s\n' "$serverKey" >/build/.ssh/known_hosts
       try connection ${sshConfig h} "" ${laptopConnection h}
       past_the_host_key "the main connection with the server's key in ~/.ssh/known_hosts"
-      try terminal ${sshConfig h} "" ${laptopTerminal h}
-      past_the_host_key "the main terminal with the server's key in ~/.ssh/known_hosts"
+      try machine ${sshConfig h} "" ${laptopHerdr}
+      past_the_host_key "the saved server with the server's key in ~/.ssh/known_hosts"
 
       try connection ${sshConfig pinned} "" ${laptopConnection pinned}
       grep -qF 'Host key verification failed' <<<"$said" ||

@@ -15,13 +15,19 @@
 #   sleep.max     for sleep: after this many calls, end the command that
 #                 called it (SIGTERM to the parent), since its loop never
 #                 ends by itself
+#
+# herdr's `machine` subcommands are counted as a program of their own,
+# herdr-machine, so that NAME herdr counts the attaches alone.
 set -u
 name="$1"
 shift
+if [ "$name" = herdr ] && [ "${1:-}" = machine ]; then name=herdr-machine; fi
 d="${FAKE_DIR:?}"
 printf '%s\n' "$*" >>"$d/$name.calls"
 k=$(wc -l <"$d/$name.calls")
-printf '%s\0' "$@" >"$d/$name.$k.argv"
+# printf repeats its format at least once, so a call with no arguments
+# writes an empty file, not one empty argument.
+if [ "$#" -gt 0 ]; then printf '%s\0' "$@" >"$d/$name.$k.argv"; else : >"$d/$name.$k.argv"; fi
 
 if [ -f "$d/$name.$k.run" ]; then sleep "$(<"$d/$name.$k.run")"; fi
 if [ -f "$d/$name.$k.out" ]; then cat "$d/$name.$k.out"; fi

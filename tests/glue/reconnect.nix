@@ -3,13 +3,19 @@
 # glue, logged in through the greeter; muninn is the server shape, whose
 # herdr server runs from boot.
 #
-#   - The main key ($mod+Return) opens herdr on muninn: what is typed on
-#     huginn reaches a pane there, and every window of it shows the one
+#   - The main key ($mod+Return) opens herdr's client on huginn, with two
+#     machines in its sidebar: Local, huginn's own herdr server (a user
+#     unit), where what is typed runs on huginn; and muninn, which
+#     ravnix-terminal saved, where what is typed reaches a pane of the one
 #     session of muninn's herdr server.
 #   - A killed TCP connection, an IP change of huginn, and a suspend of
-#     huginn's VM for 60 s: each time, with no key pressed, herdr attaches
-#     again by itself, and within 10 s the window shows the session as it
-#     is now: the line a program in the pane printed before the drop, and
+#     huginn's VM for 60 s, each after muninn's connection has stood for a
+#     minute (herdr tries again at once only then; drops closer together
+#     wait out its back-off, modules/glue/terminal.nix): each time, with no
+#     key pressed, herdr connects muninn again by itself, and within 10 s
+#     (90 s after the IP change, which herdr notices late and retries
+#     slowly) the window shows the session as it is now: the line a
+#     program in the pane printed before the drop, and
 #     the one it printed after it, while huginn was away. Only then is
 #     anything typed, and it reaches the same pane, run by the same shell;
 #     muninn still has exactly one herdr session, served by the same server
@@ -209,8 +215,9 @@ pkgs.testers.runNixOSTest {
       PASSWORD = "${password}"
       TOKEN = "${token}"
       MUNINN_IP = "${nodes.muninn.networking.primaryIPAddress}"
-      # The main key's herdr, which ravnix-terminal runs by its store path.
-      CLIENTS = "-f '/bin/herdr --remote ravnix-server'"
+      # The main key's windows, by the bash that runs each one's wrapper
+      # (not the ghostty that started it, whose command line names it too).
+      CLIENTS = "-f 'bin/bash [^ ]*/bin/ravnix-terminal$'"
 
 
       def uid(machine):
@@ -230,6 +237,10 @@ pkgs.testers.runNixOSTest {
           print("--- " + what + ": muninn ---")
           print(as_user(muninn, "herdr session list; herdr pane list; ss -tnp; cat ~/marks", check=False)[1])
           huginn.screenshot(what.replace(" ", "-"))
+          print("--- " + what + ": the focused window shows ---")
+          print(screen())
+          print("--- " + what + ": herdr's client log on huginn ---")
+          print(as_user(huginn, "tail -n 60 ~/.config/herdr/herdr-client.log", check=False)[1])
 
 
       def until(what, condition, timeout=60):
@@ -315,18 +326,13 @@ pkgs.testers.runNixOSTest {
 
 
       def reattached(what, n, since, clients, budget=10):
-          """With no key pressed: herdr attaches again by itself, and the window shows the session as it is now."""
-          def new_clients():
-              now = pids(CLIENTS)
-              return len(now) == len(clients) and not (now & clients)
-
-          until(what + ": herdr to attach again by itself", new_clients, budget + 50)
-          attached = time.monotonic() - since
-          # Past the budget, keep looking a while so a failure says how late it was.
-          # The attach itself may have used the whole time, so the loop may not
-          # run at all, and the failure below still has a text to show.
+          """With no key pressed: herdr connects muninn again by itself, and the window shows the session as it is now."""
+          # The window is the same client all along: no wrapper ended.
+          assert pids(CLIENTS) == clients, what + ": the main key's windows changed: " + repr((clients, pids(CLIENTS)))
+          # Past the budget, keep looking a while so a failure says how late
+          # it was: herdr's longest wait between two attempts is 2 minutes.
           text = ""
-          while time.monotonic() - since < budget + 50:
+          while time.monotonic() - since < budget + 130:
               text = screen()
               if "ravnix-before-" + n in text and "ravnix-after-" + n in text:
                   took = time.monotonic() - since
@@ -334,8 +340,21 @@ pkgs.testers.runNixOSTest {
           else:
               diagnose(what)
               raise AssertionError(what + ": the window never showed what the pane printed while huginn was away: " + repr(text))
-          print(what + ": herdr ran again after %.1f s, and the window showed the session after %.1f s, with no key pressed" % (attached, took))
+          print(what + ": the window showed the session after %.1f s, with no key pressed" % took)
+          if took > budget:
+              diagnose(what)
+          global CONNECTED
+          CONNECTED = time.monotonic()
           assert took <= budget, what + ": the window showed the session only after %.1f s" % took
+
+
+      def settled():
+          """Before a drop: muninn's connection has stood for a minute, the
+          condition on which herdr tries again at once after it drops; a
+          drop sooner after the last one waits out a back-off that doubles
+          up to 2 minutes (modules/glue/terminal.nix). A precondition of
+          herdr's, not a wait for something to happen."""
+          time.sleep(max(0, 65 - (time.monotonic() - CONNECTED)))
 
 
       def type_marker_until_seen(what, budget):
@@ -411,12 +430,53 @@ pkgs.testers.runNixOSTest {
               120,
           )
 
-      with subtest("the main key opens herdr on muninn"):
+      with subtest("the main key opens herdr, Local first, a shell on huginn"):
+          as_user(huginn, "systemctl --user is-active herdr-server.service")
           before = windows()
           clients = pids(CLIENTS)
           huginn.send_key("meta_l-ret")
           until("a new window of the main key", lambda: len(windows() - before) == 1)
-          until("herdr attached from huginn", lambda: len(pids(CLIENTS) - clients) == 1)
+          until("its ravnix-terminal", lambda: len(pids(CLIENTS) - clients) == 1)
+
+          def local_answers():
+              huginn.send_chars("localmark\n")
+              return as_user(huginn, "cat ~/localmark 2>/dev/null || true").startswith("huginn ")
+
+          until("a pane of Local to answer on huginn", local_answers, 60)
+          as_user(huginn, "rm ~/localmark")
+          # herdr's CLI finds the laptop's own server, and its pane in it.
+          local_panes = json.loads(as_user(huginn, "herdr pane list"))["result"]["panes"]
+          assert len(local_panes) >= 1, local_panes
+
+      with subtest("ravnix-terminal saves muninn, and the window switches to it"):
+          until(
+              "muninn saved as a machine",
+              lambda: any(
+                  m["target"] == "ravnix-server" and m["label"] == "muninn" and m["session"] == "default"
+                  for m in json.loads(as_user(huginn, "herdr machine list --json"))
+              ),
+          )
+
+          def switched():
+              # The workspace picker (prefix+s), one down from Local's
+              # workspace to muninn's, and Enter; the picker skips a
+              # machine that is not connected yet, so it is asked again.
+              # Paced: herdr reads keys sent back to back before its
+              # prefix and its picker are ready, and drops them.
+              for key in ("ctrl-b", "s", "down", "ret"):
+                  huginn.send_key(key)
+                  time.sleep(0.5)
+              before = len(marks())
+              huginn.send_chars("marker\n")
+              deadline = time.monotonic() + 2.0
+              while time.monotonic() < deadline:
+                  if len(marks()) > before:
+                      return True
+                  time.sleep(0.2)
+              return False
+
+          until("the window to show muninn", switched, 60)
+          CONNECTED = time.monotonic()
           took, lines = type_marker_until_seen("the first attach", 60)
           FIRST = lines[0]
           assert FIRST.startswith("w") and len(FIRST.split()) == 2, FIRST
@@ -443,6 +503,7 @@ pkgs.testers.runNixOSTest {
           until("the token in huginn's clipboard", lambda: as_user(huginn, "timeout 5 wl-paste --no-newline", check=False)[1] == TOKEN, 30)
 
       with subtest("a killed TCP connection: the same session within 10 s, with no key pressed"):
+          settled()
           n = plant()
           clients = pids(CLIENTS)
           huginn.succeed("ss -K dst " + MUNINN_IP + " dport = :22")
@@ -453,16 +514,21 @@ pkgs.testers.runNixOSTest {
           until("the forwards after the killed connection", forwarded)
           link_delivers(2)
 
-      with subtest("an IP change of huginn: the same session within 10 s, with no key pressed"):
+      # 90 s, not 10 (the maintainer, 2026-12-02): herdr's health check
+      # notices a connection that an IP change left dead after about 15 s
+      # and then waits about 62 s before the next attempt (77 s measured
+      # here; a real Wi-Fi change took 25 s), modules/glue/terminal.nix.
+      with subtest("an IP change of huginn: the same session within 90 s, with no key pressed"):
           old = huginn.succeed("ip -4 -o addr show dev eth1 | awk '{print $4}'").strip()
           new = "192.168.1.77/24"
           assert old != new, old
+          settled()
           n = plant()
           clients = pids(CLIENTS)
           huginn.succeed("ip addr add " + new + " dev eth1 && ip addr del " + old + " dev eth1")
           since = time.monotonic()
           release(n)
-          reattached("after the IP change", n, since, clients)
+          reattached("after the IP change", n, since, clients, budget=90)
           same_session("after the IP change")
           until("the forwards after the IP change", forwarded)
           # The new connections come from the new address.
@@ -470,6 +536,7 @@ pkgs.testers.runNixOSTest {
           link_delivers(3)
 
       with subtest("huginn suspended for 60 s: the same session within 10 s, with no key pressed"):
+          settled()
           n = plant()
           clients = pids(CLIENTS)
           huginn.send_monitor_command("stop")
@@ -486,21 +553,22 @@ pkgs.testers.runNixOSTest {
           until("the forwards after the suspend", forwarded)
           link_delivers(4)
 
-      with subtest("exactly one herdr session, and every window of the main key in it"):
+      with subtest("exactly one herdr session on muninn, and two windows of the main key"):
           assert len(sessions()) == 1, sessions()
           assert herdr_server_pid() == SERVER
           clients = len(pids(CLIENTS))
           assert clients == 2, "the main key's windows: " + str(clients)
 
-      with subtest("a detach closes the window and leaves the session"):
+      with subtest("a detach closes the window and leaves both sessions"):
           before = windows()
           clients = pids(CLIENTS)
           huginn.send_key("ctrl-b")
           huginn.send_key("d")
           until("the detached window to close", lambda: len(before - windows()) == 1)
-          until("its herdr to end", lambda: len(clients - pids(CLIENTS)) == 1)
+          until("its ravnix-terminal to end", lambda: len(clients - pids(CLIENTS)) == 1)
           assert len(sessions()) == 1, sessions()
           assert herdr_server_pid() == SERVER
+          as_user(huginn, "systemctl --user is-active herdr-server.service")
 
       with subtest("the second key opens a bash on huginn"):
           before = windows()

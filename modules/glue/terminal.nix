@@ -54,40 +54,53 @@
 #             switch (docs/install-from-another-distro.md, the last section).
 #   the main key ($mod+Return; ravnix.desktop.terminal.main, which the Sway
 #             config and its session layout read) opens ghostty running
-#             ravnix-terminal: herdr's own remote attach, `herdr --remote
-#             ravnix-server`, to the one herdr session of the server's
-#             herdr-server unit. herdr 0.9.5 draws the UI on the laptop and
-#             keeps nothing running there, but it does not attach again by
-#             itself: when the connection drops it prints "lost connection to
-#             remote Herdr ... run `herdr --remote ...` to reattach" and
-#             exits with status 1. That was seen in a VM made to explore
-#             herdr before this module was written, after a killed TCP
-#             connection and after an IP change; it is no test here, because
-#             tests/glue/reconnect.nix runs herdr inside ravnix-terminal,
-#             whose loop hides it. So ravnix-terminal attaches again
-#             whenever herdr ends with another status than 0, until a detach
-#             (prefix+d) ends herdr with 0 and the window closes: at once
-#             after a herdr that ran 10 s or more, and otherwise after a
-#             wait that doubles from 1 s to 8 s, clearing the window before
-#             each attempt, so an offline laptop shows one error and does
-#             not try every second (./terminal/ravnix-terminal.bash).
-#             Not mosh: herdr's remote attach is what bridges the laptop's
-#             clipboard and notifications, and mosh would run the UI on the
-#             server, and needs UDP ports open there. Not herdr's saved
-#             machines (`herdr machine add`, `herdr --machine`): they need a
-#             herdr server on the laptop too, with a "Local" entry, and
-#             herdr's documented back-off retries a dropped machine soon only
-#             when its connection had stayed up for a minute, so two drops
-#             in a row, a suspend and then a new network, would take longer
-#             than the few seconds this is for.
+#             ravnix-terminal: herdr's client on the laptop, whose sidebar
+#             holds two machines (herdr's saved machines, `herdr machine`):
+#             Local, the laptop's own herdr server, and the server, saved
+#             once under the label muninn with the alias ravnix-server and
+#             the one session of the server's herdr-server unit (`default`).
+#             One window, so a shell on the laptop needs no second terminal.
+#             The laptop's server is a user unit like the server's
+#             (herdr-server, below): its panes outlive the window and a
+#             switch. herdr connects the saved server by itself and keeps
+#             it connected; a lost connection greys its workspaces out until
+#             herdr is back, and Local stays usable. ravnix-terminal saves
+#             the server when no machine names its alias, in the background,
+#             and attaches again whenever herdr ends with another status
+#             than 0, until a detach (prefix+d) ends herdr with 0 and the
+#             window closes (./terminal/ravnix-terminal.bash).
+#             What it costs, measured on huginn on 2026-12-02 (herdr 0.9.5):
+#             herdr retries a dropped machine at once only when its
+#             connection had stayed up for a minute, and otherwise after a
+#             wait that doubles up to 2 minutes. One drop came back in about
+#             1 s; four in a row after 1, 2.5, 4 and 8.6 s; three minutes
+#             offline 30 to 54 s after the network returned; a real lid
+#             closed for a minute 13 to 15 s after it opened, a network
+#             change 12 to 25 s. In tests/glue/reconnect.nix's VMs, each drop
+#             after a minute of connection: a killed TCP connection 2.8 s, a
+#             suspend of 60 s 0.2 s, and an IP change 77 s, since herdr's
+#             health check notices the dead connection after about 15 s and
+#             then waits about 62 s for the next attempt; the test allows the
+#             IP change 90 s and the others 10 (the maintainer's choice).
+#             `herdr --remote ravnix-server`, which this replaced, attached
+#             again within 8 s of the network's return, but showed the
+#             server alone. Disabling and enabling the
+#             machine (`herdr machine disable`/`enable`, 1.5 s apart) brings
+#             it back within 2 s, but moves the window to Local; it is left
+#             out until the wait matters more than that.
+#             Not mosh: herdr's client is what bridges the laptop's clipboard
+#             and notifications, and mosh would run the UI on the server, and
+#             needs UDP ports open there.
 #   the second key ($mod+Alt+Return; ravnix.desktop.terminal.plain) stays
 #             the desktop's: a ghostty with a bash on the laptop.
 #   herdr     The laptop's herdr reads the server's settings
 #             (modules/workbench/herdr-settings.nix): the theme, the keys and
-#             the UI are drawn and read on the laptop in a remote attach.
-#   OSC 52    A program in a remote pane copies into the laptop's clipboard
-#             with OSC 52: herdr hands it to the terminal it runs in, and
-#             ghostty writes it (clipboard-write). Reading the clipboard that
+#             the UI are drawn and read on the laptop, for both machines.
+#   OSC 52    A program in a pane, the server's or the laptop's, copies into
+#             the laptop's clipboard with OSC 52: herdr's client writes it
+#             with wl-copy (seen on huginn on 2026-12-02 for a pane of the
+#             saved server), and ghostty takes what reaches it
+#             (clipboard-write). Reading the clipboard that
 #             way is refused (clipboard-read): an agent in a pane could read
 #             what you copied elsewhere, and ghostty's default would ask in a
 #             dialog each time.
@@ -142,6 +155,7 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }:
 let
@@ -149,6 +163,10 @@ let
   cfg = os.ravnix.serverAccess;
   user = os.ravnix.user.username;
   alias = "ravnix-server";
+  profile = "/etc/profiles/per-user/${user}/bin";
+  # The login shell of the account, by its stable path: the shell of the
+  # laptop's panes.
+  shell = utils.toShellPath os.users.users.${user}.shell;
 
   sockets = [
     os.ravnix.link.socket
@@ -241,6 +259,29 @@ in
           programs.ghostty.settings = {
             clipboard-write = "allow";
             clipboard-read = "deny";
+          };
+
+          # The laptop's own herdr server, Local in the main key's window,
+          # built as the server's is (modules/workbench/herdr.nix, which
+          # says why): from login on, a switch keeps the running server
+          # (a restart would end every pane), herdr through the profile, and
+          # the panes' shell and PATH set here, since a user unit has
+          # neither.
+          systemd.user.services.herdr-server = {
+            Unit = {
+              Description = "herdr server: the laptop's terminal sessions and their agents";
+              X-SwitchMethod = "keep-old";
+            };
+            Service = {
+              ExecStart = "${profile}/herdr server";
+              Restart = "always";
+              RestartSec = 2;
+              Environment = [
+                "SHELL=${shell}"
+                "PATH=${profile}:/run/current-system/sw/bin"
+              ];
+            };
+            Install.WantedBy = [ "default.target" ];
           };
 
           systemd.user.services.ravnix-connection = {

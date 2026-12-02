@@ -1,7 +1,7 @@
 # herdr's settings, which the server (./herdr.nix) and the laptop
-# (modules/glue/terminal.nix) share: on the laptop, `herdr --remote` draws the
-# UI, its theme and its sidebar, and reads the keys from these settings, so
-# the two must agree. Not a module: a function of the accent, returning the
+# (modules/glue/terminal.nix) share: on the laptop, herdr's client draws the
+# UI, its theme and its sidebar, and reads the keys from these settings, for
+# the laptop's own herdr and the server's alike, so the two must agree. Not a module: a function of the accent, returning the
 # value of programs.herdr.settings. The server adds the shell of its panes.
 { accent }:
 {
