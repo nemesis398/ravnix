@@ -1,8 +1,8 @@
 # The server shape, muninn: what every ravnix server is, whatever it runs on.
 # The common module (shell, user, home-manager), the workbench and the glue
 # on top (the glue takes its server end from ravnix.shape, set here), an
-# ssh daemon that takes keys only, and Nix with flakes, so the host can build
-# and switch itself. How it boots is the business of its form: as a virtual
+# ssh daemon that takes keys only, zram as the only swap (./zram.nix), and
+# Nix with flakes, so the host can build and switch itself. How it boots is the business of its form: as a virtual
 # machine, nixosModules.server-vm beside this one (./images.nix: the disk
 # layout and the qcow2, VMDK and OVA images). Another form is a new module
 # and not a new shape:
@@ -52,6 +52,7 @@
     self.nixosModules.workbench
     self.nixosModules.glue
     ./deploy.nix
+    ./zram.nix
   ];
 
   ravnix.shape = "server";
