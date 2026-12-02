@@ -102,6 +102,9 @@ let
     "MACHINE_FACTS_"
     # charge-mode's seams: the sysfs file, the state, the helper, notify-send.
     "CHARGE_MODE_"
+    # The NAS's restic job: when its daily run starts and whether it prunes
+    # (RESTIC_JOB_AT, read by the image's loop; RESTIC_JOB_PRUNE, by the tool).
+    "RESTIC_JOB_"
   ];
   reserved = name: lib.elem name reservedNames || lib.any (p: lib.hasPrefix p name) reservedPrefixes;
 in

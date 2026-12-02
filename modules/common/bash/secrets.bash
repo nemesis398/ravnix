@@ -84,7 +84,7 @@ _ravnix_secret_name() {
     ) _ravnix_reserved_prefixes=(
         BASH LD_ RAVNIX_ WITH_SECRET_ENV_ CLAUDE_BG_ CCNA_DECK_ SAP_DECK_
         AGENT_DOCTOR_ CLAUDE_TELEMETRY_ VAULT_CHECK_ CHROME_DEVTOOLS_HELIUM
-        MACHINE_FACTS_ CHARGE_MODE_
+        MACHINE_FACTS_ CHARGE_MODE_ RESTIC_JOB_
     )
     [[ $1 =~ ^[A-Z_][A-Z0-9_]*$ ]] || return 1
     for _ravnix_reserved in "${_ravnix_reserved_names[@]}"; do
