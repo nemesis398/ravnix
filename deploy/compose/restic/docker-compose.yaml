@@ -1,7 +1,8 @@
 # The restic REST server of ravnix, for the NAS (a host that runs Docker,
 # not NixOS). Every ravnix host backs up its home to it
 # (modules/common/backup.nix); the NAS prunes the repositories and copies
-# them to Internxt (README.md, "Pruning and the copy to Internxt").
+# them to Internxt, in the service `job` below (README.md, "Pruning and the
+# copy to Internxt").
 #
 # It runs rest-server with:
 #   --append-only    a client can add data, read it and remove lock
@@ -25,12 +26,23 @@
 # restic before it leaves the host, and the logins only open append-only
 # repositories, but whoever is on the LAN can read a login as it passes.
 #
+# The service `job` is the maintenance container (packages/ravnix-restic-
+# job-image, tools/ravnix-restic-job): once a day at RESTIC_JOB_AT it copies
+# each host's snapshots to Internxt and prunes both sides by the retention
+# file. It opens the repositories in RESTIC_DATA_DIR directly, as RESTIC_UID,
+# never as root. Its state (the ledgers and the lock) is ./state, its
+# secrets are ./secrets: HOST.pass per host, internxt.pass, rclone.conf (the
+# job writes it: rclone keeps a refreshed token there) and optionally
+# kuma-push-url. Both are readable by RESTIC_UID only, and neither is served.
+# The image holds the hosts and the retention file, so a change of either is
+# a new image, which the private flake builds.
+#
 # Deploy: put this file under /volume1/docker/restic/, with a .env next to
 # it holding the variables below and the htpasswd file, both readable by
 # RESTIC_UID only. The repositories live in the UGOS shared folder
 # `restic`, which is RESTIC_DATA_DIR and belongs to RESTIC_UID. Make each
-# host's repository on the NAS, before its first backup (README.md), then
-# `docker compose up -d`.
+# host's repository on the NAS, before its first backup (README.md), load
+# the job's image (`docker load`) and `docker compose up -d`.
 #
 #   RESTIC_BIND_ADDRESS  the NAS's LAN address, the one address the port
 #                        listens on
@@ -39,6 +51,13 @@
 #                        host, such as /volume1/restic
 #   RESTIC_UID           the owner of RESTIC_DATA_DIR, whom the server runs as
 #   RESTIC_GID           that owner's group
+#   RESTIC_JOB_IMAGE     the job's image, as `docker load` names it
+#                        (ravnix-restic-job:1); no registry has it
+#   RESTIC_JOB_PRUNE     optional: `on` prunes for real; anything else, and
+#                        the default `dry-run`, only shows what the forgets
+#                        would delete. The copy happens either way.
+#   RESTIC_JOB_AT        optional: the time of the daily run, HH:MM in
+#                        Europe/Berlin (default 03:00)
 #
 # The image is the rest-server the checks run (tests/deploy/
 # restic-compose.nix holds the tag to nixpkgs' restic-rest-server); pin its
@@ -67,6 +86,40 @@ services:
     volumes:
       - "${RESTIC_DATA_DIR:?set RESTIC_DATA_DIR in .env}:/data"
       - ./htpasswd:/etc/rest-server/htpasswd:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  job:
+    image: "${RESTIC_JOB_IMAGE:?set RESTIC_JOB_IMAGE in .env}"
+    # `docker load` puts the image there and no registry has it: `pull`
+    # skips it, and `up` without it stops with an error naming it.
+    pull_policy: never
+    restart: unless-stopped
+    # A stop reaches the job through the entrypoint, which waits for it: the
+    # job asks restic to end (30 s, so that restic removes its lock), stops
+    # rclone (30 s) and reports, before Docker's SIGKILL.
+    stop_grace_period: 2m
+    # The owner of the repositories, never root.
+    user: "${RESTIC_UID:?set RESTIC_UID in .env}:${RESTIC_GID:?set RESTIC_GID in .env}"
+    environment:
+      # rclone writes a refreshed token into this file, so it is writable.
+      RCLONE_CONFIG: /secrets/rclone.conf
+      RESTIC_JOB_PRUNE: "${RESTIC_JOB_PRUNE:-dry-run}"
+      RESTIC_JOB_AT: "${RESTIC_JOB_AT:-03:00}"
+    volumes:
+      - "${RESTIC_DATA_DIR:?set RESTIC_DATA_DIR in .env}:/data"
+      - ./state:/state
+      - ./secrets:/secrets
     read_only: true
     tmpfs:
       - /tmp

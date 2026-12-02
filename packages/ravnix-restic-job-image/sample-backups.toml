@@ -1,0 +1,15 @@
+# The retention file the image carries when the private flake gives none: made-up
+# numbers, for the build and its check. A real file is the private flake's own
+# (templates/default/backups.toml shows its shape), passed as `retentionFile`.
+
+[targets.nas]
+daily = 7
+weekly = 4
+monthly = 6
+yearly = 0
+
+[targets.internxt]
+daily = 7
+weekly = 4
+monthly = 12
+yearly = 2
