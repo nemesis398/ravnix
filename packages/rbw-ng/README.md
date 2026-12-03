@@ -87,6 +87,15 @@ package against Vaultwarden 1.37.5 in a VM: `rbw add`, `rbw edit`,
 - `src.nix`: the pinned source, shared with the VM test, which reads
   `tools/scripting-check` from it to register its throwaway account.
 
+## Known, not fixed
+
+- The pinentry guard in `modules/common/rbw.nix` arms the relock cap on every
+  pinentry call with an rbw waiting on a terminal. A master-password reprompt
+  for a protected entry is such a call while the vault is already unlocked,
+  so it moves the 12 h cap forward. rbw 1.15.0 did the same
+  (`actions.rs:625`), and `rbw register` opens pinentry too; this package did
+  not introduce it (whole-branch review, 2026-12-03).
+
 ## Bumping the tag
 
 Read the diff between the pinned and the new tag with the five questions

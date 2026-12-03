@@ -21,6 +21,7 @@ rbw.overrideAttrs (
     };
     meta = prev.meta // {
       homepage = "https://github.com/TimotheFCN/rbw-ng";
+      changelog = "https://github.com/TimotheFCN/rbw-ng/blob/${final.version}/CHANGELOG.md";
     };
   }
 )
