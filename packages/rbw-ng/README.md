@@ -71,8 +71,12 @@ Read from the source of both tags; nothing was run for the review.
 - The agent unit counts exit 23 as success, so a second start beside a
   running agent does not restart in a loop.
 
-Each is asserted in `tests/common/rbw-shapes.nix`, and the `CONFIRM` answer in
-`tests/workbench/rbw.nix`. `tests/common/rbw-vaultwarden.nix` runs this
+The timeout and exit 23 are asserted in `tests/common/rbw-shapes.nix`, the
+`CONFIRM` answer in `tests/workbench/rbw.nix`; using no unlock without
+pinentry is a convention that no check enforces. The upgrade of a 1.15.0
+database is not tested either: its first decrypt needs the server, which
+the stand-in vault of `tests/workbench/rbw/make-vault.py` avoids by carrying
+a reprompt MAC. `tests/common/rbw-vaultwarden.nix` runs this
 package against Vaultwarden 1.37.5 in a VM: `rbw add`, `rbw edit`,
 `rbw generate` and `ssh-add -l` on the agent's socket.
 
