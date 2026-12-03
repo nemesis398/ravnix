@@ -109,6 +109,20 @@ let
       (h.home.sessionVariables.RBW_AGENT or null) != null
       && h.home.sessionVariables.RBW_AGENT == h.systemd.user.sessionVariables.RBW_AGENT or null
     ) "${name}: rbw is not told to start the unit's agent, in the shell and the user manager alike"
+    ++ check (
+      h.programs.rbw.package.version or "" == "1.20.0"
+    ) "${name}: programs.rbw.package is not rbw-ng 1.20.0 by default"
+    ++ check (
+      (h.programs.rbw.package.passthru.upstreamName or "") == "rbw-ng"
+    ) "${name}: programs.rbw.package is not the rbw-ng package"
+    # rbw-ng closes an unanswered unlock prompt after 120 s unless told 0.
+    ++ check (
+      h.programs.rbw.settings.pinentry_timeout or null == 0
+    ) "${name}: pinentry_timeout is not 0, so an unlock prompt closes after 120 s"
+    # rbw-ng's agent exits 23 beside a running agent; on-failure would loop.
+    ++ check (
+      unit != null && lib.elem 23 (unit.Service.SuccessExitStatus or [ ])
+    ) "${name}: rbw-agent's exit 23 counts as a failure and restarts the unit"
     ++ check (lib.hasInfix "ravnix-pinentry" (
       h.programs.rbw.settings.pinentry or ""
     )) "${name}: rbw asks for the master password without the guard"

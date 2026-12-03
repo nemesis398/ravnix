@@ -133,6 +133,22 @@ def main(spec_path, out):
         "protected_private_key": encrypt(vault_key, seeded("rsa", 48), "private-key"),
         "protected_org_keys": {},
         "entries": entries,
+        # rbw-ng's agent syncs before it decrypts anything from a database
+        # without its MAC of the entries that ask for the master password
+        # again (src/bin/rbw-agent/reprompt.rs). The stand-in has no such
+        # entry and no server to sync from, so it carries the MAC of none:
+        # HMAC-SHA256 of nothing under an HKDF-expanded vault MAC key.
+        "reprompt_mac": base64.b64encode(
+            hmac.new(
+                HKDFExpand(
+                    algorithm=hashes.SHA256(),
+                    length=32,
+                    info=b"rbw-ng master password reprompt",
+                ).derive(vault_key[32:]),
+                b"",
+                hashlib.sha256,
+            ).digest()
+        ).decode(),
     }
     with open(os.path.join(out, "db.json"), "w") as f:
         json.dump(db, f)

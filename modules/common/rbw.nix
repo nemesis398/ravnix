@@ -83,6 +83,14 @@
 }:
 let
   inherit (config.ravnix) secrets;
+  ravnixPackages = import ../../lib/ravnix-packages.nix { inherit lib; } {
+    packagesDir = ../../packages;
+    toolsDir = ../../tools;
+  };
+  # pkgs.ravnix comes from the overlay that nixosModules.common applies; a
+  # home-manager configuration without it (the tests') gets rbw-ng from the
+  # same overlay here, as modules/common/scripts.nix does.
+  ravnix = pkgs.ravnix or (pkgs.extend ravnixPackages.overlay).ravnix;
   cfg = config.ravnix.rbw;
   rbw = config.programs.rbw.package;
 
@@ -159,6 +167,9 @@ let
       while IFS= read -r line; do
         case $line in
           GETPIN*) echo "ERR 83886179 Operation cancelled <ravnix-pinentry>" ;;
+          # rbw-ng's ssh_confirm asks to CONFIRM each signature; nobody sees
+          # the question here, so an OK would approve every one unseen.
+          CONFIRM*) echo "ERR 83886194 Not confirmed <ravnix-pinentry>" ;;
           BYE*)
             echo "OK closing connection"
             exit 0
@@ -258,7 +269,16 @@ in
     # The server and the account are the user's. A host can say otherwise.
     programs.rbw = {
       enable = true;
+      # rbw-ng, not nixpkgs' rbw 1.15.0: that one gets a 422 from
+      # Vaultwarden 1.37 at every `rbw add`, `edit` and `generate`
+      # (doy/rbw#385), and upstream has had no maintainer since
+      # (doy/rbw#338). Until nixpkgs carries rbw-ng itself (the check
+      # common-rbw-ng-upstream says when); a host may set its own package.
+      package = lib.mkDefault ravnix.rbw-ng;
       settings = {
+        # 0 waits for the master password forever, as 1.15.0 did; rbw-ng
+        # would close an unanswered unlock prompt after 120 s.
+        pinentry_timeout = lib.mkDefault 0;
         email = lib.mkDefault secrets.rbwEmail;
         base_url = lib.mkDefault secrets.rbwBaseUrl;
         pinentry = lib.mkDefault guard;
@@ -287,6 +307,9 @@ in
         # `rbw stop-agent` (ai-unlock's repair) exits 0 and is not undone:
         # the next rbw command starts the unit again.
         Restart = "on-failure";
+        # rbw-ng's agent exits 23 when another agent already answers; that
+        # is no failure, and on-failure would restart it every 2 s.
+        SuccessExitStatus = [ 23 ];
         RestartSec = 2;
       };
       Install.WantedBy = [ "default.target" ];

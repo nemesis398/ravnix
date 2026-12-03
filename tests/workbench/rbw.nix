@@ -258,6 +258,14 @@ pkgs.testers.runNixOSTest {
         assert machine.succeed("cat '${vault}/SSH - proxmox update.pub'").strip() == "${proxmoxKey}"
         put_vault()
 
+    with subtest("the guard refuses CONFIRM and never answers OK to it"):
+        # rbw-ng's ssh_confirm asks the pinentry to CONFIRM each signature;
+        # an OK would approve every one unseen.
+        guard = json.loads(as_user("rbw config show"))["pinentry"]
+        out = as_user("printf 'CONFIRM\\nBYE\\n' | " + shlex.quote(guard) + " 2>/dev/null").splitlines()
+        assert out[0].startswith("OK"), out
+        assert out[1].startswith("ERR "), out
+
     with subtest("rbw's agent runs from boot as a user unit, locked, with its SSH socket"):
         machine.succeed("test -S " + sock)
         assert as_user("rbw unlocked", False)[0] != 0

@@ -203,7 +203,8 @@ let
     "lazygit"
     "tldr"
     "jq"
-    "rbw"
+    # rbw by the package programs.rbw installs: rbw-ng (packages/rbw-ng).
+    (lib.getName base.programs.rbw.package)
     "chafa"
     "file"
     "neovim"
