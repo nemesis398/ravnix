@@ -9,7 +9,10 @@
 # security key's gets a warning that names it. The laptop's agent runs
 # ravnix-tap-ask's askpass for every signature (SSH_ASKPASS, forced), and the
 # server offers the git hosts the keys whose use is "git" and no other.
-# tests/glue/sk-agent.nix runs all of it.
+# The laptop shape with ravnix.laptop.gitKeys also runs sk-agent-local, the
+# same pair of units on ravnix.skAgent.localSocket, with each handle of
+# gitKeys once and its label naming the laptop; the main connection never
+# forwards it. tests/glue/sk-agent.nix runs all of it.
 {
   self,
   inputs,
@@ -132,6 +135,7 @@ let
     withPassword
   ];
   laptopNone = buildLaptop [ none ];
+  laptopNoGit = buildLaptop [ { ravnix.laptop.gitKeys = lib.mkForce { }; } ];
   server = build [ self.nixosModules.server ];
   serverNone = build [ self.nixosModules.server none ];
   serverNoKeys = build [
@@ -196,6 +200,24 @@ let
     lib.toList ((units laptopPassword).sk-agent-keys.Service.ExecStart or [ ])
   );
 
+  # The local agent, for the laptop's own git hosts. The labels name the
+  # laptop by its networking.hostName, which the template sets.
+  hostName = laptop.config.networking.hostName;
+  hasLocal = s: (units s) ? sk-agent-local || (units s) ? sk-agent-local-keys;
+  local = (units laptop).sk-agent-local or { };
+  localStart = lib.concatStringsSep " " (lib.toList (local.Service.ExecStart or [ ]));
+  localPre = lib.concatStringsSep " " (lib.toList (local.Service.ExecStartPre or [ ]));
+  localEnv = lib.toList (local.Service.Environment or [ ]);
+  localLoader = (units laptop).sk-agent-local-keys or { };
+  localLoaderStart = lib.concatStringsSep " " (lib.toList (localLoader.Service.ExecStart or [ ]));
+  noneLoaderStart = lib.concatStringsSep " " (
+    lib.toList ((units laptopNone).sk-agent-local-keys.Service.ExecStart or [ ])
+  );
+  boundTo = d: lib.elem "sk-agent-local.service" (lib.toList (localLoader.Unit.${d} or [ ]));
+  connectionStart = lib.concatStringsSep " " (
+    lib.toList ((units laptop).ravnix-connection.Service.ExecStart or [ ])
+  );
+
   check = cond: msg: lib.optional (!cond) msg;
   failures =
     check (hasAgent laptop) "the laptop shape runs no sk-agent with the template's keys"
@@ -234,7 +256,31 @@ let
       "a sudo key whose label starts with \"ravnix-password: \" is not refused: ${lib.concatStringsSep "; " (failedOf laptopPrefixed)}"
     ++ check (failedOf serverPassword == [ ]) "a server with a password key fails: ${lib.concatStringsSep "; " (failedOf serverPassword)}"
     ++ check (lib.any (lib.hasInfix "use") (failedOf serverSudoOnly))
-      "a server with git hosts and only a sudo key is not refused: ssh could offer the git hosts no key";
+      "a server with git hosts and only a sudo key is not refused: ssh could offer the git hosts no key"
+    ++ check (laptop.config.ravnix.skAgent.localSocket or null == "sk-agent-local.sock")
+      "ravnix.skAgent.localSocket is not \"sk-agent-local.sock\""
+    ++ check (hasLocal laptop) "the laptop shape with the template's gitKeys runs no sk-agent-local"
+    ++ check (lib.hasInfix "/bin/ssh-agent -D -P none -a %t/sk-agent-local.sock" localStart)
+      "sk-agent-local does not run ssh-agent in the foreground on %t/sk-agent-local.sock: ${localStart}"
+    ++ check (lib.hasInfix "rm -f %t/sk-agent-local.sock" localPre)
+      "sk-agent-local does not remove a socket left behind: ${localPre}"
+    ++ check (localEnv == agentEnv && agentEnv != [ ])
+      "sk-agent-local's askpass is not sk-agent's, forced: ${toString localEnv}"
+    ++ check (lib.elem "sk-agent-local-keys.service" (lib.toList (local.Unit.Wants or [ ])))
+      "sk-agent-local does not pull in its loader"
+    ++ check (lib.elem "default.target" (lib.toList (local.Install.WantedBy or [ ])))
+      "sk-agent-local does not start with the user's session"
+    ++ check (boundTo "BindsTo" && boundTo "PartOf" && boundTo "After")
+      "sk-agent-local-keys is not bound to, part of and after sk-agent-local"
+    ++ check (lib.toList (localLoader.Unit.StartLimitIntervalSec or [ ]) == [ 0 ])
+      "sk-agent-local-keys has a start limit"
+    ++ check (lib.hasInfix " %t/sk-agent-local.sock" localLoaderStart)
+      "sk-agent-local-keys does not load into %t/sk-agent-local.sock: ${localLoaderStart}"
+    ++ check (hasLocal laptopNone)
+      "a laptop with gitKeys and no ravnix.skAgent.keys runs no sk-agent-local"
+    ++ check (!(hasLocal laptopNoGit)) "a laptop without gitKeys runs an sk-agent-local"
+    ++ check (!(hasLocal server)) "the server shape runs an sk-agent-local"
+    ++ check (failedOf laptopNoGit == [ ]) "a laptop without gitKeys fails: ${lib.concatStringsSep "; " (failedOf laptopNoGit)}";
 in
 pkgs.runCommand "glue-sk-agent-shapes" { } (
   if failures == [ ] then
@@ -277,6 +323,42 @@ pkgs.runCommand "glue-sk-agent-shapes" { } (
       [ "$(sed -n 2p "$labels")" = "sudo on the server" ]
       [ "$(sed -n 3p "$labels")" = "ravnix-password: sudo on the server (password)" ]
       grep -q "^handles=(.*/git-sk .*/sudo-sk .*/muninn-sudo-pw)$" "$load"
+
+      # sk-agent keeps the template's one key under its own label.
+      load=${lib.head (lib.splitString " " loaderStart)}
+      grep -qx 'handles=(/home/${user}/.ssh/keys/github-sk)' "$load"
+      labels=$(sed -n 's/^[[:space:]]*mapfile -t labels <//p' "$load")
+      [ "$(cat "$labels")" = "git: GitHub" ]
+
+      # sk-agent-local holds each handle of gitKeys once, in the order of
+      # the first host that names it (Nix orders the hosts by name). A
+      # handle that ravnix.skAgent.keys lists for git keeps its label and
+      # its public half, with the laptop's name; any other is named by its
+      # hosts, and its public half is not checked ("").
+      load=${lib.head (lib.splitString " " localLoaderStart)}
+      grep -qx 'handles=(/home/${user}/.ssh/keys/forge-sk /home/${user}/.ssh/keys/github-sk)' "$load"
+      grep -qxF "publics=(''' 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tExampleOnlyNotARealKey')" "$load"
+      labels=$(sed -n 's/^[[:space:]]*mapfile -t labels <//p' "$load")
+      [ "$(wc -l <"$labels")" = 2 ]
+      [ "$(sed -n 1p "$labels")" = ${lib.escapeShellArg "git from ${hostName}: git.example.org"} ]
+      [ "$(sed -n 2p "$labels")" = ${lib.escapeShellArg "git: GitHub (${hostName})"} ]
+      if grep -q '^ravnix-password: ' "$labels"; then exit 1; fi
+
+      # With no ravnix.skAgent.keys, the handle of two hosts is loaded once,
+      # and its label names both.
+      load=${lib.head (lib.splitString " " noneLoaderStart)}
+      grep -qx 'handles=(/home/${user}/.ssh/keys/forge-sk /home/${user}/.ssh/keys/github-sk)' "$load"
+      grep -qxF "publics=(''' ''')" "$load"
+      labels=$(sed -n 's/^[[:space:]]*mapfile -t labels <//p' "$load")
+      [ "$(wc -l <"$labels")" = 2 ]
+      [ "$(sed -n 1p "$labels")" = ${lib.escapeShellArg "git from ${hostName}: git.example.org"} ]
+      [ "$(sed -n 2p "$labels")" = ${lib.escapeShellArg "git from ${hostName}: github.com, ssh.github.com"} ]
+
+      # The main connection forwards sk-agent's socket and never the local
+      # one.
+      connection=${lib.head (lib.splitString " " connectionStart)}
+      grep -q '^sockets=(.*sk-agent[.]sock' "$connection"
+      if grep -q 'sk-agent-local' "$connection"; then exit 1; fi
 
       # A git key, a sudo key and the password key: the git hosts are offered
       # the git key alone.

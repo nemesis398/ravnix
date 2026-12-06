@@ -68,6 +68,28 @@
 # server's sshd replaces one that is in the way (StreamLocalBindUnlink),
 # and the next connection can forward it again.
 #
+# The local agent. ssh on the laptop itself reaches the hosts of
+# ravnix.laptop.gitKeys (modules/desktop/git-hosts.nix) through a second
+# agent, built by the same code and loaded the same way, with confirm:
+# sk-agent-local on $XDG_RUNTIME_DIR/sk-agent-local.sock
+# (ravnix.skAgent.localSocket), and its loader sk-agent-local-keys. So the
+# laptop's own git gets the same popup before the touch. It is an agent of
+# its own, not sk-agent, so that its popup names the laptop, and a popup
+# open for the laptop's git does not hold up a signature the server waits
+# for (an agent answers one request at a time). It is never forwarded: the
+# main connection forwards ravnix.skAgent.socket alone, so the server
+# cannot reach it. It runs on the laptop shape when gitKeys is not empty,
+# with or without ravnix.skAgent.keys, and holds each handle of gitKeys
+# once, in the order of the first host that names it (Nix orders the hosts
+# by name). Its labels name the laptop by networking.hostName: a handle that
+# ravnix.skAgent.keys lists with use = "git" is loaded under that label
+# followed by " (HOSTNAME)"; any other under "git from HOSTNAME: " followed
+# by the hosts it logs in to, joined by ", ". Neither can start with
+# "ravnix-password: ", so no popup of this agent asks for the password. A
+# handle that ravnix.skAgent.keys lists is checked against the public half
+# listed there; for any other the loader checks only that it reads without
+# a passphrase.
+#
 # The server end. For the hosts of ravnix.skAgent.hosts, the user's
 # ~/.ssh/config begins with an Include of the configuration below, ahead of
 # every block another module or the user adds there, since ssh takes the
@@ -153,12 +175,14 @@ let
   openssh = config.programs.ssh.package;
 
   laptop = shape == "laptop" && cfg.keys != [ ];
+  gitHosts = config.ravnix.laptop.gitKeys;
+  local = shape == "laptop" && gitHosts != { };
+  hostName = config.networking.hostName;
   server = shape == "server" && cfg.hosts != [ ];
 
   # A public key as ssh-add -L and ssh-keygen -y print it, without the
   # comment: its type and its base64.
   bare = key: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key));
-  listed = map (k: bare k.publicKey) loaded;
   # The keys ssh on the server offers the git hosts: a sudo key is not one.
   gitKeys = lib.filter (k: k.use == "git") cfg.keys;
   gitListed = map (k: bare k.publicKey) gitKeys;
@@ -178,96 +202,185 @@ let
   # the password popup never comes up.
   loaded =
     lib.filter (k: k.use != "sudo-password") cfg.keys ++ lib.filter (k: k.use == "sudo-password") cfg.keys;
-  labels = pkgs.writeText "sk-agent-labels" (lib.concatLines (map comment loaded));
 
-  load = pkgs.writeShellApplication {
-    name = "sk-agent-load";
-    runtimeInputs = [
-      openssh
-      pkgs.coreutils
-    ];
-    text = ''
-      sock=$1
-      export SSH_AUTH_SOCK=$sock
-      # Nobody is there to type a passphrase: a handle that wants one fails.
-      export SSH_ASKPASS_REQUIRE=never
-      handles=(${lib.escapeShellArgs (map (k: k.handle) loaded)})
-      publics=(${lib.escapeShellArgs listed})
-      # One label a line, as a label is one line: words, whatever they hold.
-      mapfile -t labels <${labels}
+  # What each agent loads, in order: the handle, its public half as
+  # `bare` gives it ("" for none to check against) and the comment its
+  # popup names it by.
+  keys = map (k: {
+    inherit (k) handle;
+    publicKey = bare k.publicKey;
+    label = comment k;
+  }) loaded;
+  localKeys = map (
+    handle:
+    let
+      listedAs = lib.filter (k: k.handle == handle) cfg.keys;
+      git = lib.findFirst (k: k.use == "git") null listedAs;
+      hosts = lib.filter (host: lib.elem handle gitHosts.${host}) (lib.attrNames gitHosts);
+    in
+    {
+      inherit handle;
+      publicKey =
+        if git != null then
+          bare git.publicKey
+        else if listedAs != [ ] then
+          bare (lib.head listedAs).publicKey
+        else
+          "";
+      label =
+        if git != null then
+          "${git.label} (${hostName})"
+        else
+          "git from ${hostName}: ${lib.concatStringsSep ", " hosts}";
+    }
+  ) (lib.unique (lib.concatLists (lib.attrValues gitHosts)));
 
-      say() { printf 'sk-agent-keys: %s\n' "$*" >&2; }
+  # The loader of the agent NAME: it empties the agent at the socket it is
+  # given and loads KEYS into it, each with confirm.
+  loadFor =
+    name: keys:
+    pkgs.writeShellApplication {
+      name = "${name}-load";
+      runtimeInputs = [
+        openssh
+        pkgs.coreutils
+      ];
+      text = ''
+        sock=$1
+        export SSH_AUTH_SOCK=$sock
+        # Nobody is there to type a passphrase: a handle that wants one fails.
+        export SSH_ASKPASS_REQUIRE=never
+        handles=(${lib.escapeShellArgs (map (k: k.handle) keys)})
+        publics=(${lib.escapeShellArgs (map (k: k.publicKey) keys)})
+        # One label a line, as a label is one line: words, whatever they hold.
+        mapfile -t labels <${pkgs.writeText "${name}-labels" (lib.concatLines (map (k: k.label) keys))}
 
-      # The agent's process is up; its socket may not be there yet. ssh-add
-      # -l exits 2 while nothing answers, 1 for an empty agent.
-      rc=2
-      for _ in $(seq 100); do
-        rc=0
-        ssh-add -l >/dev/null 2>&1 || rc=$?
-        [ "$rc" = 2 ] || break
-        sleep 0.05
-      done
-      if [ "$rc" = 2 ]; then
-        say "nothing answers at $sock"
-        exit 1
-      fi
+        say() { printf '${name}-keys: %s\n' "$*" >&2; }
 
-      # The list and nothing else, also when this runs on an agent that has
-      # been running: a key added by hand goes.
-      if ! ssh-add -D >/dev/null 2>&1; then
-        say "the agent at $sock does not let its keys go; it may be locked (ssh-add -X unlocks it)"
-        exit 1
-      fi
-
-      # Where each handle is copied to be given its label, the user's alone.
-      copies=$(mktemp -d "''${sock%/*}/sk-agent-load.XXXXXX")
-      trap 'rm -rf "$copies"' EXIT
-
-      failed=0
-      for i in "''${!handles[@]}"; do
-        handle=''${handles[i]}
-        if [ ! -f "$handle" ] || [ ! -r "$handle" ]; then
-          say "$handle is missing or unreadable, so its key is not loaded"
-          failed=1
-          continue
+        # The agent's process is up; its socket may not be there yet. ssh-add
+        # -l exits 2 while nothing answers, 1 for an empty agent.
+        rc=2
+        for _ in $(seq 100); do
+          rc=0
+          ssh-add -l >/dev/null 2>&1 || rc=$?
+          [ "$rc" = 2 ] || break
+          sleep 0.05
+        done
+        if [ "$rc" = 2 ]; then
+          say "nothing answers at $sock"
+          exit 1
         fi
-        # The handle is read once, into the copy; what is checked, labelled
-        # and loaded is the copy, so a handle replaced meanwhile changes
-        # nothing.
-        copy=$copies/$i
-        if ! install -m 600 "$handle" "$copy"; then
-          say "$handle could not be copied, so its key is not loaded"
-          failed=1
-          continue
+
+        # The list and nothing else, also when this runs on an agent that has
+        # been running: a key added by hand goes.
+        if ! ssh-add -D >/dev/null 2>&1; then
+          say "the agent at $sock does not let its keys go; it may be locked (ssh-add -X unlocks it)"
+          exit 1
         fi
-        if ! got=$(ssh-keygen -y -f "$copy" </dev/null 2>&1); then
-          say "$handle cannot be read as a key without a passphrase (''${got//$'\n'/ }), so it is not loaded"
-          rm -f "$copy"
-          failed=1
-          continue
-        fi
-        got=$(printf '%s\n' "$got" | tail -n 1 | cut -d ' ' -f 1,2)
-        if [ "$got" != "''${publics[i]}" ]; then
-          say "$handle is not the key ravnix.skAgent.keys lists for it (its public half is $got), so it is not loaded"
-          rm -f "$copy"
-          failed=1
-          continue
-        fi
-        if ! ssh-keygen -q -c -C "''${labels[i]}" -P "" -f "$copy" </dev/null >/dev/null; then
-          say "$handle could not be given its label in a copy, so it is not loaded"
+
+        # Where each handle is copied to be given its label, the user's alone.
+        copies=$(mktemp -d "''${sock%/*}/${name}-load.XXXXXX")
+        trap 'rm -rf "$copies"' EXIT
+
+        failed=0
+        for i in "''${!handles[@]}"; do
+          handle=''${handles[i]}
+          if [ ! -f "$handle" ] || [ ! -r "$handle" ]; then
+            say "$handle is missing or unreadable, so its key is not loaded"
+            failed=1
+            continue
+          fi
+          # The handle is read once, into the copy; what is checked, labelled
+          # and loaded is the copy, so a handle replaced meanwhile changes
+          # nothing.
+          copy=$copies/$i
+          if ! install -m 600 "$handle" "$copy"; then
+            say "$handle could not be copied, so its key is not loaded"
+            failed=1
+            continue
+          fi
+          if ! got=$(ssh-keygen -y -f "$copy" </dev/null 2>&1); then
+            say "$handle cannot be read as a key without a passphrase (''${got//$'\n'/ }), so it is not loaded"
+            rm -f "$copy"
+            failed=1
+            continue
+          fi
+          got=$(printf '%s\n' "$got" | tail -n 1 | cut -d ' ' -f 1,2)
+          if [ -n "''${publics[i]}" ] && [ "$got" != "''${publics[i]}" ]; then
+            say "$handle is not the key ravnix.skAgent.keys lists for it (its public half is $got), so it is not loaded"
+            rm -f "$copy"
+            failed=1
+            continue
+          fi
+          if ! ssh-keygen -q -c -C "''${labels[i]}" -P "" -f "$copy" </dev/null >/dev/null; then
+            say "$handle could not be given its label in a copy, so it is not loaded"
+            rm -f "$copy" "$copy.pub"
+            failed=1
+            continue
+          fi
+          if ! ssh-add -q -c "$copy" </dev/null; then
+            say "ssh-add did not load $handle"
+            failed=1
+          fi
           rm -f "$copy" "$copy.pub"
-          failed=1
-          continue
-        fi
-        if ! ssh-add -q -c "$copy" </dev/null; then
-          say "ssh-add did not load $handle"
-          failed=1
-        fi
-        rm -f "$copy" "$copy.pub"
-      done
-      exit "$failed"
-    '';
-  };
+        done
+        exit "$failed"
+      '';
+    };
+
+  # The user units of one agent: NAME runs ssh-agent on %t/SOCKET, and
+  # NAME-keys loads KEYS into it.
+  agentUnits =
+    {
+      name,
+      socket,
+      keys,
+      description,
+    }:
+    {
+      ${name} = {
+        Unit = {
+          Description = description.agent;
+          Wants = [ "${name}-keys.service" ];
+        };
+        Service = {
+          Type = "simple";
+          # One that was killed leaves its socket, and ssh-agent will not
+          # bind over it.
+          ExecStartPre = "${pkgs.coreutils}/bin/rm -f %t/${socket}";
+          ExecStart = "${openssh}/bin/ssh-agent -D -P none -a %t/${socket}";
+          # The popup before each signature, also with no display in
+          # the unit's environment.
+          Environment = [
+            "SSH_ASKPASS=${askpass}"
+            "SSH_ASKPASS_REQUIRE=force"
+          ];
+          Restart = "always";
+          RestartSec = 1;
+        };
+        Install.WantedBy = [ "default.target" ];
+      };
+      "${name}-keys" = {
+        Unit = {
+          Description = description.loader;
+          # Stopped with the agent, restarted with it, and started
+          # again with each new agent, which holds nothing.
+          BindsTo = [ "${name}.service" ];
+          PartOf = [ "${name}.service" ];
+          After = [ "${name}.service" ];
+          # Each new agent needs its keys, however often it starts: a
+          # loader restarted by hand a few times, or an agent started
+          # again after reset-failed, would otherwise hit the loader's
+          # start limit. The agent's own limit bounds how often it runs.
+          StartLimitIntervalSec = 0;
+        };
+        Service = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${lib.getExe (loadFor name keys)} %t/${socket}";
+        };
+      };
+    };
 
   check = pkgs.writeShellApplication {
     name = "sk-agent-check";
@@ -364,46 +477,29 @@ in
     (lib.mkIf laptop {
       home-manager.sharedModules = [
         {
-          systemd.user.services.sk-agent = {
-            Unit = {
-              Description = "ssh-agent for the security key's handles alone (ravnix.skAgent)";
-              Wants = [ "sk-agent-keys.service" ];
+          systemd.user.services = agentUnits {
+            name = "sk-agent";
+            inherit (cfg) socket;
+            inherit keys;
+            description = {
+              agent = "ssh-agent for the security key's handles alone (ravnix.skAgent)";
+              loader = "Load the security key's handles into sk-agent";
             };
-            Service = {
-              Type = "simple";
-              # One that was killed leaves its socket, and ssh-agent will not
-              # bind over it.
-              ExecStartPre = "${pkgs.coreutils}/bin/rm -f %t/${cfg.socket}";
-              ExecStart = "${openssh}/bin/ssh-agent -D -P none -a %t/${cfg.socket}";
-              # The popup before each signature, also with no display in
-              # the unit's environment.
-              Environment = [
-                "SSH_ASKPASS=${askpass}"
-                "SSH_ASKPASS_REQUIRE=force"
-              ];
-              Restart = "always";
-              RestartSec = 1;
-            };
-            Install.WantedBy = [ "default.target" ];
           };
-          systemd.user.services.sk-agent-keys = {
-            Unit = {
-              Description = "Load the security key's handles into sk-agent";
-              # Stopped with the agent, restarted with it, and started
-              # again with each new agent, which holds nothing.
-              BindsTo = [ "sk-agent.service" ];
-              PartOf = [ "sk-agent.service" ];
-              After = [ "sk-agent.service" ];
-              # Each new agent needs its keys, however often it starts: a
-              # loader restarted by hand a few times, or an agent started
-              # again after reset-failed, would otherwise hit the loader's
-              # start limit. The agent's own limit bounds how often it runs.
-              StartLimitIntervalSec = 0;
-            };
-            Service = {
-              Type = "oneshot";
-              RemainAfterExit = true;
-              ExecStart = "${lib.getExe load} %t/${cfg.socket}";
+        }
+      ];
+    })
+
+    (lib.mkIf local {
+      home-manager.sharedModules = [
+        {
+          systemd.user.services = agentUnits {
+            name = "sk-agent-local";
+            socket = cfg.localSocket;
+            keys = localKeys;
+            description = {
+              agent = "ssh-agent for the laptop's own git hosts (ravnix.laptop.gitKeys)";
+              loader = "Load the handles of ravnix.laptop.gitKeys into sk-agent-local";
             };
           };
         }
