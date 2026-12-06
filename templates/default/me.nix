@@ -245,8 +245,8 @@
       # (sk-agent-local), never the vault's: a push over ssh shows the Allow
       # popup, then takes a touch, which then holds for ten minutes. While
       # that agent is down, ssh reads the files and asks for the touch
-      # alone. The vault's agent keeps every other host. An HTTPS remote of GitHub takes gh's token
-      # instead and no key. Host names in lowercase.
+      # alone. The vault's agent keeps every other host. An HTTPS remote of
+      # GitHub takes gh's token instead and no key. Host names in lowercase.
       gitKeys = {
         "github.com" = [ "/home/alice/.ssh/keys/github-sk" ];
         # GitHub's ssh on port 443, the same service under another name.
