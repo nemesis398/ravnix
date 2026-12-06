@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1795727744,
-        "narHash": "sha256-l8AKWWKu/3KENX1m18AdeheZxfcJXyT60TuD1xIVFOk=",
+        "lastModified": 1796571388,
+        "narHash": "sha256-ujgQiRFPQ9vE6Ei6ZGW1vdIGeoX5zZs7gj9BVMtlZw4=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "66d53dbab85a82db577b50855453da3aa2108df3",
+        "rev": "a781930da10636b0af9866f72c120a4f270440ea",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.5.0",
+        "ref": "v0.6.1",
         "repo": "galdr",
         "type": "github"
       }
@@ -132,16 +132,16 @@
     "galdr-handoff": {
       "flake": false,
       "locked": {
-        "lastModified": 1795459386,
-        "narHash": "sha256-d+/bYcgXtgwIAHg/7fDf7RqxSnmTckKy8pZtD9oPuDA=",
+        "lastModified": 1795976660,
+        "narHash": "sha256-A4oaVRSOh4GPx466yHryH7esrKFc+eym/Pp05LLyphc=",
         "owner": "nemesis398",
         "repo": "handoff",
-        "rev": "5c50c62935a37e92a2478912bcf1f6bf33d58c41",
+        "rev": "1edc23358d8efc3c10acd6eb1388ba480d7af49d",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.1.1",
+        "ref": "v0.2.0",
         "repo": "handoff",
         "type": "github"
       }
@@ -149,16 +149,16 @@
     "galdr-journal": {
       "flake": false,
       "locked": {
-        "lastModified": 1795714804,
-        "narHash": "sha256-30++asHeKyldwuBi4ZMguXpEMB9fZbw2dO8FMiaU7Mo=",
+        "lastModified": 1795976632,
+        "narHash": "sha256-IEnXYI4pmjcWgaldyoLZPmKSbouqc1PTFs1j9i62fho=",
         "owner": "nemesis398",
         "repo": "journal",
-        "rev": "19f98a6e4030c0477ddb851f3dc9dae340349276",
+        "rev": "6ea2fc6484efc733fbbd267083e03352e70af435",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.3.0",
+        "ref": "v0.4.0",
         "repo": "journal",
         "type": "github"
       }
