@@ -112,8 +112,10 @@ in
       description = ''
         The git hosts and, for each, the files of the security key's
         handles (`ssh-keygen -t ed25519-sk`) that log in there. On the
-        laptop ssh uses those files alone for these hosts, and no agent:
-        rbw's agent holds touch-free keys for the same hosts, which would
+        laptop ssh asks the local agent (`sk-agent-local`), which loads
+        these handles and shows the Allow window before the touch, and
+        falls back to the files when it is down. It never asks rbw's
+        agent, which holds touch-free keys for the same hosts and would
         log in without the touch. One touch holds for ten minutes (a
         control master, as `ssh -O check <host>` shows). Over ssh only: an
         HTTPS remote of github.com takes gh's token and no key. Lowercase

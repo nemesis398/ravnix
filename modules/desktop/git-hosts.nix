@@ -1,15 +1,20 @@
-# The git hosts on the laptop take the security key over ssh, and never an
-# agent (ravnix.laptop.gitKeys). SSH_AUTH_SOCK is rbw's agent (modules/
-# common/rbw.nix), and the vault holds touch-free fallback keys for the same
-# hosts: ssh tries every key an agent holds before a key that is only a
-# file, so with the agent in reach a push would log in with one of those and
-# the security key would never be asked. For these hosts ssh asks no agent
-# (IdentityAgent none) and offers only the handles listed for each host
-# (IdentitiesOnly), so a connection takes a touch. As on Fedora, one touch
-# then holds for ten minutes (ControlMaster auto, ControlPersist 10m, the
-# socket in /run/user/<uid>), and `ssh -O check <host>` says whether it
-# still holds. Everything else keeps rbw's agent; commit signing goes
-# through SSH_AUTH_SOCK and is not touched.
+# The git hosts on the laptop take the security key through the local agent
+# (ravnix.laptop.gitKeys, sk-agent-local in modules/glue/sk-agent.nix), and
+# never through rbw's. SSH_AUTH_SOCK is rbw's agent (modules/common/rbw.nix),
+# and the vault holds touch-free fallback keys for the same hosts: ssh tries
+# every key an agent holds before a key that is only a file, so with rbw's
+# agent in reach a push would log in with one of those and the security key
+# would never be asked. For these hosts ssh asks the local agent
+# (IdentityAgent), which holds the handles of gitKeys and confirms each use
+# with ravnix-tap-ask's Allow window before the touch, as muninn's git does.
+# It offers only the handles listed for each host (IdentitiesOnly), so a
+# connection takes a confirmation and a touch. The handle files stay as
+# IdentityFile: when the agent is down, ssh signs from the file with the
+# touch alone and no window. As on Fedora, one touch then holds for ten
+# minutes (ControlMaster auto, ControlPersist 10m, the socket in /run/user/
+# <uid>), and `ssh -O check <host>` says whether it still holds. Everything
+# else keeps rbw's agent; commit signing goes through SSH_AUTH_SOCK and is
+# not touched.
 #
 # A keepalive every 30 s keeps the connection through a long pre-push hook.
 # git connects before it runs the hook, and ravnix's hook runs the full gate:
@@ -77,7 +82,7 @@ let
     '') hosts
     + ''
       ${match} ${lib.concatStringsSep "," hosts}
-        IdentityAgent none
+        IdentityAgent /run/user/%i/${config.ravnix.skAgent.localSocket}
         IdentitiesOnly yes
         ForwardAgent no
         PreferredAuthentications publickey

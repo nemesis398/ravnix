@@ -228,7 +228,7 @@ let
     ++ check (lib.toList (loader.Unit.StartLimitIntervalSec or [ ]) == [ 0 ])
       "sk-agent-keys has a start limit, so restarting it by hand, or the agent after reset-failed, can leave the agent without its keys"
     ++ check (lib.elem "default.target" (lib.toList (agent.Install.WantedBy or [ ]))) "sk-agent does not start with the user's session"
-    ++ check (!lib.hasInfix "sk-agent" (sshConfig laptop)) "the laptop's ~/.ssh/config has the server's sk-agent configuration"
+    ++ check (!lib.hasInfix "sk-agent-ssh-config" (sshConfig laptop)) "the laptop's ~/.ssh/config has the server's sk-agent configuration"
     ++ check (!(hasAgent server)) "the server shape runs an sk-agent of its own"
     ++ check (includesOurs server) "the server's ~/.ssh/config does not begin with the sk-agent configuration: ${firstLine server}"
     ++ check (unlink server == true) "the server's sshd does not replace a forwarded socket left behind"
