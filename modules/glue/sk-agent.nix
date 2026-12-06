@@ -476,6 +476,19 @@ in
       );
     }
 
+    # ravnix-tap-ask's askpass refuses a prompt over 400 bytes, and ssh-agent's
+    # is "Allow use of key LABEL?\nKey fingerprint SHA256:<43 characters>.":
+    # a label past 300 bytes (many hosts on one handle) would leave a key
+    # that can never be allowed.
+    {
+      assertions = lib.optionals local (
+        map (k: {
+          assertion = builtins.stringLength k.label <= 300;
+          message = "ravnix.laptop.gitKeys: the label of ${k.handle} in sk-agent-local is ${toString (builtins.stringLength k.label)} bytes, over the 300 that keep the prompt within ravnix-tap-ask's limit of 400: list fewer hosts for that handle, or give it a short label in ravnix.skAgent.keys.";
+        }) localKeys
+      );
+    }
+
     # The password key signs without the security key's touch: a gitKeys
     # handle that is its handle is signed on Allow alone.
     {

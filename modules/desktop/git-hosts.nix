@@ -9,8 +9,18 @@
 # with ravnix-tap-ask's Allow window before the touch, as muninn's git does.
 # It offers only the handles listed for each host (IdentitiesOnly), so a
 # connection takes a confirmation and a touch. The handle files stay as
-# IdentityFile: when the agent is down, ssh signs from the file with the
-# touch alone and no window. As on Fedora, one touch then holds for ten
+# IdentityFile: when the agent is down or does not hold the handle, ssh signs
+# from the file with the touch alone and no window. AddKeysToAgent is no, so
+# ssh never adds a handle to an agent itself: the local agent's loader is the
+# only thing that fills it.
+#
+# The window needs a screen. With none to show it on (a tty, ssh into the
+# laptop, swaylock) the agent's askpass cannot ask, the agent refuses the
+# signature, and ssh says only "Permission denied". The way out is
+# `systemctl --user stop sk-agent-local`: ssh then signs from the files with
+# the touch alone. A handle made with `-O verify-required` (a PIN) does not
+# work through the agent either, which cannot ask for the PIN: leave the
+# handle out of gitKeys, or keep it to the files with the agent stopped. As on Fedora, one touch then holds for ten
 # minutes (ControlMaster auto, ControlPersist 10m, the socket in /run/user/
 # <uid>), and `ssh -O check <host>` says whether it still holds. Everything
 # else keeps rbw's agent; commit signing goes through SSH_AUTH_SOCK and is
@@ -85,6 +95,7 @@ let
         IdentityAgent /run/user/%i/${config.ravnix.skAgent.localSocket}
         IdentitiesOnly yes
         ForwardAgent no
+        AddKeysToAgent no
         PreferredAuthentications publickey
         ControlMaster auto
         ControlPath /run/user/%i/ssh-git-%C

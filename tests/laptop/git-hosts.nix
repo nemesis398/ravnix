@@ -122,6 +122,9 @@ pkgs.runCommand "laptop-git-hosts"
           want=$(printf 'identityfile %s\n' ${lib.escapeShellArgs c.files} | sort)
           [ "$files" = "$want" ] || fail "${n}: the identity files are $files, not $want"
           grep -qx 'forwardagent no' <<<"$got" || fail "${n}: the agent is forwarded"
+          # ssh -G prints AddKeysToAgent no as `false`. The agent holds the handles already: ssh must not add the key
+          # it signs with to rbw's agent (or any other) a second time.
+          grep -qx 'addkeystoagent false' <<<"$got" || fail "${n}: AddKeysToAgent is not no (ssh -G prints false): $(grep '^addkeystoagent' <<<"$got")"
           # One touch holds for ten minutes, on a socket in the runtime
           # directory, and `ssh -O check` finds it, as on Fedora.
           grep -qx 'controlmaster auto' <<<"$got" || fail "${n}: no ControlMaster: $(grep '^controlmaster' <<<"$got")"

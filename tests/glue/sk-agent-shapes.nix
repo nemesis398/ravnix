@@ -12,7 +12,8 @@
 # The laptop shape with ravnix.laptop.gitKeys also runs sk-agent-local, the
 # same pair of units on ravnix.skAgent.localSocket, with each handle of
 # gitKeys once and its label naming the laptop; the main connection never
-# forwards it. tests/glue/sk-agent.nix runs all of it.
+# forwards it. tests/glue/sk-agent.nix runs the server's end, and
+# tests/laptop/git-hosts-vm.nix the local agent with the git hosts.
 {
   self,
   inputs,
@@ -174,6 +175,14 @@ let
   laptopSudoListed = buildLaptop [ sudoListed ];
   laptopSudoWarned = laptopWarned [ sudoListed ];
   laptopPasswordWarned = laptopWarned [ passwordListed ];
+  # Many hosts on one handle that ravnix.skAgent.keys does not list: its
+  # label, "git from HOST: " and every host, outgrows the 300 bytes that
+  # keep ssh-agent's prompt within ravnix-tap-ask's askpass limit.
+  longHosts = map (n: "git${toString n}.long-host-name.example.org") (lib.range 10 40);
+  longHandle = "/home/${user}/.ssh/keys/many-sk";
+  laptopLongLabel = buildLaptop [
+    { ravnix.laptop.gitKeys = lib.mkForce (lib.genAttrs longHosts (_: [ longHandle ])); }
+  ];
   laptopNoGit = buildLaptop [ { ravnix.laptop.gitKeys = lib.mkForce { }; } ];
   server = build [ self.nixosModules.server ];
   serverNone = build [ self.nixosModules.server none ];
@@ -328,6 +337,13 @@ let
       "a gitKeys handle that is the password key's gets no warning that names it: ${toString laptopPasswordWarned.config.warnings}"
     ++ check (!lib.any (lib.hasInfix "sudo-password") (laptopWarned [ ]).config.warnings)
       "the template's laptop gets the password key's warning"
+    ++ check (
+      lib.any (m: lib.hasInfix longHandle m && lib.hasInfix "bytes" m && lib.hasInfix "300" m) (
+        failedOf laptopLongLabel
+      )
+    ) "a local label over 300 bytes is not refused by an assertion that names the handle: ${lib.concatStringsSep "; " (failedOf laptopLongLabel)}"
+    ++ check (lib.all (m: !(lib.hasInfix "300" m)) (failedOf laptop))
+      "the template's labels trip the label limit"
     ++ check (failedOf laptopNoGit == [ ]) "a laptop without gitKeys fails: ${lib.concatStringsSep "; " (failedOf laptopNoGit)}";
 in
 pkgs.runCommand "glue-sk-agent-shapes" { } (
