@@ -177,7 +177,9 @@ let
   laptop = shape == "laptop" && cfg.keys != [ ];
   gitHosts = config.ravnix.laptop.gitKeys;
   local = shape == "laptop" && gitHosts != { };
-  hostName = config.networking.hostName;
+  # What the popups call the laptop; an empty networking.hostName would
+  # leave "git: GitHub ()" and "git from : ...".
+  hostName = if config.networking.hostName == "" then "this laptop" else config.networking.hostName;
   server = shape == "server" && cfg.hosts != [ ];
 
   # A public key as ssh-add -L and ssh-keygen -y print it, without the
@@ -471,6 +473,17 @@ in
             }, not a security key's: the server can sign in with it through the laptop's agent without a touch."
           ) cfg.keys
         )
+      );
+    }
+
+    # The password key signs without the security key's touch: a gitKeys
+    # handle that is its handle is signed on Allow alone.
+    {
+      warnings = lib.optionals local (
+        map (
+          k:
+          "ravnix.laptop.gitKeys names ${k.handle}, the handle of the ravnix.skAgent.keys entry whose use is \"sudo-password\": the local agent signs with it on Allow alone, with no touch and no password."
+        ) (lib.filter (k: k.use == "sudo-password" && lib.elem k.handle (lib.concatLists (lib.attrValues gitHosts))) cfg.keys)
       );
     }
 

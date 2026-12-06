@@ -46,6 +46,41 @@ let
       ++ modules;
     };
 
+  # The laptop with its warnings, which the helper's mkForce [ ] hides.
+  laptopWarned =
+    modules:
+    inputs.nixpkgs.lib.nixosSystem {
+      modules = [
+        ../../templates/default/me.nix
+        { system.stateVersion = "26.05"; }
+        self.nixosModules.laptop
+        self.nixosModules.hardware-ideapad-pro-5-16ahp9
+      ]
+      ++ modules;
+    };
+  github = "/home/${user}/.ssh/keys/github-sk";
+  forge = "/home/${user}/.ssh/keys/forge-sk";
+  # A gitKeys handle that ravnix.skAgent.keys lists only for sudo, or only
+  # as the password key.
+  sudoListed = {
+    ravnix.skAgent.keys = lib.mkForce [
+      {
+        handle = forge;
+        publicKey = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tSudoKeyExampleOnly sudo";
+        use = "sudo";
+      }
+    ];
+  };
+  passwordListed = {
+    ravnix.skAgent.keys = lib.mkForce [
+      {
+        handle = github;
+        publicKey = "ssh-ed25519 ${passwordBlob} pw";
+        use = "sudo-password";
+      }
+    ];
+  };
+
   none = {
     ravnix.skAgent = {
       keys = lib.mkForce [ ];
@@ -135,6 +170,10 @@ let
     withPassword
   ];
   laptopNone = buildLaptop [ none ];
+  laptopNoHost = buildLaptop [ { networking.hostName = lib.mkForce ""; } ];
+  laptopSudoListed = buildLaptop [ sudoListed ];
+  laptopSudoWarned = laptopWarned [ sudoListed ];
+  laptopPasswordWarned = laptopWarned [ passwordListed ];
   laptopNoGit = buildLaptop [ { ravnix.laptop.gitKeys = lib.mkForce { }; } ];
   server = build [ self.nixosModules.server ];
   serverNone = build [ self.nixosModules.server none ];
@@ -213,6 +252,9 @@ let
   noneLoaderStart = lib.concatStringsSep " " (
     lib.toList ((units laptopNone).sk-agent-local-keys.Service.ExecStart or [ ])
   );
+  startOf = s: lib.concatStringsSep " " (lib.toList ((units s).sk-agent-local-keys.Service.ExecStart or [ ]));
+  noHostLoaderStart = startOf laptopNoHost;
+  sudoListedLoaderStart = startOf laptopSudoListed;
   boundTo = d: lib.elem "sk-agent-local.service" (lib.toList (localLoader.Unit.${d} or [ ]));
   connectionStart = lib.concatStringsSep " " (
     lib.toList ((units laptop).ravnix-connection.Service.ExecStart or [ ])
@@ -280,6 +322,12 @@ let
       "a laptop with gitKeys and no ravnix.skAgent.keys runs no sk-agent-local"
     ++ check (!(hasLocal laptopNoGit)) "a laptop without gitKeys runs an sk-agent-local"
     ++ check (!(hasLocal server)) "the server shape runs an sk-agent-local"
+    ++ check (!lib.any (lib.hasInfix "sudo-password") laptopSudoWarned.config.warnings)
+      "a gitKeys handle listed only for sudo gets the password key's warning"
+    ++ check (lib.any (m: lib.hasInfix github m && lib.hasInfix "\"sudo-password\"" m) laptopPasswordWarned.config.warnings)
+      "a gitKeys handle that is the password key's gets no warning that names it: ${toString laptopPasswordWarned.config.warnings}"
+    ++ check (!lib.any (lib.hasInfix "sudo-password") (laptopWarned [ ]).config.warnings)
+      "the template's laptop gets the password key's warning"
     ++ check (failedOf laptopNoGit == [ ]) "a laptop without gitKeys fails: ${lib.concatStringsSep "; " (failedOf laptopNoGit)}";
 in
 pkgs.runCommand "glue-sk-agent-shapes" { } (
@@ -353,6 +401,19 @@ pkgs.runCommand "glue-sk-agent-shapes" { } (
       [ "$(wc -l <"$labels")" = 2 ]
       [ "$(sed -n 1p "$labels")" = ${lib.escapeShellArg "git from ${hostName}: git.example.org"} ]
       [ "$(sed -n 2p "$labels")" = ${lib.escapeShellArg "git from ${hostName}: github.com, ssh.github.com"} ]
+
+      # An empty networking.hostName is "this laptop" in the labels.
+      load=${lib.head (lib.splitString " " noHostLoaderStart)}
+      labels=$(sed -n 's/^[[:space:]]*mapfile -t labels <//p' "$load")
+      [ "$(sed -n 1p "$labels")" = "git from this laptop: git.example.org" ]
+      [ "$(sed -n 2p "$labels")" = "git: GitHub (this laptop)" ]
+
+      # A handle listed only with use = "sudo" lends its public half, and is
+      # labelled by its hosts and the laptop, not by the sudo entry.
+      load=${lib.head (lib.splitString " " sudoListedLoaderStart)}
+      grep -qxF "publics=('sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tSudoKeyExampleOnly' ''')" "$load"
+      labels=$(sed -n 's/^[[:space:]]*mapfile -t labels <//p' "$load")
+      [ "$(sed -n 1p "$labels")" = ${lib.escapeShellArg "git from ${hostName}: git.example.org"} ]
 
       # The main connection forwards sk-agent's socket and never the local
       # one.
