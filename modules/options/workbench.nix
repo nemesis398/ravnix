@@ -29,6 +29,14 @@ let
   };
   badComponent = f: lib.any (c: c == "." || c == "..") (lib.splitString "/" f);
 
+  # A folder below the root of the local copy: `name` or `name/name`, with
+  # no leading or trailing `/` and no `.` or `..` component.
+  localFolder =
+    types.addCheck (types.strMatching "[^/[:cntrl:]]+(/[^/[:cntrl:]]+)*") (f: !badComponent f)
+    // {
+      description = "folder below the root of the Nextcloud copy, `name/name` without a leading or trailing slash or a `.` or `..` component";
+    };
+
   # A line of the Nextcloud clients' exclude list: not empty, and no control
   # character (a line break would make it two lines). The rest, what the
   # client would skip or never match, is refused by assertions below, each
@@ -175,6 +183,45 @@ in
               default = null;
               example = "/home/alice/Nextcloud";
               description = "Where the copies live, as an absolute path in a string; null is `Nextcloud` in your home directory.";
+            };
+
+            homeDirs = mkOption {
+              default = { };
+              example = {
+                documents = "Documents";
+                download = "Downloads";
+                pictures = "Photos";
+              };
+              description = ''
+                The home folders that live in the Nextcloud copy: each one
+                named here (`documents` is ~/Documents, `download`
+                ~/Downloads, `pictures` ~/Pictures, `publicShare` ~/Public)
+                becomes a link to the folder given, below `localRoot`, and
+                user-dirs.dirs is written for them. A folder is linked only
+                while it is missing or empty; one that holds files is left as
+                it is, with a warning at the switch, until its files are moved
+                by hand. On the server the folder must be in `folders`, or
+                what lands in it stays local. With `pictures`, screenshots go
+                to `Screenshots` inside it. Empty: the home folders stay
+                plain folders.
+              '';
+              type = types.submodule {
+                options = lib.genAttrs [
+                  "desktop"
+                  "documents"
+                  "download"
+                  "music"
+                  "pictures"
+                  "projects"
+                  "publicShare"
+                  "templates"
+                  "videos"
+                ] (name: mkOption {
+                  type = types.nullOr localFolder;
+                  default = null;
+                  description = "The folder of the copy that the home's ${name} folder links to; null leaves it a plain folder.";
+                });
+              };
             };
           };
         }

@@ -9,11 +9,12 @@
 # and ./dictionary-watch.nix syncs it with the tools when a list changes.
 # ./backup.nix backs the home up to the NAS, where ravnix.backup.nas is set.
 # ./monitoring.nix reports the host to the estate's Beszel hub and Uptime
-# Kuma, where ravnix.monitoring sets them.
+# Kuma, where ravnix.monitoring sets them. ./home-dirs.nix links the home
+# folders into the Nextcloud copy, where ravnix.nextcloud.homeDirs names them.
 #
 # It reads ravnix.user, ravnix.secrets, ravnix.services, ravnix.dev,
 # ravnix.shell, ravnix.editor, ravnix.dictionary, ravnix.backup,
-# ravnix.monitoring and ravnix.theme, so
+# ravnix.monitoring, ravnix.nextcloud and ravnix.theme, so
 # homeModules.options and homeModules.theme must be imported beside it.
 # nixosModules.common does all three, and gives home-manager the user's
 # values; use homeModules.common by itself only outside a ravnix host.
@@ -36,6 +37,7 @@
     ./dictionary-watch.nix
     ./backup.nix
     ./monitoring.nix
+    ./home-dirs.nix
   ];
 
   # Outside a host, home-manager is told who it is working for once, here.

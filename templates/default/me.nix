@@ -499,6 +499,16 @@
       # the laptop's client as well as given to the server's. A copy that is
       # already there is not deleted by excluding it. The default is [ ".git" ].
       exclude = [ ".git" ];
+      # Home folders that live in the copy: each becomes a link to the folder
+      # given, below localRoot (here ~/Pictures to Photos, and screenshots to
+      # Photos/Screenshots). A folder that holds files is left alone, with a
+      # warning, until you move them. On the server, name the folders in
+      # `folders` too. The rest: desktop, music, projects, publicShare,
+      # templates, videos. Leave it { } to keep plain folders.
+      homeDirs = {
+        documents = "Documents";
+        pictures = "Photos";
+      };
     };
 
     # Your mail accounts in aerc, each by a name of your choice: IMAP with TLS
