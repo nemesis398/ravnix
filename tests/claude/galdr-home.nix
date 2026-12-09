@@ -46,7 +46,16 @@ let
       ]
       ++ modules;
     };
-  withGaldr = extra: hm [ { ravnix.claude.galdr = { enable = true; } // extra; } ];
+  withGaldr =
+    extra:
+    hm [
+      {
+        ravnix.claude.galdr = {
+          enable = true;
+        }
+        // extra;
+      }
+    ];
 
   home = withGaldr { };
   checkoutAt = "/home/alice/Git/galdr";
@@ -115,8 +124,9 @@ let
             path = link;
           };
         }
-        && lib.filterAttrs (n: _: lib.hasSuffix "@galdr" n) settings.enabledPlugins
-        == lib.genAttrs (map (n: "${n}@galdr") eleven) (_: true);
+        &&
+          settings.enabledPlugins == lib.genAttrs (map (n: "${n}@galdr") eleven) (_: true)
+          // lib.genAttrs (map (n: "${n}@synced") eleven) (_: false);
     }
     {
       name = "every plugin installed locally has its @synced entry false, so claude.ai's copy never loads twice";
@@ -125,12 +135,14 @@ let
         == lib.genAttrs (map (n: "${n}@synced") eleven) (_: false)
         # the marketplace's own list: a plugin added there and installed
         # locally cannot go without its entry
-        && galdrOf (withGaldr { plugins = store.plugins; }).config.programs.claude-code.settings.enabledPlugins "@synced"
-        == lib.genAttrs (map (n: "${n}@synced") store.plugins) (_: false)
-        && galdrOf two.config.programs.claude-code.settings.enabledPlugins "@synced" == {
-          "galdr@synced" = false;
-          "prose@synced" = false;
-        };
+        &&
+          galdrOf (withGaldr { plugins = store.plugins; }).config.programs.claude-code.settings.enabledPlugins
+            "@synced" == lib.genAttrs (map (n: "${n}@synced") store.plugins) (_: false)
+        &&
+          galdrOf two.config.programs.claude-code.settings.enabledPlugins "@synced" == {
+            "galdr@synced" = false;
+            "prose@synced" = false;
+          };
     }
     {
       name = "a shorter plugin list enables only those, and sets the rest false";
@@ -141,15 +153,21 @@ let
     {
       name = "on, AI_MEMORY_LINT names galdr's lint through the link, for the shell and the user manager";
       ok =
-        home.config.home.sessionVariables.AI_MEMORY_LINT == "${link}/plugins/ai-memory/skills/ai-memory/scripts/lint.py"
-        && home.config.systemd.user.sessionVariables.AI_MEMORY_LINT == home.config.home.sessionVariables.AI_MEMORY_LINT
+        home.config.home.sessionVariables.AI_MEMORY_LINT
+        == "${link}/plugins/ai-memory/skills/ai-memory/scripts/lint.py"
+        &&
+          home.config.systemd.user.sessionVariables.AI_MEMORY_LINT
+          == home.config.home.sessionVariables.AI_MEMORY_LINT
         && !(off.config.home.sessionVariables ? AI_MEMORY_LINT);
     }
     {
       name = "on, MIMIR_CHECK names galdr's mimir check through the link, for the shell and the user manager";
       ok =
-        home.config.home.sessionVariables.MIMIR_CHECK == "${link}/plugins/mimir/skills/mimir/scripts/check.py"
-        && home.config.systemd.user.sessionVariables.MIMIR_CHECK == home.config.home.sessionVariables.MIMIR_CHECK
+        home.config.home.sessionVariables.MIMIR_CHECK
+        == "${link}/plugins/mimir/skills/mimir/scripts/check.py"
+        &&
+          home.config.systemd.user.sessionVariables.MIMIR_CHECK
+          == home.config.home.sessionVariables.MIMIR_CHECK
         && !(off.config.home.sessionVariables ? MIMIR_CHECK);
     }
     {
@@ -222,6 +240,7 @@ pkgs.runCommand "claude-galdr-home"
     }
     mkdir -p "$h/.claude"
     want=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}] | from_entries' --args ${lib.escapeShellArgs eleven})
+    wantAll=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}, {key: "\(.)@synced", value: false}] | from_entries' --args ${lib.escapeShellArgs eleven})
 
     switch ${home.activationPackage} 2>err.log
     rc=$?
@@ -229,7 +248,7 @@ pkgs.runCommand "claude-galdr-home"
     jq -c '{extraKnownMarketplaces, enabledPlugins}' "$sf"
     [ "$rc" = 0 ] &&
       [ "$(jq -cS '.extraKnownMarketplaces.galdr' "$sf")" = '{"source":{"path":"${link}","source":"directory"}}' ] &&
-      [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want" ] &&
+      [ "$(jq -cS '.enabledPlugins' "$sf")" = "$wantAll" ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@synced")))' "$sf")" = "$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@synced", value: false}] | from_entries' --args ${lib.escapeShellArgs eleven})" ] &&
       [ "$(readlink "$h/.local/state/ravnix/galdr-marketplace")" = ${store} ] &&
       [ ! -s err.log ]

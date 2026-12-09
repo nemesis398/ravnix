@@ -9,10 +9,11 @@
 # true for each of ravnix.claude.galdr.plugins, false for the rest. The
 # merge is recursive and replaces only these keys, so the marketplaces and
 # plugins Claude Code or the user add, its model and its permissions stay as
-# they are at every switch. Beside them, enabledPlugins."<name>@synced" is
-# false for each of ravnix.claude.galdr.plugins, so the copy claude.ai syncs
-# does not load a second time. It also never removes a key, so a plugin dropped
-# from the list would stay true in the file for good; hence the false.
+# they are at every switch. It also never removes a key, so a plugin dropped
+# from the list would stay true in the file for good; hence the false. Beside
+# them, enabledPlugins."<name>@synced" is false for each of
+# ravnix.claude.galdr.plugins, so the copy claude.ai syncs does not load a
+# second time.
 #
 # Why the marketplace is a link: whether the checkout is there is a fact of
 # the host, known at activation and not at evaluation (the checkout lives on
@@ -101,7 +102,7 @@ in
         # would load twice. Each plugin installed here has its synced copy
         # switched off (code.claude.com/docs/en/plugins/loading, "Control
         # which synced plugins load").
-        // lib.mapAttrs' (name: _: lib.nameValuePair "${name}@synced" false) (lib.genAttrs cfg.plugins (_: null));
+        // lib.genAttrs (map (n: "${n}@synced") cfg.plugins) (_: false);
     };
 
     # galdr's journal, ai-memory and handoff hooks run `python3 -B …`, and
