@@ -25,7 +25,9 @@
 # claude-code node alone), built with the ravnix the host runs, verified
 # against the manifest, switched, committed with a signature on top of the
 # remote's branch and pushed with the write token, after which the sessions
-# roll and Remote Control restarts; a checkout of the user's own stays as it
+# roll and each Remote Control unit is rolled at the same time (one that
+# holds a session waits for the deadline and is told, while the other
+# restarts at once); a checkout of the user's own stays as it
 # was; huginn fetches with the read token and switches, pushing nothing; a
 # refused push leaves the switch and says so; a locked vault and a second
 # run at the same time do nothing; a lock that names a revision only a fork
@@ -376,11 +378,19 @@ pkgs.testers.runNixOSTest {
           tokenItem = writeItem;
         })
       ];
-      # A stand-in for Remote Control: its restart is what is checked.
+      # Stand-ins for two Remote Control units: their rolls are what is
+      # checked. The first holds a session, a process beside its main one,
+      # so it waits for the deadline; the second holds none and restarts.
       ravnix.server.remoteControlFolders = lib.mkForce [ ];
-      home-manager.users.${user}.systemd.user.services.claude-remote-control = {
-        Service.ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
-        Install.WantedBy = [ "default.target" ];
+      home-manager.users.${user}.systemd.user.services = {
+        claude-remote-control = {
+          Service.ExecStart = "${pkgs.bash}/bin/sh -c '${pkgs.coreutils}/bin/sleep infinity & exec ${pkgs.coreutils}/bin/sleep infinity'";
+          Install.WantedBy = [ "default.target" ];
+        };
+        claude-remote-control-second = {
+          Service.ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
+          Install.WantedBy = [ "default.target" ];
+        };
       };
       virtualisation.memorySize = 2048;
     };
@@ -566,7 +576,10 @@ pkgs.testers.runNixOSTest {
     with subtest("a newer version is bumped, built, verified, switched, committed and pushed"):
         upstream("2.2.0")
         release("2.2.0")
-        rc_before = as_user(muninn, "systemctl --user show -p MainPID --value claude-remote-control.service").strip()
+        rc_before = {
+            u: as_user(muninn, "systemctl --user show -p MainPID --value " + u).strip()
+            for u in ("claude-remote-control.service", "claude-remote-control-second.service")
+        }
         muninn.succeed("systemctl start ravnix-claude-update.service")
         wait_note(muninn, "muninn runs Claude Code 2.2.0 now (was 2.0.0)")
         # Switched, to Claude Code 2.2.0 built with the ravnix muninn runs.
@@ -599,11 +612,18 @@ pkgs.testers.runNixOSTest {
         # Signed, with the vault's key.
         assert "gpgsig" in forge.succeed(git + "cat-file commit " + new)
         as_user(muninn, "git --git-dir=" + STATE + "/flake.git verify-commit " + new)
-        # The sessions roll, and Remote Control restarts onto the new version.
+        # The sessions roll, and each Remote Control unit is rolled, all at
+        # once: the idle one restarts onto the new version while the busy
+        # one still waits for its deadline, then stays and is told.
         muninn.wait_until_succeeds("journalctl --no-pager | grep -qF 'claude-roll: no Claude Code pane in herdr'", timeout=120)
-        muninn.wait_until_succeeds("journalctl --no-pager | grep -qF 'restarted claude-remote-control.service onto the installed Claude Code'", timeout=120)
-        rc_after = as_user(muninn, "systemctl --user show -p MainPID --value claude-remote-control.service").strip()
-        assert rc_after not in ("0", rc_before), (rc_before, rc_after)
+        muninn.wait_until_succeeds("journalctl --no-pager | grep -qF 'restarted claude-remote-control-second.service onto the installed Claude Code'", timeout=120)
+        assert "Remote Control (claude-remote-control.service) stays" not in notes(muninn), notes(muninn)
+        second_after = as_user(muninn, "systemctl --user show -p MainPID --value claude-remote-control-second.service").strip()
+        assert second_after not in ("0", rc_before["claude-remote-control-second.service"]), (rc_before, second_after)
+        wait_note(muninn, "Remote Control (claude-remote-control.service) stays on the Claude Code it started with")
+        first_after = as_user(muninn, "systemctl --user show -p MainPID --value claude-remote-control.service").strip()
+        assert first_after == rc_before["claude-remote-control.service"], (rc_before, first_after)
+        muninn.wait_until_succeeds("su - " + USER + " -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show -p ActiveState --value claude-remote-control-roll.service' | grep -qx inactive", timeout=60)
         # The user's own checkout is as it was.
         as_user(muninn, "cd ~/private && git status --porcelain | diff - ~/status-before")
 

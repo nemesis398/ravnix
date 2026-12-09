@@ -14,14 +14,22 @@
 # claude-remote-control-roll), and must be fit for a unit name.
 #
 # The vault (ravnix.link.vault) is worked in, never in a worktree of it: its
-# folder must have worktree = false, and the module refuses it on.
+# folder must have worktree = false, and the module refuses it on. That
+# compares the paths as written; a folder that reaches the vault through a
+# symlink (~/Documents is one to ~/Nextcloud/Documents on muninn) is caught at
+# the start, where the condition helper resolves both and skips a worktree
+# unit whose folder is the vault.
 #
 # No rbw for a unit: the user manager points SSH_AUTH_SOCK at rbw's SSH agent
-# and sets RBW_AGENT (modules/common/rbw.nix), and each unit unsets both, so
-# a session from the phone neither signs nor logs in with the vault's keys
-# through its environment and does not start rbw's agent. Its git pushes
-# take a repository's own deploy key instead. Only the environment is
-# cleaned: the sockets stay at their paths in $XDG_RUNTIME_DIR/rbw/.
+# and sets RBW_AGENT (modules/common/rbw.nix), and each unit unsets both. That
+# alone is not enough, because rbw is on the PATH and finds its agent at
+# $XDG_RUNTIME_DIR/rbw/socket by itself, so the unit's processes cannot reach
+# that directory at all (InaccessiblePaths=, a mount namespace of the user
+# manager's own, which needs user namespaces). The directory is made before
+# the start if rbw's agent has not made it yet, because a path that is not
+# there is not hidden, and one made later would be reachable. A session from
+# the phone thus neither signs nor logs in with the vault's keys and cannot
+# start rbw's agent; its git pushes take a repository's own deploy key.
 #
 # Each unit is a user unit of the account (the manager runs without a login,
 # modules/workbench/default.nix). It runs `claude` through the user's profile,
@@ -34,7 +42,7 @@
 # (`systemctl --user restart claude-remote-control`), because the claude-roll
 # tool (Task 6.2) restarts the sessions in herdr's panes and this one is not
 # in a pane; after an update, claude-remote-control-roll.service
-# (./claude-update.nix) restarts it once it holds no phone session.
+# (./claude-update.nix) restarts each unit once it holds no phone session.
 #
 # What that VM learned, and what is done about it:
 #   - The first run asks "Enable Remote Control? (y/n)" on a terminal, which a
@@ -163,7 +171,7 @@ in
       { ... }:
       let
         readyFor =
-          dir:
+          e:
           pkgs.writeShellApplication {
             name = "ravnix-remote-control-ready";
             runtimeInputs = [
@@ -172,7 +180,7 @@ in
             ];
             text = ''
               file="$HOME/.claude.json"
-              dir=${lib.escapeShellArg dir}
+              dir=${lib.escapeShellArg e.dir}
               # Every way out but success is exit 1, a skip that systemd takes
               # for a unit that does not need to run; 255 would be a failure
               # that Restart=always retries.
@@ -193,8 +201,16 @@ in
                   exit 1
                   ;;
               esac
-              # The folder: claude remote-control refuses one it does not trust.
               physical=$(realpath -m -- "$dir")
+              ${lib.optionalString (e.worktree && vault != null) ''
+                # The vault is never worked in a worktree, also when the
+                # folder reaches it through a symlink (the header).
+                if [ "$physical" = "$(realpath -m -- ${lib.escapeShellArg vault})" ]; then
+                  echo "$dir is the vault (ravnix.link.vault) once its links are followed, and this unit would give each session a worktree of it; set worktree = false for it" >&2
+                  exit 1
+                fi
+              ''}
+              # The folder: claude remote-control refuses one it does not trust.
               status=0
               jq -e --arg a "$dir" --arg b "$physical" \
                 '.projects[$a].hasTrustDialogAccepted == true or .projects[$b].hasTrustDialogAccepted == true' \
@@ -263,15 +279,23 @@ in
                 "TERM=xterm-256color"
                 "PATH=${profile}:/run/current-system/sw/bin"
               ];
-              # rbw's agent and its SSH agent stay out of reach (header).
+              # rbw's agent and its SSH agent stay out of reach (header): out
+              # of the environment, and the directory of their sockets out of
+              # the unit's sight. `-`: ExecCondition= may run before the
+              # directory exists; ExecStartPre= makes it, and each command
+              # gets its own namespace, so the ones after see it hidden.
+              InaccessiblePaths = "-%t/rbw";
               UnsetEnvironment = [
                 "ANTHROPIC_API_KEY"
                 "ANTHROPIC_BASE_URL"
                 "SSH_AUTH_SOCK"
                 "RBW_AGENT"
               ];
-              ExecCondition = lib.getExe (readyFor e.dir);
-              ExecStartPre = lib.getExe prepare;
+              ExecCondition = lib.getExe (readyFor e);
+              ExecStartPre = [
+                (lib.getExe prepare)
+                "${pkgs.coreutils}/bin/mkdir -p -m 0700 %t/rbw"
+              ];
               ExecStart =
                 "${profile}/claude remote-control --name ${e.name}"
                 + lib.optionalString e.worktree " --spawn worktree";

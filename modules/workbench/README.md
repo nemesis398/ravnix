@@ -156,12 +156,12 @@ These cannot be declared, because each one is a login or a secret.
 - The Remote Control unit is not rolled by `claude-roll` (it is not a herdr pane);
   after a Claude Code update `claude-remote-control-roll.service` restarts it
   once it holds no session from the phone (`claude-update.nix`), and tells you
-  when one stays open until the deadline. That is the first folder's unit only:
-  the units of further folders stay on their version until they restart.
-- A Remote Control unit has no `SSH_AUTH_SOCK` and no `RBW_AGENT`, so its
-  sessions do not reach rbw through their environment and do not sign commits
-  with `ravnix.user.signingKey`; rbw's sockets are still at their paths in
-  `$XDG_RUNTIME_DIR/rbw/` for a process that names them.
+  when one stays open until the deadline. It does so for each folder's unit,
+  all at once, so one unit that holds a session does not hold up the others.
+- A Remote Control unit has no `SSH_AUTH_SOCK` and no `RBW_AGENT`, and
+  `$XDG_RUNTIME_DIR/rbw/` is inaccessible to it (`InaccessiblePaths=`), so its
+  sessions cannot reach rbw, not even through the `rbw` on the PATH, and do
+  not sign commits with `ravnix.user.signingKey`.
 - herdr's notifications are set to `terminal` (ask the terminal that is attached);
   with nobody attached nothing is shown. What must reach the phone goes to Matrix
   (Task 5.6).

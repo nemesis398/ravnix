@@ -18,7 +18,8 @@
 #           commits the lock, signed, onto the branch it fetched, pushes it
 #           with the write token, and starts the roll: claude-roll.service
 #           (the herdr panes) and claude-remote-control-roll.service
-#           (Remote Control, restarted once it holds no phone session).
+#           (each Remote Control unit, restarted once it holds no phone
+#           session).
 #   laptop  the user's prepare fetches the private flake with the read token;
 #           if the server pushed a new claude-code revision, root fetches
 #           the input's branch itself, anonymously, and takes that revision
@@ -108,6 +109,33 @@ let
     "claude-remote-control-roll.service"
   ];
   tokenUrls = map (t: t.url) config.ravnix.secrets.gitTokens;
+  # The Remote Control units (./remote-control.nix, one per folder of
+  # ravnix.server.remoteControlFolders), taken from the units that exist so
+  # that their names are made in one place.
+  rcUnits = map (n: "${n}.service") (
+    lib.filter (
+      n:
+      n == "claude-remote-control"
+      || (lib.hasPrefix "claude-remote-control-" n && n != "claude-remote-control-roll")
+    ) (lib.attrNames home.systemd.user.services)
+  );
+  # One `claude-roll remote-control` per unit, all at once, so that a unit
+  # that holds a session until the deadline does not hold up the others, and
+  # the waits do not add up. It fails when one of them fails.
+  rcRoll = pkgs.writeShellScript "claude-remote-control-roll" ''
+    pids=()
+    for unit in ${lib.escapeShellArgs rcUnits}; do
+      ${tool} remote-control --unit "$unit" \
+        --deadline ${lib.escapeShellArg cfg.rollDeadline} \
+        --ravnix-notify ${lib.escapeShellArg cfg.notify} &
+      pids+=("$!")
+    done
+    status=0
+    for pid in "''${pids[@]}"; do
+      wait "$pid" || status=1
+    done
+    exit "$status"
+  '';
 
   # What the user's steps need on PATH: git with ssh-keygen for the
   # signature, Nix for the bump, systemctl to start the roll, rbw to ask
@@ -444,8 +472,9 @@ in
             ];
           };
         };
-        # Remote Control is no herdr pane: restarted on its own, once it
-        # holds no session from the phone (tools/claude-roll/README.md).
+        # Remote Control is no herdr pane: each of its units restarted on
+        # its own, once it holds no session from the phone
+        # (tools/claude-roll/README.md).
         claude-remote-control-roll = {
           Unit = {
             Description = "Restart Claude Code's Remote Control onto the installed version once no session is open";
@@ -455,14 +484,7 @@ in
             Type = "oneshot";
             Environment = userEnv;
             TimeoutStartSec = "infinity";
-            ExecStart = lib.escapeShellArgs [
-              tool
-              "remote-control"
-              "--deadline"
-              cfg.rollDeadline
-              "--ravnix-notify"
-              cfg.notify
-            ];
+            ExecStart = "${rcRoll}";
           };
         };
       };
