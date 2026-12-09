@@ -248,9 +248,13 @@ let
       deployKeys = [ ''command="/bin/sh" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly'' ];
     };
     "a deploy key of two lines" = server {
-      deployKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly a\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyToo b" ];
+      deployKeys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly a\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyToo b"
+      ];
     };
-    "a deploy key without its type" = server { deployKeys = [ "AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly" ]; };
+    "a deploy key without its type" = server {
+      deployKeys = [ "AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly" ];
+    };
     "a deploy key given as one string, not a list" = server {
       deployKeys = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly";
     };
@@ -295,8 +299,12 @@ let
     "a relative server key path" = {
       ravnix.serverAccess.identityFile = ".ssh/ravnix-server";
     };
-    "a relative Remote Control directory" = server { remoteControlDir = "src/project"; };
-    "a Remote Control directory given as a Nix path" = server { remoteControlDir = ./.; };
+    "a relative Remote Control directory" = server {
+      remoteControlFolders = [ { path = "src/project"; } ];
+    };
+    "a Remote Control directory given as a Nix path" = server {
+      remoteControlFolders = [ { path = ./.; } ];
+    };
   };
 
   allowed = {
@@ -388,7 +396,7 @@ let
     };
     "no Matrix account and no Remote Control" = {
       ravnix.matrix.userId = null;
-      ravnix.server.remoteControlDir = null;
+      ravnix.server.remoteControlFolders = [ ];
     };
     "the whole Nextcloud account as a folder" = nextcloud { folders = [ "/" ]; };
     "a Nextcloud folder with a space and an umlaut" = nextcloud {

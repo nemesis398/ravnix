@@ -59,14 +59,14 @@ let
   everything = host { };
   noNextcloud = host { ravnix.nextcloud = lib.mkForce null; };
   noCalendar = host { ravnix.calendar = lib.mkForce null; };
-  noRemoteControl = host { ravnix.server.remoteControlDir = lib.mkForce null; };
+  noRemoteControl = host { ravnix.server.remoteControlFolders = lib.mkForce [ ]; };
   noMail = host { ravnix.mail = lib.mkForce { }; };
   noMatrix = host { ravnix.matrix.userId = lib.mkForce null; };
   nothing = host {
     ravnix = {
       nextcloud = lib.mkForce null;
       calendar = lib.mkForce null;
-      server.remoteControlDir = lib.mkForce null;
+      server.remoteControlFolders = lib.mkForce [ ];
       mail = lib.mkForce { };
       matrix.userId = lib.mkForce null;
       # No dictionary, so no sync of it (modules/common/dictionary-watch.nix).
@@ -277,7 +277,7 @@ let
     (lib.optional (
       (service everything "claude-remote-control").Unit.ConditionPathExists != [
         "%h/.claude/.credentials.json"
-        "${me.ravnix.server.remoteControlDir}/.git"
+        "${(lib.head me.ravnix.server.remoteControlFolders).path}/.git"
       ]
     ) "Remote Control starts without its login and its repository")
     # That Claude Code ran its first run is read from ~/.claude.json by an
@@ -425,7 +425,7 @@ pkgs.runCommand "workbench-optional" { } (''
     HOME=$home "$ready" >/dev/null 2>&1 || got=$?
     [ "$got" = "$want" ] || fail "the Remote Control condition gives $got, not $want, for $label"
   }
-  dir=${lib.escapeShellArg me.ravnix.server.remoteControlDir}
+  dir=${lib.escapeShellArg (lib.head me.ravnix.server.remoteControlFolders).path}
   trusted='{"hasTrustDialogAccepted":true}'
   ready_case 1 MISSING "no ~/.claude.json"
   ready_case 1 "" "an empty file"

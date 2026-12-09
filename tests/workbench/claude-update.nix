@@ -377,7 +377,7 @@ pkgs.testers.runNixOSTest {
         })
       ];
       # A stand-in for Remote Control: its restart is what is checked.
-      ravnix.server.remoteControlDir = lib.mkForce null;
+      ravnix.server.remoteControlFolders = lib.mkForce [ ];
       home-manager.users.${user}.systemd.user.services.claude-remote-control = {
         Service.ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
         Install.WantedBy = [ "default.target" ];

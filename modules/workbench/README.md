@@ -5,7 +5,7 @@ Podman and the toolchains, a copy of your Nextcloud, and Claude Code's Remote
 Control. `hosts/server` is the server shape that brings it along with the common
 module. Everything personal is a typed option (`ravnix.nextcloud`,
 `ravnix.mail`, `ravnix.calendar`, `ravnix.matrix.userId`,
-`ravnix.server.remoteControlDir`), and no option holds a password: where one is
+`ravnix.server.remoteControlFolders`), and no option holds a password: where one is
 needed, the option names the Bitwarden item and rbw reads it when the unit runs.
 
 The tests are in `tests/workbench/server.nix` (the check `workbench-server`) and
@@ -83,7 +83,8 @@ login (`users.users.<user>.linger`).
 | `herdr-server.service` | herdr's server, from boot; a switch never restarts it | no |
 | `nextcloud-sync.timer` | `nextcloudcmd` for each folder, hidden files included, every five minutes | yes |
 | `vdirsyncer.timer` | the feeds, then discover, metasync and sync of calendars and contacts, every quarter hour | yes, except for the feeds |
-| `claude-remote-control.service` | Remote Control, as the development VM before it had it | no |
+| `claude-remote-control.service` | Remote Control in the first folder of `ravnix.server.remoteControlFolders`, as the development VM before it had it | no |
+| `claude-remote-control-<name>.service` | Remote Control in each further folder, named `<host>-<name>` on claude.ai | no |
 | `rbw-agent.service` | rbw's agent and the SSH agent, locked from boot until `ai-unlock` | it is the vault |
 | `rbw-relock.timer` | locks the vault 12 hours after each unlock, by the clock; made by the unlock, not at boot | it locks it |
 
@@ -117,13 +118,14 @@ These cannot be declared, because each one is a login or a secret.
    `~/.claude.json` lives beside it in the home directory. And a `~/.claude.json`
    that merely exists is not enough either: ravnix itself makes one when it
    merges the MCP servers into it, and that file says nothing of a first run.
-   Clone the repository named by `ravnix.server.remoteControlDir`, `cd` into it and
+   Clone each repository of `ravnix.server.remoteControlFolders`, `cd` into it and
    run `claude` once to accept the folder: `claude remote-control` refuses a folder
    it does not trust, and the unit checks that `~/.claude.json` records the trust
    for exactly that repository (trust on a folder above it is not honored). A
    `~/.claude.json` copied from another machine has the trust for that machine's
    paths, so do this step again after such a copy. Then `systemctl --user start
-   claude-remote-control`; it starts by itself at every boot after that. Until the
+   claude-remote-control` (and each `claude-remote-control-<name>`); each starts by
+   itself at every boot after that. Until the
    login, the first run, the trusted folder and the repository exist, the unit is
    skipped, not restarted every half minute: `systemctl --user status
    claude-remote-control` and `journalctl --user -u claude-remote-control` say
@@ -154,7 +156,12 @@ These cannot be declared, because each one is a login or a secret.
 - The Remote Control unit is not rolled by `claude-roll` (it is not a herdr pane);
   after a Claude Code update `claude-remote-control-roll.service` restarts it
   once it holds no session from the phone (`claude-update.nix`), and tells you
-  when one stays open until the deadline.
+  when one stays open until the deadline. That is the first folder's unit only:
+  the units of further folders stay on their version until they restart.
+- A Remote Control unit has no `SSH_AUTH_SOCK` and no `RBW_AGENT`, so its
+  sessions do not reach rbw through their environment and do not sign commits
+  with `ravnix.user.signingKey`; rbw's sockets are still at their paths in
+  `$XDG_RUNTIME_DIR/rbw/` for a process that names them.
 - herdr's notifications are set to `terminal` (ask the terminal that is attached);
   with nobody attached nothing is shown. What must reach the phone goes to Matrix
   (Task 5.6).

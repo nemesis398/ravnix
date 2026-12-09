@@ -1,11 +1,29 @@
 # Claude Code's Remote Control on the server, as the development VM it
-# replaces had it: a session that claude.ai and the phone app see by the
-# host's name, and from which a session started on the phone gets a git
-# worktree of ravnix.server.remoteControlDir. It makes only outbound
-# connections; nothing listens, so no port is opened and the mesh is not
-# involved.
+# replaces had it, once per folder of ravnix.server.remoteControlFolders: an
+# environment that claude.ai and the phone app list by name, and from which a
+# session started on the phone gets a git worktree of the folder (or works in
+# the folder itself, for the vault). It makes only outbound connections;
+# nothing listens, so no port is opened and the mesh is not involved.
 #
-# The unit is a user unit of the account (the manager runs without a login,
+# One unit per folder. The first folder's is claude-remote-control, named by
+# the host (`--name muninn`), as the one folder of the former remoteControlDir
+# was, so a switch from that option keeps its unit and its name on claude.ai;
+# each other one is claude-remote-control-<last name of the folder>, named
+# <host>-<last name>, so claude.ai tells the folders apart. Hence the last
+# names must differ, may not be `roll` (claude-update.nix has
+# claude-remote-control-roll), and must be fit for a unit name.
+#
+# The vault (ravnix.link.vault) is worked in, never in a worktree of it: its
+# folder must have worktree = false, and the module refuses it on.
+#
+# No rbw for a unit: the user manager points SSH_AUTH_SOCK at rbw's SSH agent
+# and sets RBW_AGENT (modules/common/rbw.nix), and each unit unsets both, so
+# a session from the phone neither signs nor logs in with the vault's keys
+# through its environment and does not start rbw's agent. Its git pushes
+# take a repository's own deploy key instead. Only the environment is
+# cleaned: the sockets stay at their paths in $XDG_RUNTIME_DIR/rbw/.
+#
+# Each unit is a user unit of the account (the manager runs without a login,
 # modules/workbench/default.nix). It runs `claude` through the user's profile,
 # so it is the Claude Code of the host, with the wrapper that sets
 # DISABLE_AUTOUPDATER=1: Nix does the updating. The unit's text does not change
@@ -93,67 +111,106 @@
 let
   os = config;
   user = os.ravnix.user.username;
-  dir = os.ravnix.server.remoteControlDir;
-  # The directory as Claude Code keys it: absolute, without a trailing slash.
-  dirKey =
+  host = os.networking.hostName;
+  folders = os.ravnix.server.remoteControlFolders;
+  vault = os.ravnix.link.vault;
+  # A path as Claude Code keys it: absolute, without a trailing slash.
+  keyOf =
+    p:
     let
-      m = builtins.match "(.*[^/])/*" dir;
+      m = builtins.match "(.*[^/])/*" p;
     in
-    if m == null then dir else builtins.head m;
+    if m == null then p else builtins.head m;
+  entries = lib.imap0 (
+    i: f:
+    let
+      dir = keyOf f.path;
+      last = baseNameOf dir;
+    in
+    {
+      inherit dir last;
+      inherit (f) worktree;
+      isVault = vault != null && dir == keyOf vault;
+      unit = if i == 0 then "claude-remote-control" else "claude-remote-control-${last}";
+      name = if i == 0 then host else "${host}-${last}";
+    }
+  ) folders;
+  lasts = map (e: e.last) entries;
   profile = "/etc/profiles/per-user/${user}/bin";
 in
 {
-  config = lib.mkIf (dir != null) {
+  config = lib.mkIf (folders != [ ]) {
+    assertions = lib.concatMap (e: [
+      {
+        assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9._-]*" e.last != null;
+        message = "ravnix.server.remoteControlFolders: ${e.dir} ends in a name that cannot name a unit and a Remote Control environment; use letters, digits, ., - and _, not first a . or -";
+      }
+      {
+        assertion = lib.count (l: l == e.last) lasts == 1;
+        message = "ravnix.server.remoteControlFolders: more than one folder has the same name ${e.last}, so their units and their names on claude.ai would be one";
+      }
+      {
+        assertion = e.unit != "claude-remote-control-roll";
+        message = "ravnix.server.remoteControlFolders: ${e.dir} would be the unit claude-remote-control-roll, which is the update's roll unit (claude-update.nix); put it first or rename it";
+      }
+      {
+        assertion = !(e.isVault && e.worktree);
+        message = "ravnix.server.remoteControlFolders: ${e.dir} is the vault (ravnix.link.vault), and its entry needs worktree = false: the vault is worked in, never in a worktree of it";
+      }
+    ]) entries;
+
     home-manager.users.${user} =
       { ... }:
       let
-        ready = pkgs.writeShellApplication {
-          name = "ravnix-remote-control-ready";
-          runtimeInputs = [
-            pkgs.coreutils
-            pkgs.jq
-          ];
-          text = ''
-            file="$HOME/.claude.json"
-            dir=${lib.escapeShellArg dirKey}
-            # Every way out but success is exit 1, a skip that systemd takes
-            # for a unit that does not need to run; 255 would be a failure
-            # that Restart=always retries.
-            if [ ! -f "$file" ]; then
-              echo "$file does not exist, so Claude Code has not had its first run here; log in with claude auth login, then start this unit" >&2
+        readyFor =
+          dir:
+          pkgs.writeShellApplication {
+            name = "ravnix-remote-control-ready";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.jq
+            ];
+            text = ''
+              file="$HOME/.claude.json"
+              dir=${lib.escapeShellArg dir}
+              # Every way out but success is exit 1, a skip that systemd takes
+              # for a unit that does not need to run; 255 would be a failure
+              # that Restart=always retries.
+              if [ ! -f "$file" ]; then
+                echo "$file does not exist, so Claude Code has not had its first run here; log in with claude auth login, then start this unit" >&2
+                exit 1
+              fi
+              status=0
+              jq -e '.hasCompletedOnboarding == true' "$file" >/dev/null 2>&1 || status=$?
+              case "$status" in
+                0) ;;
+                1 | 4)
+                  echo "$file does not say Claude Code finished its first run (hasCompletedOnboarding is not true), so Remote Control would ask its questions on no terminal; log in with claude auth login, then start this unit" >&2
+                  exit 1
+                  ;;
+                *)
+                  echo "$file is not JSON that holds an object (jq exit $status); Remote Control does not start, and the file is as it was" >&2
+                  exit 1
+                  ;;
+              esac
+              # The folder: claude remote-control refuses one it does not trust.
+              physical=$(realpath -m -- "$dir")
+              status=0
+              jq -e --arg a "$dir" --arg b "$physical" \
+                '.projects[$a].hasTrustDialogAccepted == true or .projects[$b].hasTrustDialogAccepted == true' \
+                "$file" >/dev/null 2>&1 || status=$?
+              case "$status" in
+                0) exit 0 ;;
+                1 | 4)
+                  echo "$dir is not trusted by Claude Code (projects.\"$dir\".hasTrustDialogAccepted is not true in $file), and claude remote-control refuses a folder it does not trust; run claude once in $dir, accept the folder, then start this unit" >&2
+                  ;;
+                *)
+                  echo "$file is not JSON that holds an object (jq exit $status); Remote Control does not start, and the file is as it was" >&2
+                  ;;
+              esac
               exit 1
-            fi
-            status=0
-            jq -e '.hasCompletedOnboarding == true' "$file" >/dev/null 2>&1 || status=$?
-            case "$status" in
-              0) ;;
-              1 | 4)
-                echo "$file does not say Claude Code finished its first run (hasCompletedOnboarding is not true), so Remote Control would ask its questions on no terminal; log in with claude auth login, then start this unit" >&2
-                exit 1
-                ;;
-              *)
-                echo "$file is not JSON that holds an object (jq exit $status); Remote Control does not start, and the file is as it was" >&2
-                exit 1
-                ;;
-            esac
-            # The folder: claude remote-control refuses one it does not trust.
-            physical=$(realpath -m -- "$dir")
-            status=0
-            jq -e --arg a "$dir" --arg b "$physical" \
-              '.projects[$a].hasTrustDialogAccepted == true or .projects[$b].hasTrustDialogAccepted == true' \
-              "$file" >/dev/null 2>&1 || status=$?
-            case "$status" in
-              0) exit 0 ;;
-              1 | 4)
-                echo "$dir is not trusted by Claude Code (projects.\"$dir\".hasTrustDialogAccepted is not true in $file), and claude remote-control refuses a folder it does not trust; run claude once in $dir, accept the folder, then start this unit" >&2
-                ;;
-              *)
-                echo "$file is not JSON that holds an object (jq exit $status); Remote Control does not start, and the file is as it was" >&2
-                ;;
-            esac
-            exit 1
-          '';
-        };
+            '';
+          };
 
         prepare = pkgs.writeShellApplication {
           name = "ravnix-remote-control-prepare";
@@ -184,39 +241,49 @@ in
             mv -f -- "$tmp" "$file"
           '';
         };
+
+        unitFor = e: {
+          name = e.unit;
+          value = {
+            Unit = {
+              Description = "Claude Code Remote Control session in ${e.dir}";
+              # Not started until the login and the repository exist (see the
+              # header); the condition fails quietly and `systemctl --user
+              # status` says which one. The first run is checked by
+              # ExecCondition= below.
+              ConditionPathExists = [
+                "%h/.claude/.credentials.json"
+                "${e.dir}/.git"
+              ];
+            };
+            Service = {
+              Type = "simple";
+              WorkingDirectory = e.dir;
+              Environment = [
+                "TERM=xterm-256color"
+                "PATH=${profile}:/run/current-system/sw/bin"
+              ];
+              # rbw's agent and its SSH agent stay out of reach (header).
+              UnsetEnvironment = [
+                "ANTHROPIC_API_KEY"
+                "ANTHROPIC_BASE_URL"
+                "SSH_AUTH_SOCK"
+                "RBW_AGENT"
+              ];
+              ExecCondition = lib.getExe (readyFor e.dir);
+              ExecStartPre = lib.getExe prepare;
+              ExecStart =
+                "${profile}/claude remote-control --name ${e.name}"
+                + lib.optionalString e.worktree " --spawn worktree";
+              Restart = "always";
+              RestartSec = 30;
+            };
+            Install.WantedBy = [ "default.target" ];
+          };
+        };
       in
       {
-        systemd.user.services.claude-remote-control = {
-          Unit = {
-            Description = "Claude Code Remote Control session";
-            # Not started until the login and the repository exist (see the
-            # header); the condition fails quietly and `systemctl --user
-            # status` says which one. The first run is checked by
-            # ExecCondition= below.
-            ConditionPathExists = [
-              "%h/.claude/.credentials.json"
-              "${dir}/.git"
-            ];
-          };
-          Service = {
-            Type = "simple";
-            WorkingDirectory = dir;
-            Environment = [
-              "TERM=xterm-256color"
-              "PATH=${profile}:/run/current-system/sw/bin"
-            ];
-            UnsetEnvironment = [
-              "ANTHROPIC_API_KEY"
-              "ANTHROPIC_BASE_URL"
-            ];
-            ExecCondition = lib.getExe ready;
-            ExecStartPre = lib.getExe prepare;
-            ExecStart = "${profile}/claude remote-control --name ${os.networking.hostName} --spawn worktree";
-            Restart = "always";
-            RestartSec = 30;
-          };
-          Install.WantedBy = [ "default.target" ];
-        };
+        systemd.user.services = lib.listToAttrs (map unitFor entries);
       };
   };
 }

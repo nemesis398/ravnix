@@ -103,10 +103,12 @@
       # The server's address in your NetBird network. The main terminal key
       # opens herdr there, and the main connection goes there.
       netbirdAddress = "198.51.100.20";
-      # The git repository Claude Code's Remote Control works from on the
-      # server: every session you start from the phone gets a worktree of
-      # it. An absolute path in a string, or null to leave Remote Control off.
-      remoteControlDir = "/home/alice/src/project";
+      # The git repositories Claude Code's Remote Control works from on the
+      # server, one unit each: every session you start from the phone gets a
+      # worktree of its folder (worktree = false works in the folder itself,
+      # which the vault, link.vault, must have). Absolute paths in strings;
+      # an empty list leaves Remote Control off.
+      remoteControlFolders = [ { path = "/home/alice/src/project"; } ];
       # The public keys that may deploy to the server as root, one line of
       # a .pub file each. Root's own, never one the account or an agent on
       # the server holds: a security key's, made with its PIN (ssh-keygen

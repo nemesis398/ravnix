@@ -124,7 +124,7 @@ pkgs.testers.runNixOSTest {
       # The test framework gives root an empty password; the server shape
       # refuses one, and the driver needs none.
       users.users.root.hashedPasswordFile = lib.mkForce null;
-      ravnix.server.remoteControlDir = lib.mkForce null;
+      ravnix.server.remoteControlFolders = lib.mkForce [ ];
       ravnix.nextcloud = lib.mkForce null;
       # The host key huginn pins (ravnix.serverAccess.hostKey), a copy with
       # the mode sshd demands.

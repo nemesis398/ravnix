@@ -1,5 +1,5 @@
 # The server shape, muninn: how the laptop's main terminal reaches it, the
-# repository Claude Code's Remote Control works from, and who may deploy to
+# folders Claude Code's Remote Control works from, and who may deploy to
 # it as root.
 { config, lib, ... }:
 let
@@ -24,14 +24,50 @@ in
       '';
     };
 
-    remoteControlDir = mkOption {
-      type = types.nullOr ravnix.absolutePath;
-      default = null;
-      example = "/home/alice/src/project";
+    remoteControlFolders = mkOption {
+      type = types.listOf (
+        types.submodule {
+          options = {
+            path = mkOption {
+              type = ravnix.absolutePath;
+              example = "/home/alice/src/project";
+              description = ''
+                The folder, a git repository, as an absolute path in a
+                string. Its last name names the unit and the environment
+                on claude.ai, so it is letters, digits, `.`, `-` and `_`,
+                and no two folders share it.
+              '';
+            };
+            worktree = mkOption {
+              type = types.bool;
+              default = true;
+              description = ''
+                Whether each session started from the phone gets a git
+                worktree of the folder (`--spawn worktree`). Off, sessions
+                work in the folder itself. It must be off for
+                ravnix.link.vault: the vault is worked in, never in a
+                worktree of it, and the module refuses it on there.
+              '';
+            };
+          };
+        }
+      );
+      default = [ ];
+      example = [
+        { path = "/home/alice/src/project"; }
+        {
+          path = "/home/alice/notes";
+          worktree = false;
+        }
+      ];
       description = ''
-        The git repository that Claude Code's Remote Control works from on
-        muninn: each session you start from the phone gets a worktree of it.
-        An absolute path in a string. Null leaves Remote Control off.
+        The folders that Claude Code's Remote Control works from on muninn,
+        one user unit each (modules/workbench/remote-control.nix). The first
+        is the unit `claude-remote-control`, named by the host on claude.ai,
+        as the one folder of the former remoteControlDir was; each other is
+        `claude-remote-control-<last name>`, named `<host>-<last name>`.
+        Reordering the list therefore restarts units and renames
+        environments. Empty leaves Remote Control off.
       '';
     };
 
@@ -50,7 +86,9 @@ in
     deployKeys = mkOption {
       type = types.listOf ravnix.sshPublicKey;
       default = [ ];
-      example = [ "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tExampleOnly deploy@laptop" ];
+      example = [
+        "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tExampleOnly deploy@laptop"
+      ];
       description = ''
         The public keys that may log in to muninn as root over ssh, to
         deploy (`nixos-rebuild switch --target-host root@muninn`), each as

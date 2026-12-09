@@ -119,7 +119,7 @@ pkgs.testers.runNixOSTest {
       # vault's commits.
       home-manager.users.${user}.systemd.user.sessionVariables.SSH_AUTH_SOCK =
         lib.mkForce "\${XDG_RUNTIME_DIR}/test-agent.sock";
-      ravnix.server.remoteControlDir = lib.mkForce null;
+      ravnix.server.remoteControlFolders = lib.mkForce [ ];
       ravnix.nextcloud = lib.mkForce null;
       virtualisation.diskSize = 4096;
     };

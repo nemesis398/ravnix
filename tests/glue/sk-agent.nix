@@ -271,7 +271,7 @@ pkgs.testers.runNixOSTest {
       home-manager.users.${user}.systemd.user.services.rbw-agent.Install.WantedBy = lib.mkForce [ ];
       # Another account on muninn, which must not reach the forwarded agent.
       users.users.other.isNormalUser = true;
-      ravnix.server.remoteControlDir = lib.mkForce null;
+      ravnix.server.remoteControlFolders = lib.mkForce [ ];
       ravnix.nextcloud = lib.mkForce null;
       networking.hosts.${nodes.forge.networking.primaryIPAddress} = [
         "forge"

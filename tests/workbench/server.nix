@@ -193,7 +193,7 @@ pkgs.testers.runNixOSTest (
         ravnix.editor.languages = lib.mkForce [ "nix" ];
 
         # Where Remote Control starts, a git repository of the user's.
-        ravnix.server.remoteControlDir = lib.mkForce "/home/${user.username}/work";
+        ravnix.server.remoteControlFolders = lib.mkForce [ { path = "/home/${user.username}/work"; } ];
 
         # The calendar sync talks to a CalDAV server in the VM.
         ravnix.calendar = {
