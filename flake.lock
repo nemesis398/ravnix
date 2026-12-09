@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1796571388,
-        "narHash": "sha256-ujgQiRFPQ9vE6Ei6ZGW1vdIGeoX5zZs7gj9BVMtlZw4=",
+        "lastModified": 1796847010,
+        "narHash": "sha256-txbTlEIjU1U5PeNVgoCDEoDQXDdi3Iqj6SyN6gH94iA=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "a781930da10636b0af9866f72c120a4f270440ea",
+        "rev": "fc0815016aa8f14835863e129476c364a91c5dea",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.6.1",
+        "ref": "v0.7.0",
         "repo": "galdr",
         "type": "github"
       }
@@ -126,6 +126,23 @@
         "owner": "nemesis398",
         "ref": "v0.1.0",
         "repo": "conventional-commits",
+        "type": "github"
+      }
+    },
+    "galdr-diagram": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796845262,
+        "narHash": "sha256-yWyRsa+TIWU/ylZ87QfhIDVgtt0LoOdOQN8BKi784AQ=",
+        "owner": "nemesis398",
+        "repo": "diagram",
+        "rev": "d47a941d5387992d33984b672dec91ac3edb2a71",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.0",
+        "repo": "diagram",
         "type": "github"
       }
     },
@@ -194,6 +211,23 @@
         "owner": "nemesis398",
         "ref": "v0.1.2",
         "repo": "prose",
+        "type": "github"
+      }
+    },
+    "galdr-saga": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796845262,
+        "narHash": "sha256-v2IfSphJ71bYUkLAKYuZVMGU+nfhqbyhylaAGHOe0V4=",
+        "owner": "nemesis398",
+        "repo": "saga",
+        "rev": "971ac70f503ed462896f63c54291d7ac8e4d0793",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.0",
+        "repo": "saga",
         "type": "github"
       }
     },
@@ -276,10 +310,12 @@
         "galdr-ai-memory": "galdr-ai-memory",
         "galdr-conscience": "galdr-conscience",
         "galdr-conventional-commits": "galdr-conventional-commits",
+        "galdr-diagram": "galdr-diagram",
         "galdr-handoff": "galdr-handoff",
         "galdr-journal": "galdr-journal",
         "galdr-mimir": "galdr-mimir",
         "galdr-prose": "galdr-prose",
+        "galdr-saga": "galdr-saga",
         "galdr-simplify-changes": "galdr-simplify-changes",
         "home-manager": "home-manager",
         "nixpkgs": "nixpkgs",

@@ -100,6 +100,11 @@ let
     "conscience"
     "obsidian"
   ];
+  # In the marketplace, off in the default list: set false, with no @synced entry.
+  others = [
+    "diagram"
+    "saga"
+  ];
 
   galdrOf = lib.flip (suffix: lib.filterAttrs (n: _: lib.hasSuffix suffix n));
 
@@ -126,6 +131,7 @@ let
         }
         &&
           settings.enabledPlugins == lib.genAttrs (map (n: "${n}@galdr") eleven) (_: true)
+          // lib.genAttrs (map (n: "${n}@galdr") others) (_: false)
           // lib.genAttrs (map (n: "${n}@synced") eleven) (_: false);
     }
     {
@@ -148,7 +154,9 @@ let
       name = "a shorter plugin list enables only those, and sets the rest false";
       ok =
         galdrOf two.config.programs.claude-code.settings.enabledPlugins "@galdr"
-        == lib.genAttrs (map (n: "${n}@galdr") eleven) (n: n == "galdr@galdr" || n == "prose@galdr");
+        == lib.genAttrs (map (n: "${n}@galdr") (eleven ++ others)) (
+          n: n == "galdr@galdr" || n == "prose@galdr"
+        );
     }
     {
       name = "on, AI_MEMORY_LINT names galdr's lint through the link, for the shell and the user manager";
@@ -239,8 +247,10 @@ pkgs.runCommand "claude-galdr-home"
       ${lib.getExe pkgs.bash} -eu -o pipefail -c "''${script//\/home\/alice/$h}"
     }
     mkdir -p "$h/.claude"
-    want=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}] | from_entries' --args ${lib.escapeShellArgs eleven})
-    wantAll=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}, {key: "\(.)@synced", value: false}] | from_entries' --args ${lib.escapeShellArgs eleven})
+    want=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}] | from_entries
+      + ([$off[] | {key: "\(.)@galdr", value: false}] | from_entries)' --argjson off '${builtins.toJSON others}' --args ${lib.escapeShellArgs eleven})
+    wantAll=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: true}, {key: "\(.)@synced", value: false}] | from_entries
+      + ([$off[] | {key: "\(.)@galdr", value: false}] | from_entries)' --argjson off '${builtins.toJSON others}' --args ${lib.escapeShellArgs eleven})
 
     switch ${home.activationPackage} 2>err.log
     rc=$?
@@ -270,14 +280,16 @@ pkgs.runCommand "claude-galdr-home"
     # From eleven plugins to two; the @synced entries stay false (the merge
     # removes no key, and a dropped plugin's synced copy is no more wanted).
     wantSynced=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@synced", value: false}] | from_entries' --args ${lib.escapeShellArgs eleven})
-    want2=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: (. == "galdr" or . == "prose")}] | from_entries' --args ${lib.escapeShellArgs eleven})
+    want2=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: (. == "galdr" or . == "prose")}] | from_entries' --args ${
+      lib.escapeShellArgs (eleven ++ others)
+    })
     switch ${two.activationPackage}
     [ $? = 0 ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want2" ] &&
-      [ "$(jq '[.enabledPlugins | to_entries[] | select(.key | endswith("@galdr")) | select(.value == false)] | length' "$sf")" = 9 ] &&
+      [ "$(jq '[.enabledPlugins | to_entries[] | select(.key | endswith("@galdr")) | select(.value == false)] | length' "$sf")" = 11 ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@synced")))' "$sf")" = "$wantSynced" ] &&
       [ "$(jq -r '.enabledPlugins["superpowers@claude-plugins-official"]' "$sf")" = true ]
-    check "a switch with two plugins after eleven sets the nine others false, and keeps a foreign plugin" $?
+    check "a switch with two plugins after eleven sets the eleven others false, and keeps a foreign plugin" $?
 
     # Development mode: a checkout that is there.
     mkdir -p "$h/Git/galdr/.claude-plugin"

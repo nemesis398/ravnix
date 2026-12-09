@@ -59,6 +59,8 @@ let
     mimir.input = "galdr-mimir";
     simplify-changes.input = "galdr-simplify-changes";
     conscience.input = "galdr-conscience";
+    diagram.input = "galdr-diagram";
+    saga.input = "galdr-saga";
     obsidian = {
       input = "obsidian-skills";
       subdir = "plugins/obsidian";

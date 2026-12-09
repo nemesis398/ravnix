@@ -41,6 +41,8 @@ let
     mimir = tag "galdr-mimir";
     simplify-changes = tag "galdr-simplify-changes";
     conscience = tag "galdr-conscience";
+    diagram = tag "galdr-diagram";
+    saga = tag "galdr-saga";
     obsidian = "${own "${inputs.obsidian-skills}/plugins/obsidian"}+${
       builtins.substring 0 7 (node "obsidian-skills").locked.rev
     }";
@@ -75,7 +77,7 @@ pkgs.runCommand "claude-galdr-marketplace"
 
     names=$(jq -c '[.plugins[].name] | sort' "$m")
     [ "$names" = "$(jq -c 'keys | sort' <<<"$expected")" ]
-    check "it lists the eleven plugins ($names)" $?
+    check "it lists the thirteen plugins ($names)" $?
 
     bad=$(jq -r '.plugins[] | select((.source | type) != "string") | .name' "$m")
     [ -z "$bad" ]
@@ -117,7 +119,9 @@ pkgs.runCommand "claude-galdr-marketplace"
     [ "$got" = "prose-check $want" ]
     check "prose: prose-check --version is its pin ($got, want $want)" $?
 
-    HOME=$PWD/home ${lib.getExe self.packages.${system}.claude-code} plugin validate ${out} >validate.log 2>&1
+    HOME=$PWD/home ${
+      lib.getExe self.packages.${system}.claude-code
+    } plugin validate ${out} >validate.log 2>&1
     rc=$?
     cat validate.log
     check "claude plugin validate passes" $rc
