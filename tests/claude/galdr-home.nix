@@ -92,6 +92,8 @@ let
     "obsidian"
   ];
 
+  galdrOf = lib.flip (suffix: lib.filterAttrs (n: _: lib.hasSuffix suffix n));
+
   checks = [
     {
       name = "galdr is off by default, and on lists all eleven plugins with no checkout";
@@ -113,12 +115,27 @@ let
             path = link;
           };
         }
-        && settings.enabledPlugins == lib.genAttrs (map (n: "${n}@galdr") eleven) (_: true);
+        && lib.filterAttrs (n: _: lib.hasSuffix "@galdr" n) settings.enabledPlugins
+        == lib.genAttrs (map (n: "${n}@galdr") eleven) (_: true);
+    }
+    {
+      name = "every plugin installed locally has its @synced entry false, so claude.ai's copy never loads twice";
+      ok =
+        galdrOf home.config.programs.claude-code.settings.enabledPlugins "@synced"
+        == lib.genAttrs (map (n: "${n}@synced") eleven) (_: false)
+        # the marketplace's own list: a plugin added there and installed
+        # locally cannot go without its entry
+        && galdrOf (withGaldr { plugins = store.plugins; }).config.programs.claude-code.settings.enabledPlugins "@synced"
+        == lib.genAttrs (map (n: "${n}@synced") store.plugins) (_: false)
+        && galdrOf two.config.programs.claude-code.settings.enabledPlugins "@synced" == {
+          "galdr@synced" = false;
+          "prose@synced" = false;
+        };
     }
     {
       name = "a shorter plugin list enables only those, and sets the rest false";
       ok =
-        two.config.programs.claude-code.settings.enabledPlugins
+        galdrOf two.config.programs.claude-code.settings.enabledPlugins "@galdr"
         == lib.genAttrs (map (n: "${n}@galdr") eleven) (n: n == "galdr@galdr" || n == "prose@galdr");
     }
     {
@@ -212,7 +229,8 @@ pkgs.runCommand "claude-galdr-home"
     jq -c '{extraKnownMarketplaces, enabledPlugins}' "$sf"
     [ "$rc" = 0 ] &&
       [ "$(jq -cS '.extraKnownMarketplaces.galdr' "$sf")" = '{"source":{"path":"${link}","source":"directory"}}' ] &&
-      [ "$(jq -cS '.enabledPlugins' "$sf")" = "$want" ] &&
+      [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want" ] &&
+      [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@synced")))' "$sf")" = "$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@synced", value: false}] | from_entries' --args ${lib.escapeShellArgs eleven})" ] &&
       [ "$(readlink "$h/.local/state/ravnix/galdr-marketplace")" = ${store} ] &&
       [ ! -s err.log ]
     check "a first switch writes the marketplace and the eleven plugins, linked to the store" $?
@@ -230,12 +248,15 @@ pkgs.runCommand "claude-galdr-home"
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want" ]
     check "a second switch keeps Claude Code's model, marketplace and plugin, and galdr's keys" $?
 
-    # From eleven plugins to two.
+    # From eleven plugins to two; the @synced entries stay false (the merge
+    # removes no key, and a dropped plugin's synced copy is no more wanted).
+    wantSynced=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@synced", value: false}] | from_entries' --args ${lib.escapeShellArgs eleven})
     want2=$(jq -cSn '[$ARGS.positional[] | {key: "\(.)@galdr", value: (. == "galdr" or . == "prose")}] | from_entries' --args ${lib.escapeShellArgs eleven})
     switch ${two.activationPackage}
     [ $? = 0 ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want2" ] &&
-      [ "$(jq '[.enabledPlugins[] | select(. == false)] | length' "$sf")" = 9 ] &&
+      [ "$(jq '[.enabledPlugins | to_entries[] | select(.key | endswith("@galdr")) | select(.value == false)] | length' "$sf")" = 9 ] &&
+      [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@synced")))' "$sf")" = "$wantSynced" ] &&
       [ "$(jq -r '.enabledPlugins["superpowers@claude-plugins-official"]' "$sf")" = true ]
     check "a switch with two plugins after eleven sets the nine others false, and keeps a foreign plugin" $?
 

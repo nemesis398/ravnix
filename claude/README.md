@@ -118,6 +118,17 @@ ravnix.claude.skillValues = {
 };
 ```
 
+## enabledPlugins and the synced copies
+
+With galdr on, `enabledPlugins` holds `"<name>@galdr"` for every plugin of
+the marketplace: true for each of `ravnix.claude.galdr.plugins`, false for
+the rest. It also holds `"<name>@synced": false` for each plugin of
+`ravnix.claude.galdr.plugins`: claude.ai syncs its own copy of an enabled
+plugin under that key, and without the false every skill would load twice.
+The merge removes no key, so a plugin dropped from the list keeps its false
+entries. `tests/claude/galdr-home.nix` fails when a local plugin lacks its
+`@synced` entry.
+
 ## The status line and CLAUDE.md
 
 With galdr on, the status line is galdr's: the statusLine command is `bash
