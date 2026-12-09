@@ -25,7 +25,8 @@ choice. rbw's agent runs on both hosts the same way (`modules/common/rbw.nix`):
 - `rbw-agent.service`, a user unit from boot, holds the vault's key once it is
   unlocked and is your SSH agent: `SSH_AUTH_SOCK` is
   `$XDG_RUNTIME_DIR/rbw/ssh-agent-socket` in the shell and in the user manager,
-  so a commit signs from a terminal, from Claude Code and from a user unit.
+  so a commit signs from a terminal, from Claude Code and from a user unit
+  (but for Remote Control's units, see their deploy keys below).
 - **It locks 12 hours after each unlock**, by the clock, whatever used it in
   between: unlocking arms `rbw-relock.timer` for that moment (a calendar
   timer, so a suspend does not stretch it), and `rbw-relock.service` then runs
@@ -85,8 +86,54 @@ login (`users.users.<user>.linger`).
 | `vdirsyncer.timer` | the feeds, then discover, metasync and sync of calendars and contacts, every quarter hour | yes, except for the feeds |
 | `claude-remote-control.service` | Remote Control in the first folder of `ravnix.server.remoteControlFolders`, as the development VM before it had it | no |
 | `claude-remote-control-<name>.service` | Remote Control in each further folder, named `<host>-<name>` on claude.ai | no |
+| `ravnix-deploy-keys.service` | makes a missing deploy key for each folder with `push` and lists the public keys in `~/.local/state/ravnix-deploy-keys/.deploy-keys.pub`, to register on the forges | no |
 | `rbw-agent.service` | rbw's agent and the SSH agent, locked from boot until `ai-unlock` | it is the vault |
 | `rbw-relock.timer` | locks the vault 12 hours after each unlock, by the clock; made by the unlock, not at boot | it locks it |
+
+## Remote Control's deploy keys
+
+A folder of `ravnix.server.remoteControlFolders` with `push` gets an ed25519 key
+of its own, which `ravnix-deploy-keys.service` makes on the server when it is
+missing: `~/.local/state/ravnix-deploy-keys/<name>/id_ed25519` (the directories
+0700, the key 0600), never in git, the store or Bitwarden. The same unit lists
+every public key after its `ssh://` URL in
+`~/.local/state/ravnix-deploy-keys/.deploy-keys.pub`; register each as a write
+deploy key on its repository, where `main` stays protected. The list's name
+begins with a dot, which no folder's name may, so no key directory takes it. A key of a folder that leaves the
+list stays on disk until you remove it.
+
+- **Its own repository alone.** Each unit's git reaches ssh through a wrapper of
+  its own (`GIT_SSH_COMMAND`). Only when the user, the host, the port and the
+  repository are the folder's own does it run ssh, with that one key, no agent
+  and no `~/.ssh/config`; anything else it refuses without offering a key. A
+  unit without `push` refuses every ssh remote.
+- **The seal.** Each unit sees `~/.local/state/ravnix-deploy-keys` as an empty
+  read-only tmpfs with only its own key directory bound into it, read-only: it
+  sees no other folder's key and no key made after its start, cannot plant a
+  directory or a symlink there, and cannot move the directory away. The list
+  inside it is hidden as well, so a unit can neither read nor write it, also
+  after the keygen has written it anew. The rest of `~/.local/state` stays in the unit's sight,
+  `~/.local/state/ravnix` with the galdr marketplace link among it, which is why
+  the keys have a directory of their own.
+- **The keygen's refusals.** `ravnix-deploy-keys` stops at a symlink or a
+  directory that is not yours on the way to a key (the key directory and each
+  folder's one), at a key that is a symlink or not yours, and at a key from
+  which `ssh-keygen -y` gets no public key. It then makes no key and leaves the
+  list as it was, so no URL is listed without its key. It also stops at a
+  directory in the list's place. `journalctl --user -u ravnix-deploy-keys` names
+  the path; put it right by hand, then `systemctl --user restart
+  ravnix-deploy-keys`.
+- **Unsigned commits.** A unit cannot reach rbw's SSH agent (see the findings
+  below), so it has nothing to sign with: its environment sets
+  `commit.gpgsign=false` and `tag.gpgsign=false` (`GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), and its commits and annotated
+  tags are unsigned. Its work reaches `main`
+  only through a pull request you review.
+- **Mistakes, not malice.** The units and your own processes share one uid. The
+  wrapper and the seal keep a session from pushing with the wrong key by
+  mistake; a process that sets out to escape them (`systemd-run --user`,
+  `/proc/<pid>/root`, a planted `~/.bashrc`) can read every deploy key, and can
+  then push branches, but never `main`. Another account cannot read the keys.
 
 ## Steps by hand
 
@@ -160,8 +207,9 @@ These cannot be declared, because each one is a login or a secret.
   all at once, so one unit that holds a session does not hold up the others.
 - A Remote Control unit has no `SSH_AUTH_SOCK` and no `RBW_AGENT`, and
   `$XDG_RUNTIME_DIR/rbw/` is inaccessible to it (`InaccessiblePaths=`), so its
-  sessions cannot reach rbw, not even through the `rbw` on the PATH, and do
-  not sign commits with `ravnix.user.signingKey`.
+  sessions cannot reach rbw, not even through the `rbw` on the PATH. Its git
+  pushes with the folder's deploy key, and its commits are unsigned (see
+  Remote Control's deploy keys above).
 - herdr's notifications are set to `terminal` (ask the terminal that is attached);
   with nobody attached nothing is shown. What must reach the phone goes to Matrix
   (Task 5.6).

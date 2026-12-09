@@ -31,6 +31,62 @@
 # the phone thus neither signs nor logs in with the vault's keys and cannot
 # start rbw's agent; its git pushes take a repository's own deploy key.
 #
+# Deploy keys: a folder with `push` (the forge, the port, the repository)
+# gets an ed25519 key of its own, made on the host by the oneshot user unit
+# ravnix-deploy-keys when it is missing, as
+# ~/.local/state/ravnix-deploy-keys/<last name>/id_ed25519 (directories 0700,
+# key 0600), never in git, the store or Bitwarden. The same unit writes every
+# public key, each after its ssh:// URL, to
+# ~/.local/state/ravnix-deploy-keys/.deploy-keys.pub, which is what to
+# register as a write deploy key on each forge; main stays protected there.
+# The list lies inside the key root, under a name no folder can take (a
+# folder's name never begins with a dot, by the assertion below), so the
+# units' seal hides it too. The keys have a
+# directory of their own, not one under ~/.local/state/ravnix, because the
+# units' seal below covers the whole directory, and ~/.local/state/ravnix
+# holds what Claude Code needs in a unit too, such as the galdr marketplace
+# link (ravnix.claude.galdr.marketplace). A key of a folder
+# that leaves the list stays on disk until removed by hand.
+#
+# Each unit's git takes its own wrapper as GIT_SSH_COMMAND (GIT_SSH_VARIANT=ssh,
+# so git passes -p and the host as it would to ssh). The wrapper reads the
+# repository from the command git asks ssh to run (git-receive-pack
+# '<path>'), and only when the user@host, the port and the path (a leading /
+# and a trailing .git aside) are the folder's own does it run ssh, with -F
+# none (no ~/.ssh/config, so no sk-agent and no other identity), that one key,
+# IdentitiesOnly, no agent and StrictHostKeyChecking=yes against the user's
+# and the system's known_hosts; for anything else it refuses and offers no
+# key. That depends on neither rbw nor SSH_AUTH_SOCK. A unit without `push`
+# gets a wrapper that refuses every ssh remote. Each unit sees
+# ~/.local/state/ravnix-deploy-keys as an empty read-only tmpfs
+# (TemporaryFileSystem=) with its own key directory alone bound into it
+# read-only (BindReadOnlyPaths=), so it sees no other folder's key and no key
+# made after its start, and cannot plant a directory or a symlink there. The
+# list is hidden by the same seal, also once the keygen has written it anew:
+# a read-only bind of the list itself would follow the old file, which the
+# keygen's move replaces, and leave the new one writable in a running unit.
+# The keygen writes the new list beside the old one and moves it over that,
+# and stops if a directory is in its place. It stops at a symlink or a
+# directory it does not own on the way to a key, at a key that is a symlink
+# or not the user's, and at a key that yields no public key, and then leaves
+# .deploy-keys.pub as it was, so no URL is listed without its key.
+#
+# Threat model: mistakes, not malice. The units and the user's own processes
+# share one uid. The wrapper and the hidden paths keep a session from pushing
+# with the wrong key by mistake; a process that sets out to escape them
+# (`systemd-run --user`, /proc/<pid>/root, a planted ~/.bashrc) can read every
+# deploy key, as it can reach rbw past the hiding above. That is accepted,
+# because such a process can push branches but never main: main is protected
+# on every forge, and changes reach it through reviewed pull requests alone.
+# One uid per unit would be
+# a step of its own. Another account cannot read the keys.
+#
+# Commits in a unit are unsigned: the unit has no SSH agent to sign with
+# (above), so its environment sets commit.gpgsign=false and
+# tag.gpgsign=false (signByDefault signs annotated tags too) through
+# GIT_CONFIG_COUNT/GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n>; its work reaches main
+# only through a pull request the user reviews.
+#
 # Each unit is a user unit of the account (the manager runs without a login,
 # modules/workbench/default.nix). It runs `claude` through the user's profile,
 # so it is the Claude Code of the host, with the wrapper that sets
@@ -137,7 +193,7 @@ let
     in
     {
       inherit dir last;
-      inherit (f) worktree;
+      inherit (f) worktree push;
       isVault = vault != null && dir == keyOf vault;
       unit = if i == 0 then "claude-remote-control" else "claude-remote-control-${last}";
       name = if i == 0 then host else "${host}-${last}";
@@ -145,12 +201,22 @@ let
   ) folders;
   lasts = map (e: e.last) entries;
   profile = "/etc/profiles/per-user/${user}/bin";
+  ssh = os.programs.ssh.package;
+  keyRoot = "${os.users.users.${user}.home}/.local/state/ravnix-deploy-keys";
+  # Inside the key root, so the units' seal hides it; a folder's name never
+  # begins with a dot (the first assertion), so no key directory takes it.
+  keyList = "${keyRoot}/.deploy-keys.pub";
+  keyDirOf = e: "${keyRoot}/${e.last}";
+  pushed = lib.filter (e: e.push != null) entries;
+  urlOf =
+    p: "ssh://${p.user}@${p.host}${lib.optionalString (p.port != 22) ":${toString p.port}"}/${p.repo}";
 in
 {
   config = lib.mkIf (folders != [ ]) {
     assertions = lib.concatMap (e: [
       {
         assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9._-]*" e.last != null;
+        # Also keeps a key directory off the list's name, .deploy-keys.pub.
         message = "ravnix.server.remoteControlFolders: ${e.dir} ends in a name that cannot name a unit and a Remote Control environment; use letters, digits, ., - and _, not first a . or -";
       }
       {
@@ -258,6 +324,115 @@ in
           '';
         };
 
+        # One key per folder with `push`, made when missing (the header).
+        keygen = pkgs.writeShellApplication {
+          name = "ravnix-deploy-keys";
+          runtimeInputs = [
+            pkgs.coreutils
+            ssh
+          ];
+          text = ''
+            umask 077
+            # A directory on the way to a key is the user's own, not a
+            # symlink, or nothing is made.
+            ownDir() {
+              if [ -L "$1" ]; then
+                echo "ravnix-deploy-keys: $1 is a symlink; no key is made and .deploy-keys.pub is as it was" >&2
+                exit 1
+              fi
+              if [ -e "$1" ]; then
+                if [ ! -d "$1" ] || [ ! -O "$1" ]; then
+                  echo "ravnix-deploy-keys: $1 is not a directory of $(id -un); no key is made and .deploy-keys.pub is as it was" >&2
+                  exit 1
+                fi
+              else
+                mkdir "$1"
+              fi
+              chmod 0700 "$1"
+            }
+            mkdir -p ${lib.escapeShellArg (dirOf keyRoot)}
+            ownDir ${lib.escapeShellArg keyRoot}
+            list=${lib.escapeShellArg keyList}
+            tmp=$(mktemp "$list.XXXXXX")
+            trap 'rm -f -- "$tmp"' EXIT
+            echo "# The deploy keys of ${host}'s Remote Control units: register each as a write deploy key on its repository." >"$tmp"
+            ${lib.concatMapStrings (e: ''
+              dir=${lib.escapeShellArg (keyDirOf e)}
+              ownDir "$dir"
+              if [ -L "$dir/id_ed25519" ] || { [ -e "$dir/id_ed25519" ] && [ ! -O "$dir/id_ed25519" ]; }; then
+                echo "ravnix-deploy-keys: $dir/id_ed25519 is a symlink or not $(id -un)'s; .deploy-keys.pub is as it was" >&2
+                exit 1
+              fi
+              if [ ! -e "$dir/id_ed25519" ]; then
+                ssh-keygen -q -t ed25519 -N "" -C ${lib.escapeShellArg "${host}-${e.last} deploy key"} -f "$dir/id_ed25519" </dev/null
+              fi
+              chmod 0600 "$dir/id_ed25519"
+              pub=$(ssh-keygen -y -f "$dir/id_ed25519" </dev/null) && [ -n "$pub" ] || {
+                echo "ravnix-deploy-keys: ssh-keygen -y gives no public key for $dir/id_ed25519; .deploy-keys.pub is as it was" >&2
+                exit 1
+              }
+              echo "${urlOf e.push} $pub" >>"$tmp"
+            '') pushed}
+            chmod 0644 "$tmp"
+            # -T: a directory at the list's path stops the keygen, instead
+            # of taking the list into it.
+            mv -fT -- "$tmp" "$list"
+          '';
+        };
+
+        # The unit's GIT_SSH_COMMAND: ssh with the folder's own key to its
+        # own repository, and nothing else (the header).
+        wrapperFor =
+          e:
+          pkgs.writeShellApplication {
+            name = "ravnix-deploy-ssh-${e.last}";
+            runtimeInputs = [ ssh ];
+            text = ''
+              refuse() {
+                echo "ravnix-deploy-ssh (${e.unit}): $1; no key is offered" >&2
+                exit 255
+              }
+              # git passes [-o option] [-p port] [-4|-6] [user@]host command.
+              [ "$#" -ge 2 ] || refuse "called with $# arguments, not by git"
+              args=("$@")
+              target=''${args[$# - 2]}
+              command=''${args[$# - 1]}
+              port=22
+              i=0
+              while [ "$i" -lt $(($# - 2)) ]; do
+                case ''${args[i]} in
+                  -p) port=''${args[i + 1]}; i=$((i + 2)) ;;
+                  -p*) port=''${args[i]#-p}; i=$((i + 1)) ;;
+                  -o) i=$((i + 2)) ;;
+                  *) i=$((i + 1)) ;;
+                esac
+              done
+              re="^git-(upload-pack|receive-pack|upload-archive) '([^']*)'$"
+              [[ $command =~ $re ]] || refuse "the command is not a git transfer: $command"
+              path=''${BASH_REMATCH[2]}
+              while [[ $path == /* ]]; do path=''${path#/}; done
+              path=''${path%/}
+              path=''${path%.git}
+              ${
+                if e.push == null then
+                  ''
+                    refuse "${e.dir} has no push remote, so this unit reaches no repository over ssh: $target:$port/$path"
+                  ''
+                else
+                  ''
+                    if [ "$target" != ${lib.escapeShellArg "${e.push.user}@${e.push.host}"} ] || [ "$port" != ${toString e.push.port} ] || [ "$path" != ${lib.escapeShellArg e.push.repo} ]; then
+                      refuse "this unit reaches ${urlOf e.push} alone, not $target:$port/$path"
+                    fi
+                    key=${lib.escapeShellArg "${keyDirOf e}/id_ed25519"}
+                    [ -r "$key" ] || refuse "$key is not there; ravnix-deploy-keys.service makes it"
+                    exec ssh -F none -i "$key" -o IdentitiesOnly=yes -o IdentityAgent=none \
+                      -o BatchMode=yes -o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none \
+                      "$@"
+                  ''
+              }
+            '';
+          };
+
         unitFor = e: {
           name = e.unit;
           value = {
@@ -271,6 +446,12 @@ in
                 "%h/.claude/.credentials.json"
                 "${e.dir}/.git"
               ];
+            }
+            // lib.optionalAttrs (pushed != [ ]) {
+              # The keys are there before the unit starts, so its own is
+              # bound into its sight (BindReadOnlyPaths= below).
+              Wants = [ "ravnix-deploy-keys.service" ];
+              After = [ "ravnix-deploy-keys.service" ];
             };
             Service = {
               Type = "simple";
@@ -278,13 +459,27 @@ in
               Environment = [
                 "TERM=xterm-256color"
                 "PATH=${profile}:/run/current-system/sw/bin"
+                "GIT_SSH_COMMAND=${lib.getExe (wrapperFor e)}"
+                "GIT_SSH_VARIANT=ssh"
+                # Unsigned: no agent to sign with (the header).
+                "GIT_CONFIG_COUNT=2"
+                "GIT_CONFIG_KEY_0=commit.gpgsign"
+                "GIT_CONFIG_VALUE_0=false"
+                "GIT_CONFIG_KEY_1=tag.gpgsign"
+                "GIT_CONFIG_VALUE_1=false"
               ];
               # rbw's agent and its SSH agent stay out of reach (header): out
               # of the environment, and the directory of their sockets out of
               # the unit's sight. `-`: ExecCondition= may run before the
               # directory exists; ExecStartPre= makes it, and each command
               # gets its own namespace, so the ones after see it hidden.
-              InaccessiblePaths = "-%t/rbw";
+              InaccessiblePaths = [ "-%t/rbw" ];
+              # The key root, the list in it, is empty and read-only, but for
+              # the unit's own key directory, read-only too (the header).
+              # `-`: a key that is not there yet is left out, and the wrapper
+              # says so.
+              TemporaryFileSystem = [ "${keyRoot}:ro" ];
+              BindReadOnlyPaths = lib.optional (e.push != null) "-${keyDirOf e}";
               UnsetEnvironment = [
                 "ANTHROPIC_API_KEY"
                 "ANTHROPIC_BASE_URL"
@@ -307,7 +502,19 @@ in
         };
       in
       {
-        systemd.user.services = lib.listToAttrs (map unitFor entries);
+        systemd.user.services =
+          lib.listToAttrs (map unitFor entries)
+          // lib.optionalAttrs (pushed != [ ]) {
+            ravnix-deploy-keys = {
+              Unit.Description = "Deploy keys of the Remote Control units, made where missing";
+              Service = {
+                Type = "oneshot";
+                RemainAfterExit = true;
+                ExecStart = lib.getExe keygen;
+              };
+              Install.WantedBy = [ "default.target" ];
+            };
+          };
       };
   };
 }

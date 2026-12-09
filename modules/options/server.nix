@@ -49,6 +49,53 @@ in
                 worktree of it, and the module refuses it on there.
               '';
             };
+            push = mkOption {
+              type = types.nullOr (
+                types.submodule {
+                  options = {
+                    host = mkOption {
+                      type = types.strMatching "[A-Za-z0-9][A-Za-z0-9.-]*";
+                      example = "git.example.org";
+                      description = "The forge's ssh host, as the folder's push URL names it.";
+                    };
+                    port = mkOption {
+                      type = types.port;
+                      default = 22;
+                      example = 2222;
+                      description = "The forge's ssh port.";
+                    };
+                    user = mkOption {
+                      type = types.strMatching "[a-z_][a-z0-9_-]*";
+                      default = "git";
+                      description = "The forge's ssh user.";
+                    };
+                    repo = mkOption {
+                      type = types.strMatching "[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+";
+                      example = "alice/project";
+                      description = "The repository's path on the forge, without `.git`.";
+                    };
+                  };
+                }
+              );
+              default = null;
+              example = {
+                host = "git.example.org";
+                port = 2222;
+                repo = "alice/project";
+              };
+              description = ''
+                The repository the folder's sessions push to over ssh, if
+                any. The folder's unit then gets a deploy key of its own,
+                made on the host under
+                ~/.local/state/ravnix-deploy-keys/<last name>/, and its git
+                offers that key to this repository alone
+                (modules/workbench/remote-control.nix); the public keys are
+                listed in
+                ~/.local/state/ravnix-deploy-keys/.deploy-keys.pub, to be
+                registered as write deploy keys on the forge. Null: the
+                unit's git pushes nowhere over ssh.
+              '';
+            };
           };
         }
       );
