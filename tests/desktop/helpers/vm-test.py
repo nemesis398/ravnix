@@ -337,7 +337,7 @@ as_user("dunstctl close-all")
 def layout_done():
     if machine.execute(f"pgrep -u {USER} -f sway-session-layout")[0] != 0:
         return True
-    return "for late windows of" in as_user("cat $XDG_RUNTIME_DIR/sway-session-layout.log 2>/dev/null || true")
+    return "for late windows of" in machine.execute(f"cat {RUN}/sway-session-layout.log")[1]
 
 
 wait_for("the login layout to be done", layout_done, 120)
