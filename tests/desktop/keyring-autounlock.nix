@@ -459,7 +459,7 @@ let
         virtualisation = {
           qemu.options = [ "-vga none -device virtio-gpu-pci,bus=pcie.0,addr=0x10" ];
           memorySize = 3072;
-          cores = 4;
+          cores = 2;
         };
         environment.systemPackages = [ pkgs.libsecret ];
       };
