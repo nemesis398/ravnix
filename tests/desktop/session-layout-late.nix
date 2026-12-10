@@ -4,13 +4,36 @@
 # this, the late window landed on the current workspace and took the keyboard,
 # which sent the keys of glue-reconnect to Obsidian. A window of the same app
 # opened after the late one was placed is the user's own and stays where it
-# opens, so the layout is not a permanent rule.
+# opens, so the layout is not a permanent rule. When Sway is too busy to
+# answer, the watch's subscription fails or ends; the watch subscribes again
+# and finds a window that mapped in the gap in the tree. When Sway is gone,
+# the watch ends.
 {
   pkgs,
   ...
 }:
 let
   fontsConf = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+  # swaymsg whose first subscription hears nothing and ends with the error of
+  # a Sway too busy to answer, once gap.app has mapped: the window maps while
+  # nobody listens. Every other call is the real swaymsg.
+  gapSwaymsg = pkgs.writeShellScript "swaymsg" ''
+    real=${pkgs.sway}/bin/swaymsg
+    case "$*" in
+      *subscribe*)
+        if mkdir "$GAP_MARK" 2>/dev/null; then
+          for _ in $(seq 600); do
+            $real -t get_tree | ${pkgs.jq}/bin/jq -e 'any(.. ; .app_id? == "gap.app")' \
+              > /dev/null && break
+            sleep 0.1
+          done
+          echo "[common/ipc-client.c:86] Unable to receive IPC response" >&2
+          exit 1
+        fi
+        ;;
+    esac
+    exec $real "$@"
+  '';
 in
 pkgs.runCommand "desktop-session-layout-late"
   {
@@ -70,8 +93,10 @@ pkgs.runCommand "desktop-session-layout-late"
     has_window() { [ -n "$(workspace_of "$1")" ]; }
     on_workspace() { [ "$(workspace_of "$1")" = "$2" ]; }
     two_late() { [ "$(count_of late.app)" = 2 ]; }
-    # the layout is a child of this shell, so an exited one is a zombie
-    layout_gone() { case "$(ps -o stat= -p $layout)" in "" | Z*) return 0 ;; esac; return 1; }
+    # a layout is a child of this shell, so an exited one is a zombie
+    gone() { case "$(ps -o stat= -p $1)" in "" | Z*) return 0 ;; esac; return 1; }
+    layout_gone() { gone $layout; }
+    never_gone() { gone $never; }
     log_has() { grep -q "$1" $XDG_RUNTIME_DIR/sway-session-layout.log 2>/dev/null; }
 
     # The window that has the focus: the keys of the user, or of a test.
@@ -114,9 +139,55 @@ pkgs.runCommand "desktop-session-layout-late"
     [ "$n1/$n5" = 1/1 ] && pass "a later window of the app stays where it opens" \
       || bad "late.app windows on workspace 1 and 5: $n1/$n5, wanted 1/1"
 
-    echo "--- layout log" >&2
-    cat $XDG_RUNTIME_DIR/sway-session-layout.log >&2
-    kill $layout $sway 2>/dev/null || true
-    [ "$(grep -c '^PASS' $out)" -ge 6 ] || { echo "too few cases passed" >&2; fail=1; }
+    # Sway too busy to answer: the first subscription of the late watch ends
+    # with nothing heard, and the window maps in that gap.
+    swaymsg '[app_id=holder] focus' > /dev/null
+    rm -f $XDG_RUNTIME_DIR/sway-session-layout.log
+    mkdir gapbin run3
+    chmod 700 run3
+    ln -s ${gapSwaymsg} gapbin/swaymsg
+    export GAP_MARK=$PWD/gap-subscribed
+    # Meanwhile a layout whose app never maps, to end with Sway below.
+    XDG_RUNTIME_DIR=$PWD/run3 python3 $LAYOUT 7 never.app "sleep 600" > never.out 2>&1 &
+    never=$!
+    PATH=$PWD/gapbin:$PATH python3 $LAYOUT 6 gap.app \
+      "sleep 36; exec foot --app-id gap.app sleep 600" > gap.out 2>&1 &
+    layout=$!
+    wait_until 60 has_window gap.app || bad "the gap window never appeared"
+    [ -d "$GAP_MARK" ] || bad "the first subscription was never cut"
+    if wait_until 15 on_workspace gap.app 6; then
+      pass "a window that maps while the watch is not subscribed goes home"
+    else
+      bad "the gap window is on workspace '$(workspace_of gap.app)', not 6"
+    fi
+    sleep 1
+    [ "$(focused)" = holder ] && pass "the focus stayed on the holder after the gap" \
+      || bad "after the gap the focus is on '$(focused)', not on the holder"
+    [ "$(swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .name')" = 1 ] \
+      && pass "workspace 1 stayed the current one after the gap" \
+      || bad "the current workspace changed after the gap"
+    log_has "subscribing again" && pass "the watch subscribed again" \
+      || bad "the log names no new subscription"
+    wait_until 20 layout_gone && pass "the layout exits once the gap app is placed" \
+      || bad "the layout still runs after the gap app was placed"
+
+    # Sway gone: the watch of the app that never mapped ends, and does not spin.
+    grep -q "for late windows of" run3/sway-session-layout.log \
+      || bad "the never.app layout is not in its late watch"
+    kill $sway
+    if wait_until 15 never_gone; then
+      pass "the late watch ends when Sway is gone"
+    else
+      bad "the late watch still runs after Sway is gone"
+    fi
+    n=$(grep -c "subscribing again" run3/sway-session-layout.log || true)
+    [ "$n" -le 3 ] || bad "the late watch subscribed $n times to a gone Sway"
+
+    for f in $XDG_RUNTIME_DIR/sway-session-layout.log run3/sway-session-layout.log; do
+      echo "--- $f" >&2
+      cat $f >&2
+    done
+    kill $layout $never $sway 2>/dev/null || true
+    [ "$(grep -c '^PASS' $out)" -ge 12 ] || { echo "too few cases passed" >&2; fail=1; }
     exit $fail
   ''

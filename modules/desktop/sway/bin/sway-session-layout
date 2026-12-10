@@ -62,6 +62,16 @@ catch every later window of the app too: the permanent rule this script exists
 to avoid (see above). The cost of the watcher: while it runs, a window the user
 opens of an app that is still missing is placed as the late one would be.
 
+A SWAY TOO BUSY TO ANSWER DOES NOT END THE WATCH. swaymsg waits three seconds
+for the answer to its subscription and then fails ("Unable to receive IPC
+response"); measured in the nested test VM, where the late watch then stopped
+with nothing placed. So while an app is still missing and LATE_CAP has not
+passed, a subscription that fails or ends is made again after a short wait
+that grows up to RESUBSCRIBE_MAX, and after each one a pass over the tree
+places a window that mapped while nobody listened, moved the same way, so it
+takes no focus either. A Sway that is gone (nothing listens on its socket)
+ends the watch instead.
+
 Already-running apps are not launched again, so running this by hand just
 re-applies the layout to what is already open.
 """
@@ -70,6 +80,7 @@ import codecs
 import json
 import os
 import select
+import socket
 import subprocess
 import sys
 import time
@@ -82,6 +93,8 @@ SETTLE = 6.0     # keep collecting late windows this long after the last placeme
 #                  final focus switch waits for, roughly ten seconds all told.
 POLL = 0.1
 LATE_CAP = 300.0  # after DEADLINE, watch this long for an app still missing
+RESUBSCRIBE = 0.5  # first wait before subscribing again to the window events,
+RESUBSCRIBE_MAX = 5.0  # doubled after each subscription that heard nothing
 
 LOG = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "sway-session-layout.log"
 
@@ -134,10 +147,15 @@ def sway(*args):
 
 def windows():
     """(con_id, app_id, title, workspace_name) for every view in the tree."""
+    return tree_windows() or []
+
+
+def tree_windows():
+    """windows(), or None when Sway did not answer."""
     try:
         tree = json.loads(sway("-t", "get_tree"))
     except json.JSONDecodeError:
-        return []
+        return None
     found = []
 
     def walk(node, workspace):
@@ -251,6 +269,29 @@ def subscribe():
         return None
 
 
+def sway_gone():
+    """True when nothing listens on Sway's socket: Sway has exited. A busy Sway
+    still takes the connection, it only answers late."""
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(1.0)
+    try:
+        conn.connect(os.environ["SWAYSOCK"])
+    except (FileNotFoundError, ConnectionRefusedError):
+        return True
+    except OSError:
+        return False  # a full backlog or a timeout: busy, not gone
+    finally:
+        conn.close()
+    return False
+
+
+def stop(stream):
+    """End a subscription and return swaymsg's exit status."""
+    if stream.poll() is None:
+        stream.terminate()
+    return stream.wait()
+
+
 def events(stream, until):
     """Yield each event of the stream as a dict, until the stream ends or
     until() returns a time that has passed. swaymsg prints one JSON object per
@@ -291,39 +332,94 @@ def place_late(apps, placed, stream):
     An app is watched until SETTLE after its first late window (a window it
     swaps in, or a second vault window, goes home too), an app that never maps
     until LATE_CAP. The stream was opened before the deadline's last pass, so a
-    window that mapped in between is in it."""
+    window that mapped in between is in it. A stream that fails or ends is
+    opened again, followed by a pass over the tree for what mapped meanwhile."""
     pending = {app["app_id"]: app for app in apps if not app["placed"]}
     cap = time.monotonic() + LATE_CAP
     settle = {}  # app_id: when its watch ends, once a late window is placed
+    retry_tree = None  # when to look at the tree again after Sway did not answer
+    backoff = RESUBSCRIBE
     log(f"watching up to {LATE_CAP:.0f}s more for late windows of: {', '.join(pending)}")
 
     def until():
-        return min([cap, *settle.values()])
+        return min([cap, *settle.values(), *([retry_tree] if retry_tree else [])])
 
-    for event in events(stream, until):
+    def over():
+        """Drop the apps whose settle time has passed; True when none is left
+        or LATE_CAP has passed."""
         now = time.monotonic()
         for app_id in [a for a, end in settle.items() if end <= now]:
             del pending[app_id], settle[app_id]
-        if not pending or now >= cap:
-            break
-        if event is None or event.get("change") != "new":
-            continue
-        container = event.get("container") or {}
-        app = pending.get(container.get("app_id"))
-        con_id = container.get("id")
-        if app is None or con_id is None or con_id in placed:
-            continue
-        sway(f"[con_id={con_id}] move container to workspace number {app['ws']}")
-        log(f"{app['app_id']}: late con_id {con_id} -> workspace {app['ws']}")
+        return not pending or now >= cap
+
+    def place_late_window(app, con_id, workspace=None):
+        if workspace == app["ws"]:
+            log(f"{app['app_id']}: late con_id {con_id} already on workspace {app['ws']}")
+        else:
+            sway(f"[con_id={con_id}] move container to workspace number {app['ws']}")
+            log(f"{app['app_id']}: late con_id {con_id} -> workspace {app['ws']}")
         placed.add(con_id)
         app["placed"].append(con_id)
         settle[app["app_id"]] = time.monotonic() + SETTLE
-    stream.terminate()
-    stream.wait()
+
+    def tree_pass():
+        """Place what mapped while nobody listened. Returns the time to try
+        again when Sway did not answer, else None."""
+        live = tree_windows()
+        if live is None:
+            return time.monotonic() + 1.0
+        for con_id, app_id, _, workspace in live:
+            app = pending.get(app_id)
+            if app is not None and con_id not in placed:
+                place_late_window(app, con_id, workspace)
+        return None
+
+    ended = "LATE_CAP or every app settled"
+    while True:
+        heard = False
+        done = False
+        for event in events(stream, until):
+            if over():
+                done = True
+                break
+            if retry_tree is not None and time.monotonic() >= retry_tree:
+                retry_tree = tree_pass()
+            if event is None:
+                continue
+            heard = True
+            if event.get("change") != "new":
+                continue
+            container = event.get("container") or {}
+            app = pending.get(container.get("app_id"))
+            con_id = container.get("id")
+            if app is None or con_id is None or con_id in placed:
+                continue
+            place_late_window(app, con_id)
+        status = stop(stream)
+        if done:
+            break
+        # The subscription failed or ended: a busy Sway that did not answer in
+        # time, or a Sway that is gone.
+        if sway_gone():
+            ended = "Sway is gone"
+            break
+        if heard:
+            backoff = RESUBSCRIBE
+        wait = min(backoff, max(0.0, cap - time.monotonic()))
+        log(f"window events ended (swaymsg exit {status}), subscribing again in {wait:.1f}s")
+        time.sleep(wait)
+        backoff = min(backoff * 2, RESUBSCRIBE_MAX)
+        if over():
+            break
+        stream = subscribe()
+        if stream is None:
+            ended = "no window events"
+            break
+        retry_tree = tree_pass()
     missing = [app_id for app_id in pending if app_id not in settle]
     if missing:
         log(f"stopped watching, no window appeared for: {', '.join(missing)}")
-    log("late watch over")
+    log(f"late watch over: {ended}")
 
 
 def place(apps):
