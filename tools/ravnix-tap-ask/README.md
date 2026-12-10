@@ -23,6 +23,9 @@ ravnix-tap-ask askpass [PROMPT]
 
 The second form is ssh-agent's `SSH_ASKPASS` for the keys loaded with
 `ssh-add -c`: the same popup before each signature (see "askpass" below).
+Two agents on the laptop run it: `sk-agent`, whose socket the server uses,
+and `sk-agent-local`, for the laptop's own git hosts
+(`modules/glue/sk-agent.nix`).
 
 pam_exec runs it as root, right before pam_u2f in sudo's auth stack and in no
 other:

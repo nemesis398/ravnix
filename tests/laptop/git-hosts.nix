@@ -1,15 +1,16 @@
-# The git hosts on the laptop take the security key and never an agent: for
-# each host of ravnix.laptop.gitKeys, the laptop's ssh config, as ssh itself
-# reads it (`ssh -G`), has IdentityAgent none, IdentitiesOnly and that host's
-# key handles as the only identity files, whatever the case of the name
-# (ssh compares host names without it), and whatever a block after the
-# include sets for that name (a later Host * or Host <name>). rbw's agent
-# holds touch-free keys for the same hosts (the vault's fallback keys), so a
+# The git hosts on the laptop take the security key through the local agent
+# (sk-agent-local, modules/glue/sk-agent.nix): for each host of
+# ravnix.laptop.gitKeys, the laptop's ssh config, as ssh itself reads it
+# (`ssh -G`), has IdentityAgent /run/user/<uid>/sk-agent-local.sock,
+# IdentitiesOnly and that host's key handles as the only identity files,
+# whatever the case of the name (ssh compares host names without it), and
+# whatever a block after the include sets for that name (a later Host * or
+# Host <name>). rbw's agent holds touch-free keys for the same hosts, so a
 # git host that reached SSH_AUTH_SOCK would push without the touch. An alias
 # is pinned through its HostName. The fallback the module's header
-# documents reaches the agent and opens no master that pinned connections
-# would reuse. Every other host keeps the agent, and without gitKeys there
-# is no such block.
+# documents reaches rbw's agent and opens no master that pinned connections
+# would reuse. Every other host does not get the local agent and keeps
+# rbw's, and without gitKeys there is no such block.
 {
   self,
   inputs,
@@ -39,9 +40,11 @@ let
       ];
     };
   configOf = s: s.config.home-manager.users.${user}.home.file.".ssh/config".source or null;
-  laptop = configOf (build { });
+  laptopSystem = build { };
+  laptop = configOf laptopSystem;
   without = build { ravnix.laptop.gitKeys = lib.mkForce { }; };
   hosts = lib.attrNames gitKeys;
+  localSocket = laptopSystem.config.ravnix.skAgent.localSocket;
   # The fallback as the header of the module writes it, with the socket
   # filled in: the documented line itself is what is checked.
   fallbackLines = lib.filter (m: m != null) (
@@ -100,6 +103,8 @@ pkgs.runCommand "laptop-git-hosts"
     { cat plain; printf 'Host *\n  IdentityAgent /run/user/1000/star.sock\n  IdentitiesOnly no\n  ControlMaster no\n  ControlPath ~/.ssh/master-%%r@%%n:%%p\n  ControlPersist no\n  ForwardAgent yes\n  ServerAliveInterval 0\n  ServerAliveCountMax 1\n'; } >star
     { cat plain; printf 'Host %s\n  IdentityAgent /run/user/1000/named.sock\n  IdentitiesOnly no\n  ControlMaster no\n  ForwardAgent yes\n' ${lib.escapeShellArg (toString hosts)}; } >named
     chmod 600 config plain star named inc-* 2>/dev/null || true
+    # ssh -G prints the socket with %i expanded to the build user's uid.
+    local=/run/user/$(id -u)/${localSocket}
     g() { local f=$1; shift; ssh -G -F "$PWD/$f" "$@" 2>&1 || echo "ssh -G failed: $?"; }
 
     ${lib.concatMapStrings (
@@ -111,12 +116,15 @@ pkgs.runCommand "laptop-git-hosts"
         in
         ''
           got=$(g ${v} ${lib.escapeShellArg c.name})
-          grep -qx 'identityagent none' <<<"$got" || fail "${n}: ssh may ask an agent: $(grep -i '^identityagent' <<<"$got")"
+          grep -qx "identityagent $local" <<<"$got" || fail "${n}: ssh does not ask the local agent: $(grep -i '^identityagent' <<<"$got")"
           grep -qx 'identitiesonly yes' <<<"$got" || fail "${n}: IdentitiesOnly is off: $(grep '^identitiesonly' <<<"$got")"
           files=$(grep '^identityfile ' <<<"$got" | sort || true)
           want=$(printf 'identityfile %s\n' ${lib.escapeShellArgs c.files} | sort)
           [ "$files" = "$want" ] || fail "${n}: the identity files are $files, not $want"
           grep -qx 'forwardagent no' <<<"$got" || fail "${n}: the agent is forwarded"
+          # ssh -G prints AddKeysToAgent no as `false`. The agent holds the handles already: ssh must not add the key
+          # it signs with to rbw's agent (or any other) a second time.
+          grep -qx 'addkeystoagent false' <<<"$got" || fail "${n}: AddKeysToAgent is not no (ssh -G prints false): $(grep '^addkeystoagent' <<<"$got")"
           # One touch holds for ten minutes, on a socket in the runtime
           # directory, and `ssh -O check` finds it, as on Fedora.
           grep -qx 'controlmaster auto' <<<"$got" || fail "${n}: no ControlMaster: $(grep '^controlmaster' <<<"$got")"
@@ -133,7 +141,7 @@ pkgs.runCommand "laptop-git-hosts"
 
     # The alias reaches the pin through its HostName.
     got=$(g plain gitalias)
-    grep -qx 'identityagent none' <<<"$got" || fail "an alias of $first asks an agent"
+    grep -qx "identityagent $local" <<<"$got" || fail "an alias of $first does not ask the local agent"
     files=$(grep '^identityfile ' <<<"$got" | sort || true)
     want=$(printf 'identityfile %s\n' ${lib.escapeShellArgs gitKeys.${lib.head hosts}} | sort)
     [ "$files" = "$want" ] || fail "an alias of $first has the identity files $files"
@@ -159,10 +167,10 @@ pkgs.runCommand "laptop-git-hosts"
 
     # Any other host keeps rbw's agent.
     got=$(g plain other.example.org)
-    if grep -qx 'identityagent none' <<<"$got"; then fail "other.example.org gets no agent"; fi
+    if grep -qx "identityagent $local" <<<"$got"; then fail "other.example.org gets the local agent"; fi
 
     ${lib.optionalString ((configOf without) != null) ''
-      if grep -qi 'identityagent none' ${configOf without}; then fail "a git host block without ravnix.laptop.gitKeys"; fi
+      if grep -qi 'identityagent' ${configOf without}; then fail "a git host block without ravnix.laptop.gitKeys"; fi
     ''}
     [ "$status" = 0 ] && touch $out
     exit $status

@@ -112,8 +112,15 @@ in
       description = ''
         The git hosts and, for each, the files of the security key's
         handles (`ssh-keygen -t ed25519-sk`) that log in there. On the
-        laptop ssh uses those files alone for these hosts, and no agent:
-        rbw's agent holds touch-free keys for the same hosts, which would
+        laptop ssh asks the local agent (`sk-agent-local`), which loads
+        these handles and shows the Allow window before the touch, and
+        falls back to the files when it is down or does not hold the
+        handle. With no screen for the window (a tty, ssh into the laptop,
+        swaylock) the agent refuses and ssh says only "Permission denied":
+        `systemctl --user stop sk-agent-local` is the way out. A handle
+        made with `-O verify-required` (a PIN) does not work through the
+        agent. It never asks rbw's
+        agent, which holds touch-free keys for the same hosts and would
         log in without the touch. One touch holds for ten minutes (a
         control master, as `ssh -O check <host>` shows). Over ssh only: an
         HTTPS remote of github.com takes gh's token and no key. Lowercase

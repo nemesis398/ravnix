@@ -51,6 +51,20 @@ in
       '';
     };
 
+    localSocket = mkOption {
+      type = types.str;
+      default = "sk-agent-local.sock";
+      readOnly = true;
+      description = ''
+        The socket of the laptop's local agent, as a name in
+        `$XDG_RUNTIME_DIR`: `$XDG_RUNTIME_DIR/sk-agent-local.sock` (mode
+        600). That agent holds the handles of `ravnix.laptop.gitKeys` for
+        ssh on the laptop itself, with the same popup before each signature
+        as the agent on `ravnix.skAgent.socket`, and it is never forwarded:
+        the server cannot reach it.
+      '';
+    };
+
     keys = mkOption {
       type = types.listOf (
         types.submodule (

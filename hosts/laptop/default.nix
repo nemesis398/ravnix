@@ -24,9 +24,11 @@
 # locked, ssh and commit signing from a graphical program fail at once with
 # no window to type into; run ai-unlock in a terminal, and again 12 hours
 # later by the clock, when it locks itself. The git hosts of
-# ravnix.laptop.gitKeys take the security key over ssh and no agent at all,
-# one touch for ten minutes (modules/desktop/git-hosts.nix); an HTTPS remote
-# of GitHub takes gh's token instead.
+# ravnix.laptop.gitKeys take the security key over ssh through the local
+# agent (sk-agent-local: Allow window, then the touch; the handle files when
+# it is down) and never rbw's, one touch for ten minutes
+# (modules/desktop/git-hosts.nix); an HTTPS remote of GitHub takes gh's
+# token instead.
 # Every login shell points SSH_AUTH_SOCK at rbw's agent, so one forwarded
 # into it with `ssh -A` is not used.
 { self, inputs }:

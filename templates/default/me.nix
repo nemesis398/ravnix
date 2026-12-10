@@ -241,10 +241,15 @@
     laptop = {
       # The git hosts and, for each, the security key's handle files
       # (ssh-keygen -t ed25519-sk) that log in there. ssh on the laptop uses
-      # them alone for these hosts and asks no agent, so a push over ssh
-      # takes a touch, which then holds for ten minutes; the vault's agent
-      # keeps every other host. An HTTPS remote of GitHub takes gh's token
-      # instead and no key. Host names in lowercase.
+      # them alone for these hosts, through the laptop's own agent
+      # (sk-agent-local), never the vault's: a push over ssh shows the Allow
+      # popup, then takes a touch, which then holds for ten minutes. While
+      # that agent is down or does not hold the handle, ssh reads the files
+      # and asks for the touch alone. With no screen for the window (a tty,
+      # ssh into the laptop) the agent refuses: stop it with `systemctl
+      # --user stop sk-agent-local`. A handle made with -O verify-required
+      # does not work through the agent. The vault's agent keeps every other host. An HTTPS remote of
+      # GitHub takes gh's token instead and no key. Host names in lowercase.
       gitKeys = {
         "github.com" = [ "/home/alice/.ssh/keys/github-sk" ];
         # GitHub's ssh on port 443, the same service under another name.

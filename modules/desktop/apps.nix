@@ -10,7 +10,7 @@
 #                  (packages/helium-devtools-frontend); its native-messaging
 #                  hosts reach Claude Code
 #   Notes          Obsidian
-#   Office         OnlyOffice
+#   Office         OnlyOffice, in the theme (onlyoffice/)
 #   Passwords      the Bitwarden extension in Helium; rbw, in the common
 #                  module, is the session's SSH agent; bitwarden-menu
 #                  (bitwarden-menu.nix), when ravnix.apps.bitwardenMenu.enable
@@ -97,9 +97,21 @@
 #   Obsidian          Electron, on purpose: it holds the vault. Its look is the
 #                     vault's own setting (a community theme), which ravnix
 #                     must not write into the synced vault.
-#   OnlyOffice        Qt and CEF with a bundled Qt that has no Wayland plugin:
-#                     it runs through XWayland, takes no qt6ct palette, and
-#                     draws its own interface.
+#   OnlyOffice        in the theme (onlyoffice/, packages/onlyoffice): the
+#                     window, the start page and the editors take the roles,
+#                     the accent and the font, square and without shadows, and
+#                     the editors' icons are recolored to Text and the accent.
+#                     Documents, spreadsheets and PDFs open in the dark
+#                     document mode: the page is Base, neutral content runs
+#                     from Base to Text, and the scrollbars take the theme's
+#                     neutrals; the View tab switches a kind back to light.
+#                     What stays OnlyOffice's: it runs through XWayland (its
+#                     bundled Qt has no Wayland plugin) and takes no qt6ct
+#                     palette; a disabled control and the mask behind a dialog
+#                     are alphas; the icons compiled into the binary (the tab
+#                     bar's); colored content on the dark page keeps its hue
+#                     with ONLYOFFICE's lightness; presentations have no dark
+#                     mode, so a slide is drawn as designed.
 #   Steam             draws its own skin; Big Picture and the store follow Valve.
 #   Packet Tracer     a Qt application with its own look (and its own Qt).
 #   Bazecor           Electron, light/dark/system only. The keyboard's LEDs are
@@ -327,7 +339,6 @@ in
     # deleted file to the trash with `gio trash`, and without it refuses with
     # "failed to move <file> to system trash".
     pkgs.glib.bin
-    pkgs.onlyoffice-desktopeditors
     pkgs.prismlauncher
     pkgs.blanket
     pkgs.wl-mirror
