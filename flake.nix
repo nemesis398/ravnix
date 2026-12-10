@@ -91,15 +91,16 @@
       # check <area>-<name> (lib/discover-checks.nix). Each such file is a
       # function of { self, inputs, pkgs, lib, system, ... } that returns a
       # derivation; it takes what it needs and ends its argument set with
-      # `...`, so an argument added here later breaks no test.
+      # `...`, so an argument added here later breaks no test. Their pkgs
+      # runs every VM test with the defaults of lib/vm-test.nix.
       checkArgs = {
         inherit
           self
           inputs
-          pkgs
           lib
           system
           ;
+        pkgs = import ./lib/vm-test.nix { inherit lib; } pkgs;
       };
       discovered = lib.mapAttrs (_: file: import file checkArgs) (
         import ./lib/discover-checks.nix { inherit lib; } ./tests
