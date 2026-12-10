@@ -1,20 +1,22 @@
-# The ravnix interface theme of ONLYOFFICE Desktop Editors, as the attribute
-# set that ./default.nix writes out as JSON into
-# ~/.local/share/onlyoffice/desktopeditors/uithemes/ravnix.json.
+# The ravnix interface theme of ONLYOFFICE Desktop Editors, as an attribute
+# set. Two places read it:
 #
-# Where ONLYOFFICE reads it (9.4.0, desktop-apps win-linux/src/cthemes.cpp):
-# at start it adds every *.json of that directory as a theme. The id and every
-# key of `colors` must match [\w-], and a key left out is the built-in Dark
-# theme's. The same `colors` reach three readers:
-#
-#   - the window around the editors (Qt: tab bar, menus, tooltips, the
-#     download popup), whose 49 keys are desktop-apps
-#     win-linux/res/styles/theme-dark.json;
-#   - the start page (index.html), which writes them out as CSS variables;
-#   - the editors (web-apps), which write every key out as `--key:value`
-#     under `:root .ravnix` and check neither name nor value. So this file
-#     sets more than colors: the radius variables, the font, the shadows and
-#     the icon opacities are CSS variables of the editors too.
+#   - modules/desktop/onlyoffice writes it out as JSON into
+#     ~/.local/share/onlyoffice/desktopeditors/uithemes/ravnix.json. At start
+#     ONLYOFFICE adds every *.json of that directory as a theme (9.4.0,
+#     desktop-apps win-linux/src/cthemes.cpp); the id and every key of
+#     `colors` must match [\w-]. The window around the editors (Qt: tab bar,
+#     menus, tooltips, the download popup; its 49 keys are desktop-apps
+#     win-linux/res/styles/theme-dark.json) and the start page (index.html,
+#     which writes the keys out as CSS variables) take it from there.
+#   - ./default.nix writes `colors` out as CSS variables at the end of each
+#     editor's app.css. The editors would take them from the JSON as well,
+#     but ONLYOFFICE 9.4.0 never applies a local theme that is selected at
+#     start, and when it does, its rule loses to app.css (default.nix says
+#     why). So `colors` holds more than colors: the radius variables, the
+#     font, the shadows and the icon opacities are the editors' variables.
+#     The editors' base is the Night theme (the modern layout and the
+#     two-tone icons); these values go over it.
 #
 # Every color is a role or a state hue of the theme module (docs/style.md):
 # Mantle for the strips that frame the work (the header, the toolbar, the
@@ -26,10 +28,15 @@
 # their own, as ONLYOFFICE gives them one: Word Blue, Spreadsheet Green,
 # Presentation Peach, PDF Red, Diagram Teal.
 #
-# What stays an alpha (listed as an exception in ../apps.nix): the opacity of
-# a disabled control (component-disabled-opacity, disabled-element-opacity)
-# and the mask behind a modal dialog (modal-window-mask-opacity), which would
-# hide the document if it were opaque.
+# The icons take the same roles: the glyph Text, its second tone Subtext1,
+# the highlight the accent (icon-*-primary and -secondary for the SVG icons;
+# ./recolor.py moves the PNG sprites onto the same colors).
+#
+# What stays an alpha (listed as an exception in modules/desktop/apps.nix):
+# the opacity of a disabled control (component-disabled-opacity,
+# disabled-element-opacity) and the mask behind a modal dialog
+# (modal-window-mask-opacity), which would hide the document if it were
+# opaque.
 {
   palette,
   roles,
@@ -107,12 +114,17 @@ in
       "canvas-cell-title-background-hover"
       "canvas-ruler-background"
       "canvas-scroll-thumb"
+      "chb-background-checked-hover"
+      "chb-background-normal-hover"
       "download-item-hover-background"
       "highlight-button-hover"
+      "highlight-category-button-hover"
       "highlight-comment-hover"
       "highlight-header-button-hover"
       "highlight-scroll-track-hover"
       "menu-item-hover-background"
+      "rb-background-checked-hover"
+      "rb-background-normal-hover"
       "tool-button-hover-background"
       "tooltip-border"
     ]
@@ -125,6 +137,7 @@ in
       "canvas-scroll-thumb-pressed"
       "highlight-button-pressed"
       "highlight-button-pressed-hover"
+      "highlight-category-button-pressed"
       "highlight-comment-pressed"
       "highlight-header-button-pressed"
       "highlight-scroll-thumb-hover"
@@ -158,6 +171,7 @@ in
       "download-widget-border"
       "menu-border"
       "menu-separator"
+      "slider-track-background-normal"
       "tab-divider"
       "window-border"
     ]
@@ -173,6 +187,11 @@ in
       "menu-text-item-disabled"
     ]
     // all roles.placeholder [ "text-tertiary" ]
+    # The second tone of a two-tone icon: Subtext1.
+    // all roles.label [
+      "icon-blue-secondary"
+      "icon-gray-secondary"
+    ]
     # Secondary text: Subtext0.
     // all roles.secondary [
       "canvas-anim-pane-timeline-scroller-outline"
@@ -182,10 +201,14 @@ in
       "canvas-scroll-thumb-target-hover"
       "canvas-scroll-thumb-target-pressed"
       "canvas-select-all-icon"
+      "chb-border-checked"
+      "chb-border-normal"
       "download-ghost-button-text-pressed"
       "download-ghost-button-text-pressed-item-hover"
       "download-label-text-info"
       "download-label-text-info-item-hover"
+      "rb-border-checked"
+      "rb-border-normal"
       "text-secondary"
     ]
     # Everything you read, and the glyph of an icon: Text.
@@ -195,13 +218,18 @@ in
       "canvas-high-contrast"
       "canvas-scroll-arrow-hover"
       "canvas-scroll-arrow-pressed"
+      "chb-border-checked-hover"
+      "chb-border-normal-hover"
       "download-ghost-button-text-hover"
       "download-label-text"
+      "icon-gray-primary"
       "icon-normal"
       "icon-normal-pressed"
       "icon-toolbar-header"
       "menu-text"
       "menu-text-item-hover"
+      "rb-border-checked-hover"
+      "rb-border-normal-hover"
       "tab-default-active-text"
       "tab-simple-active-text"
       "text-contrast-background"
@@ -221,8 +249,11 @@ in
         "background-primary-dialog-button"
         "border-button-pressed-focus"
         "border-control-focus"
+        "border-fill-input-focused"
         "border-preview-select"
         "canvas-anim-pane-play-button-fill"
+        "chb-border-checked-focus"
+        "chb-border-normal-focus"
         "download-ghost-button-text"
         "download-progressbar-chunk"
         "highlight-accent-button-hover"
@@ -232,6 +263,14 @@ in
         "highlight-primary-dialog-button-hover"
         "highlight-primary-dialog-button-pressed"
         "highlight-text-select"
+        "icon-blue-primary"
+        "rb-border-checked-focus"
+        "rb-border-normal-focus"
+        "slider-thumb-background-active"
+        "slider-thumb-background-hover"
+        "slider-thumb-background-normal"
+        "slider-thumb-border-normal"
+        "slider-track-background-filled"
         "text-link"
         "text-link-active"
         "text-link-hover"
@@ -255,6 +294,7 @@ in
       "border-error"
       "canvas-anim-pane-effect-bar-exit-fill"
       "canvas-anim-pane-effect-bar-exit-outline"
+      "icon-red"
     ]
     // all palette.green [
       "canvas-anim-pane-effect-bar-entrance-fill"
@@ -306,12 +346,19 @@ in
       "border-radius-list-files-item"
       "border-radius-sidebar-item"
       "border-radius-sidebar-item-icon"
+      "border-radius-toolbar"
       "chb-border-radius"
+      "toolbar-tab-line-radius"
+      "toolbar-tab-radius"
     ]
     # Depth: none. The focus rings drawn as box-shadow stay, as frames.
     // all "none" [
+      "shadow-contrast-popover"
       "shadow-fill-input"
+      "shadow-side-panel"
       "shadow-sidebar-item-pressed"
+      "shadow-toolbar"
+      "shadow-toolbar-style-off"
     ]
     # Icons at full strength: hover is the wash, never an alpha.
     // all "1" [
@@ -324,9 +371,11 @@ in
       "header-component-hover-icon-opacity"
       "header-component-normal-icon-opacity"
     ]
-    # The active toolbar tab is the 2 px marker, not a fill.
+    # The active toolbar tab is the 2 px marker, not a fill, and the editors'
+    # text is the theme's font.
     // {
       toolbar-preferred-tab-style = "line";
+      toolbar-tab-line-height = "2px";
       font-family-base = quotedFont;
       font-family-base-custom = quotedFont;
     };

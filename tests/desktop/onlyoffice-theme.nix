@@ -9,12 +9,12 @@
 #     for an error, the document page white.
 #   - Every value is opaque and from the theme module: a palette color, white
 #     for the page, the font, or one of the few non-colors (0, 1, none, line,
-#     light). No rgba(), no transparent, no hex of ONLYOFFICE's own.
+#     light, 2px). No rgba(), no transparent, no hex of ONLYOFFICE's own.
 #   - Teal as the accent changes the accent's keys and nothing else.
-#   - Nothing is left to the stock Dark theme: every color variable of the
-#     editors' and the start page's dark block in the installed ONLYOFFICE,
-#     and every key of the window's dark theme, is set. An ONLYOFFICE update
-#     that adds a color fails here and names it.
+#   - Nothing is left to a stock theme: every color variable of the
+#     editors' Dark and Night blocks and the start page's dark block in the
+#     installed ONLYOFFICE, and every key of the window's dark theme, is set.
+#     An ONLYOFFICE update that adds a color fails here and names it.
 #   - The activation step runs onlyoffice-select-theme on the user's
 #     DesktopEditors.conf with ravnix.json.
 {
@@ -53,6 +53,8 @@ let
         "none"
         "line"
         "light"
+        # The active toolbar tab's marker.
+        "2px"
         "'${font}'"
       ]
     )
@@ -171,6 +173,8 @@ pkgs.runCommand "desktop-onlyoffice-theme"
     {
       for css in ${installed}/editors/web-apps/apps/*/main/resources/css/app.css; do
         rg -o ':root \.theme-dark,:root \.theme-type-dark\{[^}]*\}' "$css" || true
+        # Night, the base of the editors (packages/onlyoffice).
+        rg -o ':root \.theme-night\{[^}]*\}' "$css" || true
       done
       rg -o '\.theme-dark\{[^}]*\}' ${installed}/index.html
     } | rg -o -- '--[a-z0-9-]+:(#|rgb)' | sed -e 's/^--//' -e 's/:.*//' > stock

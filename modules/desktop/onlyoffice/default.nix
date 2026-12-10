@@ -1,18 +1,20 @@
-# ONLYOFFICE Desktop Editors in the ravnix theme: the interface theme of
-# ./theme.nix, made from the host's roles and accent, and the setting that
-# selects it.
+# ONLYOFFICE Desktop Editors in the ravnix theme, made from the host's roles
+# and accent (packages/onlyoffice/theme.nix):
 #
-#   - The theme is ~/.local/share/onlyoffice/desktopeditors/uithemes/ravnix.json,
-#     a home-manager link. ONLYOFFICE reads that directory only at start, so a
-#     new accent shows after OnlyOffice is restarted.
+#   - The package is packages/onlyoffice: nixpkgs' ONLYOFFICE with the
+#     editors' CSS and icon sprites patched to the theme, since the editors
+#     do not apply the theme file (that package says why). It is built from
+#     the host's roles, so another accent builds it again.
+#   - The theme file is
+#     ~/.local/share/onlyoffice/desktopeditors/uithemes/ravnix.json, a
+#     home-manager link, for the window and the start page. ONLYOFFICE reads
+#     that directory only at start, so a new accent shows after a restart.
 #   - The selection is `UITheme=ravnix.json` in [General] of
 #     ~/.config/onlyoffice/DesktopEditors.conf. ONLYOFFICE writes that file
 #     itself (the last folder, the title bar, the instance port), so it cannot
-#     be a link: an activation step sets the one key at every switch and leaves
-#     every other line alone. Picking another theme in OnlyOffice's settings
-#     holds until the next switch.
-#
-# The package itself is installed by ../apps.nix.
+#     be a link: an activation step sets the one key at every switch and
+#     leaves every other line alone. Picking another theme in OnlyOffice's
+#     settings holds until the next switch.
 {
   config,
   lib,
@@ -21,9 +23,13 @@
 }:
 let
   inherit (config.ravnix) theme;
-  uiTheme = import ./theme.nix { inherit (theme) palette roles font; };
+  uiTheme = import ../../../packages/onlyoffice/theme.nix { inherit (theme) palette roles font; };
 in
 {
+  environment.systemPackages = [
+    (pkgs.ravnix.onlyoffice.override { theme = { inherit (theme) palette roles font; }; })
+  ];
+
   home-manager.sharedModules = [
     (
       { config, lib, ... }:
