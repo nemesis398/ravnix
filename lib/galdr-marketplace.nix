@@ -60,6 +60,7 @@ let
     simplify-changes.input = "galdr-simplify-changes";
     conscience.input = "galdr-conscience";
     ariadne.input = "galdr-ariadne";
+    brokkr.input = "galdr-brokkr";
     diagram.input = "galdr-diagram";
     saga.input = "galdr-saga";
     obsidian = {
