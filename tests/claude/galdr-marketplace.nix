@@ -42,6 +42,7 @@ let
     simplify-changes = tag "galdr-simplify-changes";
     conscience = tag "galdr-conscience";
     ariadne = tag "galdr-ariadne";
+    brokkr = tag "galdr-brokkr";
     diagram = tag "galdr-diagram";
     saga = tag "galdr-saga";
     obsidian = "${own "${inputs.obsidian-skills}/plugins/obsidian"}+${
@@ -78,7 +79,7 @@ pkgs.runCommand "claude-galdr-marketplace"
 
     names=$(jq -c '[.plugins[].name] | sort' "$m")
     [ "$names" = "$(jq -c 'keys | sort' <<<"$expected")" ]
-    check "it lists the fourteen plugins ($names)" $?
+    check "it lists the fifteen plugins ($names)" $?
 
     bad=$(jq -r '.plugins[] | select((.source | type) != "string") | .name' "$m")
     [ -z "$bad" ]

@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1796901841,
-        "narHash": "sha256-K9h7x+/BH+QCK+rH76HgZwGq0FcsEyvsEQU+y9L3Ftw=",
+        "lastModified": 1796908509,
+        "narHash": "sha256-tpVWoWmQffZ7VZ+wJ+bBdaf/qHkiXqK9ksMsH5F4cg4=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "fabad17cdecd480b2b0ecfd501060fd922042e90",
+        "rev": "6fa06763e0c0b3400a32d28ef6b17524a2d9f1af",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.8.1",
+        "ref": "v0.9.0",
         "repo": "galdr",
         "type": "github"
       }
@@ -109,6 +109,23 @@
         "owner": "nemesis398",
         "ref": "v0.1.0",
         "repo": "ariadne",
+        "type": "github"
+      }
+    },
+    "galdr-brokkr": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796907369,
+        "narHash": "sha256-gnRsW9RF6AX60+EMyGCE/IeB5FxpX10Vh+iFvVlVfAY=",
+        "owner": "nemesis398",
+        "repo": "brokkr",
+        "rev": "0566cbfacd272ed5deab5c99361d0c1cabbbbbc4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.0",
+        "repo": "brokkr",
         "type": "github"
       }
     },
@@ -326,6 +343,7 @@
         "galdr": "galdr",
         "galdr-ai-memory": "galdr-ai-memory",
         "galdr-ariadne": "galdr-ariadne",
+        "galdr-brokkr": "galdr-brokkr",
         "galdr-conscience": "galdr-conscience",
         "galdr-conventional-commits": "galdr-conventional-commits",
         "galdr-diagram": "galdr-diagram",

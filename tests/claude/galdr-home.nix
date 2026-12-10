@@ -103,6 +103,7 @@ let
   # In the marketplace, off in the default list: set false, with no @synced entry.
   others = [
     "ariadne"
+    "brokkr"
     "diagram"
     "saga"
   ];
@@ -287,10 +288,10 @@ pkgs.runCommand "claude-galdr-home"
     switch ${two.activationPackage}
     [ $? = 0 ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@galdr")))' "$sf")" = "$want2" ] &&
-      [ "$(jq '[.enabledPlugins | to_entries[] | select(.key | endswith("@galdr")) | select(.value == false)] | length' "$sf")" = 12 ] &&
+      [ "$(jq '[.enabledPlugins | to_entries[] | select(.key | endswith("@galdr")) | select(.value == false)] | length' "$sf")" = 13 ] &&
       [ "$(jq -cS '.enabledPlugins | with_entries(select(.key | endswith("@synced")))' "$sf")" = "$wantSynced" ] &&
       [ "$(jq -r '.enabledPlugins["superpowers@claude-plugins-official"]' "$sf")" = true ]
-    check "a switch with two plugins after eleven sets the twelve others false, and keeps a foreign plugin" $?
+    check "a switch with two plugins after eleven sets the thirteen others false, and keeps a foreign plugin" $?
 
     # Development mode: a checkout that is there.
     mkdir -p "$h/Git/galdr/.claude-plugin"
