@@ -30,9 +30,15 @@ name rather than becoming the accent, and their white page goes dark:
     grey, near white (l >= 0.9)  wash       the page, and the letter on a badge
     grey, middle                 muted      the page's outline
     grey, dark (l < 0.45)        text       a glyph on the page
-    each hue, tints included     red, peach, yellow, green, teal, blue,
-                                 lavender, pink (so a gradient between two
-                                 shades of one hue turns flat)
+    each hue, tints included     the Catppuccin hue nearest to it that
+                                 carries no state (docs/style.md): red Pink,
+                                 orange Flamingo, yellow Rosewater, and Green,
+                                 Teal, Blue, Lavender, Pink; a gradient
+                                 between two shades of one hue turns flat
+
+Named colors in fill, stroke and stop-color attributes (white, black, gray)
+are recolored like their hex value. --check also refuses any named color
+left there and any hex with alpha (#rgba, #rrggbbaa).
 
 A PNG that is not one (some "PNGs" of 9.4.0 are empty files) is skipped and
 named on stderr.
@@ -49,11 +55,17 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 NAMES = [
     "text", "secondary", "canvas", "label", "accent", "wash", "muted",
     "red", "peach", "yellow", "green", "teal", "blue", "lavender", "pink",
+    "flamingo", "rosewater",
 ]
 HEX = re.compile(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])")
+# A color the check refuses outright: a hex with alpha, or a named color in
+# an attribute (`fill="gray"`), which the start page's SVGs use.
+NAMED = {"white": "#ffffff", "black": "#000000", "gray": "#808080", "grey": "#808080"}
+NAMED_ATTR = re.compile(r'(?:fill|stroke|stop-color)="(white|black|gr[ae]y)"')
+ALPHA_HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{4})(?![0-9a-fA-F])")
 # In a .html file: the inline SVG, and the start page's script values of its
 # tiles' labels.
-HTML_REGIONS = re.compile(r'<svg\b.*?</svg>|(?:gradientColor(?:Start|End)|bgColorWinXP):"#[0-9a-fA-F]{3,6}"', re.S)
+HTML_REGIONS = re.compile(r'<svg[\s>].*?</svg>|(?:gradientColor(?:Start|End)|bgColorWinXP):"#[0-9a-fA-F]{3,6}"', re.S)
 
 
 def rgb(hex_color):
@@ -97,9 +109,9 @@ def classify(px, scheme):
     else:
         greys = [(light >= 0.9, "wash"), ((light >= 0.45) & (light < 0.9), "muted"), (light < 0.45, "text")]
         bands = [
-            ((hue >= 345) | (hue < 15), "red"),
-            ((hue >= 15) & (hue < 40), "peach"),
-            ((hue >= 40) & (hue < 75), "yellow"),
+            ((hue >= 345) | (hue < 15), "pink"),
+            ((hue >= 15) & (hue < 40), "flamingo"),
+            ((hue >= 40) & (hue < 75), "rosewater"),
             ((hue >= 75) & (hue < 165), "green"),
             ((hue >= 165) & (hue < 195), "teal"),
             ((hue >= 195) & (hue < 245), "blue"),
@@ -124,7 +136,7 @@ def png(path, lut, allowed, check):
     seen = img[:, :, 3] > 0
     px = img[:, :, :3][seen]
     if check:
-        return report(path, {tuple(p) for p in np.unique(px, axis=0).tolist()} - allowed)
+        return report(path, {str(tuple(p)) for p in np.unique(px, axis=0).tolist()} - {str(c) for c in allowed})
     img[:, :, :3][seen] = lut[classify(px, "icon")]
     Image.fromarray(img, "RGBA").save(path, optimize=True)
     return True
@@ -134,9 +146,15 @@ def svg(path, lut, allowed, check):
     with open(path, encoding="utf-8") as f:
         text = f.read()
     regions = [m.span() for m in HTML_REGIONS.finditer(text)] if path.endswith(".html") else [(0, len(text))]
-    found = [(m.start(), m.end(), m.group(0)) for a, b in regions for m in HEX.finditer(text, a, b)]
+    found = sorted(
+        [(m.start(), m.end(), m.group(0)) for a, b in regions for m in HEX.finditer(text, a, b)]
+        + [(m.start(1), m.end(1), NAMED[m.group(1)]) for a, b in regions for m in NAMED_ATTR.finditer(text, a, b)]
+    )
     if check:
-        return report(path, {tuple(rgb(h)) for _, _, h in found} - allowed)
+        named = [m.group(1) for a, b in regions for m in NAMED_ATTR.finditer(text, a, b)]
+        alpha = [m.group(0) for a, b in regions for m in ALPHA_HEX.finditer(text, a, b)]
+        off = {tuple(rgb(h)) for _, _, h in found} - allowed
+        return report(path, {str(c) for c in off} | set(named) | set(alpha))
     if not found:
         return True
     px = np.array([rgb(h) for _, _, h in found], dtype=np.uint8)

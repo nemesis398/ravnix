@@ -153,7 +153,8 @@ pkgs.runCommand "desktop-onlyoffice-theme"
     is background-accent-button '${roles.accent}'
     is text-inverse '${roles.deepest}'
     is border-error '${palette.red}'
-    is brand-word '${palette.blue}'
+    is brand-word '${roles.accent}'
+    is tab-default-active-text '${roles.deepest}'
     is canvas-content-background white
     is border-radius-button-normal 0
     is font-family-base-custom "'${font}'"

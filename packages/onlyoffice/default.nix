@@ -21,7 +21,9 @@
 #   3. Every box-shadow with a blur is none, vendor-prefixed ones included;
 #      a shadow with no blur and no offset (`0 0 0 1px`) is a frame and
 #      stays.
-#   4. The tips' "New" badge, ONLYOFFICE's blue as a literal, is the accent.
+#   4. The tips' "New" badge, ONLYOFFICE's blue as a literal, is the accent,
+#      and the active sheet's or page's tab (spreadsheet, diagram) gets the
+#      2 px accent marker instead of a 4 px bar in a stock color.
 #   5. The theme's variables (theme.nix) are appended as
 #      `:root .ravnix.theme-type-dark{...}`, whose (0,3,0) beats every stock
 #      theme block whatever the order. The body carries both classes when the
@@ -42,7 +44,9 @@
 # nixpkgs wraps the unpacked .deb (a stdenv.mkDerivation in a `let`) in a
 # buildFHSEnv, and exposes no argument for the inner package. The override
 # hands the file a stdenv whose mkDerivation adds this patch to postInstall,
-# so nixpkgs' wrapper, fonts and libraries stay as they are.
+# so nixpkgs' wrapper, fonts and libraries stay as they are. An assert stops
+# the evaluation when the patch does not reach the inner package, should
+# nixpkgs build it some other way.
 {
   lib,
   stdenv,
@@ -86,6 +90,8 @@ let
         blue
         lavender
         pink
+        flamingo
+        rosewater
         ;
     }
   );
@@ -94,8 +100,11 @@ let
     p.pillow
   ]);
 
-  # Run in $out/share/desktopeditors after nixpkgs' installPhase.
+  # Run in $out/share/desktopeditors after nixpkgs' installPhase. The first
+  # line is the mark the assert below looks for.
+  mark = "# ravnix: the ONLYOFFICE theme patch";
   patch = ''
+    ${mark}
     (
       set -eu
       cd "$out/share/desktopeditors"
@@ -114,6 +123,12 @@ let
       # variable: it becomes the accent (a badge marks place).
       badge='BEGIN { our $blue = sprintf("#%02x%02x%02x", 74, 135, 231) } s/\Q$blue\E(?![0-9a-f])/$n++; "${roles.accent}"/gie'
       shadow='s/(?<![\w-])((?:-[a-z]+-)?box-shadow):([^;}]*)/my ($p, $v) = ($1, $2); ($v =~ m{(?:^|,)\s*(?:inset\s+)?-?[\d.]+(?:px)?\s+-?[\d.]+(?:px)?\s+[1-9][\d.]*px}) ? do { $n++; "$p:none" } : "$p:$v"/ge'
+      # The active sheet's and page's tab is marked by a 4 px inset bar in a
+      # stock color (spreadsheet and diagram editors only): the 2 px marker
+      # in the accent.
+      marker='s/box-shadow:0 4px 0 #[0-9a-fA-F]{6} inset/$n++; "box-shadow:0 2px 0 ${roles.accent} inset"/ge'
+      count editors/web-apps/apps/spreadsheeteditor/main/resources/css/app.css "$marker" marker
+      count editors/web-apps/apps/visioeditor/main/resources/css/app.css "$marker" marker
       for app in documenteditor spreadsheeteditor presentationeditor pdfeditor visioeditor; do
         css=editors/web-apps/apps/$app/main/resources/css/app.css
         count "$css" "$night" night
@@ -137,20 +152,23 @@ let
     )
   '';
 
+  withPatch = attrs: attrs // { postInstall = (attrs.postInstall or "") + "\n" + patch; };
   themedStdenv = stdenv // {
     mkDerivation =
       args:
       stdenv.mkDerivation (
-        args
-        // {
-          postInstall = (args.postInstall or "") + patch;
-        }
+        if lib.isFunction args then finalAttrs: withPatch (args finalAttrs) else withPatch args
       );
   };
+  themed = callPackage "${path}/pkgs/by-name/on/onlyoffice-desktopeditors/package.nix" {
+    stdenv = themedStdenv;
+  };
 in
-(callPackage "${path}/pkgs/by-name/on/onlyoffice-desktopeditors/package.nix" {
-  stdenv = themedStdenv;
-}).overrideAttrs
+# Should nixpkgs build the inner package with anything but stdenv.mkDerivation,
+# the override would be ignored and the stock look would ship without a word.
+assert lib.assertMsg (lib.hasInfix mark (themed.passthru.derivation.postInstall or ""))
+  "packages/onlyoffice: the theme patch did not reach ONLYOFFICE's inner package; nixpkgs' package.nix changed how it builds it";
+themed.overrideAttrs
   (old: {
     passthru = (old.passthru or { }) // {
       inherit

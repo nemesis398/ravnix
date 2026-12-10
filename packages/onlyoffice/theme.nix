@@ -23,10 +23,8 @@
 # panes, the status bar), Base for the canvas, the Surface0 wash for hover,
 # Surface1 for pressed and selected, Surface2 for lines, the accent for focus
 # and place (focus frames, the active tab's marker, the selection, links, the
-# primary button), Crust on an accent fill. The document page stays white: it
-# is the document, not the interface. The four document kinds keep a hue of
-# their own, as ONLYOFFICE gives them one: Word Blue, Spreadsheet Green,
-# Presentation Peach, PDF Red, Diagram Teal.
+# primary button, the active document's tab), Crust on an accent fill. The
+# document page stays white: it is the document, not the interface.
 #
 # The icons take the same roles: the glyph Text, its second tone Subtext1,
 # the highlight the accent (icon-*-primary and -secondary for the SVG icons;
@@ -144,7 +142,6 @@ in
       "highlight-sidebar-item-pressed"
       "tab-close-hover-dark-background"
       "tab-close-hover-light-background"
-      "tab-simple-active-background"
       "tool-button-pressed-background"
     ]
     # Lines: Surface2.
@@ -230,8 +227,6 @@ in
       "menu-text-item-hover"
       "rb-border-checked-hover"
       "rb-border-normal-hover"
-      "tab-default-active-text"
-      "tab-simple-active-text"
       "text-contrast-background"
       "text-normal"
       "text-normal-pressed"
@@ -271,6 +266,7 @@ in
         "slider-thumb-background-normal"
         "slider-thumb-border-normal"
         "slider-track-background-filled"
+        "tab-simple-active-background"
         "text-link"
         "text-link-active"
         "text-link-hover"
@@ -279,6 +275,8 @@ in
     )
     # Text on an accent or a state fill: Crust.
     // all roles.deepest [
+      "tab-default-active-text"
+      "tab-simple-active-text"
       "background-loader"
       "background-scrim"
       "canvas-sheet-view-cell-title-label"
@@ -327,11 +325,13 @@ in
     ]
     # The hue of each document kind.
     // {
-      brand-word = palette.blue;
-      brand-cell = palette.green;
-      brand-slide = palette.peach;
-      brand-pdf = palette.red;
-      brand-draw = palette.teal;
+      # The active document's tab in the title bar is filled with its kind's
+      # brand color; the one fill for where you are is the accent's.
+      brand-word = roles.accent;
+      brand-cell = roles.accent;
+      brand-slide = roles.accent;
+      brand-pdf = roles.accent;
+      brand-draw = roles.accent;
       # The document page: the document's own white.
       canvas-content-background = "white";
       # The ONLYOFFICE word mark on the tab bar, light on a dark frame.

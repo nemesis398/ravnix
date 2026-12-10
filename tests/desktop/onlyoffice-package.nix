@@ -17,7 +17,9 @@
 #     file-type icons and of the start page's inline SVG, is one of the
 #     theme's colors afterwards, and the stock files are not (so the check
 #     can fail).
-#   - The tips' "New" badge is the accent.
+#   - The tips' "New" badge is the accent, and the active sheet's and page's
+#     tab (spreadsheet, diagram) is the 2 px accent marker.
+#   - The start page keeps no blurred shadow either.
 #   - A stock file that no longer holds what a step changes fails the patch
 #     with the step's name, instead of drawing the stock theme.
 { pkgs, lib, ... }:
@@ -91,6 +93,12 @@ pkgs.runCommand "desktop-onlyoffice-package"
       [ "$(tail -n 1 "$css")" = ${lib.escapeShellArg mauve.passthru.block} ] || fail "$app: app.css does not end with the theme's block"
       rg -q '\.tip-header span\{[^}]*${theme.roles.accent}' "$css" || fail "$app: the New badge is not the accent"
     done
+    for app in spreadsheeteditor visioeditor; do
+      rg -q 'box-shadow:0 2px 0 ${theme.roles.accent} inset' $root/editors/web-apps/apps/$app/main/resources/css/app.css \
+        || fail "$app: the active tab's marker is not the 2 px accent"
+    done
+    blurred=$(rg -o 'box-shadow:[^;}]*' $root/index.html | rg '(^|,)\s*(inset\s+)?-?[\d.]+(px)?\s+-?[\d.]+(px)?\s+[1-9]' || true)
+    [ -z "$blurred" ] || fail "start page: shadows left: $(echo "$blurred" | sort -u | head -3)"
     rg -q '\.format-label span\{color:${theme.roles.deepest}' $root/index.html || fail "start page: the tiles' label text is not Crust"
     radii=$(rg -o '(?:^|[;{\s])(?:-[a-z]+-)?border(?:-[a-z]+)*-radius:[^;}]+' $root/index.html | rg -v ':0$' || true)
     [ -z "$radii" ] || fail "start page: radii left: $(echo "$radii" | sort -u | head -5)"
