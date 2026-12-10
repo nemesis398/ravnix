@@ -35,6 +35,21 @@ let
   qtFont = ''"${font},${toString fontSize.ui}"'';
   iconTheme = "Papirus-Dark";
 
+  # The icons catppuccin/nix installs for catppuccin.gtk.icon are nixpkgs'
+  # catppuccin-papirus-folders: a full copy of Papirus, 358,404 entries, with
+  # the folders recolored. Its install phase builds an icon-theme.cache per
+  # theme with gtk3's gtk-update-icon-cache, and then gtk3's setup hook
+  # deletes every one of them before fixup (dontFixup does not stop it).
+  # Without a cache GTK opens every directory of the theme on each start of
+  # an application, and in the test VMs, where each open crosses virtiofs,
+  # that held ghostty's startup past the tests' timeouts. The same package
+  # catppuccin/nix selects, with the accent and flavor it got, keeps its
+  # caches.
+  iconCfg = config.catppuccin.gtk.icon;
+  iconPackage =
+    (pkgs.catppuccin-papirus-folders.override { inherit (iconCfg) accent flavor; }).overrideAttrs
+      { dontDropIconThemeCache = true; };
+
   gtkTheme = {
     name = "catppuccin-mocha-${accent}-standard";
     package = pkgs.catppuccin-gtk.override {
@@ -180,6 +195,11 @@ in
         gtk.enable = true;
         x11.enable = true;
       };
+    })
+
+    # Above catppuccin/nix's own definition, below a host's mkForce.
+    (lib.mkIf (config.catppuccin.enable && iconCfg.enable) {
+      gtk.iconTheme.package = lib.mkOverride 90 iconPackage;
     })
 
     (lib.mkIf config.gtk.enable {
