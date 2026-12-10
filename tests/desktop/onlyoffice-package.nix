@@ -20,10 +20,24 @@
 #   - The tips' "New" badge is the accent, and the active sheet's and page's
 #     tab (spreadsheet, diagram) is the 2 px accent marker.
 #   - The start page keeps no blurred shadow either.
+#   - Documents, spreadsheets and PDFs open in the dark document mode unless
+#     it was switched off: no editor's page asks for "dark" any more, and the
+#     start check no longer needs the theme in the editor's list.
+#   - The dark page is Base, outlined in Surface2, in the word SDK; the PDF
+#     renderer gets it in its own channel order, and a PDF page gets the
+#     outline its view does not draw; the style gallery's previews go
+#     through the dark colors pixel by pixel, and are drawn again when the
+#     document's mode changes.
+#   - Every SDK file carries the helper (dark.js) before its own code, wraps
+#     the dark mode's color functions with it, and has no scroll color built
+#     from one grey level; each patched file still parses.
+#   - The helper itself: a grey level gives back its neutral, white on the
+#     dark page is Base and black is Text, a hue is left to ONLYOFFICE.
 #   - A stock file that no longer holds what a step changes fails the patch
 #     with the step's name, instead of drawing the stock theme.
 { pkgs, lib, ... }:
 let
+  color = import ../../modules/theme/color.nix { inherit lib; };
   stock = "${pkgs.onlyoffice-desktopeditors.passthru.derivation}/share/desktopeditors";
   mauve = pkgs.callPackage ../../packages/onlyoffice { };
   theme = import ../../lib/default-theme.nix { inherit lib; };
@@ -37,6 +51,12 @@ let
     p.numpy
     p.pillow
   ]);
+  sdks = [
+    "word"
+    "cell"
+    "slide"
+    "visio"
+  ];
   apps = [
     "documenteditor"
     "spreadsheeteditor"
@@ -56,18 +76,92 @@ let
       cp ${stock}/$d/css/app.css out/share/desktopeditors/$d/css/
       cp -r ${stock}/$d/img/v2 out/share/desktopeditors/$d/img/
     done
+    for app in ${lib.concatStringsSep " " apps}; do
+      cp ${stock}/editors/web-apps/apps/$app/main/index*.html ${stock}/editors/web-apps/apps/$app/main/app.js out/share/desktopeditors/editors/web-apps/apps/$app/main/
+    done
+    for sdk in ${lib.concatStringsSep " " sdks}; do
+      mkdir -p out/share/desktopeditors/editors/sdkjs/$sdk
+      cp ${stock}/editors/sdkjs/$sdk/sdk-all.js ${stock}/editors/sdkjs/$sdk/sdk-all-min.js out/share/desktopeditors/editors/sdkjs/$sdk/
+    done
     f=editors/web-apps/apps/common/main/resources/img/doc-formats
     mkdir -p out/share/desktopeditors/$f
     cp ${stock}/$f/*.svg out/share/desktopeditors/$f/
     chmod -R u+w out
   '';
   patchScript = p: pkgs.writeText "patch.sh" p.passthru.patch;
+  base = color.channels theme.roles.canvas;
+  baseR = toString (builtins.elemAt base 0);
+  baseG = toString (builtins.elemAt base 1);
+  baseB = toString (builtins.elemAt base 2);
+  # dark.js on its own, with the colors the package hands it, against the
+  # theme's values.
+  helperCheck = pkgs.writeText "helper-check.js" ''
+    globalThis.window = globalThis;
+    window.ravnixColors = ${mauve.passthru.darkColors};
+    require("${../../packages/onlyoffice/dark.js}");
+    const page = ${builtins.toJSON base};
+    const ink = ${builtins.toJSON (color.channels theme.roles.text)};
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const stock = (r, g, b) => ({ x: 255 - r, y: 255 - g, z: 255 - b });
+    const dark = window.ravnixDarkContent(stock);
+    const black = window.ravnixDarkInk(stock);
+    const n = window.ravnixColors.neutrals;
+    const checks = {
+      "white is Base": eq(Object.values(dark(255, 255, 255)), page),
+      "black is Text": eq(Object.values(dark(0, 0, 0)), ink),
+      "the keys stay the SDK's": eq(Object.keys(dark(0, 0, 0)), ["x", "y", "z"]),
+      "a hue is ONLYOFFICE's": eq(dark(255, 0, 0), stock(255, 0, 0)),
+      "near-black is Text": eq(Object.values(black(3, 0, 5)), ink),
+      "a grey is left alone": eq(black(50, 50, 50), stock(50, 50, 50)),
+      "every neutral comes back": n.every((c) => window.ravnixShade(c[0]) === "rgb(" + c.join(",") + ")"),
+      "the red channels differ": new Set(n.map((c) => c[0])).size === n.length,
+      "above Text is Text": window.ravnixShade(255) === "rgb(" + ink.join(",") + ")",
+      "the outline is Surface2": eq(window.ravnixColors.outline, ${builtins.toJSON (color.channels theme.roles.line)}),
+      "the gallery's previews": (() => {
+        // A 2-pixel canvas: white and black. The dark color function is the
+        // wrapped stock one from above (dark), kept as ravnixDarkColor.
+        const make = () => {
+          const data = [255, 255, 255, 255, 0, 0, 0, 255];
+          return { data, width: 2, height: 1,
+            getContext: () => ({ getImageData: () => ({ data }), putImageData() {} }),
+            toDataURL: () => "png:" + data.join(",") };
+        };
+        window.uitheme = { iscontentdark: false, type: "dark" };
+        const light = window.ravnixStyleImage(make());
+        window.uitheme = { iscontentdark: true, type: "dark" };
+        const darkImg = window.ravnixStyleImage(make());
+        return window.ravnixDarkColor === dark
+          && light === "png:255,255,255,255,0,0,0,255"
+          && darkImg === "png:" + page.join(",") + ",255," + ink.join(",") + ",255";
+      })(),
+      "the gallery is built again on a switch": (() => {
+        let handler = null, built = 0;
+        window.Common = { NotificationCenter: { on: (e, f) => { if (e === "contenttheme:dark") handler = f; } } };
+        window.Asc = { editor: { GenerateStyles: () => built++ } };
+        // The listener is set on the first call after Common exists.
+        window.uitheme = { iscontentdark: false, type: "dark" };
+        window.ravnixStyleImage({ toDataURL: () => "" });
+        handler && handler();
+        return built === 1;
+      })(),
+      "a turned page's outline": (() => {
+        const calls = [];
+        const ctx = { save() {}, restore() {}, strokeRect: (...a) => calls.push(a) };
+        window.ravnixPageOutline(ctx, 10, 20, 100, 50, true);
+        window.ravnixPageOutline(ctx, 10, 20, 100, 50, false);
+        return eq(calls[0].slice(2), calls[1].slice(2).reverse()) && calls[0][0] === calls[1][0] + 25;
+      })(),
+    };
+    const bad = Object.keys(checks).filter((k) => !checks[k]);
+    if (bad.length) { console.error("helper: " + bad.join("; ")); process.exit(1); }
+  '';
 in
 pkgs.runCommand "desktop-onlyoffice-package"
   {
     nativeBuildInputs = [
       pkgs.ripgrep
       pkgs.perl
+      pkgs.nodejs
     ];
   }
   ''
@@ -102,6 +196,43 @@ pkgs.runCommand "desktop-onlyoffice-package"
     rg -q '\.format-label span\{color:${theme.roles.deepest}' $root/index.html || fail "start page: the tiles' label text is not Crust"
     radii=$(rg -o '(?:^|[;{\s])(?:-[a-z]+-)?border(?:-[a-z]+)*-radius:[^;}]+' $root/index.html | rg -v ':0$' || true)
     [ -z "$radii" ] || fail "start page: radii left: $(echo "$radii" | sort -u | head -5)"
+
+    # Dark documents by default, in the theme's colors.
+    for app in documenteditor spreadsheeteditor pdfeditor; do
+      html=$root/editors/web-apps/apps/$app/main/index.html
+      rg -qF 'getItem("content-theme")!="light"' "$html" || fail "$app: the dark document mode is not the default"
+    done
+    for app in documenteditor spreadsheeteditor pdfeditor; do
+      js=$root/editors/web-apps/apps/$app/main/app.js
+      rg -qF '"dark"==(' "$js" || fail "$app: at start the dark page still needs the theme in the list"
+      rg -qP 'const \w=\w\[\w\]&&"dark"==\w\[\w\]\.type&&window\.uitheme\.iscontentdark' "$js" && fail "$app: the stock start check is left"
+    done
+    left=$(rg -lF 'getItem("content-theme")=="dark"' $root/editors/web-apps/apps || true)
+    [ -z "$left" ] || fail "pages still light by default: $left"
+    word=$root/editors/sdkjs/word/sdk-all-min.js
+    rg -qP '\{\w+:${baseR},\w+:${baseG},\w+:${baseB}\}' "$word" || fail "word: the dark page is not Base"
+    rg -qP '\{\w+:58,\w+:58,\w+:58\}' "$word" && fail "word: the stock dark page is left"
+    rg -qP 'this\.\w+\?"${theme.roles.line}"' "$word" || fail "word: the dark page's outline is not Surface2"
+    rg -qiP 'this\.\w+\?"#(?:61){3}"' "$word" && fail "word: the stock dark page outline is left"
+    pdfStock=$(rg -oP ',void 0,(\w+)\.(\w+)<<16\|\1\.(\w+)<<8\|\1\.(\w+)\)' ${stock}/editors/sdkjs/word/sdk-all.js || true)
+    pdfNow=$(rg -oP ',void 0,(\w+)\.(\w+)<<16\|\1\.(\w+)<<8\|\1\.(\w+)\)' $root/editors/sdkjs/word/sdk-all.js || true)
+    [ -n "$pdfNow" ] && [ "$pdfNow" != "$pdfStock" ] || fail "word: the PDF page color is not swapped into the renderer's order"
+    rg -qF ';window.ravnixPageOutline(' $root/editors/sdkjs/word/sdk-all.js || fail "word: the PDF pages get no outline"
+    [ "$(rg -oF 'window.ravnixStyleImage(this.canvas)' $root/editors/sdkjs/word/sdk-all.js | wc -l)" = 2 ] || fail "word: the style gallery's previews do not go through the dark colors"
+    for sdk in ${lib.concatStringsSep " " sdks}; do
+      for js in $root/editors/sdkjs/$sdk/sdk-all.js $root/editors/sdkjs/$sdk/sdk-all-min.js; do
+        head -c 200 "$js" | rg -q '^window\.ravnixColors=' || fail "$js: the helper is not at the top"
+        cp "$js" check.js && node --check check.js || fail "$js: does not parse after the patch"
+      done
+      js=$root/editors/sdkjs/$sdk/sdk-all.js
+      rg -qP '"rgb\("\+(\w+)\+","\+\1\+","\+\1\+"\)"' "$js" && fail "$sdk: a scroll color is still one grey level"
+      [ "$(rg -oF 'window.ravnixShade(' "$js" | wc -l)" -ge 7 ] || fail "$sdk: the scroll colors do not go through the helper"
+      rg -qF '=window.ravnixDarkContent(AscCommon.' "$js" || fail "$sdk: the dark colors do not go through the helper"
+    done
+    for sdk in word cell; do
+      rg -qF '=window.ravnixDarkInk(AscCommon.' $root/editors/sdkjs/$sdk/sdk-all.js || fail "$sdk: near-black does not become the ink"
+    done
+    node ${helperCheck} || fail "the helper's colors are wrong"
 
     case ${lib.escapeShellArg mauve.passthru.block} in
       ':root .ravnix.theme-type-dark{'*'--border-control-focus:${theme.roles.accent};'*) ;;

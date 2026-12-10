@@ -101,12 +101,17 @@
 #                     window, the start page and the editors take the roles,
 #                     the accent and the font, square and without shadows, and
 #                     the editors' icons are recolored to Text and the accent.
+#                     Documents, spreadsheets and PDFs open in the dark
+#                     document mode: the page is Base, neutral content runs
+#                     from Base to Text, and the scrollbars take the theme's
+#                     neutrals; the View tab switches a kind back to light.
 #                     What stays OnlyOffice's: it runs through XWayland (its
 #                     bundled Qt has no Wayland plugin) and takes no qt6ct
 #                     palette; a disabled control and the mask behind a dialog
 #                     are alphas; the icons compiled into the binary (the tab
-#                     bar's) and the document page, which is the document's
-#                     white.
+#                     bar's); colored content on the dark page keeps its hue
+#                     with ONLYOFFICE's lightness; presentations have no dark
+#                     mode, so a slide is drawn as designed.
 #   Steam             draws its own skin; Big Picture and the store follow Valve.
 #   Packet Tracer     a Qt application with its own look (and its own Qt).
 #   Bazecor           Electron, light/dark/system only. The keyboard's LEDs are
