@@ -47,12 +47,29 @@ bug this paragraph exists to stop coming back. So a placed window that has since
 vanished from the tree stops counting, the app goes back to unfinished, and the
 replacement gets placed when it appears.
 
+A WINDOW THAT MAPS AFTER THE DEADLINE STILL GOES HOME, WITHOUT THE FOCUS. On a
+slow start (a nested test VM, a first start after an update) the deadline
+passes before an app maps, and that window used to land on whatever workspace
+was current and take the keyboard: the keys typed next went to Obsidian. So an
+app still missing at the deadline is watched on, through Sway's window events
+rather than a poll, so the window is moved within the moment it maps, and the
+watch ends when every such app has placed its window and settled, or after
+LATE_CAP. Moving the focused window to another workspace hands the focus back
+to the window that had it there, so nobody's focus is taken. Sway's
+`for_window` or `no_focus` rules would do it without the watcher, but Sway
+cannot drop a rule again short of a reload, and a rule for the app_id would
+catch every later window of the app too: the permanent rule this script exists
+to avoid (see above). The cost of the watcher: while it runs, a window the user
+opens of an app that is still missing is placed as the late one would be.
+
 Already-running apps are not launched again, so running this by hand just
 re-applies the layout to what is already open.
 """
 
+import codecs
 import json
 import os
+import select
 import subprocess
 import sys
 import time
@@ -64,6 +81,7 @@ SETTLE = 6.0     # keep collecting late windows this long after the last placeme
 #                  launch, so three was not enough margin; this is what the
 #                  final focus switch waits for, roughly ten seconds all told.
 POLL = 0.1
+LATE_CAP = 300.0  # after DEADLINE, watch this long for an app still missing
 
 LOG = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "sway-session-layout.log"
 
@@ -219,7 +237,98 @@ def place_pass(apps, placed, enforce_order):
     return moved
 
 
+def subscribe():
+    """Sway's window events, as a running `swaymsg -t subscribe -m`, or None."""
+    try:
+        return subprocess.Popen(
+            ["swaymsg", "-t", "subscribe", "-m", '["window"]'],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as err:
+        log(f"no window events, late windows stay where they map: {err}")
+        return None
+
+
+def events(stream, until):
+    """Yield each event of the stream as a dict, until the stream ends or
+    until() returns a time that has passed. swaymsg prints one JSON object per
+    event, on one line or spread over several, so the objects are cut out of
+    the bytes as they arrive. Yields None when the time is up, to let the
+    caller look again."""
+    fd = stream.stdout.fileno()
+    text = codecs.getincrementaldecoder("utf-8")("replace")
+    decoder = json.JSONDecoder()
+    buf = ""
+    while True:
+        wait = until() - time.monotonic()
+        if wait <= 0:
+            yield None
+            continue
+        ready, _, _ = select.select([fd], [], [], wait)
+        if not ready:
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return
+        buf += text.decode(chunk)
+        while True:
+            buf = buf.lstrip()
+            try:
+                event, end = decoder.raw_decode(buf)
+            except json.JSONDecodeError:
+                break  # not complete yet
+            buf = buf[end:]
+            if isinstance(event, dict):
+                yield event
+        if len(buf) > 1 << 20:
+            buf = ""  # no event is this long: garbage, not a half event
+
+
+def place_late(apps, placed, stream):
+    """Place the windows of the apps still missing at the deadline as they map.
+    An app is watched until SETTLE after its first late window (a window it
+    swaps in, or a second vault window, goes home too), an app that never maps
+    until LATE_CAP. The stream was opened before the deadline's last pass, so a
+    window that mapped in between is in it."""
+    pending = {app["app_id"]: app for app in apps if not app["placed"]}
+    cap = time.monotonic() + LATE_CAP
+    settle = {}  # app_id: when its watch ends, once a late window is placed
+    log(f"watching up to {LATE_CAP:.0f}s more for late windows of: {', '.join(pending)}")
+
+    def until():
+        return min([cap, *settle.values()])
+
+    for event in events(stream, until):
+        now = time.monotonic()
+        for app_id in [a for a, end in settle.items() if end <= now]:
+            del pending[app_id], settle[app_id]
+        if not pending or now >= cap:
+            break
+        if event is None or event.get("change") != "new":
+            continue
+        container = event.get("container") or {}
+        app = pending.get(container.get("app_id"))
+        con_id = container.get("id")
+        if app is None or con_id is None or con_id in placed:
+            continue
+        sway(f"[con_id={con_id}] move container to workspace number {app['ws']}")
+        log(f"{app['app_id']}: late con_id {con_id} -> workspace {app['ws']}")
+        placed.add(con_id)
+        app["placed"].append(con_id)
+        settle[app["app_id"]] = time.monotonic() + SETTLE
+    stream.terminate()
+    stream.wait()
+    missing = [app_id for app_id in pending if app_id not in settle]
+    if missing:
+        log(f"stopped watching, no window appeared for: {', '.join(missing)}")
+    log("late watch over")
+
+
 def place(apps):
+    """Place the apps' windows until all are settled or DEADLINE. Returns the
+    placed con_ids, and a window event stream when an app is still missing."""
     placed = set()
     started = time.monotonic()
     last_move = started
@@ -230,7 +339,7 @@ def place(apps):
             time.monotonic() - last_move >= SETTLE
         )
         if settled:
-            return
+            return placed, None
         if time.monotonic() - started >= DEADLINE:
             break
         time.sleep(POLL)
@@ -238,10 +347,18 @@ def place(apps):
     # Deadline. Something never showed a window - most likely an app that puts
     # up an error dialog under a DIFFERENT app_id when it fails to start. Stop enforcing the order so an app is not held back
     # forever by one that is never coming, then report what is missing.
+    # The events are subscribed to first, so no window falls between this
+    # last pass and the late watch.
+    stream = subscribe()
     place_pass(apps, placed, enforce_order=False)
     missing = [app["app_id"] for app in apps if not app["placed"]]
-    if missing:
-        log(f"gave up after {DEADLINE:.0f}s, no window appeared for: {', '.join(missing)}")
+    if not missing:
+        if stream:
+            stream.terminate()
+            stream.wait()
+        return placed, None
+    log(f"gave up after {DEADLINE:.0f}s, no window appeared for: {', '.join(missing)}")
+    return placed, stream
 
 
 def group(tab):
@@ -279,12 +396,14 @@ def main():
     log(f"placing {len(apps)} app(s)")
 
     launch(apps)
-    place(apps)
+    placed, stream = place(apps)
     if tab:
         group(tab)
     if focus:
         sway(f"workspace number {focus}")
         log(f"focus -> workspace {focus}")
+    if stream:
+        place_late(apps, placed, stream)
 
 
 if __name__ == "__main__":
