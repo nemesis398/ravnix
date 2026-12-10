@@ -532,9 +532,15 @@ pkgs.testers.runNixOSTest {
 
       with subtest("the main key opens herdr, Local first, a shell on huginn"):
           as_user(huginn, "systemctl --user is-active herdr-server.service")
-          # The layout's own ghostty window is placed, or given up on, before
-          # the windows are counted; one of its that maps late is not new.
-          until("the session layout's ghostty", lambda: layout_cons(GHOSTTY) or GHOSTTY in given_up())
+          # The layout's own ghostty runs a ravnix-terminal too. Its window
+          # can map after the layout's deadline, with the late watch, so the
+          # windows and wrappers are counted only once it is placed and its
+          # wrapper runs; else it is taken for the main key's.
+          until(
+              "the session layout's ghostty and its ravnix-terminal",
+              lambda: len(layout_cons(GHOSTTY)) >= 1 and len(pids(CLIENTS)) >= 1,
+              120,
+          )
           before = windows()
           clients = pids(CLIENTS)
           huginn.send_key("meta_l-ret")
