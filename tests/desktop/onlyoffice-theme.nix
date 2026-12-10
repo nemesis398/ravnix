@@ -154,7 +154,11 @@ pkgs.runCommand "desktop-onlyoffice-theme"
     is text-inverse '${roles.deepest}'
     is border-error '${palette.red}'
     is brand-word '${roles.accent}'
-    is tab-default-active-text '${roles.deepest}'
+    # The shell's tab titles (an unreadable Crust here was a real defect):
+    # the tab in front is brand-* with text-inverse, the others Text on Base.
+    is tab-simple-active-text '${roles.text}'
+    is tab-simple-active-background '${roles.canvas}'
+    is tab-default-active-text '${roles.text}'
     is canvas-content-background white
     is border-radius-button-normal 0
     is font-family-base-custom "'${font}'"

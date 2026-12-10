@@ -97,6 +97,9 @@ in
       "menu-background"
       "tab-active-background"
       "tab-default-active-background"
+      # The shell's tab of a document that is not in front (seen in 9.4.0,
+      # despite the name); the one in front is brand-* with text-inverse.
+      "tab-simple-active-background"
       "tool-button-active-background"
       "tool-button-background"
       "tooltip-background"
@@ -227,6 +230,9 @@ in
       "menu-text-item-hover"
       "rb-border-checked-hover"
       "rb-border-normal-hover"
+      # On their tab-*-active-background, Base: the shell's tab titles.
+      "tab-default-active-text"
+      "tab-simple-active-text"
       "text-contrast-background"
       "text-normal"
       "text-normal-pressed"
@@ -266,7 +272,6 @@ in
         "slider-thumb-background-normal"
         "slider-thumb-border-normal"
         "slider-track-background-filled"
-        "tab-simple-active-background"
         "text-link"
         "text-link-active"
         "text-link-hover"
@@ -275,8 +280,6 @@ in
     )
     # Text on an accent or a state fill: Crust.
     // all roles.deepest [
-      "tab-default-active-text"
-      "tab-simple-active-text"
       "background-loader"
       "background-scrim"
       "canvas-sheet-view-cell-title-label"
