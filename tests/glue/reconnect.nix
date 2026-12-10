@@ -207,6 +207,7 @@ pkgs.testers.runNixOSTest {
     { nodes, ... }:
     ''
       import json
+      import re
       import shlex
       import time
 
@@ -237,11 +238,18 @@ pkgs.testers.runNixOSTest {
           print("--- " + what + ": muninn ---")
           print(as_user(muninn, "herdr session list; herdr pane list; ss -tnp; cat ~/marks", check=False)[1])
           huginn.screenshot(what.replace(" ", "-"))
-          print("--- " + what + ": Sway's focus is on " + repr(focused()) + ", the main key's window is " + str(MAIN) + " ---")
           print("--- " + what + ": the focused window shows ---")
           print(screen())
           print("--- " + what + ": herdr's client log on huginn ---")
           print(as_user(huginn, "tail -n 60 ~/.config/herdr/herdr-client.log", check=False)[1])
+          # Last and caught: with Sway gone, swaymsg fails, and the rest of
+          # the diagnosis is what tells why.
+          try:
+              where = repr(focused())
+          except Exception as err:
+              where = "unknown, Sway did not answer (" + str(err).strip()[:200] + ")"
+          print("--- " + what + ": Sway's focus is on " + where + ", the main key's window is " + str(MAIN) + " ---")
+          print("--- " + what + ": " + guard_report() + " ---")
 
 
       # Every polled wait allows SLACK times its time (the maintainer,
@@ -296,22 +304,66 @@ pkgs.testers.runNixOSTest {
           return node.get("id"), node.get("app_id"), node.get("name")
 
 
+      def layout_log():
+          """The session layout's log, read by its path."""
+          return huginn.execute("cat /run/user/" + uid(huginn) + "/sway-session-layout.log")[1]
+
+
+      def given_up():
+          """The app_ids the session layout's log names as given up at its deadline."""
+          found: set[str] = set()
+          for line in layout_log().splitlines():
+              m = re.search(r"gave up after \S+, no window appeared for: (.*)$", line)
+              if m:
+                  found.update(app_id.strip() for app_id in m.group(1).split(","))
+          return found
+
+
+      def layout_cons(app_id):
+          """The con ids of an app's windows that the session layout's log names as placed."""
+          pattern = r"\b" + re.escape(app_id) + r": (?:late )?con_id (\d+)\b"
+          return {int(con) for con in re.findall(pattern, layout_log())}
+
+
+      GHOSTTY = "com.mitchellh.ghostty"
+
       # The con id of the main key's window, which every key below is meant for.
       MAIN = None
+
+      # How often the focus guard took the focus back, by the app_id that had it.
+      REFOCUSED: dict[str, int] = {}
 
 
       def focus_main():
           """Before keys meant for the main key's window: Sway's focus is on it.
-          In the nested VM the session layout can give up on its apps before
-          their windows map (30 s); a window that maps later, Obsidian's,
-          lands unplaced on the current workspace and takes the focus, and
-          every key typed after that goes to it, not to herdr."""
+          In the nested VM the session layout can give up on an app at its
+          30 s deadline. A window of that app that maps later is moved to the
+          app's workspace without the focus, unless that is the workspace
+          shown (ghostty's, 2), where it keeps the focus. Only from a window of
+          an app the layout gave up on does the guard take the focus back; any
+          other window with the focus fails the test."""
           now = focused()
           if now[0] == MAIN:
               return
-          print("the focus is on " + repr(now) + ", not on the main key's window " + str(MAIN) + ": focusing it")
+          allowed = given_up()
+          if now[1] not in allowed:
+              diagnose("the focus guard")
+              raise AssertionError(
+                  "the focus is on " + repr(now) + ", not on the main key's window " + str(MAIN)
+                  + ", and the session layout gave up only on " + repr(sorted(allowed))
+              )
+          REFOCUSED[now[1]] = REFOCUSED.get(now[1], 0) + 1
+          print("the focus guard: a window of " + now[1] + ", which the session layout gave up on, has the focus " + repr(now) + ": focusing the main key's window " + str(MAIN))
           swaymsg("'[con_id=" + str(MAIN) + "] focus'")
           until("the main key's window to have the focus", lambda: focused()[0] == MAIN)
+
+
+      def guard_report():
+          if not REFOCUSED:
+              return "the focus guard never fired"
+          return "the focus guard fired " + str(sum(REFOCUSED.values())) + " time(s), from: " + ", ".join(
+              app_id + " " + str(n) + "x" for app_id, n in sorted(REFOCUSED.items())
+          )
 
 
       def windows():
@@ -474,17 +526,28 @@ pkgs.testers.runNixOSTest {
           # workspace 2; only then is the focus where a key puts it.
           until(
               "the session layout",
-              lambda: "focus -> workspace 2" in as_user(huginn, "cat $XDG_RUNTIME_DIR/sway-session-layout.log 2>/dev/null || true"),
+              lambda: "focus -> workspace 2" in layout_log(),
               120,
           )
 
       with subtest("the main key opens herdr, Local first, a shell on huginn"):
           as_user(huginn, "systemctl --user is-active herdr-server.service")
+          # The layout's own ghostty window is placed, or given up on, before
+          # the windows are counted; one of its that maps late is not new.
+          until("the session layout's ghostty", lambda: layout_cons(GHOSTTY) or GHOSTTY in given_up())
           before = windows()
           clients = pids(CLIENTS)
           huginn.send_key("meta_l-ret")
-          until("a new window of the main key", lambda: len(windows() - before) == 1)
-          (MAIN,) = windows() - before
+          new: set[int] = set()
+
+          def a_new_window():
+              new.clear()
+              new.update(windows() - before - layout_cons(GHOSTTY))
+              return len(new) >= 1
+
+          until("a new window of the main key", a_new_window)
+          assert len(new) == 1, "more than one new window after the main key: " + repr(new)
+          (MAIN,) = new
           until("its ravnix-terminal", lambda: len(pids(CLIENTS) - clients) == 1)
 
           def local_answers():
@@ -638,5 +701,7 @@ pkgs.testers.runNixOSTest {
               return as_user(huginn, "cat ~/localmark 2>/dev/null || true").strip() == "huginn bash"
 
           until("the shell to answer", answers, 30)
+
+      print(guard_report())
     '';
 }

@@ -36,8 +36,9 @@ let
   iconTheme = "Papirus-Dark";
 
   # The icons catppuccin/nix installs for catppuccin.gtk.icon are nixpkgs'
-  # catppuccin-papirus-folders: a full copy of Papirus, 358,404 entries, with
-  # the folders recolored. Its install phase builds an icon-theme.cache per
+  # catppuccin-papirus-folders: a full copy of Papirus with the folders
+  # recolored (`find` counts 125,275 entries in the default build, 1,075,279
+  # with `find -L`, which follows its symlinks). Its install phase builds an icon-theme.cache per
   # theme with gtk3's gtk-update-icon-cache, and then gtk3's setup hook
   # deletes every one of them before fixup (dontFixup does not stop it).
   # Without a cache GTK opens every directory of the theme on each start of
