@@ -62,6 +62,37 @@ let
     compiler-rt-libc.dev
   ];
 
+  # The C libraries that the odin a user types links against, for Odin's
+  # vendor collection (vendor:curl, vendor:zlib) and for `foreign import
+  # "system:NAME"`. To add one, append its package here; its lib directory
+  # then reaches every odin build and odin run.
+  vendorLibs = [
+    pkgs.curl
+    pkgs.zlib
+  ];
+
+  # The odin of the workbench: the pinned odin, with the lib directory of
+  # each of vendorLibs on the linker's search path. Odin links through the
+  # clang wrapper on its PATH, and that wrapper reads its linker flags only
+  # from NIX_LDFLAGS with its suffix salt (x86_64_unknown_linux_gnu here);
+  # stdenv's setup hook, not the wrapper, turns a plain NIX_LDFLAGS into it.
+  # The wrapper hands each -L/... on to ld-wrapper, which adds the directory
+  # to the rpath when a -l flag uses a library in it, so the binary finds the
+  # library again with no LD_LIBRARY_PATH. --suffix keeps what a dev shell
+  # already set. buildOdinTool keeps the plain odin, so a tool's package
+  # links nothing it does not name.
+  odinDev = pkgs.symlinkJoin {
+    name = "${odin.name}-vendor-libs";
+    paths = [ odin ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram "$out/bin/odin" --suffix ${lib.escapeShellArg "NIX_LDFLAGS_${pkgs.llvmPackages.clang.suffixSalt}"} ' ' ${
+        lib.escapeShellArg (lib.concatMapStringsSep " " (p: "-L${lib.getLib p}/lib") vendorLibs)
+      }
+    '';
+    inherit (odin) meta;
+  };
+
   # How long a test run may take before the check fails, in seconds; the
   # environment variable ODIN_TOOL_TESTS_TIMEOUT overrides it.
   testTimeoutSeconds = 600;
@@ -310,6 +341,8 @@ in
 {
   inherit
     odin
+    odinDev
+    vendorLibs
     toolchain
     callgrind
     testRunner

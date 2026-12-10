@@ -26,7 +26,17 @@
 let
   me = import ../../templates/default/me.nix;
   user = me.ravnix.user;
-  odin = (import ../../lib/odin.nix { inherit pkgs lib; }).odin;
+  inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odinDev;
+
+  # A program that links a C library of Odin's vendor collection, as the
+  # user's own code does: odin build must find libcurl, and the binary must
+  # find it again at run time without LD_LIBRARY_PATH.
+  curlVersion = pkgs.writeTextDir "curl-version/main.odin" ''
+    package main
+    import "core:fmt"
+    import "vendor:curl"
+    main :: proc() { fmt.println(curl.version()) }
+  '';
 
   # An rbw whose vault is locked while ~/rbw-locked exists, and otherwise
   # answers every item with a value made from its name. It records each
@@ -336,7 +346,13 @@ pkgs.testers.runNixOSTest (
 
         with subtest("there is one Odin, the one the tools are built with"):
             resolved = as_user("readlink -f $(command -v odin)").strip()
-            assert resolved.startswith("${odin}/"), resolved
+            assert resolved.startswith("${odinDev}/"), resolved
+
+        with subtest("odin links a vendor library, and the binary finds it at run time"):
+            as_user("cp -r ${curlVersion}/curl-version ~ && chmod -R u+w ~/curl-version")
+            as_user("cd ~/curl-version && odin build . -out:curl-version")
+            out = as_user("LD_LIBRARY_PATH= ~/curl-version/curl-version").strip()
+            assert out.startswith("libcurl/"), out
 
         with subtest("sshd runs, takes no password, and lets root in with a key only"):
             machine.wait_for_unit("sshd.service")

@@ -4,7 +4,9 @@
 # the common module. Nothing of the laptop's graphical side is installed.
 #
 # There is one Odin: the one lib/odin.nix builds ravnix's tools with, so the
-# compiler the user types is the compiler the tools were tested with.
+# compiler the user types is the compiler the tools were tested with. The user
+# gets it as odinDev, which also links the C libraries of lib/odin.nix's
+# vendorLibs (curl, zlib), so vendor:curl builds with no Nix shell.
 #
 # Podman keeps its images and containers in the user's home directory, so on
 # the OCI form they live on the home volume. There is no `docker` command on
@@ -18,7 +20,7 @@
 }:
 let
   user = config.ravnix.user.username;
-  inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odin;
+  inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odinDev;
 in
 {
   virtualisation.podman.enable = true;
@@ -30,6 +32,6 @@ in
     pkgs.rustc
     pkgs.gcc
     pkgs.go
-    odin
+    odinDev
   ];
 }
