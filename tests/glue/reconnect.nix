@@ -198,7 +198,7 @@ pkgs.testers.runNixOSTest {
       ];
       virtualisation = {
         qemu.options = [ "-vga none -device virtio-gpu-pci,bus=pcie.0,addr=0x10" ];
-        cores = 2;
+        cores = 4;
         memorySize = 3072;
       };
     };
