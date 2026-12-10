@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for vault-check's unresolved-link handling, its run of the AI memory
-# lint, and the link checks' exemption of AI/specs and AI/plans.
+# lint, the link checks' exemption of AI/specs and AI/plans, and its check of
+# names Windows cannot hold.
 #
 # Why a stub harness rather than a run against the real vault: the check that
 # matters here rides on the Obsidian CLI, which answers about whatever vault the
@@ -422,6 +423,113 @@ else ok "$CASE"; fi
 CASE="a link from an ordinary note still flags a stub"
 run 2026-W33 "" stub_linked_from_note
 if   has_not "^WARN  *stub note with inbound links: ./Stub.md"; then bad "the stub has to be reported"
+else ok "$CASE"; fi
+
+# --- names Windows cannot hold ----------------------------------------------
+# The vault syncs to Windows, and a name Windows refuses breaks the sync for
+# that file. Every file and folder counts, dot-folders too, .git alone aside.
+
+note_at() {
+  mkdir -p "$SB/vault/$(dirname -- "$1")"
+  printf '# Note\n\nlinks to [[One]]\n' > "$SB/vault/$1"
+}
+
+name_with_a_colon() { note_at 'Git: Cheat Sheet.md'; }
+
+# The other seven, one note each, and one folder.
+names_with_each_character() {
+  local c
+  for c in '<' '>' '"' "\\" '|' '?' '*'; do note_at "Note ${c} here.md"; done
+  note_at 'Draft|old/Inside.md'
+}
+
+# A newline and a tab: the report must stay one line per name.
+names_with_control_characters() {
+  note_at $'Line\nbreak.md'
+  note_at $'Tab\there.md'
+}
+
+names_ending_in_a_space_or_a_dot() {
+  note_at 'Folder /Inside.md'
+  note_at 'Trailing.md '
+  note_at 'Version 1./Inside.md'
+  note_at 'Ends in a dot.'
+}
+
+reserved_device_names() {
+  note_at 'con.md'
+  note_at 'AUX'
+  note_at 'Lpt9.tar.gz'
+  mkdir -p "$SB/vault/.obsidian/nul"
+}
+
+# Names that look close and are fine: an en dash and umlauts, device names
+# with a suffix, a dot inside. Bad names under .git are git's own business.
+names_windows_accepts() {
+  note_at 'Git – Cheat Sheet.md'
+  note_at 'Übungen für die Prüfung – Größe.md'
+  note_at 'CONSOLE.md'
+  note_at 'COM10.md'
+  note_at 'COM0.md'
+  note_at 'v1.2 notes.md'
+  note_at '.obsidian/plugins/a.b/main.js'
+  mkdir -p "$SB/vault/.git/refs/heads/a:b" "$SB/vault/sub/.git/con"
+  : > "$SB/vault/.git/refs/heads/a:b/x "
+}
+
+windows_errors() { printf '%s\n' "$OUT" | grep -c '^ERROR  *name Windows cannot hold: '; }
+has_f() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
+
+CASE="a colon in a note name is an ERROR that names the note and how to rename it"
+run 2026-W33 "" name_with_a_colon
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif ! has_f "ERROR  name Windows cannot hold: 'Git: Cheat Sheet.md' (holds ':'); rename a note with obsidian rename, never with mv"; then bad "the note, the character and the way to rename it have to be named"
+elif [ "$(windows_errors)" -ne 1 ]; then bad "expected one such ERROR, got $(windows_errors)"
+elif ! has_f "1 error(s)"; then bad "the name has to count as one error"
+else ok "$CASE"; fi
+
+CASE="each of < > \" \\ | ? * is an ERROR, in a file or a folder name"
+run 2026-W33 "" names_with_each_character
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif [ "$(windows_errors)" -ne 8 ]; then bad "expected 8 such ERRORs, got $(windows_errors)"
+elif ! has_f "'Note \\ here.md' (holds '\\')"; then bad "the backslash has to be named"
+elif ! has_f "'Note \" here.md' (holds '\"')"; then bad "the quote has to be named"
+elif ! has_f "'Draft|old' (holds '|')"; then bad "the folder has to be named"
+elif has_f "'Draft|old/Inside.md'"; then bad "only the folder is at fault, not the note inside it"
+else ok "$CASE"; fi
+
+CASE="a control character is an ERROR, shown escaped on one line"
+run 2026-W33 "" names_with_control_characters
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif [ "$(windows_errors)" -ne 2 ]; then bad "expected 2 such ERRORs, got $(windows_errors)"
+elif ! has_f "'Line\\x0abreak.md' (holds a control character)"; then bad "the newline has to be shown as \\x0a"
+elif ! has_f "'Tab\\x09here.md' (holds a control character)"; then bad "the tab has to be shown as \\x09"
+else ok "$CASE"; fi
+
+CASE="a name that ends in a space or a dot is an ERROR"
+run 2026-W33 "" names_ending_in_a_space_or_a_dot
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif [ "$(windows_errors)" -ne 4 ]; then bad "expected 4 such ERRORs, got $(windows_errors)"
+elif ! has_f "'Folder ' (ends in a space)"; then bad "the folder has to be named"
+elif ! has_f "'Trailing.md ' (ends in a space)"; then bad "the file has to be named"
+elif ! has_f "'Version 1.' (ends in a dot)"; then bad "the folder has to be named"
+elif ! has_f "'Ends in a dot.' (ends in a dot)"; then bad "the file has to be named"
+else ok "$CASE"; fi
+
+CASE="a reserved device name is an ERROR, in any case, with or without an extension"
+run 2026-W33 "" reserved_device_names
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif [ "$(windows_errors)" -ne 4 ]; then bad "expected 4 such ERRORs, got $(windows_errors)"
+elif ! has_f "'con.md' (is the device name CON)"; then bad "con.md has to be named"
+elif ! has_f "'AUX' (is the device name AUX)"; then bad "AUX has to be named"
+elif ! has_f "'Lpt9.tar.gz' (is the device name LPT9)"; then bad "Lpt9.tar.gz has to be named"
+elif ! has_f "'.obsidian/nul' (is the device name NUL)"; then bad "a dot-folder syncs too"
+else ok "$CASE"; fi
+
+CASE="an en dash, umlauts and names close to a device name pass, and .git is not read"
+run 2026-W33 "" names_windows_accepts
+if   [ "$RC" -ne 0 ]; then bad "expected exit 0, got $RC"
+elif has "Windows cannot hold"; then bad "none of these names is refused by Windows"
 else ok "$CASE"; fi
 
 # --- where the vault and the baseline come from -----------------------------

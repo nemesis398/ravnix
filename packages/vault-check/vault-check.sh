@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # vault-check — deterministic health check for the Obsidian vault.
 # Companion to `machine-facts`: this finds, an agent judges.
-# ERROR (exit 1): breaks the linking model. WARN: worth a look. INFO: expected.
+# ERROR (exit 1): breaks the linking model, or a file name Windows cannot hold
+# (the vault syncs to Windows). WARN: worth a look. INFO: expected.
 #
 # Tests: tests/vault-check.test.sh in this package (the check bin-vault-check).
 # They stub the Obsidian CLI and date(1), so the unresolved-link check can be
@@ -92,6 +93,48 @@ dupes=$(note_files -not -name 'AGENTS.md' -not -name 'CLAUDE.md' -printf '%f\n' 
 if [ -n "$dupes" ]; then
   while IFS= read -r d; do err "duplicate basename: $d"; done <<< "$dupes"
 fi
+
+# --- ERROR: names Windows cannot hold --------------------------------------
+# The vault syncs through Nextcloud to Windows (and the iPhone), and a file or
+# folder whose name Windows refuses breaks the sync. Windows refuses:
+#   a character among < > : " \ | ? * , or a control character (0x00-0x1F);
+#   a name that ends in a space or a dot;
+#   a device name, in any case, with or without an extension: CON, PRN, AUX,
+#   NUL, COM1-COM9, LPT1-LPT9 (con.md and Lpt9.tar.gz alike).
+# Every file and folder counts, dot-folders too, since they sync as well; only
+# .git is left out, at any depth. Each name is its own ERROR, named by its path
+# relative to the vault; a folder is named once, not once per file inside it.
+# The awk runs byte-wise (LC_ALL=C), so an en dash or an umlaut never matches
+# a class, and it shows a control character as \xHH, so a newline in a name
+# cannot split the report.
+while IFS=$'\t' read -r p why; do
+  err "name Windows cannot hold: '$p' ($why); rename a note with obsidian rename, never with mv"
+done < <(find . -mindepth 1 -name .git -prune -o -printf '%P\0' | LC_ALL=C awk '
+  BEGIN {
+    RS = "\0"
+    for (i = 1; i < 32; i++) ctl[sprintf("%c", i)] = sprintf("\\x%02x", i)
+    nbad = split("< > : \" \\ | ? *", bad, " ")
+  }
+  {
+    n = $0; sub(/.*\//, "", n)
+    why = ""
+    for (i = 1; i <= nbad; i++)
+      if (index(n, bad[i])) why = why ", holds '\''" bad[i] "'\''"
+    if (n ~ /[\001-\037]/) why = why ", holds a control character"
+    if (n ~ / $/)  why = why ", ends in a space"
+    if (n ~ /\.$/) why = why ", ends in a dot"
+    if (toupper(n) ~ /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/) {
+      dev = toupper(n); sub(/\..*/, "", dev)
+      why = why ", is the device name " dev
+    }
+    if (why == "") next
+    shown = ""
+    for (i = 1; i <= length($0); i++) {
+      c = substr($0, i, 1)
+      shown = shown ((c in ctl) ? ctl[c] : c)
+    }
+    print shown "\t" substr(why, 3)
+  }')
 
 # --- the link checks skip AI/specs/ and AI/plans/ ---------------------------
 # Plans quote forbidden forms and placeholder links as examples, and they are
