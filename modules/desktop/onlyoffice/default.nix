@@ -17,18 +17,17 @@
 #     settings holds until the next switch.
 {
   config,
-  lib,
   pkgs,
   ...
 }:
 let
   inherit (config.ravnix) theme;
-  uiTheme = import ../../../packages/onlyoffice/theme.nix { inherit (theme) palette roles font; };
+  # The file and the package's CSS come from one evaluation of the theme.
+  onlyoffice = pkgs.ravnix.onlyoffice.override { theme = { inherit (theme) palette roles font; }; };
+  inherit (onlyoffice.passthru) uiTheme;
 in
 {
-  environment.systemPackages = [
-    (pkgs.ravnix.onlyoffice.override { theme = { inherit (theme) palette roles font; }; })
-  ];
+  environment.systemPackages = [ onlyoffice ];
 
   home-manager.sharedModules = [
     (
