@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1796847010,
-        "narHash": "sha256-txbTlEIjU1U5PeNVgoCDEoDQXDdi3Iqj6SyN6gH94iA=",
+        "lastModified": 1796901841,
+        "narHash": "sha256-K9h7x+/BH+QCK+rH76HgZwGq0FcsEyvsEQU+y9L3Ftw=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "fc0815016aa8f14835863e129476c364a91c5dea",
+        "rev": "fabad17cdecd480b2b0ecfd501060fd922042e90",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.7.0",
+        "ref": "v0.8.1",
         "repo": "galdr",
         "type": "github"
       }
@@ -92,6 +92,23 @@
         "owner": "nemesis398",
         "ref": "v0.2.1",
         "repo": "ai-memory",
+        "type": "github"
+      }
+    },
+    "galdr-ariadne": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796845262,
+        "narHash": "sha256-RbGXiTcKsyRFHfPl/NG0ulMsrXb+kuyXq7YH4rq2j4U=",
+        "owner": "nemesis398",
+        "repo": "ariadne",
+        "rev": "b183ac383523db86bc26cb47362ebaec8df73d3f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nemesis398",
+        "ref": "v0.1.0",
+        "repo": "ariadne",
         "type": "github"
       }
     },
@@ -217,16 +234,16 @@
     "galdr-saga": {
       "flake": false,
       "locked": {
-        "lastModified": 1796845262,
-        "narHash": "sha256-v2IfSphJ71bYUkLAKYuZVMGU+nfhqbyhylaAGHOe0V4=",
+        "lastModified": 1796901709,
+        "narHash": "sha256-Pe18LBh5OG9zrLrd3jvkYaW7Wk8US7u76pP3b/jJv84=",
         "owner": "nemesis398",
         "repo": "saga",
-        "rev": "971ac70f503ed462896f63c54291d7ac8e4d0793",
+        "rev": "b6d53ca17a387162d8e7eb32e6314c294bb7f3f0",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.1.0",
+        "ref": "v0.2.0",
         "repo": "saga",
         "type": "github"
       }
@@ -308,6 +325,7 @@
         "disko": "disko",
         "galdr": "galdr",
         "galdr-ai-memory": "galdr-ai-memory",
+        "galdr-ariadne": "galdr-ariadne",
         "galdr-conscience": "galdr-conscience",
         "galdr-conventional-commits": "galdr-conventional-commits",
         "galdr-diagram": "galdr-diagram",

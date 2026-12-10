@@ -59,6 +59,7 @@ let
     mimir.input = "galdr-mimir";
     simplify-changes.input = "galdr-simplify-changes";
     conscience.input = "galdr-conscience";
+    ariadne.input = "galdr-ariadne";
     diagram.input = "galdr-diagram";
     saga.input = "galdr-saga";
     obsidian = {

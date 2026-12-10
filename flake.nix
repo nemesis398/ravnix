@@ -27,7 +27,7 @@
     # and the check claude-galdr-pins fails when a ref here and galdr's own
     # disagree. A new galdr release moves these lines together.
     galdr = {
-      url = "github:nemesis398/galdr/v0.7.0";
+      url = "github:nemesis398/galdr/v0.8.1";
       flake = false;
     };
     galdr-prose = {
@@ -66,8 +66,12 @@
       url = "github:nemesis398/diagram/v0.1.0";
       flake = false;
     };
+    galdr-ariadne = {
+      url = "github:nemesis398/ariadne/v0.1.0";
+      flake = false;
+    };
     galdr-saga = {
-      url = "github:nemesis398/saga/v0.1.0";
+      url = "github:nemesis398/saga/v0.2.0";
       flake = false;
     };
     obsidian-skills = {
