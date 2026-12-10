@@ -538,16 +538,16 @@ pkgs.testers.runNixOSTest {
           before = windows()
           clients = pids(CLIENTS)
           huginn.send_key("meta_l-ret")
-          new: set[int] = set()
+          main_new: set[int] = set()
 
           def a_new_window():
-              new.clear()
-              new.update(windows() - before - layout_cons(GHOSTTY))
-              return len(new) >= 1
+              main_new.clear()
+              main_new.update(windows() - before - layout_cons(GHOSTTY))
+              return len(main_new) >= 1
 
           until("a new window of the main key", a_new_window)
-          assert len(new) == 1, "more than one new window after the main key: " + repr(new)
-          (MAIN,) = new
+          assert len(main_new) == 1, "more than one new window after the main key: " + repr(main_new)
+          (MAIN,) = main_new
           until("its ravnix-terminal", lambda: len(pids(CLIENTS) - clients) == 1)
 
           def local_answers():
