@@ -39,7 +39,8 @@
 # colors, maps them back: the page is Base outlined in Surface2, neutral
 # content runs from Base (white) to Text (black), a hue stays ONLYOFFICE's,
 # a PDF page gets the outline its view never draws, the style gallery's
-# previews go through the dark colors pixel by pixel,
+# previews go through the dark colors pixel by pixel, the spreadsheet's
+# active-cell frame is the accent,
 # and a scrollbar's grey level is the neutral it came from. The patterns
 # match the code's shape, not its minified names.
 #
@@ -116,6 +117,7 @@ let
     page = color.channels roles.canvas;
     ink = color.channels roles.text;
     outline = color.channels roles.line;
+    accent = color.channels roles.accent;
     neutrals = map (n: color.channels palette.${n}) [
       "crust"
       "mantle"
@@ -229,6 +231,11 @@ let
         count editors/sdkjs/$sdk/sdk-all.js "$shade" shade
       done
       count editors/sdkjs/word/sdk-all.js "$ink" ink
+      # The spreadsheet's active-cell frame and the selected header's
+      # underline are ONLYOFFICE's green: the accent (which the dark mode
+      # leaves as it is, dark.js).
+      cellframe='s/(this\.\w+=new \w+\()72,121,92\)/$n++; "''${1}${lib.concatMapStringsSep "," toString (color.channels roles.accent)})"/ge'
+      count editors/sdkjs/cell/sdk-all.js "$cellframe" cellframe
       count editors/sdkjs/cell/sdk-all.js "$ink" ink
       for js in editors/sdkjs/{word,cell,slide,visio}/sdk-all{,-min}.js; do
         cat ${helper} "$js" > "$js.ravnix"

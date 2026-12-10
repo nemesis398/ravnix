@@ -27,7 +27,8 @@
 #     renderer gets it in its own channel order, and a PDF page gets the
 #     outline its view does not draw; the style gallery's previews go
 #     through the dark colors pixel by pixel, and are drawn again when the
-#     document's mode changes.
+#     document's mode changes; the spreadsheet's active-cell frame is the
+#     accent, which the dark colors leave as it is.
 #   - Every SDK file carries the helper (dark.js) before its own code, wraps
 #     the dark mode's color functions with it, and has no scroll color built
 #     from one grey level; each patched file still parses.
@@ -101,6 +102,7 @@ let
     require("${../../packages/onlyoffice/dark.js}");
     const page = ${builtins.toJSON base};
     const ink = ${builtins.toJSON (color.channels theme.roles.text)};
+    const accent = ${builtins.toJSON (color.channels theme.roles.accent)};
     const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const stock = (r, g, b) => ({ x: 255 - r, y: 255 - g, z: 255 - b });
     const dark = window.ravnixDarkContent(stock);
@@ -111,6 +113,7 @@ let
       "black is Text": eq(Object.values(dark(0, 0, 0)), ink),
       "the keys stay the SDK's": eq(Object.keys(dark(0, 0, 0)), ["x", "y", "z"]),
       "a hue is ONLYOFFICE's": eq(dark(255, 0, 0), stock(255, 0, 0)),
+      "the accent stays": eq(Object.values(dark(...accent)), accent),
       "near-black is Text": eq(Object.values(black(3, 0, 5)), ink),
       "a grey is left alone": eq(black(50, 50, 50), stock(50, 50, 50)),
       "every neutral comes back": n.every((c) => window.ravnixShade(c[0]) === "rgb(" + c.join(",") + ")"),
@@ -229,6 +232,9 @@ pkgs.runCommand "desktop-onlyoffice-package"
       [ "$(rg -oF 'window.ravnixShade(' "$js" | wc -l)" -ge 7 ] || fail "$sdk: the scroll colors do not go through the helper"
       rg -qF '=window.ravnixDarkContent(AscCommon.' "$js" || fail "$sdk: the dark colors do not go through the helper"
     done
+    rg -qP 'this\.\w+=new \w+\(${lib.concatMapStringsSep "," toString (color.channels theme.roles.accent)}\)' $root/editors/sdkjs/cell/sdk-all.js \
+      || fail "cell: the active-cell frame is not the accent"
+    rg -qP 'this\.\w+=new \w+\(72,121,92\)' $root/editors/sdkjs/cell/sdk-all.js && fail "cell: the stock green frame is left"
     for sdk in word cell; do
       rg -qF '=window.ravnixDarkInk(AscCommon.' $root/editors/sdkjs/$sdk/sdk-all.js || fail "$sdk: near-black does not become the ink"
     done

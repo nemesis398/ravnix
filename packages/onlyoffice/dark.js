@@ -5,6 +5,7 @@
 //   page      [r, g, b]  the dark page: Base
 //   ink       [r, g, b]  what black becomes on it: Text
 //   outline   [r, g, b]  a page's outline: Surface2
+//   accent    [r, g, b]  the accent, which the dark mode leaves as it is
 //   neutrals  [[r, g, b], ...]  the palette's greys, Crust to Text, each with
 //             a red channel of its own
 //
@@ -43,11 +44,14 @@
   // The dark mode's color of a document color. ONLYOFFICE keeps hue and
   // saturation and turns the lightness around (white to grey 58, black to
   // white). A neutral color (channels within 8 of each other) goes onto the
-  // theme's ramp instead: white to the page, black to the ink. The wrapped
+  // theme's ramp instead: white to the page, black to the ink. The accent
+  // is a color of the dark theme already and stays (the spreadsheet's
+  // active-cell frame, drawn through this, is the accent). The wrapped
   // function is also kept as ravnixDarkColor, for the style gallery.
   window.ravnixDarkContent = function (orig) {
     return (window.ravnixDarkColor = function (r, g, b) {
       var out = orig(r, g, b);
+      if (r === c.accent[0] && g === c.accent[1] && b === c.accent[2]) return like(out, c.accent);
       if (Math.max(r, g, b) - Math.min(r, g, b) > 8) return out;
       var t = (r + g + b) / 765;
       return like(out, [0, 1, 2].map(function (i) {
