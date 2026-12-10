@@ -31,6 +31,7 @@ let
   # A libcurl other than the one of vendorLibs, as a dev shell with curl in
   # its buildInputs brings: that shell's -L has to win over odinDev's.
   shellCurl = lib.getLib pkgs.curlMinimal;
+  salt = pkgs.llvmPackages.clang.suffixSalt;
 
   # A program that links a C library of Odin's vendor collection, as the
   # user's own code does: odin build must find libcurl, and the binary must
@@ -201,10 +202,14 @@ pkgs.testers.runNixOSTest (
         # none.
         users.users.root.hashedPasswordFile = lib.mkForce null;
 
-        # The editor of both hosts comes with the module; the VM needs one
-        # language, not the toolchain of each (tests/common/nvim.nix runs the
-        # editor with every language).
-        ravnix.editor.languages = lib.mkForce [ "nix" ];
+        # The editor of both hosts comes with the module; the VM needs nix,
+        # and odin, whose entry brings the user's odin (odinDev), not the
+        # toolchain of each language (tests/common/nvim.nix runs the editor
+        # with every language).
+        ravnix.editor.languages = lib.mkForce [
+          "nix"
+          "odin"
+        ];
 
         # Where Remote Control starts, a git repository of the user's.
         ravnix.server.remoteControlFolders = lib.mkForce [ { path = "/home/${user.username}/work"; } ];
@@ -364,9 +369,13 @@ pkgs.testers.runNixOSTest (
 
         with subtest("in a dev shell, the shell's own curl wins over odin's"):
             # A dev shell with curl in its buildInputs sets a plain
-            # NIX_LDFLAGS, which the clang wrapper reads in its salted form.
+            # NIX_LDFLAGS and marks the wrappers as its host's, so their
+            # add-flags.sh reads the plain variables into the salted ones.
             assert "${shellCurl}" != "${lib.getLib pkgs.curl}"
-            as_user("cd ~/curl-version && NIX_LDFLAGS=-L${shellCurl}/lib odin build . -out:curl-shell")
+            as_user(
+                "cd ~/curl-version && NIX_CC_WRAPPER_TARGET_HOST_${salt}=1 NIX_BINTOOLS_WRAPPER_TARGET_HOST_${salt}=1"
+                + " NIX_LDFLAGS=-L${shellCurl}/lib odin build . -out:curl-shell"
+            )
             linked = as_user("LD_LIBRARY_PATH= ${lib.getBin pkgs.glibc}/bin/ldd ~/curl-version/curl-shell")
             assert "${shellCurl}/lib/libcurl" in linked, linked
             out = as_user("LD_LIBRARY_PATH= ~/curl-version/curl-shell").strip()
