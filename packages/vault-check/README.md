@@ -1,7 +1,8 @@
 # vault-check
 
 The deterministic health check of the Obsidian vault: broken links, orphans,
-frontmatter, duplicates, unresolved links against a baseline, the ai-memory
+frontmatter, duplicates, unresolved links against a baseline, file and folder
+names Windows cannot hold (the vault syncs to Windows), the ai-memory
 lint. Exit 0 is the gate. Bash, carried over from Fedora's `bin-vault-check`
 (AGENTS.md, rule 4). The vault skills call it on both hosts.
 
@@ -46,8 +47,10 @@ and `date` are stand-ins in front of the script's own tools
 (`tests/fixtures/lint.py`). Covers the unresolved-link check and its baseline
 (accepted links, the reference count), the run of the
 memory lint (missing, crashing, reporting), the exemption of `AI/specs` and
-`AI/plans` from the link checks, vault and baseline resolution, and a start
-with an empty environment.
+`AI/plans` from the link checks, names Windows cannot hold (each refused
+character, a control character, a trailing space or dot, a device name, and
+clean names with an en dash and umlauts), vault and baseline resolution, and
+a start with an empty environment.
 
 ## Findings not fixed
 
