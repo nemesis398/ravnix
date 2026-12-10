@@ -26,7 +26,11 @@
 let
   me = import ../../templates/default/me.nix;
   user = me.ravnix.user;
-  inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odinDev;
+  inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odin odinDev;
+
+  # A libcurl other than the one of vendorLibs, as a dev shell with curl in
+  # its buildInputs brings: that shell's -L has to win over odinDev's.
+  shellCurl = lib.getLib pkgs.curlMinimal;
 
   # A program that links a C library of Odin's vendor collection, as the
   # user's own code does: odin build must find libcurl, and the binary must
@@ -352,6 +356,20 @@ pkgs.testers.runNixOSTest (
             as_user("cp -r ${curlVersion}/curl-version ~ && chmod -R u+w ~/curl-version")
             as_user("cd ~/curl-version && odin build . -out:curl-version")
             out = as_user("LD_LIBRARY_PATH= ~/curl-version/curl-version").strip()
+            assert out.startswith("libcurl/"), out
+
+        with subtest("odinDev runs the odin the tools are built with"):
+            root = as_user("odin root").strip()
+            assert root.startswith("${odin}/share"), root
+
+        with subtest("in a dev shell, the shell's own curl wins over odin's"):
+            # A dev shell with curl in its buildInputs sets a plain
+            # NIX_LDFLAGS, which the clang wrapper reads in its salted form.
+            assert "${shellCurl}" != "${lib.getLib pkgs.curl}"
+            as_user("cd ~/curl-version && NIX_LDFLAGS=-L${shellCurl}/lib odin build . -out:curl-shell")
+            linked = as_user("LD_LIBRARY_PATH= ${lib.getBin pkgs.glibc}/bin/ldd ~/curl-version/curl-shell")
+            assert "${shellCurl}/lib/libcurl" in linked, linked
+            out = as_user("LD_LIBRARY_PATH= ~/curl-version/curl-shell").strip()
             assert out.startswith("libcurl/"), out
 
         with subtest("sshd runs, takes no password, and lets root in with a key only"):

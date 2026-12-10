@@ -64,29 +64,32 @@ let
 
   # The C libraries that the odin a user types links against, for Odin's
   # vendor collection (vendor:curl, vendor:zlib) and for `foreign import
-  # "system:NAME"`. To add one, append its package here; its lib directory
-  # then reaches every odin build and odin run.
+  # "system:NAME"`. To add one, append its package here; odinDev then puts
+  # the lib directory of its lib output on the linker's search path.
   vendorLibs = [
     pkgs.curl
     pkgs.zlib
   ];
 
-  # The odin of the workbench: the pinned odin, with the lib directory of
-  # each of vendorLibs on the linker's search path. Odin links through the
-  # clang wrapper on its PATH, and that wrapper reads its linker flags only
-  # from NIX_LDFLAGS with its suffix salt (x86_64_unknown_linux_gnu here);
-  # stdenv's setup hook, not the wrapper, turns a plain NIX_LDFLAGS into it.
-  # The wrapper hands each -L/... on to ld-wrapper, which adds the directory
-  # to the rpath when a -l flag uses a library in it, so the binary finds the
-  # library again with no LD_LIBRARY_PATH. --suffix keeps what a dev shell
-  # already set. buildOdinTool keeps the plain odin, so a tool's package
-  # links nothing it does not name.
+  # The odin a user types: the pinned odin, with the lib directory of each of
+  # vendorLibs on the linker's search path. Odin links through the clang
+  # wrapper on its PATH, which runs the linker through nixpkgs' ld-wrapper.
+  # ld-wrapper puts NIX_LDFLAGS_AFTER with its suffix salt
+  # (x86_64_unknown_linux_gnu here) after every other flag; the wrappers'
+  # add-flags.sh turns a plain NIX_LDFLAGS or NIX_LDFLAGS_AFTER into the
+  # salted form. So the -L of a dev shell, whose NIX_LDFLAGS the clang wrapper
+  # passes on, comes before these, and a shell's own curl wins over this one.
+  # ld-wrapper adds each -L directory in the store to the rpath, in the order
+  # of the -L flags, when a -l flag uses a library in it, so the binary finds
+  # the library again with no LD_LIBRARY_PATH. --suffix keeps what a shell
+  # already set. buildOdinTool keeps the plain odin, so a tool's package links
+  # nothing it does not name.
   odinDev = pkgs.symlinkJoin {
     name = "${odin.name}-vendor-libs";
     paths = [ odin ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
-      wrapProgram "$out/bin/odin" --suffix ${lib.escapeShellArg "NIX_LDFLAGS_${pkgs.llvmPackages.clang.suffixSalt}"} ' ' ${
+      wrapProgram "$out/bin/odin" --suffix ${lib.escapeShellArg "NIX_LDFLAGS_AFTER_${pkgs.llvmPackages.clang.suffixSalt}"} ' ' ${
         lib.escapeShellArg (lib.concatMapStringsSep " " (p: "-L${lib.getLib p}/lib") vendorLibs)
       }
     '';
