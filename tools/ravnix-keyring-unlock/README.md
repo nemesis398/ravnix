@@ -37,13 +37,20 @@ ravnix-keyring-unlock setup [--item NAME] [--bus ADDRESS]
 1. It reads the credential. Without one it says so and stops, before it
    connects to anything.
 2. It connects to the session bus, logs in with `EXTERNAL` (its UID), and
-   asks the Secret Service for the property `Locked` of
-   `/org/freedesktop/secrets/collection/login`. That call may start the
-   Secret Service through D-Bus activation, and it should: after a login,
-   the daemon that pam_gnome_keyring started (`--daemonize --login`) waits
-   without its secrets component until a client starts
-   `gnome-keyring-daemon --start`, which hands the work to it. So there is
-   still one daemon, PAM's, as a check of the bus shows.
+   waits for the Secret Service: it asks the bus `NameHasOwner` for
+   `org.freedesktop.secrets`, with `NO_AUTO_START`, every 100 ms for up to
+   10 s. After a login, the daemon that pam_gnome_keyring started
+   (`--daemonize --login`) runs without its secrets component until a
+   `gnome-keyring-daemon --start` initializes it, and the unit before the
+   tool, `ravnix-keyring-secrets.service` (`modules/desktop/keyring.nix`),
+   runs that. A start through D-Bus activation would also initialize it,
+   but gnome-keyring's service file runs `--start --foreground`, which then
+   sleeps beside PAM's daemon until the logout: a second daemon in every
+   session. Then the tool asks the Secret Service for the property `Locked`
+   of `/org/freedesktop/secrets/collection/login`. When the name still has
+   no owner after the wait (a login without PAM's daemon, or a failed
+   unit), that call starts the Secret Service through D-Bus, so the
+   keyring is unlocked anyway.
 3. When the collection is not locked (a password login, which PAM
    unlocked), or there is no login keyring, it says so and stops. The
    password is not sent.
@@ -62,14 +69,16 @@ ravnix-keyring-unlock setup [--item NAME] [--bus ADDRESS]
 
 It speaks D-Bus itself (`dbus.odin`): the session bus's socket, the login
 exchange, and the messages of the wire format, little- and big-endian. It
-makes five calls (`Hello`, `Get`, `OpenSession`, the unlock, `Get`) and
+makes six calls or more (`Hello`, `NameHasOwner` until the name has an
+owner, `Get`, `OpenSession`, the unlock, `Get`) and
 skips every other message that arrives before a reply. There is no D-Bus
 library in Odin's core, and `busctl` or `gdbus` cannot do it from a shell:
 a Secret Service session belongs to the connection that opened it, and each
 of their calls is a connection of its own. The password would also be on
 their command line.
 
-Every read and write waits 10 s at the most, all of it together. The
+Every read and write waits 10 s at the most, all of it together, before
+the wait for the Secret Service, during each of its asks, and after it. The
 password, the credential's buffer and every buffer that held a message with
 it are overwritten with zeros when they are no longer needed. Before it reads
 the credential, the tool makes itself undumpable (`PR_SET_DUMPABLE` 0): a
@@ -201,23 +210,27 @@ shows it.
 `tests/` (the check `ravnix-keyring-unlock-tests`) runs against a stand-in
 bus in a thread of the test, which speaks the wire format with the tool's
 own encoder and decoder and answers as each test says: locked, unlocked,
-no keyring, no Secret Service, a refused login, a wrong password, another
-error, a keyring that stays locked, signals and replies to other calls in
-between, big-endian replies, a bus that does not answer or hangs up, a
-reply of the wrong type, a message that announces 64 MiB. It checks what
-reached the daemon (the password without its newline, the `plain` session,
-the collection, the session path, the destination, auto start allowed) and
-that no line ever holds the password. The codec has its own tests: the
-bytes of a `Hello` as the specification lays them out, round trips in both
-byte orders, two messages in one buffer, and every malformed header and
-truncation it must refuse.
+no keyring, no Secret Service, one that takes the name only after a few
+asks, one that never does without a start, a refused login, a wrong
+password, another error, a keyring that stays locked, signals and replies
+to other calls in between, big-endian replies, a bus that does not answer
+or hangs up, a reply of the wrong type, a message that announces 64 MiB.
+It checks what reached the daemon (the password without its newline, the
+`plain` session, the collection, the session path, the destination,
+`NO_AUTO_START` on the asks only, no start of the Secret Service while it
+waits, and one after the wait) and that no line ever holds the password.
+The codec has its own tests: the bytes of a `Hello` as the specification
+lays them out, round trips in both byte orders, two messages in one
+buffer, and every malformed header and truncation it must refuse.
 
 Because the stand-in uses the tool's codec, a mistake that both make alike
 would pass there. The check `desktop-keyring-autounlock` therefore also
 runs the tool against the real `dbus-daemon` and `gnome-keyring-daemon` 50
 in the build sandbox, started as pam_gnome_keyring starts it after a tap and
-after a password, and in a VM with greetd, the systemd credential and the
-login layout.
+after a password and initialized as `ravnix-keyring-secrets.service` does
+(one daemon), once without that unit (the tool starts the Secret Service
+after its wait), and in a VM with greetd, the systemd credential and the
+login layout, where each login has one `gnome-keyring-daemon`.
 
 The setup's tests (`tests/setup_test.odin`) run it against the same
 stand-in bus, which also answers `ChangeWithMasterPassword` as gnome-keyring
