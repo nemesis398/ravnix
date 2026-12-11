@@ -18,6 +18,19 @@ src="$(cd "$here/../.." && pwd)"
 # means to.
 unset RAVNIX_CHECK_JOBS RAVNIX_CHECK_REMOTE
 
+# Without RAVNIX_CHECK_JOBS the full gate builds as many checks at once as
+# the machine's RAM and CPUs allow. RAVNIX_CHECK_MEMINFO and
+# RAVNIX_CHECK_CPUS, the gate's test-only stand-ins for /proc/meminfo and
+# nproc, give every test a machine with RAM for one check (6 GiB available,
+# 8 CPUs), so the gate builds one at a time unless a test gives it another.
+# available <GiB>: a meminfo with GiB available, as the kernel writes it.
+available() {
+	printf 'MemTotal:       %d kB\nMemFree:        %d kB\nMemAvailable:   %d kB\nBuffers:        0 kB\n' \
+		$((($1 + 2) * 1048576)) $((1048576 / 2)) $(($1 * 1048576))
+}
+available 6 >"$scratch/meminfo"
+export RAVNIX_CHECK_MEMINFO="$scratch/meminfo" RAVNIX_CHECK_CPUS=8
+
 # The style check the fake nix "builds" for the gate's style step.
 style_prog="$(style_check_program)"
 
@@ -44,6 +57,10 @@ new_repo() {
 	tmp="$dir/tmp"
 	state="$dir/state"
 	record="$state/ravnix/claude-code-verified"
+	# The lock of the full gates is the test's own: a process left over from
+	# an earlier test's gate, which inherited it, must not hold up this one.
+	export XDG_CACHE_HOME="$dir/cache"
+	gate_lock="$XDG_CACHE_HOME/ravnix/gate/lock"
 	mkdir -p "$tmp"
 	printf '%s\n' 'alice@example.org' '198.51.100.' >"$list"
 	git init -q -b main "$repo"
@@ -1734,9 +1751,10 @@ an_outputs_check_that_ignores_sigterm_is_killed() {
 	expect_builds
 }
 
-# The checks are built one at a time unless RAVNIX_CHECK_JOBS says 2.
+# The checks are built one at a time on a machine with RAM for one, unless
+# RAVNIX_CHECK_JOBS says 2.
 
-by_default_one_check_builds_at_a_time() {
+with_ram_for_one_check_one_builds_at_a_time() {
 	new_repo
 	checks_named alpha beta gamma delta
 	gate
@@ -1903,6 +1921,120 @@ a_bad_job_count_fails_before_any_step() {
 	# Empty is the default.
 	capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" RAVNIX_CHECK_JOBS= scripts/check.sh
 	expect_status 0
+}
+
+# Without RAVNIX_CHECK_JOBS the gate builds
+# min(floor(MemAvailable x 0.85 / 4.3 GiB), floor(CPUs / 2)) checks at once,
+# and at least 1.
+
+# on_machine <meminfo> <cpus> [VAR=VALUE...]: runs the full gate on a
+# machine whose /proc/meminfo holds <meminfo>, with <cpus> CPUs, or with as
+# many as nproc says when <cpus> is empty.
+on_machine() {
+	local cpus=(RAVNIX_CHECK_CPUS="$2")
+	[[ -n "$2" ]] || cpus=()
+	printf '%s\n' "$1" >"$bin/meminfo"
+	capture in_repo env -u RAVNIX_CHECK_CPUS PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" \
+		RAVNIX_CHECK_MEMINFO="$bin/meminfo" "${cpus[@]}" "${@:3}" scripts/check.sh
+}
+# expect_jobs <n>: the gate built the three checks of new_repo, n at a time.
+expect_jobs() {
+	expect_status 0
+	expect_out "checks.x86_64-linux: 3 checks, $1 at a time"
+	expect_out "3 checks built"
+}
+
+twenty_six_gib_and_eight_cpus_build_four_checks_at_a_time() {
+	new_repo
+	# The RAM holds 5, the CPUs 4.
+	on_machine "$(available 26)" 8
+	expect_jobs 4
+}
+
+six_gib_build_one_check_at_a_time() {
+	new_repo
+	on_machine "$(available 6)" 8
+	expect_jobs 1
+}
+
+two_gib_still_build_one_check_at_a_time() {
+	new_repo
+	# The RAM holds none, and the gate builds one all the same.
+	on_machine "$(available 2)" 8
+	expect_jobs 1
+}
+
+sixty_four_gib_and_thirty_two_cpus_build_twelve_checks_at_a_time() {
+	new_repo
+	# The RAM holds 12, the CPUs 16.
+	on_machine "$(available 64)" 32
+	expect_jobs 12
+}
+
+the_ram_is_counted_at_eighty_five_percent() {
+	new_repo
+	# Exactly 0.85 x 2 x 4.3 GiB would hold 2; a kB less holds 1.
+	on_machine "MemAvailable: $((2 * 4508877 * 100 / 85)) kB" 8
+	expect_jobs 1
+	on_machine "MemAvailable: $((2 * 4508877 * 100 / 85 + 1)) kB" 8
+	expect_jobs 2
+}
+
+one_cpu_builds_one_check_at_a_time() {
+	new_repo
+	on_machine "$(available 64)" 1
+	expect_jobs 1
+}
+
+a_huge_mem_available_is_bounded_by_the_cpus() {
+	new_repo
+	on_machine "MemAvailable: 99999999999999999999999999 kB" 8
+	expect_jobs 4
+}
+
+without_a_cpu_count_the_gate_asks_nproc() {
+	new_repo
+	write_script "$bin/nproc" 'echo 8'
+	on_machine "$(available 26)" ''
+	expect_jobs 4
+}
+
+an_explicit_job_count_wins_over_the_machine() {
+	new_repo
+	on_machine "$(available 64)" 32 RAVNIX_CHECK_JOBS=2
+	expect_jobs 2
+	on_machine "$(available 2)" 1 RAVNIX_CHECK_JOBS=2
+	expect_jobs 2
+}
+
+a_machine_the_gate_cannot_read_builds_one_check_at_a_time() {
+	new_repo
+	local meminfo
+	# No MemAvailable, a value that is no number, a unit that is not kB,
+	# an empty file.
+	for meminfo in "MemTotal: $((64 * 1048576)) kB" 'MemAvailable: lots kB' \
+		"MemAvailable: $((64 * 1048576)) MB" ''; do
+		on_machine "$meminfo" 32
+		expect_jobs 1
+	done
+	# A CPU count that is no whole number from 1.
+	local cpus
+	for cpus in 0 -4 eight 1.5 ' 8'; do
+		on_machine "$(available 64)" "$cpus"
+		expect_jobs 1
+	done
+	# Without RAVNIX_CHECK_CPUS, an nproc that fails or says no number.
+	write_script "$bin/nproc" 'exit 1'
+	on_machine "$(available 64)" ''
+	expect_jobs 1
+	write_script "$bin/nproc" 'echo many'
+	on_machine "$(available 64)" ''
+	expect_jobs 1
+	# No meminfo at all.
+	capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" \
+		RAVNIX_CHECK_MEMINFO="$bin/no-such-meminfo" RAVNIX_CHECK_CPUS=32 scripts/check.sh
+	expect_jobs 1
+	expect_no_err "no-such-meminfo"
 }
 
 # Every nix call builds here, with the sandbox, unless RAVNIX_CHECK_REMOTE=1
@@ -2220,6 +2352,96 @@ a_missing_shellcheck_fails_before_any_step() {
 	expect_err "shellcheck not found"
 }
 
+# Whole-branch fix round, item 4 (Review Focus 2): a full gate run by hand
+# takes the lock of the detached gates (scripts/gate-run.sh), so it never
+# builds beside one; the gate's own check.sh, whose gate-run.sh holds that
+# lock and says so in RAVNIX_GATE_LOCK_HELD, does not wait on it. new_repo
+# sets gate_lock.
+# Waits (10 s at most) until the gate's stderr holds $1.
+await_err() {
+	local _
+	for _ in $(seq 100); do
+		! grep -qF -e "$1" "$scratch/.err" 2>/dev/null || return 0
+		sleep 0.1
+	done
+	echo "  the gate never said '$1': $(cat "$scratch/.err")"
+	kill -KILL -- "-$gate_pid" 2>/dev/null || true
+	return 1
+}
+
+a_full_gate_by_hand_waits_for_a_held_gate_lock() {
+	new_repo
+	local fd
+	mkdir -p "${gate_lock%/*}"
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	start_gate {fd}>&-
+	await_err "waits"
+	sleep 0.5
+	if grep -qF -e "==> " "$scratch/.out" || [[ -s "$bin/nix.log" ]]; then
+		exec {fd}>&-
+		kill -KILL -- "-$gate_pid" 2>/dev/null || true
+		echo "  the gate ran a step while another held the lock: $(cat "$scratch/.out")"
+		return 1
+	fi
+	alive "$gate_pid" || {
+		exec {fd}>&-
+		echo "  the gate ended instead of waiting: $(cat "$scratch/.err")"
+		return 1
+	}
+	exec {fd}>&-
+	await_gate 200
+	expect_status 0
+	expect_out "all 5 steps passed"
+	expect_err "$gate_lock"
+}
+
+the_gates_own_check_does_not_wait_on_the_lock_its_parent_holds() {
+	new_repo
+	local fd
+	mkdir -p "${gate_lock%/*}"
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	start_gate RAVNIX_GATE_LOCK_HELD="$gate_lock" {fd}>&-
+	await_gate 200 || {
+		exec {fd}>&-
+		return 1
+	}
+	exec {fd}>&-
+	expect_status 0
+	expect_out "all 5 steps passed"
+	[[ "$err" != *waits* ]] || {
+		echo "  the gate's own check waited: $err"
+		return 1
+	}
+	# A variable that names another lock does not free a gate of this one.
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	start_gate RAVNIX_GATE_LOCK_HELD=/elsewhere/lock {fd}>&-
+	await_err "waits" || {
+		exec {fd}>&-
+		return 1
+	}
+	exec {fd}>&-
+	await_gate 200
+	expect_status 0
+}
+
+the_fast_gate_takes_no_gate_lock() {
+	new_repo
+	local fd
+	mkdir -p "${gate_lock%/*}"
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	capture in_repo timeout 30 env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" scripts/check.sh --fast {fd}>&-
+	exec {fd}>&-
+	expect_status 0
+	[[ "$err" != *waits* ]] || {
+		echo "  the fast gate waited for the gate lock: $err"
+		return 1
+	}
+}
+
 tests=(
 	the_fast_gate_passes_on_a_clean_repository
 	the_full_gate_adds_the_flake_step_and_the_claude_code_check
@@ -2303,7 +2525,7 @@ tests=(
 	a_bad_output_fails_the_step_and_the_checks_still_run
 	a_bad_output_before_a_failing_check_gives_the_status_of_the_outputs
 	without_a_validator_the_flake_step_fails
-	by_default_one_check_builds_at_a_time
+	with_ram_for_one_check_one_builds_at_a_time
 	two_jobs_build_two_checks_at_a_time_and_never_more
 	two_jobs_report_the_first_failing_check_in_order
 	three_jobs_build_three_checks_at_a_time_and_never_more
@@ -2313,6 +2535,16 @@ tests=(
 	a_build_that_ignores_sigterm_is_killed
 	any_positive_job_count_is_taken
 	a_bad_job_count_fails_before_any_step
+	twenty_six_gib_and_eight_cpus_build_four_checks_at_a_time
+	six_gib_build_one_check_at_a_time
+	two_gib_still_build_one_check_at_a_time
+	sixty_four_gib_and_thirty_two_cpus_build_twelve_checks_at_a_time
+	the_ram_is_counted_at_eighty_five_percent
+	one_cpu_builds_one_check_at_a_time
+	a_huge_mem_available_is_bounded_by_the_cpus
+	without_a_cpu_count_the_gate_asks_nproc
+	an_explicit_job_count_wins_over_the_machine
+	a_machine_the_gate_cannot_read_builds_one_check_at_a_time
 	every_nix_call_builds_here_by_default
 	the_fast_gate_builds_check_style_here
 	remote_one_leaves_nix_its_configured_builders
@@ -2337,6 +2569,9 @@ tests=(
 	a_failing_flake_check_skips_the_claude_code_check
 	the_full_gate_without_nix_fails_before_any_step
 	a_missing_shellcheck_fails_before_any_step
+	a_full_gate_by_hand_waits_for_a_held_gate_lock
+	the_gates_own_check_does_not_wait_on_the_lock_its_parent_holds
+	the_fast_gate_takes_no_gate_lock
 )
 
 run_tests "${tests[@]}"

@@ -198,7 +198,7 @@ pkgs.testers.runNixOSTest {
       ];
       virtualisation = {
         qemu.options = [ "-vga none -device virtio-gpu-pci,bus=pcie.0,addr=0x10" ];
-        cores = 2;
+        cores = 4;
         memorySize = 3072;
       };
     };
@@ -207,6 +207,7 @@ pkgs.testers.runNixOSTest {
     { nodes, ... }:
     ''
       import json
+      import re
       import shlex
       import time
 
@@ -241,6 +242,14 @@ pkgs.testers.runNixOSTest {
           print(screen())
           print("--- " + what + ": herdr's client log on huginn ---")
           print(as_user(huginn, "tail -n 60 ~/.config/herdr/herdr-client.log", check=False)[1])
+          # Last and caught: with Sway gone, swaymsg fails, and the rest of
+          # the diagnosis is what tells why.
+          try:
+              where = repr(focused())
+          except Exception as err:
+              where = "unknown, Sway did not answer (" + str(err).strip()[:200] + ")"
+          print("--- " + what + ": Sway's focus is on " + where + ", the main key's window is " + str(MAIN) + " ---")
+          print("--- " + what + ": " + guard_report() + " ---")
 
 
       # Every polled wait allows SLACK times its time (the maintainer,
@@ -276,10 +285,90 @@ pkgs.testers.runNixOSTest {
           return as_user(muninn, "systemctl --user show -p MainPID --value herdr-server.service").strip()
 
 
+      def swaymsg(args):
+          sock = huginn.succeed("ls /run/user/" + uid(huginn) + "/sway-ipc.*.sock | head -n1").strip()
+          return as_user(huginn, "swaymsg -s " + sock + " " + args)
+
+
+      def focused():
+          """The con id, app_id and title of what has Sway's focus."""
+          def walk(node):
+              if node.get("focused"):
+                  return node
+              for child in node.get("nodes", []) + node.get("floating_nodes", []):
+                  found = walk(child)
+                  if found:
+                      return found
+              return None
+          node = walk(json.loads(swaymsg("-t get_tree"))) or {}
+          return node.get("id"), node.get("app_id"), node.get("name")
+
+
+      def layout_log():
+          """The session layout's log, read by its path."""
+          return huginn.execute("cat /run/user/" + uid(huginn) + "/sway-session-layout.log")[1]
+
+
+      def given_up():
+          """The app_ids the session layout's log names as given up at its deadline."""
+          found: set[str] = set()
+          for line in layout_log().splitlines():
+              m = re.search(r"gave up after \S+, no window appeared for: (.*)$", line)
+              if m:
+                  found.update(app_id.strip() for app_id in m.group(1).split(","))
+          return found
+
+
+      def layout_cons(app_id):
+          """The con ids of an app's windows that the session layout's log names as placed."""
+          pattern = r"\b" + re.escape(app_id) + r": (?:late )?con_id (\d+)\b"
+          return {int(con) for con in re.findall(pattern, layout_log())}
+
+
+      GHOSTTY = "com.mitchellh.ghostty"
+
+      # The con id of the main key's window, which every key below is meant for.
+      MAIN = None
+
+      # How often the focus guard took the focus back, by the app_id that had it.
+      REFOCUSED: dict[str, int] = {}
+
+
+      def focus_main():
+          """Before keys meant for the main key's window: Sway's focus is on it.
+          In the nested VM the session layout can give up on an app at its
+          30 s deadline. A window of that app that maps later is moved to the
+          app's workspace without the focus, unless that is the workspace
+          shown (ghostty's, 2), where it keeps the focus. Only from a window of
+          an app the layout gave up on does the guard take the focus back; any
+          other window with the focus fails the test."""
+          now = focused()
+          if now[0] == MAIN:
+              return
+          allowed = given_up()
+          if now[1] not in allowed:
+              diagnose("the focus guard")
+              raise AssertionError(
+                  "the focus is on " + repr(now) + ", not on the main key's window " + str(MAIN)
+                  + ", and the session layout gave up only on " + repr(sorted(allowed))
+              )
+          REFOCUSED[now[1]] = REFOCUSED.get(now[1], 0) + 1
+          print("the focus guard: a window of " + now[1] + ", which the session layout gave up on, has the focus " + repr(now) + ": focusing the main key's window " + str(MAIN))
+          swaymsg("'[con_id=" + str(MAIN) + "] focus'")
+          until("the main key's window to have the focus", lambda: focused()[0] == MAIN)
+
+
+      def guard_report():
+          if not REFOCUSED:
+              return "the focus guard never fired"
+          return "the focus guard fired " + str(sum(REFOCUSED.values())) + " time(s), from: " + ", ".join(
+              app_id + " " + str(n) + "x" for app_id, n in sorted(REFOCUSED.items())
+          )
+
+
       def windows():
           """The terminal windows on huginn's Sway, by their con ids."""
-          sock = huginn.succeed("ls /run/user/" + uid(huginn) + "/sway-ipc.*.sock | head -n1").strip()
-          tree = json.loads(as_user(huginn, "swaymsg -s " + sock + " -t get_tree"))
+          tree = json.loads(swaymsg("-t get_tree"))
           found = set()
 
           def walk(node):
@@ -321,6 +410,7 @@ pkgs.testers.runNixOSTest {
       def plant():
           """Before a drop: `screenmark` in the main key's pane, its first line on the screen."""
           n = str(int(as_user(muninn, "cat ~/screen-n 2>/dev/null || echo 0").strip()) + 1)
+          focus_main()
           huginn.send_chars("screenmark\n")
           until("screenmark " + n + " to wait on muninn", lambda: as_user(muninn, "test -e ~/screen-waiting-" + n, check=False)[0] == 0)
           until("ravnix-before-" + n + " in the window", lambda: "ravnix-before-" + n in screen(), 30)
@@ -341,6 +431,7 @@ pkgs.testers.runNixOSTest {
           # it was: herdr's longest wait between two attempts is 2 minutes.
           text = ""
           while time.monotonic() - since < budget + 130:
+              focus_main()
               text = screen()
               if "ravnix-before-" + n in text and "ravnix-after-" + n in text:
                   took = time.monotonic() - since
@@ -371,6 +462,7 @@ pkgs.testers.runNixOSTest {
           started = time.monotonic()
           # Past the budget, keep trying a while so a failure says how late it was.
           while time.monotonic() - started < budget + 50:
+              focus_main()
               huginn.send_chars("marker\n")
               deadline = time.monotonic() + 1.0
               while time.monotonic() < deadline:
@@ -434,19 +526,42 @@ pkgs.testers.runNixOSTest {
           # workspace 2; only then is the focus where a key puts it.
           until(
               "the session layout",
-              lambda: "focus -> workspace 2" in as_user(huginn, "cat $XDG_RUNTIME_DIR/sway-session-layout.log 2>/dev/null || true"),
+              lambda: "focus -> workspace 2" in layout_log(),
               120,
           )
 
       with subtest("the main key opens herdr, Local first, a shell on huginn"):
           as_user(huginn, "systemctl --user is-active herdr-server.service")
+          # The layout's own ghostty runs a ravnix-terminal too. Its window
+          # can map after the layout's deadline, with the late watch, so the
+          # windows and wrappers are counted only once it is placed and its
+          # wrapper runs; else it is taken for the main key's.
+          until(
+              "the session layout's ghostty and its ravnix-terminal",
+              lambda: len(layout_cons(GHOSTTY)) >= 1 and len(pids(CLIENTS)) >= 1,
+              120,
+          )
           before = windows()
           clients = pids(CLIENTS)
           huginn.send_key("meta_l-ret")
-          until("a new window of the main key", lambda: len(windows() - before) == 1)
+          main_new: set[int] = set()
+
+          # `before` alone holds the layout's ghostty: it was placed, so it
+          # had mapped. layout_cons is not read again here: when the layout
+          # gave up on ghostty, its late watch logs every ghostty window that
+          # maps within SETTLE of the late one, the main key's too.
+          def a_new_window():
+              main_new.clear()
+              main_new.update(windows() - before)
+              return len(main_new) >= 1
+
+          until("a new window of the main key", a_new_window)
+          assert len(main_new) == 1, "more than one new window after the main key: " + repr(main_new)
+          (MAIN,) = main_new
           until("its ravnix-terminal", lambda: len(pids(CLIENTS) - clients) == 1)
 
           def local_answers():
+              focus_main()
               huginn.send_chars("localmark\n")
               return as_user(huginn, "cat ~/localmark 2>/dev/null || true").startswith("huginn ")
 
@@ -471,6 +586,7 @@ pkgs.testers.runNixOSTest {
               # machine that is not connected yet, so it is asked again.
               # Paced: herdr reads keys sent back to back before its
               # prefix and its picker are ready, and drops them.
+              focus_main()
               for key in ("ctrl-b", "s", "down", "ret"):
                   huginn.send_key(key)
                   time.sleep(0.5)
@@ -506,6 +622,7 @@ pkgs.testers.runNixOSTest {
       with subtest("text copied with OSC 52 in the remote pane lands in huginn's clipboard"):
           as_user(huginn, "wl-copy --clear || true")
           clips = len(as_user(muninn, "cat ~/clipmarks 2>/dev/null || true").splitlines())
+          focus_main()
           huginn.send_chars("clipmark\n")
           until("clipmark to run on muninn", lambda: len(as_user(muninn, "cat ~/clipmarks 2>/dev/null || true").splitlines()) > clips)
           until("the token in huginn's clipboard", lambda: as_user(huginn, "timeout 5 wl-paste --no-newline", check=False)[1] == TOKEN, 30)
@@ -570,6 +687,7 @@ pkgs.testers.runNixOSTest {
       with subtest("a detach closes the window and leaves both sessions"):
           before = windows()
           clients = pids(CLIENTS)
+          focus_main()
           huginn.send_key("ctrl-b")
           huginn.send_key("d")
           until("the detached window to close", lambda: len(before - windows()) == 1)
@@ -593,5 +711,7 @@ pkgs.testers.runNixOSTest {
               return as_user(huginn, "cat ~/localmark 2>/dev/null || true").strip() == "huginn bash"
 
           until("the shell to answer", answers, 30)
+
+      print(guard_report())
     '';
 }

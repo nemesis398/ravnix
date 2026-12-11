@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Tests for the git hooks in .githooks/: pre-commit runs the fast gate,
 # commit-msg checks the message against the deny list, and pre-push checks
-# every commit the push sends, then runs the full gate. Each test builds a
-# git repository in a temporary directory with copies of the hooks and the
-# gate, core.hooksPath set to .githooks and a deny list of made-up values
-# beside it. A fake nix stands in for the real one. Run it with:
+# every commit the push sends, then runs the full gate for a push to main and
+# the fast gate plus one detached full gate per pushed branch tip otherwise.
+# Each test builds a git repository in a temporary directory with copies of
+# the hooks and the gate, core.hooksPath set to .githooks and a deny list of
+# made-up values beside it. A fake nix stands in for the real one, a fake
+# systemd-run records the detached gates it is asked to start and starts
+# none, a fake systemctl says whether such a gate already runs, and a fake gh
+# and ravnix-notify record any call and fail. The gate of a push to main
+# runs scripts/gate-run.sh --local, whose worktrees and lock go under the
+# test's XDG_CACHE_HOME. Run it with:
 #
 #   bash scripts/tests/githooks.test.sh
 
@@ -14,6 +20,7 @@ src="$(cd "$here/../.." && pwd)"
 . "$here/lib.sh"
 
 zero=0000000000000000000000000000000000000000
+export XDG_CACHE_HOME="$scratch/cache"
 # The style check the fake nix "builds" for the gate's style step.
 style_prog="$(style_check_program)"
 
@@ -33,7 +40,8 @@ new_repo() {
 	git -C "$repo" config user.name test
 	git -C "$repo" config user.email test@example.invalid
 	mkdir -p "$repo/scripts/lib" "$repo/.githooks"
-	cp -p "$src/scripts/check.sh" "$src/scripts/check-public.sh" "$repo/scripts/"
+	cp -p "$src/scripts/check.sh" "$src/scripts/check-public.sh" \
+		"$src/scripts/gate-run.sh" "$repo/scripts/"
 	cp -p "$src/scripts/lib/git-snapshot.sh" "$src/scripts/lib/flake-outputs.nix" \
 		"$src/scripts/lib/check-drv.nix" "$repo/scripts/lib/"
 	cp -p "$src/.githooks/pre-commit" "$src/.githooks/commit-msg" \
@@ -55,7 +63,7 @@ new_repo() {
 		'case "$*" in' \
 		"*' build '*'#check-style '*) exec '$bin/style-build' \"\$@\" ;;" \
 		"*'config show system'*) echo x86_64-linux ;;" \
-		"*' flake prefetch '*) echo '{\"storePath\":\"/nix/store/fake-source\"}' ;;" \
+		"*' flake prefetch '*) printf '%s\n' \"\$PWD\" >>'$bin/prefetch.pwd'; echo '{\"storePath\":\"/nix/store/fake-source\"}' ;;" \
 		"*' eval --raw --expr '*) printf /nix/store/fake-source ;;" \
 		"*' eval '*' path:/nix/store/fake-source#.checks.x86_64-linux --apply '*) echo 'ok one' ;;" \
 		"*' eval '*' path:/nix/store/fake-source#.checks.x86_64-linux.\"one\"'*) echo '/nix/store/fake-one.drv' ;;" \
@@ -63,6 +71,17 @@ new_repo() {
 		"*'build'*'.#claude-code.download'*) echo '$bin/download' ;;" \
 		"*'eval'*'.#claude-code.version'*) printf '1.2.3' ;;" \
 		'esac'
+	# Records each unit it is asked for, one line of arguments each, and
+	# starts nothing; systemd-run.status makes it fail with that status.
+	write_script "$bin/systemd-run" \
+		"printf '%s\n' \"\$*\" >>'$bin/systemd-run.log'" \
+		"[[ ! -e '$bin/systemd-run.status' ]] || exit \"\$(cat '$bin/systemd-run.status')\""
+	# Says a unit is active while systemctl.active exists.
+	write_script "$bin/systemctl" \
+		"printf '%s\n' \"\$*\" >>'$bin/systemctl.log'" \
+		"[[ -e '$bin/systemctl.active' ]] || exit 3"
+	write_script "$bin/gh" "printf '%s\n' \"\$*\" >>'$bin/gh.log'" 'exit 1'
+	write_script "$bin/ravnix-notify" "printf '%s\n' \"\$*\" >>'$bin/notify.log'" 'exit 1'
 	write_script "$bin/verify/bin/claude-code-verify" \
 		"printf '%s\n' \"\$*\" >'$bin/verify.log'" "exit 0"
 	: >"$bin/download"
@@ -105,6 +124,51 @@ pre_push() {
 	local remote="${3:-origin}"
 	capture in_repo .githooks/pre-push "$remote" "https://example.invalid/repo.git" \
 		< <(printf 'refs/heads/main %s refs/heads/main %s\n' "$1" "$2")
+}
+
+# Runs pre-push as git would, with the lines $@ on stdin (<local ref>
+# <local sha> <remote ref> <remote sha>), to the remote origin at push_url,
+# in the environment push_env adds.
+push_url="https://example.invalid/repo.git"
+push_env=()
+pre_push_lines() {
+	capture in_repo env "${push_env[@]}" .githooks/pre-push origin "$push_url" \
+		< <(printf '%s\n' "$@")
+}
+
+# The detached gates pre-push asked systemd-run for.
+expect_units() {
+	local n=0
+	[[ ! -f "$bin/systemd-run.log" ]] || n="$(awk 'END { print NR }' "$bin/systemd-run.log")"
+	[[ "$n" == "$1" ]] || {
+		echo "  expected $1 detached gates, got $n: $(cat "$bin/systemd-run.log" 2>/dev/null)"
+		return 1
+	}
+}
+# A unit named for the commit $1 runs scripts/gate-run.sh on all of $1.
+expect_unit_for() {
+	local line
+	line="$(grep -F -e "--unit ravnix-gate-${1:0:12} " "$bin/systemd-run.log" 2>/dev/null)" || {
+		echo "  expected a unit ravnix-gate-${1:0:12}, got: $(cat "$bin/systemd-run.log" 2>/dev/null)"
+		return 1
+	}
+	[[ "$line" == *"--user "* && "$line" == *"--collect "* &&
+		"$line" == *" -- $repo/scripts/gate-run.sh $1" ]] || {
+		echo "  expected a collected user unit that runs gate-run.sh $1, got: $line"
+		return 1
+	}
+}
+expect_unit_args() {
+	[[ "$(cat "$bin/systemd-run.log" 2>/dev/null)" == *"$1"* ]] || {
+		echo "  expected systemd-run to get '$1', got: $(cat "$bin/systemd-run.log" 2>/dev/null)"
+		return 1
+	}
+}
+expect_no_unit_args() {
+	[[ "$(cat "$bin/systemd-run.log" 2>/dev/null)" != *"$1"* ]] || {
+		echo "  expected systemd-run not to get '$1', got: $(cat "$bin/systemd-run.log")"
+		return 1
+	}
 }
 
 expect_full_gate() {
@@ -485,6 +549,281 @@ a_failing_full_gate_fails_the_push() {
 	expect_said "flake failed (exit 4)"
 }
 
+# A push to main runs the full gate before it goes out, whatever else it
+# pushes, and starts no detached gate (Review Focus 3).
+
+a_push_to_main_runs_the_full_gate_and_starts_no_detached_gate() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	pre_push_lines "refs/heads/main $sha refs/heads/main $zero"
+	expect_status 0
+	expect_full_gate
+	expect_units 0
+}
+
+a_push_of_main_and_a_branch_runs_only_the_full_gate() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	stage b.md 'on topic'
+	commit_without_hooks -m 'add b'
+	local topic
+	topic="$(head_sha)"
+	pre_push_lines "refs/heads/topic $topic refs/heads/topic $zero" \
+		"refs/heads/main $sha refs/heads/main $zero"
+	expect_status 0
+	expect_full_gate
+	expect_units 0
+	# The branch gets no detached gate, and the hook says so and how to run it.
+	[[ "$out" == *"refs/heads/topic"*"no detached gate"*"scripts/gate-run.sh $topic"* ]] || {
+		echo "  expected the hook to say topic gets no detached gate, got: $out"
+		return 1
+	}
+	[[ "$out" != *"refs/heads/main"*"no detached gate"* ]] || {
+		echo "  the hook named main as a branch without a detached gate: $out"
+		return 1
+	}
+}
+
+another_local_branch_pushed_to_main_runs_the_full_gate() {
+	new_repo
+	pre_push_lines "refs/heads/topic $(head_sha) refs/heads/main $zero"
+	expect_status 0
+	expect_full_gate
+	expect_units 0
+}
+
+# systemd-run's default Type=simple reports a unit started before its
+# program runs, so an exec that fails would still read as started.
+the_detached_gate_is_started_as_type_exec() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	pre_push_lines "refs/heads/topic $sha refs/heads/topic $zero"
+	expect_status 0
+	expect_units 1
+	expect_unit_args "--property=Type=exec "
+}
+
+a_failing_full_gate_on_main_starts_no_detached_gate() {
+	new_repo
+	write_script "$bin/nix" 'case "$*" in' \
+		"*' build '*'#check-style '*) exec '$bin/style-build' \"\$@\" ;;" \
+		'esac' 'exit 4'
+	pre_push_lines "refs/heads/main $(head_sha) refs/heads/main $zero"
+	expect_status 4
+	expect_units 0
+}
+
+# A branch push runs the fast gate and starts the full gate detached.
+
+a_branch_push_runs_the_fast_gate_and_starts_one_detached_gate() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	pre_push_lines "refs/heads/topic $sha refs/heads/topic $zero"
+	expect_status 0
+	expect_said "all 3 steps passed"
+	expect_no_gate
+	expect_units 1
+	expect_unit_for "$sha"
+	expect_said "ravnix-gate-${sha:0:12}"
+	expect_said "journalctl --user -fu ravnix-gate-${sha:0:12}"
+}
+
+each_pushed_branch_tip_gets_its_own_detached_gate() {
+	new_repo
+	local first second
+	first="$(head_sha)"
+	stage b.md 'on other'
+	commit_without_hooks -m 'add b'
+	second="$(head_sha)"
+	# Two branches at one commit share its gate: a status is per commit.
+	pre_push_lines "refs/heads/topic $first refs/heads/topic $zero" \
+		"refs/heads/other $second refs/heads/other $zero" \
+		"refs/heads/same $first refs/heads/same $zero"
+	expect_status 0
+	expect_no_gate
+	expect_units 2
+	expect_unit_for "$first"
+	expect_unit_for "$second"
+}
+
+a_deleted_branch_starts_no_gate() {
+	new_repo
+	pre_push_lines "(delete) $zero refs/heads/topic $(head_sha)"
+	expect_status 0
+	expect_no_gate
+	expect_units 0
+}
+
+a_deleted_branch_beside_a_pushed_one_starts_one_gate() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	pre_push_lines "(delete) $zero refs/heads/old $sha" \
+		"refs/heads/topic $sha refs/heads/topic $zero"
+	expect_status 0
+	expect_units 1
+	expect_unit_for "$sha"
+}
+
+a_pushed_tag_starts_no_detached_gate() {
+	new_repo
+	git -C "$repo" tag v1
+	pre_push_lines "refs/tags/v1 $(head_sha) refs/tags/v1 $zero"
+	expect_status 0
+	expect_no_gate
+	expect_units 0
+}
+
+a_failing_fast_gate_starts_no_detached_gate() {
+	new_repo
+	printf '3\n' >"$bin/style.status"
+	pre_push_lines "refs/heads/topic $(head_sha) refs/heads/topic $zero"
+	expect_status 3
+	expect_said "style failed"
+	expect_units 0
+}
+
+a_leak_in_a_branch_push_starts_no_gate() {
+	new_repo
+	stage hosts.nix 'address = "198.51.100.7";'
+	commit_without_hooks -m 'add hosts'
+	pre_push_lines "refs/heads/topic $(head_sha) refs/heads/topic $zero"
+	expect_status 1
+	expect_no_gate
+	expect_units 0
+}
+
+without_a_deny_list_a_branch_push_runs_fast_and_starts_its_gate() {
+	new_repo
+	git -C "$repo" config --unset ravnix.denyList
+	pre_push_lines "refs/heads/topic $(head_sha) refs/heads/topic $zero"
+	expect_status 0
+	expect_said "SKIPPED"
+	expect_no_gate
+	expect_units 1
+}
+
+# The unit gets the push's PATH and the gate's settings, and never a token:
+# gh reads its own from its config (lead ruling, 2026-12-11).
+the_detached_gate_gets_the_gate_settings_and_no_token() {
+	new_repo
+	push_env=(GH_TOKEN=tok-secret GITHUB_TOKEN=tok-secret RAVNIX_CHECK_JOBS=4)
+	pre_push_lines "refs/heads/topic $(head_sha) refs/heads/topic $zero"
+	expect_status 0
+	expect_units 1
+	expect_unit_args "--setenv=PATH "
+	expect_unit_args "--setenv=RAVNIX_CHECK_JOBS "
+	expect_no_unit_args "TOKEN"
+	expect_no_unit_args "tok-secret"
+	expect_no_unit_args "RAVNIX_CHECK_REMOTE"
+}
+
+the_detached_gate_posts_to_the_github_repository_pushed_to() {
+	local url
+	for url in git@github.com:owner/repo.git https://github.com/owner/repo \
+		https://github.com/owner/repo.git/ ssh://git@github.com/owner/repo.git; do
+		new_repo
+		push_url="$url"
+		pre_push_lines "refs/heads/topic $(head_sha) refs/heads/topic $zero"
+		expect_status 0
+		expect_unit_args "--setenv=RAVNIX_GATE_REPO=owner/repo "
+	done
+	# Elsewhere gate-run.sh asks gh, which reads the checkout's remotes.
+	new_repo
+	push_url=https://example.invalid/repo.git
+	pre_push_lines "refs/heads/topic $(head_sha) refs/heads/topic $zero"
+	expect_status 0
+	expect_units 1
+	expect_no_unit_args "RAVNIX_GATE_REPO"
+}
+
+a_detached_gate_that_cannot_start_is_reported_and_the_push_goes_on() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	printf '1\n' >"$bin/systemd-run.status"
+	pre_push_lines "refs/heads/topic $sha refs/heads/topic $zero"
+	expect_status 0
+	expect_err "did not start"
+	expect_err "scripts/gate-run.sh $sha"
+}
+
+# Fix round 1, item 2: the full gate of a push to main runs on the pushed
+# commit in a clean worktree, under the lock the detached gates share, and
+# posts nothing to GitHub.
+a_push_to_main_gates_the_pushed_commit_under_the_lock() {
+	new_repo
+	local sha fd pid rc=0 out_file="$scratch/main-push.out"
+	sha="$(head_sha)"
+	stage b.md 'moved on'
+	commit_without_hooks -m 'moved on'
+	printf 'dirty\n' >"$repo/a.md"
+	mkdir -p "$XDG_CACHE_HOME/ravnix/gate"
+	exec {fd}>>"$XDG_CACHE_HOME/ravnix/gate/lock"
+	flock "$fd"
+	(cd "$repo" && env PATH="$bin:$PATH" .githooks/pre-push origin "$push_url" \
+		< <(printf 'refs/heads/main %s refs/heads/main %s\n' "$sha" "$zero")) \
+		>"$out_file" 2>&1 {fd}>&- &
+	pid=$!
+	local end=$((SECONDS + 20))
+	until grep -qF waits "$out_file"; do
+		((SECONDS < end)) || {
+			exec {fd}>&-
+			echo "  the gate did not wait for the lock: $(cat "$out_file")"
+			return 1
+		}
+		sleep 0.05
+	done
+	sleep 0.3
+	if [[ -e "$bin/prefetch.pwd" ]]; then
+		exec {fd}>&-
+		echo "  the full gate ran while another gate held the lock"
+		return 1
+	fi
+	exec {fd}>&-
+	wait "$pid" || rc=$?
+	[[ "$rc" == 0 ]] || {
+		echo "  the push exited $rc: $(cat "$out_file")"
+		return 1
+	}
+	expect_full_gate
+	[[ "$(sort -u "$bin/prefetch.pwd")" == "$XDG_CACHE_HOME/ravnix/gate/$sha" ]] || {
+		echo "  expected the gate in the worktree of $sha, it ran in: $(cat "$bin/prefetch.pwd")"
+		return 1
+	}
+	[[ ! -e "$bin/gh.log" && ! -e "$bin/notify.log" ]] || {
+		echo "  the gate of a push to main called gh or ravnix-notify: $(cat "$bin/gh.log" "$bin/notify.log" 2>/dev/null)"
+		return 1
+	}
+	expect_units 0
+	[[ ! -e "$XDG_CACHE_HOME/ravnix/gate/$sha" ]] || {
+		echo "  the gate's worktree is still there"
+		return 1
+	}
+}
+
+# Fix round 1, item 4: the same commit pushed again while its gate runs.
+a_gate_that_already_runs_is_not_started_again() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	: >"$bin/systemctl.active"
+	pre_push_lines "refs/heads/topic $sha refs/heads/topic $zero"
+	expect_status 0
+	expect_units 0
+	expect_said "already runs"
+	expect_said "journalctl --user -fu ravnix-gate-${sha:0:12}"
+	expect_no_err "did not start"
+	[[ "$(cat "$bin/systemctl.log")" == *"--user is-active --quiet ravnix-gate-${sha:0:12}"* ]] || {
+		echo "  expected systemctl to be asked about ravnix-gate-${sha:0:12}: $(cat "$bin/systemctl.log")"
+		return 1
+	}
+}
+
 tests=(
 	the_hooks_are_executable
 	a_clean_commit_goes_through
@@ -518,6 +857,24 @@ tests=(
 	without_a_deny_list_the_push_check_is_skipped_and_the_gate_runs
 	pre_push_leaves_no_files_behind
 	a_failing_full_gate_fails_the_push
+	a_push_to_main_runs_the_full_gate_and_starts_no_detached_gate
+	a_push_of_main_and_a_branch_runs_only_the_full_gate
+	another_local_branch_pushed_to_main_runs_the_full_gate
+	a_failing_full_gate_on_main_starts_no_detached_gate
+	the_detached_gate_is_started_as_type_exec
+	a_branch_push_runs_the_fast_gate_and_starts_one_detached_gate
+	each_pushed_branch_tip_gets_its_own_detached_gate
+	a_deleted_branch_starts_no_gate
+	a_deleted_branch_beside_a_pushed_one_starts_one_gate
+	a_pushed_tag_starts_no_detached_gate
+	a_failing_fast_gate_starts_no_detached_gate
+	a_leak_in_a_branch_push_starts_no_gate
+	without_a_deny_list_a_branch_push_runs_fast_and_starts_its_gate
+	the_detached_gate_gets_the_gate_settings_and_no_token
+	the_detached_gate_posts_to_the_github_repository_pushed_to
+	a_detached_gate_that_cannot_start_is_reported_and_the_push_goes_on
+	a_push_to_main_gates_the_pushed_commit_under_the_lock
+	a_gate_that_already_runs_is_not_started_again
 )
 
 run_tests "${tests[@]}"

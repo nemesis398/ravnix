@@ -33,8 +33,10 @@ in
       The languages the editor gets language servers, formatters and linters
       for. All of them by default. A host that needs fewer says which: the
       Odin toolchain behind `odin` is 2.3 GiB, and `languagetool` brings a
-      JDK. The editor turns off what a language left out would have started,
-      so a file of that language opens with no error. `web` stands for
+      JDK. `odin` also puts the Odin compiler on the user's PATH, the one
+      ravnix's tools are built with, linking curl and zlib. The editor turns
+      off what a language left out would have started, so a file of that
+      language opens with no error. `web` stands for
       prettier (CSS, HTML, JavaScript, TypeScript, YAML and JSON).
 
       The list is defined once. me.nix in the template defines it with every

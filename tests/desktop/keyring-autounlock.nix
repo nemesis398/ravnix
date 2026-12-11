@@ -3,7 +3,8 @@
 #
 # Four stages, all part of this check:
 #
-#   eval     the evaluated hosts: off by default, and with it on the user
+#   eval     the evaluated hosts: the secrets unit in every graphical
+#            session; the unlock off by default, and with it on the user
 #            service, its credential by name, its target and the ordering
 #            against the graphical session, the tray autostart and the login
 #            layout; no password in the store; the setup command on the
@@ -87,6 +88,18 @@ let
       );
     in
     if m == null then "" else lib.head m;
+  # A constant of the tool in whole seconds, from its source, or null.
+  toolSeconds =
+    constant:
+    let
+      m = builtins.match ".*\n${constant} :: ([0-9]+) [*] time[.]Second\n.*" (
+        builtins.readFile ../../tools/ravnix-keyring-unlock/main.odin
+      );
+    in
+    if m == null then null else lib.toInt (lib.head m);
+  # The budget of each phase, and the wait for the Secret Service's name.
+  toolTimeout = toolSeconds "TIMEOUT";
+  toolNameWait = toolSeconds "NAME_WAIT";
   # The variable the wrapper sets and the tool reads, from the source too.
   itemVariable = "RAVNIX_KEYRING_RBW_ITEM";
   toolReadsItem = lib.hasInfix ''os.get_env("${itemVariable}"'' (
@@ -100,6 +113,41 @@ let
   units = host: host.config.systemd.user;
   serviceOf = host: (units host).services.ravnix-keyring-unlock or null;
   targetOf = host: (units host).targets.ravnix-keyring or null;
+  # The unit that initializes the daemon PAM started, before anything asks
+  # for the Secret Service, with or without the unlock.
+  secretsOf = host: (units host).services.ravnix-keyring-secrets or null;
+  secretsChecks =
+    name: host:
+    let
+      u = secretsOf host;
+      sc = u.serviceConfig;
+    in
+    if u == null then
+      [ "${name}: ravnix-keyring-secrets.service is missing" ]
+    else
+      lib.optional (sc.Type or "" != "oneshot") "${name}: the secrets unit is not a oneshot"
+      ++ lib.optional (
+        sc.ExecStart or "" != "/run/wrappers/bin/gnome-keyring-daemon --start --components=secrets"
+      ) "${name}: the secrets unit runs ${sc.ExecStart or "nothing"}"
+      ++ lib.optional (
+        !(sc.RemainAfterExit or false)
+      ) "${name}: the secrets unit does not stay active, so a daemon it starts dies with its exit"
+      ++ lib.optional (
+        !lib.elem "graphical-session-pre.target" u.wantedBy
+      ) "${name}: graphical-session-pre.target does not pull in the secrets unit"
+      ++ lib.optional (
+        !lib.elem "graphical-session-pre.target" u.before
+      ) "${name}: the secrets unit does not come before graphical-session-pre.target"
+      ++ lib.optional (
+        !lib.elem "graphical-session-pre.target" u.partOf
+      ) "${name}: the secrets unit outlives the logout, so the next login does not run it"
+      # It comes before graphical-session-pre.target, so a --start that
+      # hangs holds the login; systemd's default would be 90 s.
+      ++ lib.optional (
+        !(sc ? TimeoutStartSec) || seconds sc.TimeoutStartSec > 10
+      ) "${name}: a hung --start of the secrets unit holds the login for ${toString (sc.TimeoutStartSec or 90)} s, more than 10 s";
+  # A time span of systemd's in seconds: a number, or a string "Ns".
+  seconds = v: if builtins.isInt v then v else lib.toInt (lib.removeSuffix "s" v);
   unitText = host: name: (units host).units.${name}.text or "";
   # What the login layout's wrapper starts (sway.nix): ravnix-keyring.target
   # as its dependency, never as the anchor of the start.
@@ -126,6 +174,16 @@ let
       ++ lib.optional (
         sc.LoadCredentialEncrypted or "" != credential
       ) "${name}: the service does not load the credential ${credential} by name"
+      # The wait for the name and one call that hangs after it fit; the
+      # worst case of every phase at its limit does not (keyring.nix).
+      ++ lib.optional (
+        toolTimeout == null || toolNameWait == null
+      ) "${name}: TIMEOUT or NAME_WAIT in the tool's main.odin is no longer whole seconds"
+      ++ lib.optional (
+        toolTimeout != null
+        && toolNameWait != null
+        && seconds (sc.TimeoutStartSec or 90) < toolNameWait + toolTimeout
+      ) "${name}: the service's start timeout ${toString (sc.TimeoutStartSec or 90)} is shorter than the tool's wait of ${toString toolNameWait} s and one call of ${toString toolTimeout} s"
       # Active after its run, the service would keep the decrypted password
       # in its credentials directory for the whole session.
       ++ lib.optional (
@@ -216,6 +274,14 @@ let
       huginnOff.config.ravnix.desktop.sessionLayout.after != [ ]
     ) "off: the login layout waits for something"
     ++ lib.optional (layoutOf huginnOff != null) "off: ${layoutTarget} exists"
+    ++ secretsChecks "off" huginnOff
+    ++ secretsChecks "laptop" huginn
+    ++ lib.optional (
+      !(
+        lib.elem "ravnix-keyring-secrets.service" (serviceOf huginn).wants
+        && lib.elem "ravnix-keyring-secrets.service" (serviceOf huginn).after
+      )
+    ) "laptop: the unlock does not wait for the secrets unit"
     ++ hostChecks "laptop" huginn
     ++ hostChecks "desktop" desktop
     ++ lib.optional (setupPackages huginnOff != [ ]) "off: the setup command is on the PATH"
@@ -306,7 +372,7 @@ let
 
   evalChecks = pkgs.runCommand "desktop-keyring-autounlock-eval" { } (
     if failures == [ ] then
-      "echo 'eval: off by default; the service, its credential, the target and the order hold on the laptop and the desktop' > $out"
+      "echo 'eval: off by default; the secrets unit with and without it; the service, its credential, the target and the order hold on the laptop and the desktop' > $out"
     else
       ''
         cat >&2 <<'EOT'
@@ -459,7 +525,7 @@ let
         virtualisation = {
           qemu.options = [ "-vga none -device virtio-gpu-pci,bus=pcie.0,addr=0x10" ];
           memorySize = 3072;
-          cores = 2;
+          cores = 4;
         };
         environment.systemPackages = [ pkgs.libsecret ];
       };

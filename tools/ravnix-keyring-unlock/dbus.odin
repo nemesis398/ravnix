@@ -793,16 +793,17 @@ authenticate :: proc(c: ^Conn, uid: u32) -> string {
 	return send_all(c, transmute([]u8)string("BEGIN\r\n"))
 }
 
-// call sends a method call and returns its reply, a method return or an
-// error, skipping every other message that comes in before it. The body is
-// wiped from the buffer it was sent from.
-call :: proc(c: ^Conn, destination, path, interface, member, signature: string, body: []u8) -> (reply: Message, why: string) {
+// call sends a method call, with the header flags flags, and returns its
+// reply, a method return or an error, skipping every other message that
+// comes in before it. The body is wiped from the buffer it was sent from.
+call :: proc(c: ^Conn, destination, path, interface, member, signature: string, body: []u8, flags: u8 = 0) -> (reply: Message, why: string) {
 	c.serial += 1
 	out := make([dynamic]u8, 0, 256 + len(body))
 	defer delete(out)
 	encode(
 		Message {
 			type = .Method_Call,
+			flags = flags,
 			serial = c.serial,
 			destination = destination,
 			path = path,

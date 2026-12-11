@@ -22,6 +22,10 @@ trap 'chmod -R u+rwX -- "$scratch" 2>/dev/null; rm -rf -- "$scratch"' EXIT
 # XDG_STATE_HOME (scripts/README.md); a test's gate records into its scratch,
 # never into the user's state.
 export XDG_STATE_HOME="$scratch/state"
+# A full gate waits for the lock of the detached gates under
+# XDG_CACHE_HOME (scripts/check.sh); a test's gate takes its own, never the
+# user's, which a real gate may hold.
+export XDG_CACHE_HOME="$scratch/cache"
 
 # Set by capture for the test that is running.
 status=0

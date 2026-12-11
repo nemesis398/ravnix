@@ -331,8 +331,16 @@ as_user("dunstctl close-all")
 # windows are closed. Closing is not the end: Helium is killed too, and what
 # is left is waited out until, for three seconds in a row, no window is on the
 # tree and no Helium runs, so that no window of the layout maps after the
-# baseline of the next stage.
-wait_for("the login layout to be done", lambda: machine.execute(f"pgrep -u {USER} -f sway-session-layout")[0] != 0, 120)
+# baseline of the next stage. A layout that gave up on an app at its deadline
+# goes on running to place that app's window when it maps late, so its log
+# line for that counts as done too.
+def layout_done():
+    if machine.execute(f"pgrep -u {USER} -f sway-session-layout")[0] != 0:
+        return True
+    return "for late windows of" in machine.execute(f"cat {RUN}/sway-session-layout.log")[1]
+
+
+wait_for("the login layout to be done", layout_done, 120)
 
 
 def windows():

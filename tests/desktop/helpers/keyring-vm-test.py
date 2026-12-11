@@ -69,22 +69,30 @@ def unlock_runs(since):
 
 
 def tool_lines(since, missing=False):
-    """What the tool printed since the cursor: the lines from the unit's
-    cgroup, without systemd's note about a missing credential, which must be
-    there exactly when missing is set. It waits a few seconds first and
-    checks that the user manager ran the unlock once, so that a second run,
-    early or late, fails the test (the layout's wrapper once re-ran it)."""
+    """What the tool printed since the cursor, read as the option's
+    description says, by the unit's SyslogIdentifier=: journald takes it from
+    the stream the user manager opened, while _SYSTEMD_USER_UNIT comes from
+    the process's cgroup, which journald finds no more when the tool has
+    exited before it read the line. Systemd's note about a missing
+    credential must be there for this run exactly when missing is set. The
+    note comes from systemd-executor in the unit's cgroup, which tags it
+    with USER_INVOCATION_ID= but not USER_UNIT=, so it is matched on the
+    run's own invocation ID, read from the unit after the run, and on its
+    message. It waits a few seconds first and checks that the user manager
+    ran the unlock once, so that a second run, early or late, fails the test
+    (the layout's wrapper once re-ran it)."""
     machine.sleep(5)
     runs = unlock_runs(since)
     assert runs == 1, f"the unlock ran {runs} times in one login"
-    out = machine.succeed(
-        f"journalctl --after-cursor={shlex.quote(since)} --no-pager -o cat "
-        f"_SYSTEMD_USER_UNIT=ravnix-keyring-unlock.service _UID={UID} || true"
-    )
+    after = f"--after-cursor={shlex.quote(since)} --no-pager -o cat"
+    out = as_user(f"journalctl --user -t ravnix-keyring-unlock {after}")
     lines = [l for l in out.splitlines() if l.strip()]
-    notes = [l for l in lines if l == SYSTEMD_NO_CREDENTIAL]
-    assert len(notes) == (1 if missing else 0), f"systemd's credential note: {lines}"
-    return [l for l in lines if l != SYSTEMD_NO_CREDENTIAL]
+    invocation = as_user("systemctl --user show -P InvocationID ravnix-keyring-unlock.service").strip()
+    assert invocation, "the unlock has no invocation ID after its run"
+    systemd = machine.succeed(f"journalctl {after} USER_INVOCATION_ID={invocation} _UID={UID}")
+    notes = [l for l in systemd.splitlines() if l == SYSTEMD_NO_CREDENTIAL]
+    assert len(notes) == (1 if missing else 0), f"systemd's credential note: {systemd}"
+    return lines
 
 
 def setup(password):
@@ -102,9 +110,47 @@ def setup(password):
     )
 
 
+def one_keyring_daemon():
+    """The session has one gnome-keyring-daemon, the one PAM started, and it
+    owns the Secret Service: ravnix-keyring-secrets.service initialized it,
+    and nothing started the Secret Service through D-Bus, whose service file
+    runs a second daemon that sleeps beside PAM's until the logout."""
+    as_user("systemctl --user is-active ravnix-keyring-secrets.service")
+    # The session's autostart entries run gnome-keyring-daemon --start
+    # --components=pkcs11 and the like, which initialize PAM's daemon and
+    # exit; the count waits up to 20 s for them. The --foreground of a start
+    # through D-Bus never exits. It counts the user's processes whose argv[0]
+    # ends in gnome-keyring-daemon, as the sandbox stage does, so that no
+    # other command line that names the daemon counts. A process that ends
+    # between pgrep and the read is skipped: it is no daemon of the session.
+    for _ in range(20):
+        daemons = machine.succeed(
+            f"for p in $(pgrep -u {USER}); do "
+            "a=$(head -zn1 /proc/$p/cmdline 2>/dev/null | tr -d '\\0') || continue; "
+            'case $a in *gnome-keyring-daemon) echo "$p $a" ;; esac; done'
+        ).strip().splitlines()
+        if len(daemons) == 1:
+            break
+        machine.sleep(1)
+    activated = as_user(
+        "systemctl --user list-units --all --plain --no-legend 'dbus-*org.freedesktop.secrets*'"
+    ).strip()
+    pid = as_user(
+        "busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus "
+        "GetConnectionUnixProcessID s org.freedesktop.secrets"
+    ).split()[1]
+    owner = machine.succeed(f"tr '\\0' ' ' < /proc/{pid}/cmdline")
+    if len(daemons) != 1 or activated or "--login" not in owner:
+        diagnose("the keyring daemons")
+    assert len(daemons) == 1, f"gnome-keyring-daemon runs {len(daemons)} times: {daemons}"
+    assert not activated, f"the Secret Service was started through D-Bus: {activated}"
+    assert "--login" in owner, f"the Secret Service is {owner}"
+
+
 def login():
     """Log in through greetd's initial session, without a password, and
-    wait until the session's keyring step has run and Helium is up."""
+    wait until the session's keyring step has run and Helium is up, with
+    one keyring daemon."""
     machine.succeed("rm -f /run/greetd.run")
     machine.systemctl("restart greetd")
     wait_for("Sway", lambda: machine.execute(f"pgrep -u {USER} -x sway")[0] == 0)
@@ -113,6 +159,7 @@ def login():
         lambda: as_user("systemctl --user is-active ravnix-keyring.target", check=False)[0] == 0,
     )
     wait_for("Helium", lambda: machine.execute(f"pgrep -u {USER} -f '/share/helium/helium'")[0] == 0)
+    one_keyring_daemon()
 
 
 def logout():

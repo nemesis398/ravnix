@@ -5,7 +5,10 @@
 #   scripts/check.sh --fast   the fast steps, which .githooks/pre-commit and
 #                             the Stop hook run
 #   scripts/check.sh          the fast steps and then the slow ones, which
-#                             .githooks/pre-push runs
+#                             .githooks/pre-push runs before a push to
+#                             main; a branch push runs --fast and starts
+#                             this detached (scripts/gate-run.sh), whose
+#                             status the merge into main requires
 #
 # The fast steps:
 #   - boundary: scripts/check-public.sh with the deny list that git config
@@ -84,11 +87,23 @@
 #     RAVNIX_CHECK_JOBS=N runs N checks' nix processes at once, each line
 #     marked with its check's name; N is any whole number from 1 (one too
 #     long for bash's arithmetic counts as more than any number of checks).
-#     The default, 1, is for the RAM: the largest check's evaluation peaked at
-#     4.3 GB (measured on 2026-11-08), so N of them take up to N times that
-#     beside the user's applications, and the step is to stay under 85 % of
-#     the RAM. Nix's own max-jobs and cores still decide the builds inside
-#     a check.
+#     Without it, the step builds as many at once as the machine allows:
+#
+#       min(floor(MemAvailable * 0.85 / 4.3 GiB), floor(CPUs / 2)), at least 1
+#
+#     The RAM: the largest check's evaluation peaked at 4.3 GB (measured on
+#     2026-11-08, and read here as GiB, the larger), so N of them take up to
+#     N times that beside the user's applications, and the step is to stay
+#     under 85 % of the RAM that /proc/meminfo calls available when the gate
+#     starts. The CPUs, as nproc counts them: each check that boots a test
+#     VM gives it 2 vCPUs, so half the CPUs run that many VMs without one
+#     waiting for another. 26 GiB available and 8 CPUs give 4, 64 GiB and 32
+#     CPUs give 12, and 6 GiB gives 1 on any machine. A meminfo without a
+#     MemAvailable in kB, or a CPU count that is no whole number from 1,
+#     gives 1. Nix's own max-jobs and cores still decide the builds inside a
+#     check. RAVNIX_CHECK_MEMINFO (a file read in place of /proc/meminfo) and
+#     RAVNIX_CHECK_CPUS (a count taken in place of nproc's) are for
+#     scripts/tests/check.test.sh only.
 #
 #     A Ctrl-C or a SIGTERM to the gate's process group ends the step in
 #     every phase and either mode, and the gate says the flake step failed
@@ -124,6 +139,15 @@
 # that container, with 6 at a time. RAVNIX_CHECK_REMOTE=1 leaves nix the
 # builders it is configured with; empty or 0 is the default, and any other
 # value fails the gate before its first step.
+#
+# The full gate takes the lock ravnix/gate/lock under
+# ${XDG_CACHE_HOME:-~/.cache}, the one scripts/gate-run.sh holds while a
+# detached gate runs, and says so when it has to wait for it: each full gate
+# builds up to RAVNIX_CHECK_JOBS checks at once, sized to the machine's RAM,
+# and two at once would take twice that. gate-run.sh holds the lock while
+# its own check.sh runs and names it in RAVNIX_GATE_LOCK_HELD; a full gate
+# that finds the path of its lock there does not wait on itself. --fast
+# takes no lock.
 #
 # The gate stops at the first failing step and exits with that step's status,
 # and with 0 when every step passed.
@@ -176,20 +200,39 @@ if [[ "$mode" == full ]]; then
 			"/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh."
 fi
 
-# How many checks the flake step builds at once (the header says why 1).
+# How many checks the flake step builds at once (the header says how and
+# why).
 check_jobs=1
 if [[ "$mode" == full && -n "${RAVNIX_CHECK_JOBS:-}" ]]; then
 	if [[ ! "$RAVNIX_CHECK_JOBS" =~ ^[1-9][0-9]*$ ]]; then
 		printf 'check.sh: %s\n' \
 			"RAVNIX_CHECK_JOBS is $(printf %q "$RAVNIX_CHECK_JOBS"); it is the number of checks the flake step builds at once," \
-			"a whole number of 1, the default, or more. Each takes up to 4.3 GB of RAM (measured on" \
-			"ravnix's largest check), so mind the RAM before you raise it." >&2
+			"a whole number of 1 or more, and without it as many as the RAM and the CPUs allow. Each takes up to" \
+			"4.3 GB of RAM (measured on ravnix's largest check), so mind the RAM before you raise it." >&2
 		exit 2
 	fi
 	# A number too long for bash's arithmetic is more than any count of
 	# checks, and so is 10^9.
 	check_jobs=1000000000
 	((${#RAVNIX_CHECK_JOBS} > 9)) || check_jobs=$RAVNIX_CHECK_JOBS
+elif [[ "$mode" == full ]]; then
+	meminfo="$(cat -- "${RAVNIX_CHECK_MEMINFO:-/proc/meminfo}" 2>/dev/null)" || meminfo=""
+	if [[ -n "${RAVNIX_CHECK_CPUS+set}" ]]; then
+		cpus="$RAVNIX_CHECK_CPUS"
+	else
+		cpus="$(nproc 2>/dev/null)" || cpus=""
+	fi
+	available_re=$'(^|\n)MemAvailable:[ \t]+([0-9]+) kB(\n|$)'
+	if [[ "$cpus" =~ ^[1-9][0-9]{0,8}$ && "$meminfo" =~ $available_re ]]; then
+		available="${BASH_REMATCH[2]}"
+		# More than 10^15 kB is more RAM than any count of checks needs,
+		# and keeps the product below within bash's arithmetic.
+		((${#available} <= 15)) || available=999999999999999
+		# 4.3 GiB is 4,508,877 kB, as /proc/meminfo counts them.
+		check_jobs=$((10#$available * 85 / (100 * 4508877)))
+		((cpus / 2 >= check_jobs)) || check_jobs=$((cpus / 2))
+		((check_jobs >= 1)) || check_jobs=1
+	fi
 fi
 
 # Where nix builds what the gate asks for (the header says why here).
@@ -204,6 +247,24 @@ case "${RAVNIX_CHECK_REMOTE:-}" in
 	exit 2
 	;;
 esac
+
+# The lock of the full gates (the header says why).
+if [[ "$mode" == full ]]; then
+	gate_dir="${XDG_CACHE_HOME:-}"
+	# A relative XDG_CACHE_HOME is to be ignored (XDG Base Directory).
+	[[ "$gate_dir" == /* ]] || gate_dir="$HOME/.cache"
+	gate_dir="$gate_dir/ravnix/gate"
+	if [[ "${RAVNIX_GATE_LOCK_HELD:-}" != "$gate_dir/lock" ]]; then
+		if ! mkdir -p -- "$gate_dir" || ! exec {gate_lock}>>"$gate_dir/lock"; then
+			fail "could not open $gate_dir/lock, the lock of the full gates."
+		fi
+		if ! flock -n "$gate_lock"; then
+			printf 'check.sh: %s\n' "another full gate holds $gate_dir/lock, a detached one (scripts/gate-run.sh) or one run by hand;" \
+				"this one waits for it, since two full gates at once may not fit in the RAM." >&2
+			flock "$gate_lock"
+		fi
+	fi
+fi
 
 work="$(mktemp -d -p "${TMPDIR:-/tmp}" ravnix-check.XXXXXX)"
 trap 'rm -rf -- "$work"' EXIT

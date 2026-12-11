@@ -81,7 +81,8 @@
 #     `rbw get --field username`. The test answers that with a stand-in
 #     script; it has not been run against a vault.
 #   - The editor is big: 3.9 GiB with every language. Odin is the heaviest
-#     (`ols` brings the Odin compiler with LLVM, lld and clang: 2.3 GiB),
+#     (`ols` brings the Odin compiler with LLVM, lld and clang: 2.3 GiB; the
+#     `odin` entry also puts odinDev of lib/odin.nix on the user's PATH),
 #     then ltex-ls-plus with its JDK (0.9 GiB). A host that does not edit
 #     those leaves them out with ravnix.editor.languages; the
 #     `common-nvim-closure` check pins that dropping a language drops its
@@ -99,6 +100,7 @@ let
   vp = pkgs.vimPlugins;
   theme = config.ravnix.theme;
   cfg = config.ravnix.editor;
+  inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odinDev;
 
   # The language servers, formatters and linters, by language. A host picks
   # the languages (ravnix.editor.languages); what a language is made of
@@ -128,7 +130,8 @@ let
       nixfmt
       statix
     ];
-    # ols brings odinfmt.
+    # ols brings odinfmt. The compiler itself, odinDev, goes on the user's
+    # PATH (home.packages below), so odin build works in any terminal.
     odin = [ ols ];
     python = [
       pyright
@@ -296,6 +299,11 @@ in
         ]
         ++ lib.concatMap (language: languages.${language}) cfg.languages;
     };
+
+    # A host that edits Odin builds it too: odinDev of lib/odin.nix, the
+    # odin ravnix's tools are built with, which also links the C libraries
+    # of its vendorLibs (vendor:curl, vendor:zlib) with no Nix shell.
+    home.packages = lib.optional (lib.elem "odin" cfg.languages) odinDev;
 
     xdg.configFile = {
       "nvim" = {

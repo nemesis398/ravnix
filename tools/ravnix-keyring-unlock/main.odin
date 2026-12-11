@@ -40,9 +40,16 @@ SECRETS :: "org.freedesktop.secrets"
 // The longest password the tool sends: gnome-keyring takes no longer login
 // password (gkd-main.c, read_login_password).
 MAX_PASSWORD :: 8192
-// How long the whole conversation may take. The first call may start the
-// Secret Service; gnome-keyring is up in well under a second.
+// How long the reads and writes of one phase may take, all of them
+// together: before the wait for the Secret Service, during each of its asks,
+// and after it. conn_rearm starts the budget again for each. The first call
+// after the wait may start the Secret Service; gnome-keyring is up in well
+// under a second.
 TIMEOUT :: 10 * time.Second
+// How long the tool waits for org.freedesktop.secrets to get an owner
+// before it makes the call that starts it, and how often it asks meanwhile.
+NAME_WAIT :: 10 * time.Second
+NAME_POLL :: 100 * time.Millisecond
 
 Outcome :: enum u8 {
 	Unlocked,
@@ -186,6 +193,43 @@ read_credential :: proc(path: string, allocator := context.allocator) -> (passwo
 
 // ── the unlock ───────────────────────────────────────────────────────────────
 
+// wait_for_secrets asks the bus, with NO_AUTO_START, whether
+// org.freedesktop.secrets has an owner, every NAME_POLL until it has or wait
+// is over. After a login the unit before the tool has initialized the daemon
+// that PAM started (gnome-keyring-daemon --start), which then takes the name.
+// A call that starts the Secret Service through D-Bus instead runs a second
+// daemon (the service file's --start --foreground), which hands the work to
+// PAM's and then sleeps beside it until the logout. Each ask has the whole
+// timeout: a bus that does not answer fails the run.
+wait_for_secrets :: proc(c: ^Conn, wait: time.Duration) -> (why: string) {
+	end := time.tick_add(time.tick_now(), wait)
+	for {
+		conn_rearm(c)
+		body := make([dynamic]u8, context.temp_allocator)
+		put_string(Writer{buf = &body}, SECRETS)
+		reply, cwhy := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", body[:], FLAG_NO_AUTO_START)
+		if cwhy != "" {
+			return cwhy
+		}
+		if reply.type == .Error {
+			return fmt.tprintf("asking whether the Secret Service runs: %s", error_text(reply))
+		}
+		r := Reader {
+			data = reply.body,
+			big  = reply.big_endian,
+		}
+		owned := get_bool(&r)
+		if reply.signature != "b" || r.bad {
+			return fmt.tprintf("the bus answered NameHasOwner with %q, not a boolean", printable(reply.signature))
+		}
+		left := time.tick_diff(time.tick_now(), end)
+		if owned || left <= 0 {
+			return ""
+		}
+		time.sleep(min(NAME_POLL, left))
+	}
+}
+
 // is_locked asks the Secret Service whether the login collection is locked.
 // no_keyring is set when the daemon has no such collection.
 is_locked :: proc(c: ^Conn) -> (locked: bool, no_keyring: bool, why: string) {
@@ -308,11 +352,19 @@ hello :: proc(c: ^Conn) -> string {
 	return ""
 }
 
-// unlock does steps 2 to 4 on a connection that has logged in.
-unlock :: proc(c: ^Conn, password: []u8) -> Result {
+// unlock does steps 2 to 4 on a connection that has logged in, after a
+// wait of at most wait for the Secret Service.
+unlock :: proc(c: ^Conn, password: []u8, wait: time.Duration) -> Result {
 	if why := hello(c); why != "" {
 		return {.Failed, why}
 	}
+	// Without an owner after the wait (a login without PAM's daemon, or one
+	// whose unit before the tool failed), the first is_locked starts the
+	// Secret Service through D-Bus, so that the keyring is unlocked anyway.
+	if why := wait_for_secrets(c, wait); why != "" {
+		return {.Failed, why}
+	}
+	conn_rearm(c)
 	locked, no_keyring, why := is_locked(c)
 	switch {
 	case why != "":
@@ -346,8 +398,9 @@ unlock :: proc(c: ^Conn, password: []u8) -> Result {
 }
 
 // run is the whole work: the credential at credential, the bus at address
-// (a D-Bus address), all within timeout, logging in as uid.
-run :: proc(credential, address: string, timeout: time.Duration, uid: u32) -> Result {
+// (a D-Bus address), logging in as uid. Each wait for the bus ends after
+// timeout, the wait for the Secret Service's name after wait.
+run :: proc(credential, address: string, timeout: time.Duration, uid: u32, wait := NAME_WAIT) -> Result {
 	password, status, cwhy := read_credential(credential)
 	switch status {
 	case .Missing:
@@ -365,7 +418,7 @@ run :: proc(credential, address: string, timeout: time.Duration, uid: u32) -> Re
 		return {.Failed, why}
 	}
 	defer conn_close(&c)
-	return unlock(&c, password)
+	return unlock(&c, password, wait)
 }
 
 // connect opens c to the bus at address and logs in as uid. On a failure c

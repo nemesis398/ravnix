@@ -26,7 +26,22 @@
 let
   me = import ../../templates/default/me.nix;
   user = me.ravnix.user;
-  odin = (import ../../lib/odin.nix { inherit pkgs lib; }).odin;
+  inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odin odinDev;
+
+  # A libcurl other than the one of vendorLibs, as a dev shell with curl in
+  # its buildInputs brings: that shell's -L has to win over odinDev's.
+  shellCurl = lib.getLib pkgs.curlMinimal;
+  salt = pkgs.llvmPackages.clang.suffixSalt;
+
+  # A program that links a C library of Odin's vendor collection, as the
+  # user's own code does: odin build must find libcurl, and the binary must
+  # find it again at run time without LD_LIBRARY_PATH.
+  curlVersion = pkgs.writeTextDir "curl-version/main.odin" ''
+    package main
+    import "core:fmt"
+    import "vendor:curl"
+    main :: proc() { fmt.println(curl.version()) }
+  '';
 
   # An rbw whose vault is locked while ~/rbw-locked exists, and otherwise
   # answers every item with a value made from its name. It records each
@@ -187,10 +202,14 @@ pkgs.testers.runNixOSTest (
         # none.
         users.users.root.hashedPasswordFile = lib.mkForce null;
 
-        # The editor of both hosts comes with the module; the VM needs one
-        # language, not the toolchain of each (tests/common/nvim.nix runs the
-        # editor with every language).
-        ravnix.editor.languages = lib.mkForce [ "nix" ];
+        # The editor of both hosts comes with the module; the VM needs nix,
+        # and odin, whose entry brings the user's odin (odinDev), not the
+        # toolchain of each language (tests/common/nvim.nix runs the editor
+        # with every language).
+        ravnix.editor.languages = lib.mkForce [
+          "nix"
+          "odin"
+        ];
 
         # Where Remote Control starts, a git repository of the user's.
         ravnix.server.remoteControlFolders = lib.mkForce [ { path = "/home/${user.username}/work"; } ];
@@ -336,7 +355,31 @@ pkgs.testers.runNixOSTest (
 
         with subtest("there is one Odin, the one the tools are built with"):
             resolved = as_user("readlink -f $(command -v odin)").strip()
-            assert resolved.startswith("${odin}/"), resolved
+            assert resolved.startswith("${odinDev}/"), resolved
+
+        with subtest("odin links a vendor library, and the binary finds it at run time"):
+            as_user("cp -r ${curlVersion}/curl-version ~ && chmod -R u+w ~/curl-version")
+            as_user("cd ~/curl-version && odin build . -out:curl-version")
+            out = as_user("LD_LIBRARY_PATH= ~/curl-version/curl-version").strip()
+            assert out.startswith("libcurl/"), out
+
+        with subtest("odinDev runs the odin the tools are built with"):
+            root = as_user("odin root").strip()
+            assert root.startswith("${odin}/share"), root
+
+        with subtest("in a dev shell, the shell's own curl wins over odin's"):
+            # A dev shell with curl in its buildInputs sets a plain
+            # NIX_LDFLAGS and marks the wrappers as its host's, so their
+            # add-flags.sh reads the plain variables into the salted ones.
+            assert "${shellCurl}" != "${lib.getLib pkgs.curl}"
+            as_user(
+                "cd ~/curl-version && NIX_CC_WRAPPER_TARGET_HOST_${salt}=1 NIX_BINTOOLS_WRAPPER_TARGET_HOST_${salt}=1"
+                + " NIX_LDFLAGS=-L${shellCurl}/lib odin build . -out:curl-shell"
+            )
+            linked = as_user("LD_LIBRARY_PATH= ${lib.getBin pkgs.glibc}/bin/ldd ~/curl-version/curl-shell")
+            assert "${shellCurl}/lib/libcurl" in linked, linked
+            out = as_user("LD_LIBRARY_PATH= ~/curl-version/curl-shell").strip()
+            assert out.startswith("libcurl/"), out
 
         with subtest("sshd runs, takes no password, and lets root in with a key only"):
             machine.wait_for_unit("sshd.service")

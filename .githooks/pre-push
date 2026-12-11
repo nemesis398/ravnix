@@ -3,11 +3,37 @@
 # the remote does not have yet: what each commit adds or changes, and its
 # message, against the deny list that git config ravnix.denyList names, and
 # the names of the refs it pushes and the message of each annotated tag it
-# sends. A commit that never went
-# through pre-commit, from a rebase, a cherry-pick or plumbing, is caught
-# here, and so is a value that one commit adds and a later one removes, since
-# the remote keeps both. Then it runs the full gate, scripts/check.sh, on the
-# work tree.
+# sends. A commit that never went through pre-commit, from a rebase, a
+# cherry-pick or plumbing, is caught here, and so is a value that one commit
+# adds and a later one removes, since the remote keeps both. Then the gate:
+#
+#   - A push that updates or deletes refs/heads/main on the remote runs the
+#     full gate before the push goes out, whatever else it pushes, and
+#     starts nothing in the background: scripts/gate-run.sh --local SHA,
+#     with SHA the commit pushed to main (HEAD for a deletion), which waits
+#     for any detached gate on this machine (they share a lock), checks SHA
+#     out into a clean worktree, runs that commit's scripts/check.sh there
+#     and posts nothing. The push fails when the gate does. A branch pushed
+#     with main gets no detached gate; the hook names it and the command
+#     that runs its gate.
+#   - Any other push runs the fast gate, scripts/check.sh --fast, and then
+#     starts the full gate of each branch tip it pushes, once per commit, as
+#     the transient user unit ravnix-gate-SHORT (systemd-run --user
+#     --collect, Type=exec so a gate-run.sh that cannot start fails the
+#     start), which runs scripts/gate-run.sh SHA: a clean worktree of
+#     exactly that commit, its result posted to GitHub as the commit status
+#     ravnix/gate, which the merge into main requires. A deleted branch and
+#     a tag start no gate, and neither does a commit whose unit is still
+#     active (systemctl --user is-active): its gate already runs. The unit
+#     gets this push's PATH, those of the gate's settings that are set here
+#     (RAVNIX_CHECK_JOBS, RAVNIX_CHECK_REMOTE, XDG_CACHE_HOME,
+#     XDG_STATE_HOME), and RAVNIX_GATE_REPO, the OWNER/REPO of a GitHub URL
+#     pushed to, but never a token: gh reads its own. A unit that does not
+#     start fails nothing: the push goes on, and the hook says how to run
+#     the gate by hand, since without its status the merge stays blocked.
+#
+# Running the full gate after a branch push instead of before it was
+# approved by the maintainer on 2026-12-10 (AGENTS.md, rule 6).
 #
 # Git passes the remote's name and URL as arguments and one line per ref on
 # stdin: <local ref> <local sha> <remote ref> <remote sha>.
@@ -19,80 +45,167 @@ set -euo pipefail
 shopt -s inherit_errexit nullglob
 
 remote="${1:-}"
+url="${2:-}"
 top="$(git rev-parse --show-toplevel)"
 cd "$top"
 # shellcheck source=scripts/lib/git-snapshot.sh
 . scripts/lib/git-snapshot.sh
 
+all_zero='^0+$'
+local_refs=()
+local_shas=()
+remote_refs=()
+remote_shas=()
+while read -r local_ref local_sha remote_ref remote_sha; do
+	local_refs+=("${local_ref:-}")
+	local_shas+=("${local_sha:-}")
+	remote_refs+=("${remote_ref:-}")
+	remote_shas+=("${remote_sha:-}")
+done
+
+# Checks what the push sends against the deny list $1, and exits on a
+# finding.
+check_pushed_commits() {
+	local deny_list="$1" work i local_ref local_sha remote_ref remote_sha
+	local commit message status range=() commits=() targets=()
+	local -A seen=()
+	work="$(mktemp -d -p "${TMPDIR:-/tmp}" ravnix-pre-push.XXXXXX)"
+	# shellcheck disable=SC2064 # the directory of this call, now
+	trap "rm -rf -- '$work'" EXIT
+	mkdir -p "$work/commits" "$work/messages"
+
+	for i in "${!local_refs[@]}"; do
+		local_ref="${local_refs[i]}" local_sha="${local_shas[i]}"
+		remote_ref="${remote_refs[i]}" remote_sha="${remote_shas[i]}"
+		[[ -n "$local_sha" && ! "$local_sha" =~ $all_zero ]] || continue
+		# A branch or tag name is as public as a file name.
+		printf '%s\n' "$local_ref" "$remote_ref" >>"$work/messages/ref-names"
+		if [[ "$(git cat-file -t "$local_sha")" == tag ]]; then
+			git cat-file tag "$local_sha" | sed '1,/^$/d' >"$work/messages/tag-$local_sha"
+		fi
+		if [[ -n "$remote_sha" && ! "$remote_sha" =~ $all_zero ]] &&
+			git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+			range=("$remote_sha..$local_sha")
+		else
+			# A new ref, or one whose old value was never fetched: everything
+			# that no remote-tracking ref of this remote has. Pushed to a URL,
+			# that is the whole history.
+			range=("$local_sha" --not "--remotes=${remote:-*}")
+		fi
+		while IFS= read -r commit; do
+			[[ -z "${seen[$commit]:-}" ]] || continue
+			seen[$commit]=1
+			commits+=("$commit")
+		done < <(git rev-list "${range[@]}")
+		wait $! || {
+			echo "pre-push: git rev-list ${range[*]} failed" >&2
+			exit 2
+		}
+	done
+
+	for commit in "${commits[@]}"; do
+		ravnix_snapshot_commit "$commit" "$work/commits/$commit"
+		git log -1 --format=%B "$commit" >"$work/messages/$commit"
+	done
+
+	# Each commit's directory is checked as a tree of its own, so LICENSE and
+	# AUTHORS at its top are left out as in the work tree; a message is a
+	# file.
+	for commit in "${commits[@]}"; do
+		targets+=("commits/$commit")
+	done
+	for message in "$work"/messages/*; do
+		targets+=("messages/${message##*/}")
+	done
+	echo "pre-push: checking ${#commits[@]} commits against the deny list"
+	status=0
+	if ((${#targets[@]} > 0)); then
+		(cd "$work" && "$top/scripts/check-public.sh" "$deny_list" "${targets[@]}") ||
+			status=$?
+	fi
+	if ((status != 0)); then
+		if ((status == 1)); then
+			echo "pre-push: a commit in this push holds a value from the deny list;" \
+				"rewrite it (git rebase -i) before you push." >&2
+		fi
+		exit "$status"
+	fi
+	rm -rf -- "$work"
+	trap - EXIT
+}
+
+# Prints the OWNER/REPO of a GitHub URL, or nothing.
+github_repo() {
+	local u="${1%/}" re='^(https://|ssh://)?([^@/]+@)?github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$'
+	u="${u%.git}"
+	[[ "$u" =~ $re ]] || return 0
+	printf '%s/%s\n' "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+}
+
 deny_list="$(ravnix_deny_list)" || exit 2
 if [[ -z "$deny_list" ]]; then
 	ravnix_skip_note pre-push
-	exec scripts/check.sh
+else
+	check_pushed_commits "$deny_list"
 fi
 
-work="$(mktemp -d -p "${TMPDIR:-/tmp}" ravnix-pre-push.XXXXXX)"
-trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/commits" "$work/messages"
-
-all_zero='^0+$'
-declare -A seen=()
-commits=()
-while read -r local_ref local_sha remote_ref remote_sha; do
-	[[ -n "${local_sha:-}" && ! "$local_sha" =~ $all_zero ]] || continue
-	# A branch or tag name is as public as a file name.
-	printf '%s\n' "$local_ref" "${remote_ref:-}" >>"$work/messages/ref-names"
-	if [[ "$(git cat-file -t "$local_sha")" == tag ]]; then
-		git cat-file tag "$local_sha" | sed '1,/^$/d' >"$work/messages/tag-$local_sha"
+to_main=0
+main_sha=""
+tips=()
+branches=()
+declare -A tip_seen=()
+for i in "${!local_refs[@]}"; do
+	sha="${local_shas[i]}"
+	if [[ "${remote_refs[i]}" == refs/heads/main ]]; then
+		to_main=1
+		main_sha="$sha"
 	fi
-	if [[ -n "${remote_sha:-}" && ! "$remote_sha" =~ $all_zero ]] &&
-		git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-		range=("$remote_sha..$local_sha")
-	else
-		# A new ref, or one whose old value was never fetched: everything
-		# that no remote-tracking ref of this remote has. Pushed to a URL,
-		# that is the whole history.
-		range=("$local_sha" --not "--remotes=${remote:-*}")
-	fi
-	while IFS= read -r commit; do
-		[[ -z "${seen[$commit]:-}" ]] || continue
-		seen[$commit]=1
-		commits+=("$commit")
-	done < <(git rev-list "${range[@]}")
-	wait $! || {
-		echo "pre-push: git rev-list ${range[*]} failed" >&2
-		exit 2
-	}
+	[[ -n "$sha" && ! "$sha" =~ $all_zero && "${remote_refs[i]}" == refs/heads/* ]] || continue
+	[[ "${remote_refs[i]}" == refs/heads/main ]] || branches+=("${remote_refs[i]} $sha")
+	[[ -z "${tip_seen[$sha]:-}" ]] || continue
+	tip_seen[$sha]=1
+	tips+=("$sha")
 done
 
-for commit in "${commits[@]}"; do
-	ravnix_snapshot_commit "$commit" "$work/commits/$commit"
-	git log -1 --format=%B "$commit" >"$work/messages/$commit"
-done
+if ((to_main)); then
+	[[ -n "$main_sha" && ! "$main_sha" =~ $all_zero ]] || main_sha="$(git rev-parse HEAD)"
+	echo "pre-push: this push updates main, so the full gate of ${main_sha:0:12} runs before it goes out"
+	for branch in "${branches[@]}"; do
+		echo "pre-push: ${branch% *} gets no detached gate in a push that updates main;" \
+			"without its status ravnix/gate its merge stays blocked; run it with:" \
+			"scripts/gate-run.sh ${branch#* }"
+	done
+	exec "$top/scripts/gate-run.sh" --local "$main_sha"
+fi
 
-# Each commit's directory is checked as a tree of its own, so LICENSE and
-# AUTHORS at its top are left out as in the work tree; a message is a file.
-targets=()
-for commit in "${commits[@]}"; do
-	targets+=("commits/$commit")
-done
-for message in "$work"/messages/*; do
-	targets+=("messages/${message##*/}")
-done
-echo "pre-push: checking ${#commits[@]} commits against the deny list"
 status=0
-if ((${#targets[@]} > 0)); then
-	(cd "$work" && "$top/scripts/check-public.sh" "$deny_list" "${targets[@]}") ||
-		status=$?
-fi
-if ((status != 0)); then
-	if ((status == 1)); then
-		echo "pre-push: a commit in this push holds a value from the deny list;" \
-			"rewrite it (git rebase -i) before you push." >&2
-	fi
-	exit "$status"
-fi
+scripts/check.sh --fast || status=$?
+((status == 0)) || exit "$status"
 
-# exec replaces this shell, so its EXIT trap would never run.
-rm -rf -- "$work"
-trap - EXIT
-exec scripts/check.sh
+((${#tips[@]} > 0)) || exit 0
+unit_env=(--setenv=PATH)
+for name in RAVNIX_CHECK_JOBS RAVNIX_CHECK_REMOTE XDG_CACHE_HOME XDG_STATE_HOME; do
+	[[ -z "${!name+set}" ]] || unit_env+=("--setenv=$name")
+done
+gate_repo="${RAVNIX_GATE_REPO:-$(github_repo "$url")}"
+[[ -z "$gate_repo" ]] || unit_env+=("--setenv=RAVNIX_GATE_REPO=$gate_repo")
+for sha in "${tips[@]}"; do
+	unit="ravnix-gate-${sha:0:12}"
+	if systemctl --user is-active --quiet "$unit" 2>/dev/null; then
+		echo "pre-push: the full gate of ${sha:0:12} already runs as the user unit $unit;" \
+			"watch it with: journalctl --user -fu $unit"
+		continue
+	fi
+	status=0
+	# Type=exec: started means gate-run.sh runs, not only that the unit exists.
+	systemd-run --user --quiet --collect --property=Type=exec --unit "$unit" "${unit_env[@]}" \
+		-- "$top/scripts/gate-run.sh" "$sha" || status=$?
+	if ((status == 0)); then
+		echo "pre-push: the full gate of ${sha:0:12} runs as the user unit $unit and posts" \
+			"ravnix/gate to GitHub; watch it with: journalctl --user -fu $unit"
+	else
+		echo "pre-push: the full gate of ${sha:0:12} did not start (systemd-run exit $status)." \
+			"Without its status ravnix/gate the merge stays blocked; run it with:" \
+			"scripts/gate-run.sh $sha" >&2
+	fi
+done
