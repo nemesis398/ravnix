@@ -14,11 +14,14 @@
 #     with SHA the commit pushed to main (HEAD for a deletion), which waits
 #     for any detached gate on this machine (they share a lock), checks SHA
 #     out into a clean worktree, runs that commit's scripts/check.sh there
-#     and posts nothing. The push fails when the gate does.
+#     and posts nothing. The push fails when the gate does. A branch pushed
+#     with main gets no detached gate; the hook names it and the command
+#     that runs its gate.
 #   - Any other push runs the fast gate, scripts/check.sh --fast, and then
 #     starts the full gate of each branch tip it pushes, once per commit, as
 #     the transient user unit ravnix-gate-SHORT (systemd-run --user
-#     --collect), which runs scripts/gate-run.sh SHA: a clean worktree of
+#     --collect, Type=exec so a gate-run.sh that cannot start fails the
+#     start), which runs scripts/gate-run.sh SHA: a clean worktree of
 #     exactly that commit, its result posted to GitHub as the commit status
 #     ravnix/gate, which the merge into main requires. A deleted branch and
 #     a tag start no gate, and neither does a commit whose unit is still
@@ -151,6 +154,7 @@ fi
 to_main=0
 main_sha=""
 tips=()
+branches=()
 declare -A tip_seen=()
 for i in "${!local_refs[@]}"; do
 	sha="${local_shas[i]}"
@@ -159,6 +163,7 @@ for i in "${!local_refs[@]}"; do
 		main_sha="$sha"
 	fi
 	[[ -n "$sha" && ! "$sha" =~ $all_zero && "${remote_refs[i]}" == refs/heads/* ]] || continue
+	[[ "${remote_refs[i]}" == refs/heads/main ]] || branches+=("${remote_refs[i]} $sha")
 	[[ -z "${tip_seen[$sha]:-}" ]] || continue
 	tip_seen[$sha]=1
 	tips+=("$sha")
@@ -167,6 +172,11 @@ done
 if ((to_main)); then
 	[[ -n "$main_sha" && ! "$main_sha" =~ $all_zero ]] || main_sha="$(git rev-parse HEAD)"
 	echo "pre-push: this push updates main, so the full gate of ${main_sha:0:12} runs before it goes out"
+	for branch in "${branches[@]}"; do
+		echo "pre-push: ${branch% *} gets no detached gate in a push that updates main;" \
+			"without its status ravnix/gate its merge stays blocked; run it with:" \
+			"scripts/gate-run.sh ${branch#* }"
+	done
 	exec "$top/scripts/gate-run.sh" --local "$main_sha"
 fi
 
@@ -189,7 +199,8 @@ for sha in "${tips[@]}"; do
 		continue
 	fi
 	status=0
-	systemd-run --user --quiet --collect --unit "$unit" "${unit_env[@]}" \
+	# Type=exec: started means gate-run.sh runs, not only that the unit exists.
+	systemd-run --user --quiet --collect --property=Type=exec --unit "$unit" "${unit_env[@]}" \
 		-- "$top/scripts/gate-run.sh" "$sha" || status=$?
 	if ((status == 0)); then
 		echo "pre-push: the full gate of ${sha:0:12} runs as the user unit $unit and posts" \
