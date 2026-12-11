@@ -215,7 +215,6 @@ lines = tool_lines(since)
 assert lines == ["ravnix-keyring-unlock: unlocked the login keyring"], f"the tool said: {lines}"
 
 # Helium's cookie key comes back without a prompt.
-
 got = as_user("timeout 10 secret-tool lookup application chromium </dev/null").strip()
 assert got == SECRET, "the cookie key did not come back"
 machine.fail("pgrep -f gcr-prompter")

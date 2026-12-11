@@ -198,7 +198,7 @@ read_credential :: proc(path: string, allocator := context.allocator) -> (passwo
 // daemon (the service file's --start --foreground), which hands the work to
 // PAM's and then sleeps beside it until the logout. Each ask has the whole
 // timeout: a bus that does not answer fails the run.
-wait_for_secrets :: proc(c: ^Conn, wait: time.Duration) -> (owned: bool, why: string) {
+wait_for_secrets :: proc(c: ^Conn, wait: time.Duration) -> (why: string) {
 	end := time.tick_add(time.tick_now(), wait)
 	for {
 		conn_rearm(c)
@@ -206,22 +206,22 @@ wait_for_secrets :: proc(c: ^Conn, wait: time.Duration) -> (owned: bool, why: st
 		put_string(Writer{buf = &body}, SECRETS)
 		reply, cwhy := call(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", body[:], FLAG_NO_AUTO_START)
 		if cwhy != "" {
-			return false, cwhy
+			return cwhy
 		}
 		if reply.type == .Error {
-			return false, fmt.tprintf("asking whether the Secret Service runs: %s", error_text(reply))
+			return fmt.tprintf("asking whether the Secret Service runs: %s", error_text(reply))
 		}
 		r := Reader {
 			data = reply.body,
 			big  = reply.big_endian,
 		}
-		owned = get_bool(&r)
+		owned := get_bool(&r)
 		if reply.signature != "b" || r.bad {
-			return false, fmt.tprintf("the bus answered NameHasOwner with %q, not a boolean", printable(reply.signature))
+			return fmt.tprintf("the bus answered NameHasOwner with %q, not a boolean", printable(reply.signature))
 		}
 		left := time.tick_diff(time.tick_now(), end)
 		if owned || left <= 0 {
-			return owned, ""
+			return ""
 		}
 		time.sleep(min(NAME_POLL, left))
 	}
@@ -358,7 +358,7 @@ unlock :: proc(c: ^Conn, password: []u8, wait: time.Duration) -> Result {
 	// Without an owner after the wait (a login without PAM's daemon, or one
 	// whose unit before the tool failed), the first is_locked starts the
 	// Secret Service through D-Bus, so that the keyring is unlocked anyway.
-	if _, why := wait_for_secrets(c, wait); why != "" {
+	if why := wait_for_secrets(c, wait); why != "" {
 		return {.Failed, why}
 	}
 	conn_rearm(c)
