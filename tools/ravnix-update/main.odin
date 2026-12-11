@@ -4,6 +4,7 @@ package ravnix_update
 
 import "core:fmt"
 import "core:os"
+import "core:mem/virtual"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
@@ -120,11 +121,12 @@ his_terminal :: proc(h: Hooks) -> bool {
 }
 
 Args :: struct {
-	fresh:  bool,
-	config: string,
+	fresh:        bool,
+	config:       string,
+	check_config: string, // set: parse this file and exit
 }
 
-USAGE :: "usage: ravnix-update [--fresh] [--config FILE]"
+USAGE :: "usage: ravnix-update [--fresh] [--config FILE] | --check-config FILE"
 
 // parse_args reads the command line; the error is "" when it is fine.
 parse_args :: proc(args: []string) -> (a: Args, err: string) {
@@ -142,6 +144,12 @@ parse_args :: proc(args: []string) -> (a: Args, err: string) {
 			}
 			a.config = args[i]
 			i += 1
+		case arg == "--check-config":
+			if i >= len(args) {
+				return {}, "--check-config needs a file"
+			}
+			a.check_config = args[i]
+			i += 1
 		case strings.has_prefix(arg, "--config="):
 			a.config = arg[len("--config="):]
 		case:
@@ -157,6 +165,10 @@ main_with :: proc(args: []string, hooks: Hooks) -> int {
 	if err != "" {
 		hwrite(hooks, fmt.tprintf("ravnix-update: %s\n%s\n", err, USAGE))
 		return EXIT_USAGE
+	}
+	// A check of the file the module writes: no terminal, no run.
+	if a.check_config != "" {
+		return check_config(a.check_config, hooks)
 	}
 	// The updater asks questions and waits for a key; a script, cron or a
 	// tool call must not start it.
@@ -176,6 +188,29 @@ main_with :: proc(args: []string, hooks: Hooks) -> int {
 		return EXIT_STOP
 	}
 	return run(cfg, hooks, a.fresh)
+}
+
+// check_config parses the config at path and says what is wrong with it:
+// 0 when it is fine, 64 with the error when it is not or cannot be read.
+check_config :: proc(path: string, hooks: Hooks) -> int {
+	data, rerr := os.read_entire_file(path, context.allocator)
+	if rerr != nil {
+		hwrite(hooks, fmt.tprintf("ravnix-update: cannot read %s: %s\n", path, os.error_string(rerr)))
+		return EXIT_USAGE
+	}
+	defer delete(data)
+	arena: virtual.Arena
+	if virtual.arena_init_growing(&arena) != nil {
+		hwrite(hooks, "ravnix-update: out of memory\n")
+		return EXIT_USAGE
+	}
+	defer virtual.arena_destroy(&arena)
+	_, cerr := parse_config(data, virtual.arena_allocator(&arena))
+	if cerr != "" {
+		hwrite(hooks, fmt.tprintf("ravnix-update: %s: %s\n", path, cerr))
+		return EXIT_USAGE
+	}
+	return EXIT_OK
 }
 
 // lock_diff_main is the lock-diff subcommand, the bench's work: one line
