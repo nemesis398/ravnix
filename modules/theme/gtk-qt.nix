@@ -9,7 +9,8 @@
 #
 # Exceptions (docs/style.md, rule 9), to be judged against a screenshot on
 # huginn (Task 3.7): libadwaita draws its own corners and gtk-4.0/gtk.css only
-# imports the Catppuccin GTK theme; and qt6ct as nixpkgs builds it reads
+# imports the Catppuccin GTK theme (GTK 3 is made square in gtk-3.0/gtk.css,
+# below); and qt6ct as nixpkgs builds it reads
 # palettes in its own .conf format, not KDE's .colors, so Qt widgets get
 # Catppuccin's qt5ct palette and KDE applications get kdeglobals.
 {
@@ -195,6 +196,36 @@ in
         colorScheme = "dark";
         gtk3.extraConfig.gtk-enable-animations = false;
         gtk4.extraConfig.gtk-enable-animations = false;
+        # GTK 3 square and flat (docs/style.md, rules 2 and 5). Catppuccin's
+        # GTK 3 theme rounds 246 of its rules, from buttons, entries and
+        # scrollbars to the decoration of windows and menus (12 px), shadows
+        # windows, popups and menus, and draws tooltips translucent. This
+        # gtk.css is read at the user's priority, above any theme rule, so
+        # one rule per property is enough. A radio keeps its circle, the
+        # shape of the control and no corner. Menus, popovers and tooltips
+        # float: a 1 px accent frame and no shadow, and a tooltip is opaque.
+        gtk3.extraCss = ''
+          *:not(radio) {
+            border-radius: 0;
+          }
+          decoration,
+          .csd decoration,
+          .csd.popup decoration {
+            box-shadow: none;
+          }
+          menu,
+          .csd menu,
+          popover.background,
+          .csd popover.background {
+            border: 1px solid ${roles.accent};
+            box-shadow: none;
+          }
+          tooltip.background {
+            background-color: ${roles.canvas};
+            color: ${roles.text};
+            border: 1px solid ${roles.accent};
+          }
+        '';
       };
 
       # libadwaita reads the interface settings, not settings.ini. The cursor

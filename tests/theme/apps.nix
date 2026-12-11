@@ -252,6 +252,18 @@ let
           c.home.pointerCursor.name != "catppuccin-mocha-${accent}-cursors" || c.home.pointerCursor.size != 24
         ) "${accent}: the pointer cursor is not catppuccin-mocha-${accent}-cursors at 24"
         ++ lib.optional (c.gtk.colorScheme != "dark") "${accent}: GTK is not dark"
+        # GTK 3 square and flat: Catppuccin's theme rounds and shadows,
+        # gtk-3.0/gtk.css takes both back, and a floating menu is framed in
+        # the accent (Thunar's corners, 2026-12-11).
+        ++ lib.optional (
+          !lib.hasInfix "border-radius: 0;" (c.xdg.configFile."gtk-3.0/gtk.css".text or "")
+        ) "${accent}: gtk-3.0/gtk.css does not square GTK 3's corners"
+        ++ lib.optional (
+          !lib.hasInfix "box-shadow: none;" (c.xdg.configFile."gtk-3.0/gtk.css".text or "")
+        ) "${accent}: gtk-3.0/gtk.css leaves GTK 3's shadows"
+        ++ lib.optional (
+          !lib.hasInfix "border: 1px solid #${t.hex};" (c.xdg.configFile."gtk-3.0/gtk.css".text or "")
+        ) "${accent}: GTK 3's menus are not framed in the accent"
         ++
           lib.concatMap
             (

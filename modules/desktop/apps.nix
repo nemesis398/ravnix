@@ -26,7 +26,10 @@
 #   Peripherals    Bazecor
 #   Files          Thunar, with gvfs (the trash, smb:// and sftp:// locations,
 #                  removable media through udisks) and tumbler (thumbnails);
-#                  the default for folders. It replaced yazi on 2026-12-11:
+#                  the default for folders; xarchiver behind its compress
+#                  and extract, thunar-volman for removable media,
+#                  git's state and actions, and two custom actions (a
+#                  terminal here, Neovim). It replaced yazi on 2026-12-11:
 #                  dragging files into the browser, Obsidian and LocalSend
 #                  and working with the mouse need a graphical file manager.
 #                  The internal disk the laptop keeps stays out of its side
@@ -174,7 +177,8 @@
 #                     --app-color-strokestyle, which DevTools draws over its
 #                     own Network, Performance and Profiler canvases, so an
 #                     opaque value would hide the data beneath.
-# Thunar is GTK 3 and takes the GTK theme whole: no exception.
+# Thunar and xarchiver are GTK 3 and take the GTK theme whole, with the
+# square corners of gtk-qt.nix: no exception.
 # Themed by catppuccin/nix in the accent: mpv. Generated from the roles:
 # MangoHud, the Helium theme, Helium's DevTools, Handy's CSS, wiremix (./wiremix.nix).
 # bluetui uses the terminal's palette.
@@ -353,6 +357,10 @@ in
     pkgs.bazecor
     pkgs.wiremix
     pkgs.bluetui
+    # The archive manager behind Thunar's compress and extract: GTK 3, so it
+    # takes the theme, and it brings zip, 7-Zip, tar with gzip, bzip2, xz and
+    # zstd, and unar, which extracts RAR.
+    pkgs.xarchiver
     nextcloudClient
   ]
   ++ lib.optional apps.packetTracer pkgs.cisco-packet-tracer_9;
@@ -423,10 +431,23 @@ in
   programs.gamemode.enable = true;
   # The file manager (the header, "Files"). nixpkgs' module turns xfconf on,
   # where Thunar keeps its settings. gvfs gives it the trash, network
-  # locations and the mounting of removable media; tumbler draws thumbnails.
-  programs.thunar.enable = true;
+  # locations and the mounting of removable media; tumbler draws thumbnails
+  # of images, video, PDF, EPUB and RAW photos, and the WebP loader adds
+  # WebP. The plugins: compress and extract in the context menu (through
+  # xarchiver, below), removable media mounted and opened when plugged in
+  # (through the daemon and the xfconf settings in the home part), and git's
+  # state and actions.
+  programs.thunar = {
+    enable = true;
+    plugins = [
+      pkgs.thunar-archive-plugin
+      pkgs.thunar-volman
+      pkgs.thunar-vcs-plugin
+    ];
+  };
   services.gvfs.enable = true;
   services.tumbler.enable = true;
+  programs.gdk-pixbuf.modulePackages = [ pkgs.webp-pixbuf-loader ];
   programs.localsend = {
     enable = true;
     # LocalSend finds the other devices by multicast on 53317, and receives on
@@ -517,6 +538,79 @@ in
 
       programs.mpv.enable = true;
       catppuccin.mpv.enable = true;
+
+      # Thunar's custom actions. Its own example calls exo-open, which is
+      # not installed, and Thunar copies that example into the home at its
+      # first start, so this file replaces it (force). An action edited in
+      # Thunar's dialog lasts until the next switch. The terminal is the
+      # local one with the auto-attach off (NO_MUX), as $mod+Alt+Return
+      # opens it: a folder of the laptop is opened on the laptop.
+      xdg.configFile."Thunar/uca.xml" = {
+        force = true;
+        text = ''
+          <?xml version="1.0" encoding="UTF-8"?>
+          <actions>
+          <action>
+          	<icon>utilities-terminal</icon>
+          	<name>Open Terminal Here</name>
+          	<submenu></submenu>
+          	<unique-id>ravnix-terminal-here</unique-id>
+          	<command>env NO_MUX=1 ghostty --working-directory=%f</command>
+          	<description>A local terminal in this folder</description>
+          	<range></range>
+          	<patterns>*</patterns>
+          	<directories/>
+          </action>
+          <action>
+          	<icon>nvim</icon>
+          	<name>Open in Neovim</name>
+          	<submenu></submenu>
+          	<unique-id>ravnix-neovim</unique-id>
+          	<command>ghostty -e nvim %F</command>
+          	<description>The selected files in Neovim, in a local terminal</description>
+          	<range></range>
+          	<patterns>*</patterns>
+          	<text-files/>
+          </action>
+          </actions>
+        '';
+      };
+
+      # Removable media: Thunar hands a plugged-in device to thunar-volman,
+      # which mounts drives and media and opens them in a window. Running
+      # programs from a medium (autorun, autoopen) stays off.
+      xfconf.settings = {
+        thunar."misc-volume-management" = true;
+        thunar-volman = {
+          "automount-drives/enabled" = true;
+          "automount-media/enabled" = true;
+          "autobrowse/enabled" = true;
+        };
+      };
+
+      # Thunar sees a plugged-in device only while it runs, so it runs from
+      # the login on, with no window: the daemon of its own unit, here part
+      # of sway-session.target, which a logout stops (the session-units
+      # check). A window opened later is the daemon's, and opens at once.
+      systemd.user.services.thunar = {
+        Unit = {
+          Description = "Thunar, without a window, for removable media";
+          PartOf = [
+            "graphical-session.target"
+            "sway-session.target"
+          ];
+          After = [ "graphical-session.target" ];
+        };
+        Service = {
+          Type = "dbus";
+          BusName = "org.xfce.FileManager";
+          ExecStart = "${lib.getExe' config.programs.thunar.finalPackage "thunar"} --daemon";
+          KillMode = "process";
+          Restart = "on-failure";
+          RestartSec = 2;
+        };
+        Install.WantedBy = [ "sway-session.target" ];
+      };
 
       # Fedora's MangoHud.conf, from the roles. Two changes from there: the
       # background is fully opaque (the style design, 2026-11-07), and the
