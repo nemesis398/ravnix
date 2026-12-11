@@ -280,14 +280,17 @@ let
     ++ check nvidia.powerManagement.enable "no NVIDIA power management"
     ++ check nvidia.powerManagement.finegrained "no fine-grained runtime power management for the dGPU"
     ++ check (lib.hasInfix "NVreg_DynamicPowerManagement=0x02" c.boot.extraModprobeConfig) "the dGPU's runtime D3 is not on"
-    # The kernel and driver of the Fedora power baseline: 7.2 and 615.
+    # The newest kernel nixpkgs has, and NVIDIA's new-feature branch built
+    # for it, so a nixpkgs bump moves both and never stops at a dropped one.
     ++ check (
-      lib.versions.majorMinor c.boot.kernelPackages.kernel.version == "7.2"
-    ) "the kernel is ${c.boot.kernelPackages.kernel.version}, not the 7.2 of the Fedora power baseline"
+      c.boot.kernelPackages.kernel.version == huginn.pkgs.linuxPackages_latest.kernel.version
+    ) "the kernel is ${c.boot.kernelPackages.kernel.version}, not nixpkgs' newest, ${huginn.pkgs.linuxPackages_latest.kernel.version}"
     ++ check (
-      lib.versions.major nvidia.package.version == "615"
-    ) "the NVIDIA driver is ${nvidia.package.version}, not the 615 of the Fedora power baseline"
-    ++ check (lib.any (p: lib.hasPrefix "nvidia-open-615." (p.name or "")) c.boot.extraModulePackages) "the kernel does not get the open NVIDIA modules of 615"
+      nvidia.package.version == c.boot.kernelPackages.nvidiaPackages.latest.version
+    ) "the NVIDIA driver is ${nvidia.package.version}, not the new-feature branch ${c.boot.kernelPackages.nvidiaPackages.latest.version}"
+    ++ check (lib.any (
+      p: lib.hasPrefix "nvidia-open-${nvidia.package.version}-" (p.name or "")
+    ) c.boot.extraModulePackages) "the kernel does not get the open NVIDIA modules of ${nvidia.package.version}"
     ++ check (lib.count (p: p == "amdgpu.abmlevel=2") params == 1) "amdgpu.abmlevel=2 is not on the command line once"
     ++ check (!lib.any (p: lib.hasPrefix "amdgpu.abmlevel=" p && p != "amdgpu.abmlevel=2") params) "another amdgpu.abmlevel is on the command line"
     ++ check (has params "rd.driver.blacklist=nouveau") "no rd.driver.blacklist=nouveau"
