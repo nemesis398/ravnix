@@ -31,7 +31,9 @@
 #      that died is removed first. A checkout that fails is a failure, posted
 #      and sent as in step 6;
 #   5. runs that commit's own scripts/check.sh there, in a session of its
-#      own, so a signal to this script reaches every process of the gate;
+#      own, so a signal to this script reaches every process of the gate,
+#      with RAVNIX_GATE_LOCK_HELD naming the lock it holds, so check.sh,
+#      which takes the same lock, does not wait on it;
 #   6. posts success or failure on SHA with the gate's duration and, for a
 #      failure, the step and the checks that failed, cut to GitHub's 140
 #      characters, and sends one line to Matrix with
@@ -314,7 +316,7 @@ main() {
 
 	echo "gate-run.sh: the full gate of $short, in $worktree"
 	# shellcheck disable=SC2016 # the gate's command, for its own shell
-	setsid -w "$BASH" -c 'set -o pipefail; cd "$1" && "$BASH" scripts/check.sh 2>&1 | tee "$2"' \
+	RAVNIX_GATE_LOCK_HELD="$dir/lock" setsid -w "$BASH" -c 'set -o pipefail; cd "$1" && "$BASH" scripts/check.sh 2>&1 | tee "$2"' \
 		gate "$worktree" "$log" 9>&- &
 	gate_pid=$!
 	wait "$gate_pid" || status=$?

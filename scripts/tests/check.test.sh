@@ -57,6 +57,10 @@ new_repo() {
 	tmp="$dir/tmp"
 	state="$dir/state"
 	record="$state/ravnix/claude-code-verified"
+	# The lock of the full gates is the test's own: a process left over from
+	# an earlier test's gate, which inherited it, must not hold up this one.
+	export XDG_CACHE_HOME="$dir/cache"
+	gate_lock="$XDG_CACHE_HOME/ravnix/gate/lock"
 	mkdir -p "$tmp"
 	printf '%s\n' 'alice@example.org' '198.51.100.' >"$list"
 	git init -q -b main "$repo"
@@ -2348,6 +2352,96 @@ a_missing_shellcheck_fails_before_any_step() {
 	expect_err "shellcheck not found"
 }
 
+# Whole-branch fix round, item 4 (Review Focus 2): a full gate run by hand
+# takes the lock of the detached gates (scripts/gate-run.sh), so it never
+# builds beside one; the gate's own check.sh, whose gate-run.sh holds that
+# lock and says so in RAVNIX_GATE_LOCK_HELD, does not wait on it. new_repo
+# sets gate_lock.
+# Waits (10 s at most) until the gate's stderr holds $1.
+await_err() {
+	local _
+	for _ in $(seq 100); do
+		! grep -qF -e "$1" "$scratch/.err" 2>/dev/null || return 0
+		sleep 0.1
+	done
+	echo "  the gate never said '$1': $(cat "$scratch/.err")"
+	kill -KILL -- "-$gate_pid" 2>/dev/null || true
+	return 1
+}
+
+a_full_gate_by_hand_waits_for_a_held_gate_lock() {
+	new_repo
+	local fd
+	mkdir -p "${gate_lock%/*}"
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	start_gate {fd}>&-
+	await_err "waits"
+	sleep 0.5
+	if grep -qF -e "==> " "$scratch/.out" || [[ -s "$bin/nix.log" ]]; then
+		exec {fd}>&-
+		kill -KILL -- "-$gate_pid" 2>/dev/null || true
+		echo "  the gate ran a step while another held the lock: $(cat "$scratch/.out")"
+		return 1
+	fi
+	alive "$gate_pid" || {
+		exec {fd}>&-
+		echo "  the gate ended instead of waiting: $(cat "$scratch/.err")"
+		return 1
+	}
+	exec {fd}>&-
+	await_gate 200
+	expect_status 0
+	expect_out "all 5 steps passed"
+	expect_err "$gate_lock"
+}
+
+the_gates_own_check_does_not_wait_on_the_lock_its_parent_holds() {
+	new_repo
+	local fd
+	mkdir -p "${gate_lock%/*}"
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	start_gate RAVNIX_GATE_LOCK_HELD="$gate_lock" {fd}>&-
+	await_gate 200 || {
+		exec {fd}>&-
+		return 1
+	}
+	exec {fd}>&-
+	expect_status 0
+	expect_out "all 5 steps passed"
+	[[ "$err" != *waits* ]] || {
+		echo "  the gate's own check waited: $err"
+		return 1
+	}
+	# A variable that names another lock does not free a gate of this one.
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	start_gate RAVNIX_GATE_LOCK_HELD=/elsewhere/lock {fd}>&-
+	await_err "waits" || {
+		exec {fd}>&-
+		return 1
+	}
+	exec {fd}>&-
+	await_gate 200
+	expect_status 0
+}
+
+the_fast_gate_takes_no_gate_lock() {
+	new_repo
+	local fd
+	mkdir -p "${gate_lock%/*}"
+	exec {fd}>>"$gate_lock"
+	flock "$fd"
+	capture in_repo timeout 30 env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" scripts/check.sh --fast {fd}>&-
+	exec {fd}>&-
+	expect_status 0
+	[[ "$err" != *waits* ]] || {
+		echo "  the fast gate waited for the gate lock: $err"
+		return 1
+	}
+}
+
 tests=(
 	the_fast_gate_passes_on_a_clean_repository
 	the_full_gate_adds_the_flake_step_and_the_claude_code_check
@@ -2475,6 +2569,9 @@ tests=(
 	a_failing_flake_check_skips_the_claude_code_check
 	the_full_gate_without_nix_fails_before_any_step
 	a_missing_shellcheck_fails_before_any_step
+	a_full_gate_by_hand_waits_for_a_held_gate_lock
+	the_gates_own_check_does_not_wait_on_the_lock_its_parent_holds
+	the_fast_gate_takes_no_gate_lock
 )
 
 run_tests "${tests[@]}"
