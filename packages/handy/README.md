@@ -83,8 +83,9 @@ demo.
 
 No binary cache has this Handy, so the first build, and the check
 `desktop-handy` that tests against it, compile it from source: about half an
-hour at cores 4. The full gate (pre-push) pays that again after every nixpkgs
-bump that changes one of its inputs.
+hour at cores 4. The full gate (before a push to `main`, and detached after a
+branch push) pays that again after every nixpkgs bump that changes one of its
+inputs.
 
 ## A bump
 

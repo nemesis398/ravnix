@@ -45,8 +45,9 @@ of its own lock, which this gate never sees; the update timer
 (`modules/workbench/claude-update.nix`, `claude-roll update`) runs the same
 command on the download of each version before it switches to it.
 
-`scripts/check.sh` runs the check in the full gate, before every push,
-outside the build sandbox because it needs the network:
+`scripts/check.sh` runs the check in the full gate, before a push to `main`
+and in the detached gate of a branch push, outside the build sandbox
+because it needs the network:
 
 ```sh
 claude-code-verify "$(nix build --print-out-paths .#claude-code.download)" \
