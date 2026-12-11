@@ -5,7 +5,7 @@
 # The unlock against the real daemons, in the build sandbox: a private
 # dbus-daemon (dbus-run-session) and gnome-keyring-daemon 50, started the
 # way pam_gnome_keyring starts it at a login, with a password and without
-# one; and the setup command there, with stand-ins for the programs it runs. Sourced by tests/desktop/keyring-autounlock.nix, which sets TOOL and
+# one, and without PAM's daemon at all; and the setup command there, with stand-ins for the programs it runs. Sourced by tests/desktop/keyring-autounlock.nix, which sets TOOL and
 # puts dbus, gnome-keyring, libsecret and busctl on PATH.
 #
 # The keyring is a throwaway one, made here with a known password and an
@@ -85,8 +85,10 @@ probe='
 	locked() { busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.secrets \
 		/org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked 2>&1 || true; }
 	set +e
+	t0=$(date +%s%N)
 	"$TOOL" --credential "$CRED" >"$OUT" 2>&1
 	echo "rc=$?"
+	echo "ms=$((($(date +%s%N) - t0) / 1000000))"
 	echo "locked=$(locked)"
 	pid=$(busctl --address="$DBUS_SESSION_BUS_ADDRESS" call org.freedesktop.DBus /org/freedesktop/DBus \
 		org.freedesktop.DBus GetConnectionUnixProcessID s org.freedesktop.secrets 2>/dev/null | cut -d" " -f2)
@@ -146,6 +148,16 @@ check "alone: the tool still unlocks the keyring, after its wait" \
 	bash -c "test '$(field "$h" rc)' = 0 && grep -q 'unlocked the login keyring' '$h/out' && test '$(field "$h" locked)' = 'b false'"
 check "alone: the Secret Service is still PAM's daemon" bash -c "grep -q -- '^owner=.*--login' '$h/probe'"
 check "alone: the start through D-Bus runs a second gnome-keyring-daemon" test "$(field "$h" daemons)" = 2
+
+# ── a login without PAM's daemon: the unit's --start runs one of its own,
+# which takes the Secret Service's name, so the tool does not wait ─────────────
+h=$(scenario nopam "$start" "$PASSWORD")
+check "no PAM daemon: the tool unlocks the keyring, in one line" \
+	bash -c "test '$(field "$h" rc)' = 0 && grep -q 'unlocked the login keyring' '$h/out' && test \$(wc -l <'$h/out') = 1 && test '$(field "$h" locked)' = 'b false'"
+check "no PAM daemon: the Secret Service is the daemon of the --start" \
+	bash -c "grep -q -- '^owner=.*--start --components=secrets' '$h/probe' && ! grep -q -- '^owner=.*--foreground' '$h/probe'"
+check "no PAM daemon: one gnome-keyring-daemon" test "$(field "$h" daemons)" = 1
+check "no PAM daemon: the tool did not wait for the name (took $(field "$h" ms) ms)" test "$(field "$h" ms)" -lt 5000
 
 # ── a password login: PAM unlocked it already ──────────────────────────────────
 h=$(scenario password "$pam_password" "$PASSWORD")
