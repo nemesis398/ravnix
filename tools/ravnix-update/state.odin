@@ -31,6 +31,9 @@ State :: struct {
 	// merged is set once GitHub took the merge of pr, so a resume only
 	// brings main up.
 	merged:     bool,
+	// The summary of step 4 as it was printed, for step 7 to show again,
+	// also after a resume.
+	summary:    string,
 	log:        string,
 }
 
@@ -83,6 +86,13 @@ save_state :: proc(dir: string, st: State) -> bool {
 		return false
 	}
 	return true
+}
+
+// clear_state removes the state of dir, once a run is done; none is fine.
+clear_state :: proc(dir: string) -> bool {
+	path, _ := filepath.join({dir, STATE_FILE}, context.temp_allocator)
+	err := os.remove(path)
+	return err == nil || err == os.General_Error.Not_Exist
 }
 
 // take_run_lock takes the flock of dir, making dir. A nil file is a

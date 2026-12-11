@@ -202,6 +202,11 @@ strip_ansi :: proc(s: string) -> string {
 
 // print_summary shows the moved inputs and one line per host.
 print_summary :: proc(r: ^Runner, s: Summary) {
+	hwrite(r.hooks, summary_text(s))
+}
+
+// summary_text is what print_summary shows, in the temp allocator.
+summary_text :: proc(s: Summary) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	if len(s.changes) == 0 {
 		strings.write_string(&b, "Inputs: none moved\n")
@@ -215,5 +220,5 @@ print_summary :: proc(r: ^Runner, s: Summary) {
 		closure := fmt.tprintf("closure %s", h.closure) if h.old_on_machine else "old closure not on this machine"
 		fmt.sbprintfln(&b, "%s: kernel %s -> %s, nvidia %s -> %s, %s", h.host, h.old_kernel, h.new_kernel, h.old_nvidia, h.new_nvidia, closure)
 	}
-	hwrite(r.hooks, strings.to_string(b))
+	return strings.to_string(b)
 }

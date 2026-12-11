@@ -175,9 +175,7 @@ main_with :: proc(args: []string, hooks: Hooks) -> int {
 		hwrite(hooks, fmt.tprintf("ravnix-update: %s: %s\n", a.config, cerr))
 		return EXIT_STOP
 	}
-	_ = cfg
-	// The steps arrive with the next tasks.
-	return EXIT_OK
+	return run(cfg, hooks, a.fresh)
 }
 
 // lock_diff_main is the lock-diff subcommand, the bench's work: one line

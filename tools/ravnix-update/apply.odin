@@ -1,0 +1,219 @@
+// Step 7 and the whole run: the steps in order from the state, the resume
+// after a stop, --fresh, and the question before anything is switched.
+package ravnix_update
+
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import "core:time"
+
+// run is the whole run with the state in $XDG_STATE_HOME/ravnix/update.
+run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
+	return run_in(cfg, hooks, fresh, state_dir(context.temp_allocator))
+}
+
+// run_in runs the steps with the state and the lock in dir. A state found
+// there is a resume: preflight lets the private main lead, and the run goes
+// on at its step, with the baselines and the build done again while the
+// branch is not merged (a fix since may move them). Fresh asks before it
+// throws that state and its branch away. The status is the exit status.
+run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
+	lock, status := take_run_lock(dir)
+	if lock == nil {
+		if status == EXIT_LOCKED {
+			hwrite(hooks, fmt.tprintf("ravnix-update: another ravnix-update runs (it holds %s/%s)\n", dir, LOCK_FILE))
+		} else {
+			hwrite(hooks, fmt.tprintf("ravnix-update: cannot open the lock in %s\n", dir))
+		}
+		return status
+	}
+	defer os.close(lock)
+	st, found, err := load_state(dir)
+	if err != "" {
+		hwrite(hooks, fmt.tprintf("ravnix-update: %s; move it away to start over\n", err))
+		return EXIT_STOP
+	}
+	log := strings.builder_make()
+	defer strings.builder_destroy(&log)
+	r := Runner {
+		cfg   = cfg,
+		hooks = hooks,
+		state = st,
+		dir   = dir,
+		log   = &log,
+	}
+	if fresh && found {
+		if !ask_yes(hooks, fresh_question(st)) {
+			hwrite(hooks, "ravnix-update: nothing changed; run it without --fresh to resume\n")
+			return EXIT_OK
+		}
+		r.state.log = log_path(&r)
+		if !drop_last_run(&r) {
+			return EXIT_STOP
+		}
+		found = false
+	}
+	if !found {
+		r.state = {}
+	}
+	r.state.log = log_path(&r)
+	resuming := found
+	if resuming {
+		hwrite(hooks, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
+	}
+	// A refusal of preflight is not where a resume stands: the state keeps
+	// its step, so the next run does not bump again.
+	at := r.state.step
+	if !preflight(&r, resuming) {
+		r.state.step = at
+		keep_state(&r)
+		return EXIT_STOP
+	}
+	switch {
+	case r.state.step == .Preflight:
+		r.state.step = .Bump
+	case resuming && r.state.branch != "" && !r.state.merged && (r.state.step == .Build || r.state.step == .Merge):
+		r.state.step = .Baselines
+	}
+	keep_state(&r)
+	for {
+		cur := r.state.step
+		ok := false
+		switch cur {
+		case .Preflight:
+			ok = true
+		case .Bump:
+			ok = bump(&r)
+		case .Baselines:
+			ok = record_baselines(&r)
+		case .Build:
+			s: Summary
+			s, ok = build_hosts(&r)
+			if ok {
+				text := summary_text(s)
+				r.state.summary = strings.clone(text)
+				hwrite(hooks, text)
+			}
+		case .Merge:
+			ok = merge(&r)
+		case .Pin:
+			ok = pin(&r)
+		case .Ask:
+			if ask_and_apply(&r, r.state.summary) != EXIT_OK {
+				return EXIT_STOP
+			}
+			if !clear_state(dir) {
+				hwrite(hooks, fmt.tprintf("ravnix-update: done, but cannot remove the state in %s; remove it before the next run\n", dir))
+			}
+			return EXIT_OK
+		}
+		if !ok {
+			return EXIT_STOP
+		}
+		// A step that moved the state itself (a bump with nothing new goes
+		// to Pin) keeps where it went.
+		if r.state.step == cur {
+			r.state.step = Step(int(cur) + 1)
+		}
+		keep_state(&r)
+	}
+}
+
+// log_path is this run's log in the state directory, by the UTC time.
+log_path :: proc(r: ^Runner) -> string {
+	now := hnow(r.hooks)
+	y, m, d := time.date(now)
+	hh, mm, ss := time.clock(now)
+	name := fmt.tprintf("run-%04d%02d%02dT%02d%02d%02dZ.log", y, int(m), d, hh, mm, ss)
+	path, _ := filepath.join({r.dir, name})
+	return path
+}
+
+fresh_question :: proc(st: State) -> string {
+	if st.branch != "" {
+		return fmt.tprintf("Throw away the branch %s and the state of the last run (at %v), and start over? [y/N] ", st.branch, st.step)
+	}
+	return fmt.tprintf("Throw away the state of the last run (at %v), and start over? [y/N] ", st.step)
+}
+
+// ask_yes asks question; only y or yes is a yes.
+ask_yes :: proc(h: Hooks, question: string) -> bool {
+	hwrite(h, question)
+	answer, got := hread_line(h)
+	a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
+	return got && (a == "y" || a == "yes")
+}
+
+// drop_last_run deletes the last run's bump branch, here and on GitHub
+// where it was pushed, and its state. A failure here is a stop that keeps
+// the old state as it was. False is a stop.
+drop_last_run :: proc(r: ^Runner) -> bool {
+	dir := r.cfg.ravnix_checkout
+	branch := r.state.branch
+	if branch != "" {
+		at := r.state.step
+		if res, ok := step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
+			stop(r, .Preflight, fmt.tprintf("cannot go back to main in %s to drop %s", dir, branch), res)
+			r.state.step = at
+			keep_state(r)
+			return false
+		}
+		if res, ok := step_run(r, "drop the old bump branch", git(dir, "branch", "-D", branch)); !ok {
+			stop(r, .Preflight, fmt.tprintf("cannot delete the branch %s in %s", branch, dir), res)
+			r.state.step = at
+			keep_state(r)
+			return false
+		}
+		if r.state.pushed_sha != "" {
+			ref := strings.concatenate({"repos/{owner}/{repo}/git/refs/heads/", branch}, context.temp_allocator)
+			if _, ok := step_run(r, "drop the old remote bump branch", gh(dir, "api", "-X", "DELETE", ref)); !ok {
+				hwrite(r.hooks, fmt.tprintf("ravnix-update: the branch %s stays on GitHub; delete it by hand\n", branch))
+			}
+		}
+	}
+	if !clear_state(r.dir) {
+		hwrite(r.hooks, fmt.tprintf("ravnix-update: cannot remove the state in %s\n", r.dir))
+		return false
+	}
+	return true
+}
+
+// ask_and_apply shows the summary of step 4 again and asks before any host
+// is switched. On a yes it runs each apply command on the terminal, in
+// order, after its key line; the first that fails is a stop at Ask, so a
+// resume asks again. The status is the exit status.
+ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
+	if summary != "" {
+		hwrite(r.hooks, summary)
+	}
+	if !ask_yes(r.hooks, "Update the systems now? [y/N] ") {
+		hwrite(r.hooks, "ravnix-update: the systems stay as they are\n")
+		return EXIT_OK
+	}
+	if len(r.cfg.apply_commands) == 0 {
+		hwrite(r.hooks, "ravnix-update: no apply commands are configured (ravnix.update.applyCommands)\n")
+		return EXIT_OK
+	}
+	for command, i in r.cfg.apply_commands {
+		argv := strings.fields(command, context.temp_allocator)
+		if len(argv) == 0 {
+			continue
+		}
+		// The command asks on the terminal (sudo, a passphrase, a PIN) and
+		// may need a touch; the line comes before each of them.
+		hwrite(r.hooks, fmt.tprintf("Next: %s on this machine, touch the key when it blinks (it may ask for a password or a PIN first) ", command))
+		_, _ = hread_line(r.hooks)
+		log_line(r, fmt.tprintf("$ %s  (apply, on the terminal)\n", command))
+		code := interactive(r.hooks, {argv = argv})
+		log_line(r, fmt.tprintf("-> exit %d\n", code))
+		if code != 0 {
+			what := fmt.tprintf("%s fails (exit %d)", command, code)
+			if rest := r.cfg.apply_commands[i + 1:]; len(rest) > 0 {
+				what = fmt.tprintf("%s; %s did not run", what, and_list(rest))
+			}
+			return stop(r, .Ask, what, {exit_code = code})
+		}
+	}
+	return EXIT_OK
+}
