@@ -7,6 +7,7 @@ of each script.
 | Script | Does |
 | --- | --- |
 | `check.sh` | the gate: `--fast` (boundary check, style check with `tools/check-style`, built from the index and cached in the git directory, shellcheck) on every commit and stop, the full gate (adds the flake step, which checks what `nix flake check` did with a nix process per check, then `claude-code-verify` on the Claude Code download against Anthropic's live release manifest, remembering what it verified) before every push |
+| `gate-run.sh` | the full gate of one pushed commit, which `pre-push` starts detached for a branch push: a clean worktree of the commit, the result posted to GitHub as the commit status `ravnix/gate` and sent to Matrix; [The detached gate](#the-detached-gate) below |
 | `check-public.sh` | the public-boundary check: no deny-list value in any file, file name or link target |
 | `lib/flake-outputs.nix` | what the flake step checks of the outputs other than the checks (packages, overlays, modules, templates), in one evaluation that reads no check; an output it does not know fails the step |
 | `lib/check-drv.nix` | what the flake step evaluates of each check: its derivation, or an error when the check is no derivation |
@@ -15,10 +16,12 @@ of each script.
 | `hooks/no-verify-guard.sh` | the Claude Code PreToolUse hook: refuses commands that skip or redirect the git hooks |
 | `style-parity.sh` | the config parity diff of the style acceptance: normalises generated configs and their stow sources (ini, toml, yaml, CSS, JSONC, Sway, shell and Python scripts) and prints the differences a config file does not allow; it takes the stow tree, the built trees and the config as arguments, and the config (with the personal values) lives in the private flake. Header of the script has the config format |
 | `try-huginn.sh` | boots the installed laptop from its raw disk in QEMU, only after `ravnix-disk-guard` allows it; packaged as `packages/try-huginn`, which `packages/try-huginn/README.md` describes |
-| `../.githooks/` | `pre-commit` (fast gate), `commit-msg` (boundary check on the message), `pre-push` (each pushed commit, message and ref name, then the full gate) |
+| `../.githooks/` | `pre-commit` (fast gate), `commit-msg` (boundary check on the message), `pre-push` (each pushed commit, message and ref name; then the full gate for a push to `main`, and otherwise the fast gate and a detached full gate per pushed branch tip) |
 
 Tests: `tests/*.test.sh` and `hooks/test.sh`, run by the flake check
-`scripts-tests`. The gate's tests (`check.test.sh`, `githooks.test.sh`) give
+`scripts-tests`. `gate-run.test.sh` stubs `gh`, `ravnix-notify` and the
+gate itself, and `githooks.test.sh` stubs `systemd-run`, so no test reaches
+GitHub, Matrix or systemd. The gate's tests (`check.test.sh`, `githooks.test.sh`) give
 their scratch repositories the style check through a fake nix build, so they
 need the program: `scripts-tests` sets `CHECK_STYLE`, and by hand it is
 `CHECK_STYLE="$(nix build --no-link --print-out-paths .#check-style)/bin/check-style"`.
@@ -45,15 +48,57 @@ status. The header of `check.sh` has the details.
 
 `RAVNIX_CHECK_JOBS=N scripts/check.sh` runs N checks at once, each output
 line marked with its check's name; N is any whole number from 1, and
-anything else fails the full gate before its first step. The default is 1,
-for the RAM: the largest check's evaluation peaked at 4.3 GB (measured on
-2026-11-08), so N checks at once take up to N times that next to the
-applications you have open, and the gate is to stay under 85 % of the RAM.
+anything else fails the full gate before its first step. Without it the
+gate builds as many at once as the RAM and the CPUs allow: at most 85 % of
+the available RAM in units of 4.3 GiB, since the largest check's evaluation
+peaked at 4.3 GB (measured on 2026-11-08), and at most half the CPUs, since
+each test VM takes 2; at least 1. The header of `check.sh` has the formula.
 
 A Ctrl-C ends the gate in every phase of the flake step and in either mode.
 The step runs every nix process as a background job, sends SIGTERM to the
 ones still running, waits for them, and sends SIGKILL to any still running
 after 10 s.
+
+## The detached gate
+
+A push to `main` runs the full gate before it goes out, as before. A push of
+any other branch runs the fast gate and then starts the full gate of each
+branch tip it pushes as a transient user unit, `ravnix-gate-SHORT`, and
+returns. The maintainer approved this on 2026-12-10: the full gate runs
+before the merge instead of before the push. The unit runs
+`scripts/gate-run.sh SHA`, which:
+
+- posts the commit status `ravnix/gate` as `pending` on SHA;
+- waits for any other gate on this machine (a lock under
+  `${XDG_CACHE_HOME:-~/.cache}/ravnix/gate/`), so two full gates never share
+  the RAM;
+- checks SHA out into a fresh detached worktree in that directory and runs
+  that commit's `scripts/check.sh` there, so a working tree that moved on or
+  holds uncommitted changes is never what the gate sees;
+- posts `success` or `failure` with the duration and what failed, sends one
+  line to the Matrix topic `builds`, removes the worktree and exits with the
+  gate's status.
+
+Each gate posts for its own commit only, so a gate that ends after a newer
+push never overwrites the newer commit's status. Watch a gate with
+`journalctl --user -fu ravnix-gate-SHORT`. With `ravnix/gate` required on
+an up-to-date branch by the ruleset of `main`, what merges is what was
+gated.
+
+A gate that dies leaves its status `pending`, and pending blocks the merge.
+A gate that is stopped (a reboot, `systemctl --user stop`) says so on
+Matrix; one killed outright (the OOM killer) says nothing, and its status
+stays pending for good. The pending status says the same. Either way, rerun
+the gate of a branch's tip with:
+
+```sh
+scripts/gate-run.sh "$(git rev-parse BRANCH)"
+```
+
+It runs in the foreground; to run it detached as the hook does, put
+`systemd-run --user --collect --unit ravnix-gate-rerun --setenv=PATH` in
+front of the script's absolute path. When the unit cannot start, the hook
+says so and prints the same command, and the push goes on.
 
 ## Verified downloads
 
@@ -122,10 +167,22 @@ Findings that are not fixed, so nobody mistakes them for covered.
   all a forged line can do, since a reachable manifest is still checked
   live, and it is no larger than the user account itself, the gate's trust
   boundary: a program that can write the record can edit `check.sh` as well.
-- The full gate builds the flake's checks from the work tree (the tracked
-  files with their work-tree contents, copied once when the flake step
-  starts), not from exactly the commits being pushed. The claude-code step
-  reads the work tree again, on its own.
+- The full gate that `pre-push` runs for a push to `main` builds the flake's
+  checks from the work tree (the tracked files with their work-tree
+  contents, copied once when the flake step starts), not from exactly the
+  commits being pushed. The claude-code step reads the work tree again, on
+  its own. The detached gate of a branch push runs on a worktree of the
+  pushed commit and has neither gap.
+- `gate-run.sh` takes the GitHub repository from the URL pushed to when it is
+  a `github.com` URL, and otherwise lets `gh` find it from the checkout's
+  remotes, which fails with more than one GitHub remote and no
+  `gh repo set-default`; the gate still runs and says on stderr that the
+  status was not posted, and the merge stays blocked.
+- A status that `gate-run.sh` posts is as trustworthy as the token `gh`
+  holds: whoever has it can post `success` by hand. The model is mistakes,
+  not malice.
+- A detached gate waits for the lock without a time limit, so a gate that
+  hangs holds up every later one; `systemctl --user stop` the hung unit.
 - The copy is a source of type path, so the checks see no `self.rev`,
   `self.dirtyRev` or `self.shortRev`; nothing in ravnix reads them. A check
   that did would see them only under `nix build` by hand.

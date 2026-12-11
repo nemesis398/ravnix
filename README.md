@@ -110,7 +110,12 @@ of those connections needs a touch from someone sitting there.
   edge cases and a callgrind gate that fails when its instruction count rises
   more than 2 %.
 - **No CI, a strict gate instead.** The git hooks run the fast checks on every
-  commit and all of them before every push.
+  commit and push, and all of them before a push to `main`. A branch push
+  starts the full gate in the background on exactly the pushed commit, and
+  the merge into `main` waits for its GitHub status `ravnix/gate`. A gate
+  that dies leaves that status pending, which blocks the merge; rerun it with
+  `scripts/gate-run.sh "$(git rev-parse BRANCH)"`
+  ([scripts/README.md](scripts/README.md#the-detached-gate)).
 - **One look.** Square corners, one accent, color only for state, no
   animation. [The style guide](docs/style.md) has the rules and the reasons.
 
