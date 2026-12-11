@@ -61,23 +61,34 @@ after 10 s.
 
 ## The detached gate
 
-A push to `main` runs the full gate before it goes out, as before. A push of
-any other branch runs the fast gate and then starts the full gate of each
+A push to `main` runs the full gate before it goes out, as
+`scripts/gate-run.sh --local SHA` for the commit pushed to `main`: it waits
+for any detached gate (the lock below), checks that commit out into a clean
+worktree, runs the gate there and posts nothing, and the push fails when the
+gate does. A push of any other branch runs the fast gate and then starts the full gate of each
 branch tip it pushes as a transient user unit, `ravnix-gate-SHORT`, and
 returns. The maintainer approved this on 2026-12-10: the full gate runs
 before the merge instead of before the push. The unit runs
 `scripts/gate-run.sh SHA`, which:
 
-- posts the commit status `ravnix/gate` as `pending` on SHA;
+- waits until GitHub has SHA, since the hook runs before git sends it, with
+  growing pauses for about 10 minutes; a commit that never appears means the
+  push failed, so it runs no gate, posts nothing, says so on Matrix and
+  exits 3;
+- posts the commit status `ravnix/gate` as `pending` ("queued") on SHA;
 - waits for any other gate on this machine (a lock under
   `${XDG_CACHE_HOME:-~/.cache}/ravnix/gate/`), so two full gates never share
-  the RAM;
+  the RAM, and posts `pending` again ("running") once it holds the lock;
 - checks SHA out into a fresh detached worktree in that directory and runs
   that commit's `scripts/check.sh` there, so a working tree that moved on or
-  holds uncommitted changes is never what the gate sees;
+  holds uncommitted changes is never what the gate sees; a checkout that
+  fails is posted as a `failure`;
 - posts `success` or `failure` with the duration and what failed, sends one
   line to the Matrix topic `builds`, removes the worktree and exits with the
-  gate's status.
+  gate's status. A status post that fails is tried again a few times.
+
+A push of a commit whose unit `ravnix-gate-SHORT` is still active starts no
+second gate; the hook says the gate already runs.
 
 Each gate posts for its own commit only, so a gate that ends after a newer
 push never overwrites the newer commit's status. Watch a gate with
@@ -95,9 +106,17 @@ the gate of a branch's tip with:
 scripts/gate-run.sh "$(git rev-parse BRANCH)"
 ```
 
-It runs in the foreground; to run it detached as the hook does, put
-`systemd-run --user --collect --unit ravnix-gate-rerun --setenv=PATH` in
-front of the script's absolute path. When the unit cannot start, the hook
+It runs in the foreground; to run it detached as the hook does, under the
+unit name the hook gives it:
+
+```sh
+sha="$(git rev-parse BRANCH)"
+systemd-run --user --collect --unit "ravnix-gate-${sha:0:12}" --setenv=PATH \
+  "$PWD/scripts/gate-run.sh" "$sha"
+```
+
+Add `--setenv=RAVNIX_GATE_REPO=OWNER/REPO` when gh cannot tell the
+repository from the checkout's remotes. When the unit cannot start, the hook
 says so and prints the same command, and the push goes on.
 
 ## Verified downloads

@@ -9,15 +9,21 @@
 # the remote keeps both. Then the gate:
 #
 #   - A push that updates or deletes refs/heads/main on the remote runs the
-#     full gate, scripts/check.sh, on the work tree before the push goes
-#     out, whatever else it pushes, and starts nothing in the background.
+#     full gate before the push goes out, whatever else it pushes, and
+#     starts nothing in the background: scripts/gate-run.sh --local SHA,
+#     with SHA the commit pushed to main (HEAD for a deletion), which waits
+#     for any detached gate on this machine (they share a lock), checks SHA
+#     out into a clean worktree, runs that commit's scripts/check.sh there
+#     and posts nothing. The push fails when the gate does.
 #   - Any other push runs the fast gate, scripts/check.sh --fast, and then
 #     starts the full gate of each branch tip it pushes, once per commit, as
 #     the transient user unit ravnix-gate-SHORT (systemd-run --user
 #     --collect), which runs scripts/gate-run.sh SHA: a clean worktree of
 #     exactly that commit, its result posted to GitHub as the commit status
 #     ravnix/gate, which the merge into main requires. A deleted branch and
-#     a tag start no gate. The unit gets this push's PATH, those of the
+#     a tag start no gate, and neither does a commit whose unit is still
+#     active (systemctl --user is-active): its gate already runs. The unit
+#     gets this push's PATH, those of the
 #     gate's settings that are set here (RAVNIX_CHECK_JOBS,
 #     RAVNIX_CHECK_REMOTE, XDG_CACHE_HOME, XDG_STATE_HOME), and
 #     RAVNIX_GATE_REPO, the OWNER/REPO of a GitHub URL pushed to, but never
@@ -143,11 +149,15 @@ else
 fi
 
 to_main=0
+main_sha=""
 tips=()
 declare -A tip_seen=()
 for i in "${!local_refs[@]}"; do
-	[[ "${remote_refs[i]}" != refs/heads/main ]] || to_main=1
 	sha="${local_shas[i]}"
+	if [[ "${remote_refs[i]}" == refs/heads/main ]]; then
+		to_main=1
+		main_sha="$sha"
+	fi
 	[[ -n "$sha" && ! "$sha" =~ $all_zero && "${remote_refs[i]}" == refs/heads/* ]] || continue
 	[[ -z "${tip_seen[$sha]:-}" ]] || continue
 	tip_seen[$sha]=1
@@ -155,8 +165,9 @@ for i in "${!local_refs[@]}"; do
 done
 
 if ((to_main)); then
-	echo "pre-push: this push updates main, so the full gate runs before it goes out"
-	exec scripts/check.sh
+	[[ -n "$main_sha" && ! "$main_sha" =~ $all_zero ]] || main_sha="$(git rev-parse HEAD)"
+	echo "pre-push: this push updates main, so the full gate of ${main_sha:0:12} runs before it goes out"
+	exec "$top/scripts/gate-run.sh" --local "$main_sha"
 fi
 
 status=0
@@ -172,6 +183,11 @@ gate_repo="${RAVNIX_GATE_REPO:-$(github_repo "$url")}"
 [[ -z "$gate_repo" ]] || unit_env+=("--setenv=RAVNIX_GATE_REPO=$gate_repo")
 for sha in "${tips[@]}"; do
 	unit="ravnix-gate-${sha:0:12}"
+	if systemctl --user is-active --quiet "$unit" 2>/dev/null; then
+		echo "pre-push: the full gate of ${sha:0:12} already runs as the user unit $unit;" \
+			"watch it with: journalctl --user -fu $unit"
+		continue
+	fi
 	status=0
 	systemd-run --user --quiet --collect --unit "$unit" "${unit_env[@]}" \
 		-- "$top/scripts/gate-run.sh" "$sha" || status=$?
