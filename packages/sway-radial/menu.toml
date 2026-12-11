@@ -58,11 +58,11 @@ icon  = "\U000f003b"
   label = "Terminal"
   exec  = "ghostty"
 
-  # The key $mod+Shift+f of the Sway config: a floating terminal with yazi.
+  # The key $mod+Shift+f of the Sway config: Thunar.
   [[items.items]]
-  dir   = "e"
-  label = "Files"
-  exec  = "ghostty-float -e yazi"
+  dir     = "e"
+  label   = "Files"
+  desktop = "thunar.desktop"
 
   [[items.items]]
   dir     = "se"

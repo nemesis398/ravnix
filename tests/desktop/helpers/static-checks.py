@@ -156,7 +156,7 @@ def main():
         expect(re.search(r"^include /etc/sway/config\.d/\*$", sway, re.M), label("sway/config does not include the NixOS session integration"))
         expect(re.search(r"^include ~/\.config/sway/config\.d/\*\.conf$", sway, re.M), label("sway/config does not include config.d"))
         expect(re.search(r"^exec_always waybar-launch$", sway, re.M), label("sway/config does not start Waybar"))
-        for key in ("mail", "matrix", "vaultwarden", "thunar", "pavucontrol", "blueman"):
+        for key in ("mail", "matrix", "vaultwarden", "pavucontrol", "blueman"):
             expect(not re.search(rf"^[^#\n]*\b{key}\b", sway, re.M | re.I), label(f"sway/config still mentions {key}, which the design drops"))
         # The four-finger pinch stays bound, and the Sway config never calls
         # sway-radial: a user service runs it (modules/desktop/sway-radial.nix).

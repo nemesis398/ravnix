@@ -24,16 +24,23 @@
 #   Transfer       LocalSend, wl-mirror (presenting)
 #   Study          Packet Tracer
 #   Peripherals    Bazecor
-#   Files, audio,  yazi, wiremix, bluetui, nmtui: run locally, in the floating
-#   Bluetooth,     ghostty (`ghostty-float -e yazi`), because they control this
-#   network        laptop and not the server the main terminal reaches
+#   Files          Thunar, with gvfs (the trash, smb:// and sftp:// locations,
+#                  removable media through udisks) and tumbler (thumbnails);
+#                  the default for folders. It replaced yazi on 2026-12-11:
+#                  dragging files into the browser, Obsidian and LocalSend
+#                  and working with the mouse need a graphical file manager.
+#                  The internal disk the laptop keeps stays out of its side
+#                  pane (hosts/laptop/hide-other-disks.nix).
+#   Audio,         wiremix, bluetui, nmtui: run locally, in the floating
+#   Bluetooth,     ghostty (`ghostty-float -e wiremix`), because they control
+#   network        this laptop and not the server the main terminal reaches
 #   Sync           the Nextcloud client
 #
 # Nothing here is Flatpak: the spec drops it, and it stays off.
 #
-# The keys that start yazi, wiremix, bluetui and nmtui are the Sway
-# configuration's (`bindsym ... exec ghostty-float -e yazi`); this module makes
-# the commands exist.
+# The keys that start Thunar, wiremix, bluetui and nmtui are the Sway
+# configuration's (`bindsym ... exec $files`); this module makes the commands
+# exist.
 #
 # --- Packet Tracer: one manual step ------------------------------------------
 # Off unless ravnix.apps.packetTracer is true, because a host that installs it
@@ -167,7 +174,8 @@
 #                     --app-color-strokestyle, which DevTools draws over its
 #                     own Network, Performance and Profiler canvases, so an
 #                     opaque value would hide the data beneath.
-# Themed by catppuccin/nix in the accent: yazi, mpv. Generated from the roles:
+# Thunar is GTK 3 and takes the GTK theme whole: no exception.
+# Themed by catppuccin/nix in the accent: mpv. Generated from the roles:
 # MangoHud, the Helium theme, Helium's DevTools, Handy's CSS, wiremix (./wiremix.nix).
 # bluetui uses the terminal's palette.
 {
@@ -413,6 +421,12 @@ in
     extraPackages = [ pkgs.mangohud ];
   };
   programs.gamemode.enable = true;
+  # The file manager (the header, "Files"). nixpkgs' module turns xfconf on,
+  # where Thunar keeps its settings. gvfs gives it the trash, network
+  # locations and the mounting of removable media; tumbler draws thumbnails.
+  programs.thunar.enable = true;
+  services.gvfs.enable = true;
+  services.tumbler.enable = true;
   programs.localsend = {
     enable = true;
     # LocalSend finds the other devices by multicast on 53317, and receives on
@@ -502,15 +516,7 @@ in
       };
 
       programs.mpv.enable = true;
-      programs.yazi = {
-        enable = true;
-        # Square popups: yazi hard-codes rounded ones (packages/yazi-square).
-        package = pkgs.ravnix.yazi-square;
-        # The shell is the common module's; yazi's `y` wrapper stays out of it.
-        enableBashIntegration = false;
-      };
       catppuccin.mpv.enable = true;
-      catppuccin.yazi.enable = true;
 
       # Fedora's MangoHud.conf, from the roles. Two changes from there: the
       # background is fully opaque (the style design, 2026-11-07), and the
@@ -590,8 +596,10 @@ in
         source = stylusImport;
       };
 
-      # Helium opens web pages, PDFs and images; mpv opens video. A MIME type
-      # without an entry here is opened by the first application that claims it.
+      # Helium opens web pages, PDFs and images; mpv opens video; Thunar opens
+      # folders ("Show in folder" in the browser, a folder link in a note). A
+      # MIME type without an entry here is opened by the first application
+      # that claims it.
       xdg.mimeApps = {
         enable = true;
         defaultApplications =
@@ -616,54 +624,12 @@ in
             "video/quicktime"
             "video/x-msvideo"
             "video/mpeg"
-          ] (_: [ "mpv.desktop" ]);
+          ] (_: [ "mpv.desktop" ])
+          // {
+            "inode/directory" = [ "thunar.desktop" ];
+          };
       };
     }
-
-    # Yazi's corners, the second half (packages/yazi-square has the popups).
-    # Yazi draws the status bar, the tabs and the row under the cursor with
-    # Nerd Font half circles (U+E0B6 and U+E0B4), and the catppuccin flavor
-    # sets the status bar's again, so they come out rounded. catppuccin/nix
-    # installs the flavor as theme.toml itself, which programs.yazi.theme
-    # would collide with, so this rewrites that one file: the caps go, and the
-    # tab separators and the indicator padding, which the flavor leaves to
-    # yazi's rounded defaults, are set to nothing. The build fails when a cap
-    # is left or a key is missing or doubled.
-    (
-      { config, ... }:
-      let
-        cfg = config.catppuccin;
-        flavorFile = "${cfg.sources.yazi}/${cfg.yazi.flavor}/catppuccin-${cfg.yazi.flavor}-${cfg.yazi.accent}.toml";
-        squareTheme =
-          pkgs.runCommand "yazi-theme-square.toml"
-            {
-              nativeBuildInputs = [
-                pkgs.gnused
-                pkgs.gnugrep
-              ];
-            }
-            ''
-              sed -e 's/\xee\x82\xb6//g' -e 's/\xee\x82\xb4//g' \
-                -e '/^\[tabs\]/a sep_inner = { open = "", close = "" }' \
-                -e '/^\[tabs\]/a sep_outer = { open = "", close = "" }' \
-                -e '/^\[indicator\]/a padding = { open = "", close = "" }' \
-                ${flavorFile} > $out
-              if grep -qP '\xee\x82[\xb4\xb6]' $out; then
-                echo "yazi theme: a half-circle cap is left" >&2; exit 1
-              fi
-              for key in sep_inner sep_outer padding sep_left sep_right; do
-                [ "$(grep -c "^$key *=" $out)" = 1 ] || {
-                  echo "yazi theme: $key is missing or doubled" >&2; exit 1
-                }
-              done
-            '';
-      in
-      {
-        xdg.configFile."yazi/theme.toml" = lib.mkIf (
-          cfg.enable && cfg.yazi.enable && config.programs.yazi.enable
-        ) { source = lib.mkForce squareTheme; };
-      }
-    )
 
     # Helium's native-messaging hosts (see nativeHostsDir above).
     (

@@ -16,7 +16,7 @@ pkgs.runCommand "desktop-ghostty-float" { } ''
   run() { ${float}/bin/ghostty-float "$@"; }
 
   [ "$(run)" = "[--class=com.mitchellh.ghostty.float]" ] || fail "no arguments: $(run)"
-  [ "$(run -e yazi)" = "[--class=com.mitchellh.ghostty.float][-e][yazi]" ] || fail "-e yazi: $(run -e yazi)"
+  [ "$(run -e wiremix)" = "[--class=com.mitchellh.ghostty.float][-e][wiremix]" ] || fail "-e wiremix: $(run -e wiremix)"
   # The class comes first, so an argument cannot take its place, and what
   # follows keeps its words: spaces, empty arguments, a leading dash, `--`.
   [ "$(run -e "bluetui --x" "" -- -z)" = "[--class=com.mitchellh.ghostty.float][-e][bluetui --x][][--][-z]" ] \
