@@ -390,6 +390,18 @@ def layout_gone():
     return True
 
 
+# The Nextcloud client of the VM has no account, so it opens its login window
+# once, at its own pace and not with the layout: 4 to 6 s after login on the
+# laptop, 19 to 33 s on a nested builder. There it used to map after the wait
+# below had passed and lay over the ring, and whichever pixel check came next
+# failed (2026-12-11). Waiting for it here lets the wait below close it with
+# the layout's windows.
+wait_for(
+    "the Nextcloud client's login window",
+    lambda: any("nextcloud" in (app or "").lower() for _window, app, _pid in windows()),
+    60,
+    left=lambda: f"windows on the tree (con_id, app, pid): {windows() or 'none'}",
+)
 wait_for(
     "the apps of the layout to be gone, and no window to map late",
     layout_gone,
