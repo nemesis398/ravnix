@@ -1,0 +1,106 @@
+// The world of ravnix-update, in the test: every program the tool runs is
+// answered here by its argv[0] and recorded, as claude-roll's fake_update.
+package ravnix_update_tests
+
+import "base:runtime"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:time"
+import ru ".."
+
+Fake_World :: struct {
+	a:       runtime.Allocator,
+	calls:   [dynamic]string,
+	dirs:    [dynamic]string,
+	// What each program answers, by argv[0]; no entry is success with no output.
+	answers: map[string]ru.Run_Result,
+	// What the user types, in turn; running out is the end of input.
+	lines:   [dynamic]string,
+	out:     [dynamic]string,
+	clock:   time.Time,
+}
+
+fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
+	w := new(Fake_World, a)
+	w.a = a
+	w.calls = make([dynamic]string, a)
+	w.dirs = make([dynamic]string, a)
+	w.answers = make(map[string]ru.Run_Result, a)
+	w.lines = make([dynamic]string, a)
+	w.out = make([dynamic]string, a)
+	w.clock = time.unix(1_800_000_000, 0)
+	return w
+}
+
+world_hooks :: proc(w: ^Fake_World) -> ru.Hooks {
+	return {data = w, run = world_run, now = world_now, sleep = world_sleep, read_line = world_read_line, write = world_write, is_terminal = world_terminal}
+}
+
+world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
+	w := (^Fake_World)(data)
+	append(&w.calls, strings.join(cmd.argv, " ", w.a))
+	append(&w.dirs, strings.clone(cmd.dir, w.a))
+	return w.answers[cmd.argv[0]]
+}
+
+world_now :: proc(data: rawptr) -> time.Time {
+	return (^Fake_World)(data).clock
+}
+
+world_sleep :: proc(data: rawptr, d: time.Duration) {
+	w := (^Fake_World)(data)
+	w.clock = time.time_add(w.clock, d)
+}
+
+world_read_line :: proc(data: rawptr) -> (string, bool) {
+	w := (^Fake_World)(data)
+	if len(w.lines) == 0 {
+		return "", false
+	}
+	line := w.lines[0]
+	ordered_remove(&w.lines, 0)
+	return line, true
+}
+
+world_write :: proc(data: rawptr, s: string) {
+	w := (^Fake_World)(data)
+	append(&w.out, strings.clone(s, w.a))
+}
+
+world_terminal :: proc(data: rawptr) -> bool {
+	return true
+}
+
+// output is everything written so far.
+output :: proc(w: ^Fake_World) -> string {
+	return strings.concatenate(w.out[:], w.a)
+}
+
+// count says how many calls start with the words given.
+count :: proc(w: ^Fake_World, prefix: string) -> int {
+	n := 0
+	for c in w.calls {
+		if strings.has_prefix(c, prefix) {
+			n += 1
+		}
+	}
+	return n
+}
+
+// scratch makes a directory for one test, under TMPDIR.
+scratch :: proc(t: ^testing.T, a: runtime.Allocator) -> string {
+	tmp := os.get_env("TMPDIR", a)
+	if tmp == "" {
+		tmp = "/tmp"
+	}
+	dir, err := os.make_directory_temp(tmp, "ru-*", a)
+	if err != nil {
+		testing.fail_now(t, "cannot make the test's directory")
+	}
+	return dir
+}
+
+answer :: proc(w: ^Fake_World, code: int, stdout, stderr: string) -> ru.Run_Result {
+	return {exit_code = code, stdout = transmute([]byte)strings.clone(stdout, w.a), stderr = transmute([]byte)strings.clone(stderr, w.a)}
+}

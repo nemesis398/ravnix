@@ -1,0 +1,125 @@
+// How a step runs a program and what a stop does: the command and its whole
+// output go to the log, a failure ends the run with the step named, its
+// last lines and the log's path, and offers to hand the problem to Claude
+// Code.
+package ravnix_update
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+
+ERROR_TAIL :: 30
+
+Runner :: struct {
+	cfg:   Config,
+	hooks: Hooks,
+	state: State,
+	// The state directory, and the log of this run (also in state.log's file).
+	dir:   string,
+	log:   ^strings.Builder,
+}
+
+// log_line adds text to the run's log, in memory and in its file.
+log_line :: proc(r: ^Runner, text: string) {
+	if r.log != nil {
+		strings.write_string(r.log, text)
+	}
+	if r.state.log == "" {
+		return
+	}
+	f, err := os.open(r.state.log, {.Write, .Create, .Append}, {.Read_User, .Write_User})
+	if err != nil {
+		return
+	}
+	_, _ = os.write_string(f, text)
+	_ = os.close(f)
+}
+
+// output_of is what a program printed: its standard output, then its
+// standard error, and why it did not run or finish.
+output_of :: proc(res: Run_Result) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, string(res.stdout))
+	if len(res.stdout) > 0 && res.stdout[len(res.stdout) - 1] != '\n' {
+		strings.write_byte(&b, '\n')
+	}
+	strings.write_string(&b, string(res.stderr))
+	if len(res.stderr) > 0 && res.stderr[len(res.stderr) - 1] != '\n' {
+		strings.write_byte(&b, '\n')
+	}
+	switch {
+	case res.start_error != "":
+		fmt.sbprintfln(&b, "cannot start: %s", res.start_error)
+	case res.timed_out:
+		strings.write_string(&b, "timed out\n")
+	case res.too_much:
+		strings.write_string(&b, "printed too much\n")
+	}
+	return strings.to_string(b)
+}
+
+// tail_lines is the last n lines of text.
+tail_lines :: proc(all: string, n: int) -> string {
+	text := strings.trim_right(all, "\n")
+	idx := len(text)
+	for _ in 0 ..< n {
+		i := strings.last_index_byte(text[:idx], '\n')
+		if i < 0 {
+			return text
+		}
+		idx = i
+	}
+	return text[idx + 1:]
+}
+
+// step_run runs cmd for the step, logging it and everything it printed. ok
+// is false when it failed: a non-zero exit, no start, a timeout.
+step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bool) {
+	log_line(r, fmt.tprintf("$ %s  (%s, in %s)\n", strings.join(cmd.argv, " ", context.temp_allocator), what, cmd.dir if cmd.dir != "" else "."))
+	res = hrun(r.hooks, cmd)
+	log_line(r, output_of(res))
+	log_line(r, fmt.tprintf("-> exit %d\n", res.exit_code))
+	ok = res.exit_code == 0 && res.start_error == "" && !res.timed_out && !res.too_much
+	return
+}
+
+// stop ends the run at step: it says what failed, saves the state and
+// offers Claude Code. The status is 1.
+stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
+	r.state.step = step
+	if !save_state(r.dir, r.state) {
+		hwrite(r.hooks, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
+	}
+	hwrite(r.hooks, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, what, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
+	hwrite(r.hooks, "Start Claude Code to fix this? [Y/n] ")
+	answer, got := hread_line(r.hooks)
+	if got {
+		a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
+		if a == "" || a == "y" || a == "yes" {
+			prompt := fmt.tprintf(
+				"ravnix-update stopped at step %v (%s) on branch %s. Read the log %s, find the cause and fix it in this checkout; commit the fix on the branch. Then I run ravnix-update again to resume.",
+				step,
+				what,
+				r.state.branch,
+				r.state.log,
+			)
+			interactive(r.hooks, {argv = {"claude", "--add-dir", r.cfg.private_checkout, prompt}, dir = r.cfg.ravnix_checkout})
+		}
+	}
+	return EXIT_STOP
+}
+
+// interactive runs cmd on the user's terminal. Under test it is the run
+// hook, as everything else.
+interactive :: proc(h: Hooks, cmd: Cmd) -> int {
+	if h.run != nil {
+		return h.run(h.data, cmd).exit_code
+	}
+	p, err := os.process_start({command = cmd.argv, working_dir = cmd.dir, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
+	if err != nil {
+		hwrite(h, fmt.tprintf("ravnix-update: cannot start %s: %s\n", cmd.argv[0], os.error_string(err)))
+		return 127
+	}
+	state, _ := os.process_wait(p)
+	return state.exit_code
+}
