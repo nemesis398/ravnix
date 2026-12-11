@@ -3,10 +3,9 @@
 # the remote does not have yet: what each commit adds or changes, and its
 # message, against the deny list that git config ravnix.denyList names, and
 # the names of the refs it pushes and the message of each annotated tag it
-# sends. A commit that never went
-# through pre-commit, from a rebase, a cherry-pick or plumbing, is caught
-# here, and so is a value that one commit adds and a later one removes, since
-# the remote keeps both. Then the gate:
+# sends. A commit that never went through pre-commit, from a rebase, a
+# cherry-pick or plumbing, is caught here, and so is a value that one commit
+# adds and a later one removes, since the remote keeps both. Then the gate:
 #
 #   - A push that updates or deletes refs/heads/main on the remote runs the
 #     full gate before the push goes out, whatever else it pushes, and
@@ -26,13 +25,12 @@
 #     ravnix/gate, which the merge into main requires. A deleted branch and
 #     a tag start no gate, and neither does a commit whose unit is still
 #     active (systemctl --user is-active): its gate already runs. The unit
-#     gets this push's PATH, those of the
-#     gate's settings that are set here (RAVNIX_CHECK_JOBS,
-#     RAVNIX_CHECK_REMOTE, XDG_CACHE_HOME, XDG_STATE_HOME), and
-#     RAVNIX_GATE_REPO, the OWNER/REPO of a GitHub URL pushed to, but never
-#     a token: gh reads its own. A unit that does not start fails nothing:
-#     the push goes on, and the hook says how to run the gate by hand,
-#     since without its status the merge stays blocked.
+#     gets this push's PATH, those of the gate's settings that are set here
+#     (RAVNIX_CHECK_JOBS, RAVNIX_CHECK_REMOTE, XDG_CACHE_HOME,
+#     XDG_STATE_HOME), and RAVNIX_GATE_REPO, the OWNER/REPO of a GitHub URL
+#     pushed to, but never a token: gh reads its own. A unit that does not
+#     start fails nothing: the push goes on, and the hook says how to run
+#     the gate by hand, since without its status the merge stays blocked.
 #
 # Running the full gate after a branch push instead of before it was
 # approved by the maintainer on 2026-12-10 (AGENTS.md, rule 6).

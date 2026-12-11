@@ -21,9 +21,10 @@ of each script.
 Tests: `tests/*.test.sh` and `hooks/test.sh`, run by the flake check
 `scripts-tests`. `gate-run.test.sh` stubs `gh`, `ravnix-notify` and the
 gate itself, and `githooks.test.sh` stubs `systemd-run`, so no test reaches
-GitHub, Matrix or systemd. The gate's tests (`check.test.sh`, `githooks.test.sh`) give
-their scratch repositories the style check through a fake nix build, so they
-need the program: `scripts-tests` sets `CHECK_STYLE`, and by hand it is
+GitHub, Matrix or systemd. The gate's tests (`check.test.sh`,
+`githooks.test.sh`) give their scratch repositories the style check through
+a fake nix build, so they need the program: `scripts-tests` sets
+`CHECK_STYLE`, and by hand it is
 `CHECK_STYLE="$(nix build --no-link --print-out-paths .#check-style)/bin/check-style"`.
 `tests/lib.sh` points `XDG_STATE_HOME` and `XDG_CACHE_HOME` into each test
 file's scratch directory, so no test's gate records into your state or
@@ -66,11 +67,11 @@ A push to `main` runs the full gate before it goes out, as
 `scripts/gate-run.sh --local SHA` for the commit pushed to `main`: it waits
 for any detached gate (the lock below), checks that commit out into a clean
 worktree, runs the gate there and posts nothing, and the push fails when the
-gate does. A push of any other branch runs the fast gate and then starts the full gate of each
-branch tip it pushes as a transient user unit, `ravnix-gate-SHORT`, and
-returns. The maintainer approved this on 2026-12-10: the full gate runs
-before the merge instead of before the push. The unit runs
-`scripts/gate-run.sh SHA`, which:
+gate does. A push of any other branch runs the fast gate and then starts the
+full gate of each branch tip it pushes as a transient user unit,
+`ravnix-gate-SHORT`, and returns. The maintainer approved this on
+2026-12-10: the full gate runs before the merge instead of before the push.
+The unit runs `scripts/gate-run.sh SHA`, which:
 
 - waits until GitHub has SHA, since the hook runs before git sends it, with
   growing pauses for about 10 minutes; a commit that never appears means the
