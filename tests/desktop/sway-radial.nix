@@ -89,7 +89,6 @@ let
   # Program -> the package that provides it on a host with the desktop module.
   providers = {
     ghostty = "ghostty";
-    yazi = "yazi";
     wiremix = "wiremix";
     bluetui = "bluetui";
     nmtui = "networkmanager";
@@ -114,6 +113,7 @@ let
       "helium"
       "md.obsidian.Obsidian"
       "onlyoffice-desktopeditors"
+      "thunar"
       "bitwarden-menu"
       "webapp-claude"
       "webapp-apple-music"

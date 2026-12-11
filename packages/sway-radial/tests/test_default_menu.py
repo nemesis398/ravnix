@@ -177,7 +177,7 @@ def test_every_command_runs_programs_the_desktop_installs(menu_path):
     assert not unknown, unknown
 
 
-KNOWN = {"ghostty", "ghostty-float", "sh", "netbird", "yazi", "swaymsg"}
+KNOWN = {"ghostty", "ghostty-float", "sh", "netbird", "wiremix", "swaymsg"}
 
 
 @pytest.mark.parametrize(
@@ -185,7 +185,7 @@ KNOWN = {"ghostty", "ghostty-float", "sh", "netbird", "yazi", "swaymsg"}
     [
         ("ghostty", []),
         ("swaymsg workspace number 3", []),
-        ("ghostty-float -e yazi", []),
+        ("ghostty-float -e wiremix", []),
         ("ghostty-float -e lazydocker", ["lazydocker"]),
         ("ghostty -e htop", ["htop"]),
         ("ghostty-float -e sh -c 'netbird up; read -n1 -s -p \"\"'", []),

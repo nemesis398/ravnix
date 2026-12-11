@@ -88,9 +88,10 @@ set $ai-web        gtk-launch webapp-claude
 #   Mail and Matrix are not here: aerc and iamb run on the server, in the main
 #   terminal, and Thunderbird and Element are not installed.
 
+# The file manager is Thunar, the graphical one: drag and drop, the mouse.
+set $files         thunar
 # The terminal apps that control the laptop's own hardware run locally, in
 # $float, on the keys the graphical apps had.
-set $files         $float -e yazi
 set $audio         $float -e wiremix
 set $bluetooth     $float -e bluetui
 set $network       $float -e nmtui

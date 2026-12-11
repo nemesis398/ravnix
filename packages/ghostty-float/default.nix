@@ -1,6 +1,6 @@
 # ghostty-float: open ghostty as a window of its own with a dedicated Wayland
 # app_id, which a compositor rule floats and centers. The terminal apps that
-# control the laptop's own hardware (yazi, wiremix, bluetui, nmtui) run in it,
+# control the laptop's own hardware (wiremix, bluetui, nmtui) run in it,
 # locally and not in the herdr session on the server.
 #
 # This only starts ghostty. Floating and sizing are the compositor's, by a rule
@@ -15,7 +15,7 @@
 # invalid class is dropped without a word and ghostty falls back to the
 # default, which would float every ghostty window.
 #
-# Further arguments go to ghostty, so `ghostty-float -e yazi` runs yazi.
+# Further arguments go to ghostty, so `ghostty-float -e wiremix` runs wiremix.
 { writeShellApplication, ghostty }:
 writeShellApplication {
   name = "ghostty-float";

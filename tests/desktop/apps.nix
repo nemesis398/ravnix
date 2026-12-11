@@ -190,8 +190,9 @@ let
       bins = [ "bazecor" ];
     }
     {
-      app = "yazi";
-      bins = [ "yazi" ];
+      app = "thunar";
+      bins = [ "thunar" ];
+      desktops = [ "thunar" ];
     }
     {
       app = "wiremix";
@@ -256,7 +257,6 @@ let
       "thunderbird"
       "thunderbird-bin"
     ];
-    Thunar = [ "thunar" ];
     pavucontrol = [ "pavucontrol" ];
     blueman = [ "blueman" ];
     nm-connection-editor = [
@@ -320,9 +320,6 @@ let
     ++ lib.optional (
       !hm.gtk.enable
     ) "home-manager gtk.enable is off: the GTK theme, icons and cursor do not apply"
-    ++ lib.optional (
-      hm.programs.yazi.package.drvPath != host.pkgs.ravnix.yazi-square.drvPath
-    ) "yazi is not packages/yazi-square, so its popups have rounded corners"
     ++ lib.optional (!hm.qt.enable) "home-manager qt.enable is off: the Qt theme does not apply"
     ++
       lib.optional (hm.qt.platformTheme.name or null != "qtct")
@@ -413,7 +410,14 @@ let
     ) "Helium is not the default PDF viewer"
     ++ lib.optional (
       hm.xdg.mimeApps.defaultApplications."image/png" or null != [ "helium.desktop" ]
-    ) "Helium is not the default image viewer";
+    ) "Helium is not the default image viewer"
+    ++ lib.optional (
+      hm.xdg.mimeApps.defaultApplications."inode/directory" or null != [ "thunar.desktop" ]
+    ) "Thunar is not the default for folders"
+    # Without gvfs Thunar has no trash, no network locations and mounts no
+    # removable media; without tumbler it draws no thumbnails.
+    ++ lib.optional (!config.services.gvfs.enable) "gvfs is off: Thunar has no trash and mounts nothing"
+    ++ lib.optional (!config.services.tumbler.enable) "tumbler is off: Thunar draws no thumbnails";
 
   # A user with no userstyles repository, and another accent. The browser's
   # theme follows the accent, and the bookmark to the repository is there only
@@ -523,7 +527,6 @@ pkgs.runCommand "desktop-apps"
     # The Sway config as generated, which the bindings and the login layout
     # read, and the one place that names the apps by their .desktop id.
     swayConfig = hm.xdg.configFile."sway/config".source;
-    yaziTheme = hm.xdg.configFile."yazi/theme.toml".source;
     closureStorePaths = "${closure}/store-paths";
     closureRegistration = "${closure}/registration";
     systemToplevel = "${config.system.build.toplevel}";
@@ -539,15 +542,6 @@ pkgs.runCommand "desktop-apps"
     while IFS= read -r line; do
       [ -n "$line" ] && fail "$line"
     done < "$evalFailuresPath"
-
-    # --- yazi's theme has no rounded cap (U+E0B6, U+E0B4) and sets the
-    # separators and the indicator padding the flavor leaves to yazi's defaults
-    if grep -qP '\xee\x82[\xb4\xb6]' "$yaziTheme"; then
-      fail "yazi's theme.toml still has a half-circle cap, which is a rounded corner"
-    fi
-    for key in sep_inner sep_outer padding sep_left sep_right; do
-      [ "$(grep -c "^$key *=" "$yaziTheme")" = 1 ] || fail "yazi's theme.toml has no single $key"
-    done
 
     # --- every app resolves on PATH or as a .desktop file
     while IFS= read -r line; do

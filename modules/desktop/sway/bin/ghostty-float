@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ghostty-float — open ghostty as a floating window with a dedicated Wayland
 # app_id. Run it from any terminal or a launcher, or let a key or a bar module
-# call it: the terminal apps that control the laptop's hardware (yazi, wiremix,
+# call it: the terminal apps that control the laptop's hardware (wiremix,
 # bluetui, nmtui) and the calendar open in it.
 #
 # This script only LAUNCHES ghostty. The floating, sizing and centering is done
