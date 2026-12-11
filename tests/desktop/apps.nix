@@ -195,6 +195,11 @@ let
       desktops = [ "thunar" ];
     }
     {
+      app = "xarchiver";
+      bins = [ "xarchiver" ];
+      desktops = [ "xarchiver" ];
+    }
+    {
       app = "wiremix";
       bins = [ "wiremix" ];
     }
@@ -272,7 +277,6 @@ let
     FreeRDP = [ "freerdp" ];
     Flatpak = [ "flatpak" ];
     # From the spec's longer list of what the laptop no longer carries.
-    xarchiver = [ "xarchiver" ];
     mkvtoolnix = [ "mkvtoolnix" ];
     llama-cpp = [ "llama-cpp" ];
     networkmanager-openvpn = [ "NetworkManager-openvpn" ];
@@ -417,7 +421,37 @@ let
     # Without gvfs Thunar has no trash, no network locations and mounts no
     # removable media; without tumbler it draws no thumbnails.
     ++ lib.optional (!config.services.gvfs.enable) "gvfs is off: Thunar has no trash and mounts nothing"
-    ++ lib.optional (!config.services.tumbler.enable) "tumbler is off: Thunar draws no thumbnails";
+    ++ lib.optional (!config.services.tumbler.enable) "tumbler is off: Thunar draws no thumbnails"
+    # Thunar's plugins, its actions, WebP thumbnails, and removable media
+    # (2026-12-11).
+    ++ lib.concatMap (
+      plugin:
+      lib.optional (
+        !lib.elem plugin (map lib.getName config.programs.thunar.plugins)
+      ) "Thunar lacks ${plugin}"
+    ) [
+      "thunar-archive-plugin"
+      "thunar-volman"
+      "thunar-vcs-plugin"
+    ]
+    ++ lib.optional (
+      !lib.elem "webp-pixbuf-loader" (map lib.getName config.programs.gdk-pixbuf.modulePackages)
+    ) "GDK-Pixbuf has no WebP loader: Thunar draws no WebP thumbnails"
+    ++ lib.optional (
+      !(hm.xdg.configFile."Thunar/uca.xml".force or false)
+      || !lib.hasInfix "env NO_MUX=1 ghostty --working-directory=%f" (hm.xdg.configFile."Thunar/uca.xml".text or "")
+      || lib.hasInfix "exo-open" (hm.xdg.configFile."Thunar/uca.xml".text or "")
+    ) "Thunar's actions do not replace its example with a local terminal here"
+    ++ lib.optional (
+      (hm.xfconf.settings.thunar-volman or { }) != {
+        "automount-drives/enabled" = true;
+        "automount-media/enabled" = true;
+        "autobrowse/enabled" = true;
+      }
+    ) "thunar-volman does not mount and open removable media, or runs something from them"
+    ++ lib.optional (
+      !lib.elem "sway-session.target" (hm.systemd.user.services.thunar.Install.WantedBy or [ ])
+    ) "Thunar's daemon does not start with the session: removable media go unseen";
 
   # A user with no userstyles repository, and another accent. The browser's
   # theme follows the accent, and the bookmark to the repository is there only
