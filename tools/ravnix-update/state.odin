@@ -28,6 +28,9 @@ State :: struct {
 	pr:         int,
 	pushed_sha: string,
 	pushed_at:  i64,
+	// merged is set once GitHub took the merge of pr, so a resume only
+	// brings main up.
+	merged:     bool,
 	log:        string,
 }
 

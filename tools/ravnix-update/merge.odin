@@ -3,10 +3,13 @@
 // and bring main up to the merge. The gate is the detached one pre-push
 // starts (scripts/README.md, "The detached gate"); when none has posted a
 // status 10 minutes after the push, it is started here, once, as the same
-// transient unit pre-push would have used.
+// transient unit pre-push would have used, with the environment pre-push
+// forwards to it. Once GitHub took the merge, the state says so at once, and
+// a resume only brings main up.
 package ravnix_update
 
 import "core:fmt"
+import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
@@ -46,14 +49,24 @@ merge :: proc(r: ^Runner) -> bool {
 		r.state.step = .Pin
 		return true
 	}
-	res, ok := step_run(r, "find the branch's tip", git(dir, "rev-parse", "HEAD"))
+	host := remote_host(r, dir)
+	if !r.state.merged && !merge_pr(r, dir, branch, host) {
+		return false
+	}
+	return bring_main_up(r, dir, branch, host)
+}
+
+// merge_pr pushes the branch's tip, finds or opens its pull request, waits
+// for the gate and merges, and marks the state merged at once. A pull
+// request GitHub merged already at the pushed tip counts as this merge.
+merge_pr :: proc(r: ^Runner, dir, branch, host: string) -> bool {
+	res, ok := step_run(r, "find the branch's tip", git(dir, "rev-parse", strings.concatenate({"refs/heads/", branch}, context.temp_allocator)))
 	sha := strings.trim_space(string(res.stdout))
 	if !ok || sha == "" {
 		stop(r, .Merge, fmt.tprintf("cannot read the tip of %s in %s", branch, dir), res)
 		return false
 	}
 	short := sha[:min(12, len(sha))]
-	host := remote_host(r, dir)
 
 	// A resume whose tip is pushed already does not push again; a fix
 	// committed since moves the tip, and then the new tip is pushed and
@@ -69,8 +82,15 @@ merge :: proc(r: ^Runner) -> bool {
 		keep_state(r)
 	}
 
-	if !find_or_open_pr(r, dir, branch) {
+	merged, found := find_or_open_pr(r, dir, branch)
+	if !found {
 		return false
+	}
+	if merged {
+		hwrite(r.hooks, fmt.tprintf("ravnix-update: pull request %d of %s is merged already\n", r.state.pr, short))
+		r.state.merged = true
+		keep_state(r)
+		return true
 	}
 	if !wait_for_gate(r, dir, sha, short) {
 		return false
@@ -81,6 +101,17 @@ merge :: proc(r: ^Runner) -> bool {
 		stop(r, .Merge, fmt.tprintf("gh pr merge %s fails", pr), res)
 		return false
 	}
+	// GitHub has the merge: a stop from here on must not merge again.
+	r.state.merged = true
+	keep_state(r)
+	return true
+}
+
+// bring_main_up checks main out, fast-forwards it to the merge, drops the
+// bump branch here and on GitHub, and sets the state to Pin.
+bring_main_up :: proc(r: ^Runner, dir, branch, host: string) -> bool {
+	res: Run_Result
+	ok: bool
 	key_line(r, "fetch of the merged main", host)
 	if res, ok = step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
 		stop(r, .Merge, fmt.tprintf("cannot go back to main in %s", dir), res)
@@ -106,26 +137,36 @@ merge :: proc(r: ^Runner) -> bool {
 	r.state.pr = 0
 	r.state.pushed_sha = ""
 	r.state.pushed_at = 0
+	r.state.merged = false
 	r.state.step = .Pin
 	keep_state(r)
 	return true
 }
 
 // find_or_open_pr keeps the branch's open pull request, or opens one with
-// the bump commit's subject and body.
-find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> bool {
-	res, ok := step_run(r, "find the open pull request", gh(dir, "pr", "view", branch, "--json", "number,state", "--jq", `select(.state=="OPEN") | .number`))
+// the bump commit's subject and body. Merged is true when the branch's pull
+// request is merged at the pushed tip: a merge GitHub took before the state
+// could say so. Found false is a stop.
+find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool) {
+	res, ok := step_run(r, "find the pull request", gh(dir, "pr", "view", branch, "--json", "number,state,headRefOid", "--jq", `"\(.number) \(.state) \(.headRefOid)"`))
 	if ok {
-		if n, nok := strconv.parse_int(strings.trim_space(string(res.stdout)), 10); nok && n > 0 {
-			r.state.pr = n
-			keep_state(r)
-			return true
+		// One line: number, state and head commit.
+		words := strings.fields(strings.trim_space(string(res.stdout)), context.temp_allocator)
+		if len(words) == 3 {
+			n, nok := strconv.parse_int(words[0], 10)
+			open := words[1] == "OPEN"
+			done := words[1] == "MERGED" && r.state.pushed_sha != "" && words[2] == r.state.pushed_sha
+			if nok && n > 0 && (open || done) {
+				r.state.pr = n
+				keep_state(r)
+				return done, true
+			}
 		}
 	}
 	res, ok = step_run(r, "open the pull request", gh(dir, "pr", "create", "--base", "main", "--head", branch, "--fill-first"))
 	if !ok {
 		stop(r, .Merge, fmt.tprintf("gh pr create fails for %s", branch), res)
-		return false
+		return false, false
 	}
 	// gh prints the pull request's URL, .../pull/N.
 	url := strings.trim_space(string(res.stdout))
@@ -139,7 +180,7 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> bool {
 		}
 	}
 	keep_state(r)
-	return true
+	return false, true
 }
 
 // wait_for_gate looks at the gate's status on sha each minute until it is
@@ -186,14 +227,28 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
 	}
 }
 
+// GATE_ENV is what pre-push forwards to the gate's unit when it is set
+// (.githooks/pre-push); systemd-run takes each value from this process.
+GATE_ENV :: [?]string{"PATH", "RAVNIX_CHECK_JOBS", "RAVNIX_CHECK_REMOTE", "XDG_CACHE_HOME", "XDG_STATE_HOME", "RAVNIX_GATE_REPO"}
+
 // start_gate starts scripts/gate-run.sh on sha as the transient user unit
-// pre-push would have started. A start that fails is said; the wait goes
-// on, and its timeout ends it.
+// pre-push would have started, with the environment pre-push forwards. A
+// RAVNIX_GATE_REPO that is not set is left to gate-run.sh, which then posts
+// to the checkout's own repository. A start that fails is said; the wait
+// goes on, and its timeout ends it.
 start_gate :: proc(r: ^Runner, dir, sha, unit: string) {
 	hwrite(r.hooks, fmt.tprintf("ravnix-update: no %s on %s 10 minutes after the push; starting the gate as %s\n", GATE_CONTEXT, sha[:min(12, len(sha))], unit))
 	script, _ := filepath.join({dir, "scripts", "gate-run.sh"}, context.temp_allocator)
+	argv := make([dynamic]string, context.temp_allocator)
+	append(&argv, "systemd-run", "--user", "--quiet", "--collect", "--property=Type=exec", "--unit", unit)
+	for name in GATE_ENV {
+		if _, set := os.lookup_env(name, context.temp_allocator); set || name == "PATH" {
+			append(&argv, strings.concatenate({"--setenv=", name}, context.temp_allocator))
+		}
+	}
+	append(&argv, "--", script, sha)
 	cmd := Cmd {
-		argv = {"systemd-run", "--user", "--quiet", "--collect", "--property=Type=exec", "--unit", unit, "--setenv=PATH", "--", script, sha},
+		argv = argv[:],
 		dir  = dir,
 	}
 	if _, ok := step_run(r, "start the gate", cmd); !ok {
