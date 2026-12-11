@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1796928144,
-        "narHash": "sha256-fq0nuAxVg1WAgF56t3IFmoGdzSrt7X9GcZN96qPvarA=",
+        "lastModified": 1796977203,
+        "narHash": "sha256-lHvSvND3XXqm3SDxARY4Li53rQHO3VkvUiIs6+PIzhI=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "9353028c6693a2f86a0e54c4b464cb2bb4cb2535",
+        "rev": "4a043b3f690e98f1cb5e7851cd68fd98d98ba5ff",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.9.1",
+        "ref": "v0.9.2",
         "repo": "galdr",
         "type": "github"
       }
@@ -115,16 +115,16 @@
     "galdr-brokkr": {
       "flake": false,
       "locked": {
-        "lastModified": 1796924692,
-        "narHash": "sha256-554HUmY4vUxthueBX3eljzzwLN+CwUCeKQZSuNWWWmI=",
+        "lastModified": 1796940574,
+        "narHash": "sha256-eAaB80L4c6Vtyv1eZGrRq7LY+s1tx76GKhWu9g1J2Ec=",
         "owner": "nemesis398",
         "repo": "brokkr",
-        "rev": "08f436cd6a7f9e9ae9e559db98b42f83ef627fdd",
+        "rev": "62a2091c491279b75f6aa35d28d0d7cc3c45b03a",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.3.0",
+        "ref": "v0.4.2",
         "repo": "brokkr",
         "type": "github"
       }
@@ -251,16 +251,16 @@
     "galdr-saga": {
       "flake": false,
       "locked": {
-        "lastModified": 1796901709,
-        "narHash": "sha256-Pe18LBh5OG9zrLrd3jvkYaW7Wk8US7u76pP3b/jJv84=",
+        "lastModified": 1796976937,
+        "narHash": "sha256-kMBw3sPg0E74OvP9fgzeFbc4QeYm3+PO6EIsGqfphgA=",
         "owner": "nemesis398",
         "repo": "saga",
-        "rev": "b6d53ca17a387162d8e7eb32e6314c294bb7f3f0",
+        "rev": "775984d2fb32ca5bcdaf70ce645d05c653255c0e",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.2.0",
+        "ref": "v0.3.0",
         "repo": "saga",
         "type": "github"
       }
