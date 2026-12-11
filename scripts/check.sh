@@ -140,6 +140,15 @@
 # builders it is configured with; empty or 0 is the default, and any other
 # value fails the gate before its first step.
 #
+# The full gate takes the lock ravnix/gate/lock under
+# ${XDG_CACHE_HOME:-~/.cache}, the one scripts/gate-run.sh holds while a
+# detached gate runs, and says so when it has to wait for it: each full gate
+# builds up to RAVNIX_CHECK_JOBS checks at once, sized to the machine's RAM,
+# and two at once would take twice that. gate-run.sh holds the lock while
+# its own check.sh runs and names it in RAVNIX_GATE_LOCK_HELD; a full gate
+# that finds the path of its lock there does not wait on itself. --fast
+# takes no lock.
+#
 # The gate stops at the first failing step and exits with that step's status,
 # and with 0 when every step passed.
 #
@@ -238,6 +247,24 @@ case "${RAVNIX_CHECK_REMOTE:-}" in
 	exit 2
 	;;
 esac
+
+# The lock of the full gates (the header says why).
+if [[ "$mode" == full ]]; then
+	gate_dir="${XDG_CACHE_HOME:-}"
+	# A relative XDG_CACHE_HOME is to be ignored (XDG Base Directory).
+	[[ "$gate_dir" == /* ]] || gate_dir="$HOME/.cache"
+	gate_dir="$gate_dir/ravnix/gate"
+	if [[ "${RAVNIX_GATE_LOCK_HELD:-}" != "$gate_dir/lock" ]]; then
+		if ! mkdir -p -- "$gate_dir" || ! exec {gate_lock}>>"$gate_dir/lock"; then
+			fail "could not open $gate_dir/lock, the lock of the full gates."
+		fi
+		if ! flock -n "$gate_lock"; then
+			printf 'check.sh: %s\n' "another full gate holds $gate_dir/lock, a detached one (scripts/gate-run.sh) or one run by hand;" \
+				"this one waits for it, since two full gates at once may not fit in the RAM." >&2
+			flock "$gate_lock"
+		fi
+	fi
+fi
 
 work="$(mktemp -d -p "${TMPDIR:-/tmp}" ravnix-check.XXXXXX)"
 trap 'rm -rf -- "$work"' EXIT

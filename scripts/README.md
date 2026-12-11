@@ -25,8 +25,9 @@ GitHub, Matrix or systemd. The gate's tests (`check.test.sh`, `githooks.test.sh`
 their scratch repositories the style check through a fake nix build, so they
 need the program: `scripts-tests` sets `CHECK_STYLE`, and by hand it is
 `CHECK_STYLE="$(nix build --no-link --print-out-paths .#check-style)/bin/check-style"`.
-`tests/lib.sh` points `XDG_STATE_HOME` into each test file's scratch
-directory, so no test's gate records into your state. The
+`tests/lib.sh` points `XDG_STATE_HOME` and `XDG_CACHE_HOME` into each test
+file's scratch directory, so no test's gate records into your state or
+waits for the lock of a real gate. The
 flake checks `flake-gate-outputs` (`lib/flake-outputs.nix` on good and bad
 outputs), `flake-gate-check-drv` (`lib/check-drv.nix` on a derivation and on
 values that are none) and `flake-check-names` (the listing of the checks
@@ -78,7 +79,10 @@ before the merge instead of before the push. The unit runs
 - posts the commit status `ravnix/gate` as `pending` ("queued") on SHA;
 - waits for any other gate on this machine (a lock under
   `${XDG_CACHE_HOME:-~/.cache}/ravnix/gate/`), so two full gates never share
-  the RAM, and posts `pending` again ("running") once it holds the lock;
+  the RAM, and posts `pending` again ("running") once it holds the lock; a
+  full `scripts/check.sh` run by hand takes the same lock and waits as well,
+  while the gate's own `check.sh` is told it holds it
+  (`RAVNIX_GATE_LOCK_HELD`);
 - checks SHA out into a fresh detached worktree in that directory and runs
   that commit's `scripts/check.sh` there, so a working tree that moved on or
   holds uncommitted changes is never what the gate sees; a checkout that

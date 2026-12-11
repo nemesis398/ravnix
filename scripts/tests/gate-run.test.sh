@@ -34,6 +34,7 @@ fake_gate() {
 		'sha="$(git rev-parse HEAD)"
 printf "start %s %s [%s]\n" "$sha" "$PWD" "$*" >>"$c/gate.log"
 echo $$ >"$c/gate.pid"
+printf "%s\n" "${RAVNIX_GATE_LOCK_HELD-unset}" >"$c/lock-held"
 [[ ! -e /proc/$$/fd/9 ]] || : >"$c/fd9-gate"
 [[ ! -e "$c/running" ]] || : >"$c/overlap"
 : >"$c/running"
@@ -747,6 +748,27 @@ a_gate_that_never_wrote_its_log_posts_failure() {
 	expect_worktree_removed "$sha"
 }
 
+# Whole-branch fix round, item 4: check.sh takes the gate's lock in full
+# mode, so the gate tells its own check.sh, in both modes, that it holds it.
+the_gate_tells_its_check_that_it_holds_the_lock() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	gate_run "$sha"
+	expect_status 0
+	[[ "$(cat "$ctl/lock-held")" == "$cache/ravnix/gate/lock" ]] || {
+		echo "  expected RAVNIX_GATE_LOCK_HELD=$cache/ravnix/gate/lock, got: $(cat "$ctl/lock-held")"
+		return 1
+	}
+	rm -f "$ctl/lock-held"
+	gate_run --local "$sha"
+	expect_status 0
+	[[ "$(cat "$ctl/lock-held")" == "$cache/ravnix/gate/lock" ]] || {
+		echo "  expected the local gate to name its lock, got: $(cat "$ctl/lock-held")"
+		return 1
+	}
+}
+
 # Fix round 1, item 2: the gate of a push to main runs in the foreground,
 # with the lock and a clean worktree, and posts and waits for nothing.
 the_local_mode_posts_nothing_and_waits_for_no_commit() {
@@ -825,6 +847,7 @@ tests=(
 	the_local_mode_posts_nothing_and_waits_for_no_commit
 	a_failed_prune_posts_failure_and_says_so
 	a_gate_that_never_wrote_its_log_posts_failure
+	the_gate_tells_its_check_that_it_holds_the_lock
 )
 
 run_tests "${tests[@]}"
