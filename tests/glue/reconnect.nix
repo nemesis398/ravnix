@@ -546,9 +546,13 @@ pkgs.testers.runNixOSTest {
           huginn.send_key("meta_l-ret")
           main_new: set[int] = set()
 
+          # `before` alone holds the layout's ghostty: it was placed, so it
+          # had mapped. layout_cons is not read again here: when the layout
+          # gave up on ghostty, its late watch logs every ghostty window that
+          # maps within SETTLE of the late one, the main key's too.
           def a_new_window():
               main_new.clear()
-              main_new.update(windows() - before - layout_cons(GHOSTTY))
+              main_new.update(windows() - before)
               return len(main_new) >= 1
 
           until("a new window of the main key", a_new_window)
