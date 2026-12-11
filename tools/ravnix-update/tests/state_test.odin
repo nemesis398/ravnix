@@ -19,6 +19,11 @@ Env :: struct {
 	r:     ru.Runner,
 }
 
+// The hosts of the test's config, static: a slice literal in env_make would
+// point into its frame, which is gone once it returns.
+@(rodata)
+HOSTS := [?]string{"huginn", "muninn"}
+
 env_make :: proc(t: ^testing.T) -> ^Env {
 	e := new(Env)
 	if virtual.arena_init_growing(&e.arena) != nil {
@@ -29,7 +34,7 @@ env_make :: proc(t: ^testing.T) -> ^Env {
 	e.w = fake_world(e.a)
 	e.log = strings.builder_make(e.a)
 	e.r = {
-		cfg   = {ravnix_checkout = "/src/ravnix", private_checkout = "/src/private", hosts = {"huginn", "muninn"}},
+		cfg   = {ravnix_checkout = "/src/ravnix", private_checkout = "/src/private", hosts = HOSTS[:]},
 		hooks = world_hooks(e.w),
 		state = {step = .Bump, branch = "chore/bump-inputs-2026-12-11", log = filepath.join({e.dir, "run.log"}, e.a) or_else ""},
 		dir   = e.dir,

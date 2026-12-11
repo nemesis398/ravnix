@@ -13,15 +13,12 @@ OVERRIDE :: "--override-input ravnix git+file:/src/ravnix"
 
 @(rodata)
 INPUTS := [?]string{"nixpkgs", "home-manager", "disko", "catppuccin"}
-@(rodata)
-HOSTS := [?]string{"huginn", "muninn"}
 
 bump_env :: proc(t: ^testing.T) -> ^Env {
 	e := env_make(t)
-	// Slices of the config point at static arrays: a literal's backing
-	// would be this procedure's frame.
+	// The inputs point at a static array: a literal's backing would be
+	// this procedure's frame.
 	e.r.cfg.inputs = INPUTS[:]
-	e.r.cfg.hosts = HOSTS[:]
 	e.r.state.branch = ""
 	return e
 }
