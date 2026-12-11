@@ -1,12 +1,14 @@
 # handy
 
-Handy 0.10.0, the offline speech-to-text app
-([cjpais/Handy](https://github.com/cjpais/Handy)), built from source on
-nixpkgs' recipe. nixpkgs has 0.9.8 (checked at the revision `flake.lock`
-pins). The laptop shape takes Handy's settings over from an existing 0.10.0
-install (`~/.local/share/com.pais.handy/`), and those settings name what only
-0.10.0 has: the Qwen3-ASR model and the post-processing provider fields. The
-hold-to-talk key also relies on `handy --toggle-post-process`.
+Handy, the offline speech-to-text app
+([cjpais/Handy](https://github.com/cjpais/Handy)): nixpkgs' package in the
+theme of the system. The laptop shape takes Handy's settings over from an
+existing 0.10.0 install (`~/.local/share/com.pais.handy/`), and those settings
+name what only 0.10.0 and later have: the Qwen3-ASR model and the
+post-processing provider fields. The hold-to-talk key also relies on
+`handy --toggle-post-process`. Until nixpkgs had 0.10.0 this package built
+0.10.0 on nixpkgs' 0.9.8 recipe; since the bump of 2026-12-11 nixpkgs has
+0.10.3, and only the theme is ravnix's.
 
 Nothing installs this package by itself: `handy-launch` runs it
 (`ravnix.handy`), and `modules/desktop/apps.nix` installs `handy-launch`.
@@ -28,16 +30,13 @@ install; turning it off makes Handy delete its own entry at the next start.
 
 ## What the override changes
 
-- The version, the source and the hashes of the cargo vendor directory and of
-  the frontend's `node_modules` (`passthru.frontendDeps`).
-- ONNX Runtime is dropped: 0.10.0 no longer depends on `ort`.
-- The wrapper no longer sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`. Handy 0.10.0
-  chooses the WebKit renderer itself from the WebKitGTK version
-  (`src-tauri/src/webkit_renderer.rs`), and any value set in the environment
-  turns that choice off. On WebKitGTK 2.54 the old setting draws the recording
-  overlay as a half-transparent ghost, so Handy picks
-  `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` there. Evaluation fails if nixpkgs'
-  recipe stops setting the variable the way the override expects.
+Only the theme (below). Evaluation stops when nixpkgs' Handy is older than
+0.10.0, and when its wrapper sets `WEBKIT_DISABLE_DMABUF_RENDERER` again:
+Handy picks the WebKit renderer itself from the WebKitGTK it is linked against
+(`src-tauri/src/webkit_renderer.rs`) and skips that choice whenever the
+variable is set. On WebKitGTK 2.54 the old setting draws the recording overlay
+as a half-transparent ghost, so Handy picks `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`
+there.
 
 ## The theme
 
@@ -81,7 +80,7 @@ demo.
 
 ## What it costs
 
-No binary cache has this Handy, so the first build, and the check
+No binary cache has this Handy, since the theme changes its source, so the first build, and the check
 `desktop-handy` that tests against it, compile it from source: about half an
 hour at cores 4. The full gate (before a push to `main`, and detached after a
 branch push) pays that again after every nixpkgs bump that changes one of its
@@ -89,18 +88,18 @@ inputs.
 
 ## A bump
 
-Change `version` and the three hashes (set one to `lib.fakeHash`, build
-`.#packages.x86_64-linux.handy.frontendDeps` or `.cargoDeps`, and take the hash
-from the mismatch). Then build `desktop-handy`: it reads in the source what
-`handy-ptt` relies on (`--toggle-post-process` forwarded to the running
-instance, SIGUSR2 as the plain toggle, the transcription worker's process name
-`Handy-worker`, the PulseAudio client name `cpal-pulseaudio-PID` and the
-model catalog) and runs `handy --help` for the flags. A failure there means
-the driver has to be looked at again, not the test.
+A nixpkgs bump that moves Handy rebuilds it. Then build `desktop-handy`: it
+reads in the source what `handy-ptt` relies on (`--toggle-post-process`
+forwarded to the running instance, SIGUSR2 as the plain toggle, the
+transcription worker's process name `Handy-worker`, the PulseAudio client name
+`cpal-pulseaudio-PID` and the model catalog) and runs `handy --help` for the
+flags. A failure there means the driver has to be looked at again, not the
+test. `desktop-handy-theme` fails when a substitution of the theme no longer
+finds its text in the new source.
 
 ## Findings that are not fixed
 
-- 0.10.0 runs its transcription in a child process, which it names
+- Handy (0.10.0 and later) runs its transcription in a child process, which it names
   `Handy-worker`. `handy-ptt` asks `pgrep -x` for `.handy-wrapped` or `handy`,
   so the worker never matches (the check runs a decoy). A later Handy that
   renames it to `handy` would make `pgrep -o` pick whichever is older.

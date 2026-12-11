@@ -1,4 +1,4 @@
-# Handy, the offline speech-to-text app (ravnix's 0.10.0, packages/handy),
+# Handy, the offline speech-to-text app (nixpkgs' in the theme, packages/handy),
 # started on the iGPU only. Every launcher goes through `handy-launch`: the
 # application menu entry, the autostart entry, and the dictation key's
 # fallback.
@@ -28,7 +28,7 @@
   makeDesktopItem,
   addDriverRunpath,
   wtype,
-  # The packages of ravnix: handy is one (0.10.0, where nixpkgs has 0.9.8).
+  # The packages of ravnix: handy is one (nixpkgs' Handy in the theme).
   ravnix,
   # { palette, roles, font } of config.ravnix.theme, for Handy's interface
   # (packages/handy). Null takes ravnix.handy as it is, in the default theme.
