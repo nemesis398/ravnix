@@ -91,12 +91,18 @@ probe='
 	pid=$(busctl --address="$DBUS_SESSION_BUS_ADDRESS" call org.freedesktop.DBus /org/freedesktop/DBus \
 		org.freedesktop.DBus GetConnectionUnixProcessID s org.freedesktop.secrets 2>/dev/null | cut -d" " -f2)
 	echo "owner=$(tr "\0" " " </proc/$pid/cmdline 2>/dev/null)"
+	echo "daemons=$(for c in /proc/[0-9]*/cmdline; do head -zn1 "$c" 2>/dev/null | tr -d "\0"; echo; done | grep -c "gnome-keyring-daemon$")"
 	echo "lookup=$(timeout 10 secret-tool lookup application chromium 2>&1 </dev/null)"
 	"$TOOL" --credential "$CRED" >"$OUT.2" 2>&1
 	echo "rc2=$?"
 '
-pam_tap='gnome-keyring-daemon --daemonize --login </dev/null >/dev/null'
-pam_password='printf %s "$PASSWORD" | gnome-keyring-daemon --daemonize --login >/dev/null'
+# Each login then runs what modules/desktop/keyring.nix's unit before the
+# tool runs: it initializes PAM's daemon, which takes the Secret Service's
+# name, and exits. pam_tap_alone leaves it out.
+start='gnome-keyring-daemon --start --components=secrets >/dev/null'
+pam_tap_alone='gnome-keyring-daemon --daemonize --login </dev/null >/dev/null'
+pam_tap="$pam_tap_alone; $start"
+pam_password='printf %s "$PASSWORD" | gnome-keyring-daemon --daemonize --login >/dev/null'"; $start"
 
 # scenario NAME DAEMON CREDENTIAL-CONTENT|- [nokeyring]
 scenario() {
@@ -126,11 +132,20 @@ check "tap: the keyring reports unlocked" test "$(field "$h" locked)" = "b false
 check "tap: Helium's cookie key comes back without a prompt" test "$(field "$h" lookup)" = "$SECRET"
 check "tap: the Secret Service is the daemon PAM started, not a second one" \
 	bash -c "grep -q -- '^owner=.*--login' '$h/probe'"
+check "tap: one gnome-keyring-daemon, nothing started through D-Bus" test "$(field "$h" daemons)" = 1
 check "tap: a second run has nothing to do" \
 	bash -c "test '$(field "$h" rc2)' = 0 && grep -q 'already unlocked' '$h/out.2' && test \$(wc -l <'$h/out.2') = 1"
 check "tap: the keyring file is still the encrypted one" \
 	bash -c "test \"\$(sha256sum <'$h/home/.local/share/keyrings/login.keyring')\" = '$fixture_hash'"
 check "tap: no password in any output" no_password_in "$h/out" "$h/out.2" "$h/probe" "$h/probe.err"
+
+# ── a tap without the unit before the tool: the name never gets an owner by
+# itself, and after its wait the tool starts the Secret Service through D-Bus ─
+h=$(scenario alone "$pam_tap_alone" "$PASSWORD")
+check "alone: the tool still unlocks the keyring, after its wait" \
+	bash -c "test '$(field "$h" rc)' = 0 && grep -q 'unlocked the login keyring' '$h/out' && test '$(field "$h" locked)' = 'b false'"
+check "alone: the Secret Service is still PAM's daemon" bash -c "grep -q -- '^owner=.*--login' '$h/probe'"
+check "alone: the start through D-Bus runs a second gnome-keyring-daemon" test "$(field "$h" daemons)" = 2
 
 # ── a password login: PAM unlocked it already ──────────────────────────────────
 h=$(scenario password "$pam_password" "$PASSWORD")
@@ -140,7 +155,7 @@ check "password: unlocked" test "$(field "$h" locked)" = "b false"
 
 # ── a password login, with a keyring password of its own ───────────────────────
 # PAM's attempt with the login password fails; the credential opens it.
-pam_other='printf %s "the login password" | gnome-keyring-daemon --daemonize --login >/dev/null'
+pam_other='printf %s "the login password" | gnome-keyring-daemon --daemonize --login >/dev/null'"; $start"
 h=$(scenario own "$pam_other" "$PASSWORD")
 check "own password: exit 0, unlocked, one line" \
 	bash -c "test '$(field "$h" rc)' = 0 && grep -q 'unlocked the login keyring' '$h/out' && test \$(wc -l <'$h/out') = 1"
@@ -273,7 +288,7 @@ done
 # the credential is written again.
 h=$(home setup-again)
 cp "$root/setup-tap/home/.local/share/keyrings/login.keyring" "$h/home/.local/share/keyrings/login.keyring"
-pam_new="printf %s '$NEW' | gnome-keyring-daemon --daemonize --login >/dev/null"
+pam_new="printf %s '$NEW' | gnome-keyring-daemon --daemonize --login >/dev/null; $start"
 for login in tap password; do
 	daemon=$pam_tap
 	[[ $login == password ]] && daemon=$pam_new

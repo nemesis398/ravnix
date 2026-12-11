@@ -20,6 +20,7 @@ unlock :: proc(
 	content: string = PASSWORD + "\n",
 	credential := true,
 	timeout := 2 * time.Second,
+	wait := 300 * time.Millisecond,
 ) -> (
 	kr.Result,
 	^Fake,
@@ -35,7 +36,7 @@ unlock :: proc(
 	} else {
 		path = strings.concatenate({f.dir, "/absent"}, context.temp_allocator)
 	}
-	r := kr.run(path, f.address, timeout, 1000)
+	r := kr.run(path, f.address, timeout, 1000, wait)
 	fake_stop(f)
 	// The line for the journal never holds the password.
 	testing.expectf(t, !strings.contains(kr.line(r), "Pferd"), "the line holds the password: %s", kr.line(r))
@@ -57,7 +58,7 @@ unlocks_a_locked_keyring :: proc(t: ^testing.T) {
 	r, f := unlock(t, Behavior{locked = true})
 	defer fake_free(f)
 	testing.expectf(t, r.outcome == .Unlocked, "%v: %s", r.outcome, r.detail)
-	expect_calls(t, f, {"Hello", "Get", "OpenSession", "UnlockWithMasterPassword", "Get"})
+	expect_calls(t, f, {"Hello", "NameHasOwner", "Get", "OpenSession", "UnlockWithMasterPassword", "Get"})
 	// The password as the file holds it, without the newline, in a plain
 	// session, to the login collection.
 	testing.expect_value(t, len(f.passwords), 1)
@@ -70,11 +71,13 @@ unlocks_a_locked_keyring :: proc(t: ^testing.T) {
 	testing.expect_value(t, f.content, "text/plain")
 	// The login as uid 1000, hex of its digits.
 	testing.expect_value(t, f.auth, "\x00AUTH EXTERNAL 31303030")
-	// Every call but Hello goes to the Secret Service, and the bus may start
-	// it: the daemon PAM started waits for that start (--login) to come up.
-	testing.expect(t, !f.no_auto)
+	// Hello and the ask for the Secret Service go to the bus, every other
+	// call to the Secret Service. Only the ask comes with NO_AUTO_START, and
+	// nothing made the bus start the Secret Service: it ran already.
+	testing.expectf(t, len(f.no_auto) == 1 && f.no_auto[0] == "NameHasOwner", "NO_AUTO_START on %v", f.no_auto[:])
+	testing.expect(t, !f.started)
 	for d, i in f.destination {
-		want := "org.freedesktop.DBus" if i == 0 else "org.freedesktop.secrets"
+		want := "org.freedesktop.DBus" if i < 2 else "org.freedesktop.secrets"
 		testing.expect_value(t, d, want)
 	}
 	testing.expect_value(t, kr.exit_code(r.outcome), 0)
@@ -85,7 +88,7 @@ leaves_an_unlocked_keyring_alone :: proc(t: ^testing.T) {
 	r, f := unlock(t, Behavior{locked = false})
 	defer fake_free(f)
 	testing.expect_value(t, r.outcome, kr.Outcome.Already_Unlocked)
-	expect_calls(t, f, {"Hello", "Get"})
+	expect_calls(t, f, {"Hello", "NameHasOwner", "Get"})
 	testing.expect_value(t, len(f.passwords), 0)
 	testing.expect_value(t, kr.exit_code(r.outcome), 0)
 }
@@ -95,7 +98,7 @@ reports_a_wrong_password_and_leaves_the_keyring_locked :: proc(t: ^testing.T) {
 	r, f := unlock(t, Behavior{locked = true, password = "another one"})
 	defer fake_free(f)
 	testing.expect_value(t, r.outcome, kr.Outcome.Wrong_Password)
-	expect_calls(t, f, {"Hello", "Get", "OpenSession", "UnlockWithMasterPassword"})
+	expect_calls(t, f, {"Hello", "NameHasOwner", "Get", "OpenSession", "UnlockWithMasterPassword"})
 	testing.expect_value(t, kr.exit_code(r.outcome), 0)
 	testing.expect_value(t, kr.priority(r.outcome), 4)
 }
@@ -115,7 +118,7 @@ does_nothing_when_there_is_no_login_keyring :: proc(t: ^testing.T) {
 	r, f := unlock(t, Behavior{no_keyring = true})
 	defer fake_free(f)
 	testing.expect_value(t, r.outcome, kr.Outcome.No_Keyring)
-	expect_calls(t, f, {"Hello", "Get"})
+	expect_calls(t, f, {"Hello", "NameHasOwner", "Get"})
 	testing.expect_value(t, len(f.passwords), 0)
 	testing.expect_value(t, kr.exit_code(r.outcome), 0)
 }
@@ -138,6 +141,55 @@ fails_when_no_secret_service_can_start :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(f.passwords), 0)
 }
 
+// After a login, gnome-keyring's secrets component comes up when the unit
+// before the tool has initialized PAM's daemon. The tool waits for its name
+// without starting anything: a start through D-Bus runs a second
+// gnome-keyring-daemon, which hands the work to PAM's and then sleeps beside
+// it until the logout.
+@(test)
+waits_for_the_secret_service_without_starting_it :: proc(t: ^testing.T) {
+	r, f := unlock(t, Behavior{locked = true, name_after = 3}, wait = 2 * time.Second)
+	defer fake_free(f)
+	testing.expectf(t, r.outcome == .Unlocked, "%v: %s", r.outcome, r.detail)
+	expect_calls(t, f, {"Hello", "NameHasOwner", "NameHasOwner", "NameHasOwner", "NameHasOwner", "Get", "OpenSession", "UnlockWithMasterPassword", "Get"})
+	testing.expect(t, !f.started)
+	for m in f.no_auto {
+		testing.expect_value(t, m, "NameHasOwner")
+	}
+	testing.expect_value(t, len(f.no_auto), 4)
+}
+
+// A login without PAM's daemon, or one whose secrets component never came
+// up: after the wait the tool makes the call that starts the Secret Service.
+@(test)
+starts_the_secret_service_when_the_wait_is_over :: proc(t: ^testing.T) {
+	start := time.tick_now()
+	r, f := unlock(t, Behavior{locked = true, name_never = true}, wait = 300 * time.Millisecond)
+	defer fake_free(f)
+	took := time.tick_since(start)
+	testing.expectf(t, r.outcome == .Unlocked, "%v: %s", r.outcome, r.detail)
+	testing.expect(t, f.started)
+	testing.expectf(t, took >= 300 * time.Millisecond && took < 2 * time.Second, "took %v", took)
+	testing.expect_value(t, len(f.passwords), 1)
+	if len(f.calls) > 2 {
+		testing.expect_value(t, f.calls[len(f.calls) - 4], "Get")
+		testing.expect_value(t, f.calls[1], "NameHasOwner")
+	}
+}
+
+// A bus that does not answer the ask fails the run within the timeout; the
+// wait does not keep asking.
+@(test)
+gives_up_when_the_ask_for_the_secret_service_gets_no_answer :: proc(t: ^testing.T) {
+	start := time.tick_now()
+	r, f := unlock(t, Behavior{locked = true, hang_on = "NameHasOwner"}, timeout = 300 * time.Millisecond, wait = 5 * time.Second)
+	defer fake_free(f)
+	testing.expect_value(t, r.outcome, kr.Outcome.Failed)
+	testing.expectf(t, strings.contains(r.detail, "did not answer"), "%s", r.detail)
+	testing.expect(t, time.tick_since(start) < 3 * time.Second)
+	testing.expect_value(t, len(f.passwords), 0)
+}
+
 @(test)
 fails_when_the_bus_refuses_the_login :: proc(t: ^testing.T) {
 	r, f := unlock(t, Behavior{auth_reply = "REJECTED EXTERNAL"})
@@ -152,7 +204,7 @@ fails_when_the_keyring_stays_locked :: proc(t: ^testing.T) {
 	r, f := unlock(t, Behavior{locked = true, stays_locked = true})
 	defer fake_free(f)
 	testing.expect_value(t, r.outcome, kr.Outcome.Failed)
-	expect_calls(t, f, {"Hello", "Get", "OpenSession", "UnlockWithMasterPassword", "Get"})
+	expect_calls(t, f, {"Hello", "NameHasOwner", "Get", "OpenSession", "UnlockWithMasterPassword", "Get"})
 }
 
 @(test)
@@ -190,7 +242,7 @@ gives_up_on_a_bus_that_does_not_answer :: proc(t: ^testing.T) {
 
 @(test)
 fails_when_the_bus_hangs_up :: proc(t: ^testing.T) {
-	for member in ([]string{"Hello", "Get", "UnlockWithMasterPassword"}) {
+	for member in ([]string{"Hello", "NameHasOwner", "Get", "UnlockWithMasterPassword"}) {
 		r, f := unlock(t, Behavior{locked = true, close_on = member})
 		testing.expectf(t, r.outcome == .Failed, "%s: %v", member, r.outcome)
 		testing.expectf(t, strings.contains(r.detail, "closed"), "%s: %s", member, r.detail)

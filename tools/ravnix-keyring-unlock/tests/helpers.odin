@@ -49,6 +49,13 @@ Behavior :: struct {
 	no_keyring:   bool,
 	// Nobody owns org.freedesktop.secrets and nothing can be started.
 	no_service:   bool,
+	// NameHasOwner says that nobody owns org.freedesktop.secrets for the
+	// first name_after asks, or for every ask with name_never, as before
+	// gnome-keyring's secrets component is up. A call to the name without
+	// NO_AUTO_START is answered all the same: the bus starts the Secret
+	// Service then (Fake.started), and the name has an owner from then on.
+	name_after:   int,
+	name_never:   bool,
 	// The keyring's password; another one is Denied. ChangeWithMasterPassword
 	// changes it (Fake.current).
 	password:     string,
@@ -85,7 +92,10 @@ Fake :: struct {
 	connections: int,
 	auth:        string,
 	calls:       [dynamic]string,
-	no_auto:     bool,
+	// The calls that came with NO_AUTO_START.
+	no_auto:     [dynamic]string,
+	// A call to org.freedesktop.secrets made the bus start it.
+	started:     bool,
 	destination: [dynamic]string,
 	algorithm:   string,
 	collection:  string,
@@ -111,6 +121,7 @@ fake_start :: proc(t: ^testing.T, b: Behavior) -> ^Fake {
 	f.behavior = b
 	f.calls = make([dynamic]string, f.a)
 	f.destination = make([dynamic]string, f.a)
+	f.no_auto = make([dynamic]string, f.a)
 	f.passwords = make([dynamic]string, f.a)
 	f.changes = make([dynamic][2]string, f.a)
 	f.current = strings.clone(b.password, f.a)
@@ -228,6 +239,8 @@ serve_connection :: proc(f: ^Fake, c: ^kr.Conn) {
 	}
 	locked := b.locked
 	defer f.was_locked = locked
+	owned := !b.no_service && !b.name_never && b.name_after == 0
+	asks := 0
 	for {
 		m, w := kr.read_message(c)
 		if w != "" {
@@ -235,8 +248,13 @@ serve_connection :: proc(f: ^Fake, c: ^kr.Conn) {
 		}
 		append(&f.calls, strings.clone(m.member, f.a))
 		append(&f.destination, strings.clone(m.destination, f.a))
-		if m.flags & kr.FLAG_NO_AUTO_START != 0 {
-			f.no_auto = true
+		no_auto := m.flags & kr.FLAG_NO_AUTO_START != 0
+		if no_auto {
+			append(&f.no_auto, strings.clone(m.member, f.a))
+		}
+		if m.destination == kr.SECRETS && !owned && !no_auto && !b.no_service {
+			f.started = true
+			owned = true
 		}
 		if m.member == b.close_on {
 			if b.close_skip == 0 {
@@ -264,6 +282,14 @@ serve_connection :: proc(f: ^Fake, c: ^kr.Conn) {
 		case "Hello":
 			kr.put_string(w2, ":1.42")
 			reply_to(f, c, m, kr.Message{type = .Method_Return, signature = "s", body = body[:]})
+		case "NameHasOwner":
+			name := kr.get_string(&r)
+			asks += 1
+			if !b.no_service && !b.name_never && asks > b.name_after {
+				owned = true
+			}
+			kr.put_u32(w2, 1 if name == kr.SECRETS && owned else 0)
+			reply_to(f, c, m, kr.Message{type = .Method_Return, signature = "b", body = body[:]})
 		case "Get":
 			if b.huge {
 				head := []u8{'l', 2, 0, 1, 0, 0, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0}
