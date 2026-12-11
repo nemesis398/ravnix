@@ -5,9 +5,12 @@
 # the fast gate plus one detached full gate per pushed branch tip otherwise.
 # Each test builds a git repository in a temporary directory with copies of
 # the hooks and the gate, core.hooksPath set to .githooks and a deny list of
-# made-up values beside it. A fake nix stands in for the real one, and a fake
+# made-up values beside it. A fake nix stands in for the real one, a fake
 # systemd-run records the detached gates it is asked to start and starts
-# none. Run it with:
+# none, a fake systemctl says whether such a gate already runs, and a fake gh
+# and ravnix-notify record any call and fail. The gate of a push to main
+# runs scripts/gate-run.sh --local, whose worktrees and lock go under the
+# test's XDG_CACHE_HOME. Run it with:
 #
 #   bash scripts/tests/githooks.test.sh
 
@@ -17,6 +20,7 @@ src="$(cd "$here/../.." && pwd)"
 . "$here/lib.sh"
 
 zero=0000000000000000000000000000000000000000
+export XDG_CACHE_HOME="$scratch/cache"
 # The style check the fake nix "builds" for the gate's style step.
 style_prog="$(style_check_program)"
 
@@ -36,7 +40,8 @@ new_repo() {
 	git -C "$repo" config user.name test
 	git -C "$repo" config user.email test@example.invalid
 	mkdir -p "$repo/scripts/lib" "$repo/.githooks"
-	cp -p "$src/scripts/check.sh" "$src/scripts/check-public.sh" "$repo/scripts/"
+	cp -p "$src/scripts/check.sh" "$src/scripts/check-public.sh" \
+		"$src/scripts/gate-run.sh" "$repo/scripts/"
 	cp -p "$src/scripts/lib/git-snapshot.sh" "$src/scripts/lib/flake-outputs.nix" \
 		"$src/scripts/lib/check-drv.nix" "$repo/scripts/lib/"
 	cp -p "$src/.githooks/pre-commit" "$src/.githooks/commit-msg" \
@@ -58,7 +63,7 @@ new_repo() {
 		'case "$*" in' \
 		"*' build '*'#check-style '*) exec '$bin/style-build' \"\$@\" ;;" \
 		"*'config show system'*) echo x86_64-linux ;;" \
-		"*' flake prefetch '*) echo '{\"storePath\":\"/nix/store/fake-source\"}' ;;" \
+		"*' flake prefetch '*) printf '%s\n' \"\$PWD\" >>'$bin/prefetch.pwd'; echo '{\"storePath\":\"/nix/store/fake-source\"}' ;;" \
 		"*' eval --raw --expr '*) printf /nix/store/fake-source ;;" \
 		"*' eval '*' path:/nix/store/fake-source#.checks.x86_64-linux --apply '*) echo 'ok one' ;;" \
 		"*' eval '*' path:/nix/store/fake-source#.checks.x86_64-linux.\"one\"'*) echo '/nix/store/fake-one.drv' ;;" \
@@ -71,6 +76,12 @@ new_repo() {
 	write_script "$bin/systemd-run" \
 		"printf '%s\n' \"\$*\" >>'$bin/systemd-run.log'" \
 		"[[ ! -e '$bin/systemd-run.status' ]] || exit \"\$(cat '$bin/systemd-run.status')\""
+	# Says a unit is active while systemctl.active exists.
+	write_script "$bin/systemctl" \
+		"printf '%s\n' \"\$*\" >>'$bin/systemctl.log'" \
+		"[[ -e '$bin/systemctl.active' ]] || exit 3"
+	write_script "$bin/gh" "printf '%s\n' \"\$*\" >>'$bin/gh.log'" 'exit 1'
+	write_script "$bin/ravnix-notify" "printf '%s\n' \"\$*\" >>'$bin/notify.log'" 'exit 1'
 	write_script "$bin/verify/bin/claude-code-verify" \
 		"printf '%s\n' \"\$*\" >'$bin/verify.log'" "exit 0"
 	: >"$bin/download"
@@ -718,6 +729,78 @@ a_detached_gate_that_cannot_start_is_reported_and_the_push_goes_on() {
 	expect_err "scripts/gate-run.sh $sha"
 }
 
+# Fix round 1, item 2: the full gate of a push to main runs on the pushed
+# commit in a clean worktree, under the lock the detached gates share, and
+# posts nothing to GitHub.
+a_push_to_main_gates_the_pushed_commit_under_the_lock() {
+	new_repo
+	local sha fd pid rc=0 out_file="$scratch/main-push.out"
+	sha="$(head_sha)"
+	stage b.md 'moved on'
+	commit_without_hooks -m 'moved on'
+	printf 'dirty\n' >"$repo/a.md"
+	mkdir -p "$XDG_CACHE_HOME/ravnix/gate"
+	exec {fd}>>"$XDG_CACHE_HOME/ravnix/gate/lock"
+	flock "$fd"
+	(cd "$repo" && env PATH="$bin:$PATH" .githooks/pre-push origin "$push_url" \
+		< <(printf 'refs/heads/main %s refs/heads/main %s\n' "$sha" "$zero")) \
+		>"$out_file" 2>&1 {fd}>&- &
+	pid=$!
+	local end=$((SECONDS + 20))
+	until grep -qF waits "$out_file"; do
+		((SECONDS < end)) || {
+			exec {fd}>&-
+			echo "  the gate did not wait for the lock: $(cat "$out_file")"
+			return 1
+		}
+		sleep 0.05
+	done
+	sleep 0.3
+	if [[ -e "$bin/prefetch.pwd" ]]; then
+		exec {fd}>&-
+		echo "  the full gate ran while another gate held the lock"
+		return 1
+	fi
+	exec {fd}>&-
+	wait "$pid" || rc=$?
+	[[ "$rc" == 0 ]] || {
+		echo "  the push exited $rc: $(cat "$out_file")"
+		return 1
+	}
+	expect_full_gate
+	[[ "$(sort -u "$bin/prefetch.pwd")" == "$XDG_CACHE_HOME/ravnix/gate/$sha" ]] || {
+		echo "  expected the gate in the worktree of $sha, it ran in: $(cat "$bin/prefetch.pwd")"
+		return 1
+	}
+	[[ ! -e "$bin/gh.log" && ! -e "$bin/notify.log" ]] || {
+		echo "  the gate of a push to main called gh or ravnix-notify: $(cat "$bin/gh.log" "$bin/notify.log" 2>/dev/null)"
+		return 1
+	}
+	expect_units 0
+	[[ ! -e "$XDG_CACHE_HOME/ravnix/gate/$sha" ]] || {
+		echo "  the gate's worktree is still there"
+		return 1
+	}
+}
+
+# Fix round 1, item 4: the same commit pushed again while its gate runs.
+a_gate_that_already_runs_is_not_started_again() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	: >"$bin/systemctl.active"
+	pre_push_lines "refs/heads/topic $sha refs/heads/topic $zero"
+	expect_status 0
+	expect_units 0
+	expect_said "already runs"
+	expect_said "journalctl --user -fu ravnix-gate-${sha:0:12}"
+	expect_no_err "did not start"
+	[[ "$(cat "$bin/systemctl.log")" == *"--user is-active --quiet ravnix-gate-${sha:0:12}"* ]] || {
+		echo "  expected systemctl to be asked about ravnix-gate-${sha:0:12}: $(cat "$bin/systemctl.log")"
+		return 1
+	}
+}
+
 tests=(
 	the_hooks_are_executable
 	a_clean_commit_goes_through
@@ -766,6 +849,8 @@ tests=(
 	the_detached_gate_gets_the_gate_settings_and_no_token
 	the_detached_gate_posts_to_the_github_repository_pushed_to
 	a_detached_gate_that_cannot_start_is_reported_and_the_push_goes_on
+	a_push_to_main_gates_the_pushed_commit_under_the_lock
+	a_gate_that_already_runs_is_not_started_again
 )
 
 run_tests "${tests[@]}"

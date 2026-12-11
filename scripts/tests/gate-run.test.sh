@@ -5,7 +5,8 @@
 # the gate that runs is the commit's own. The fake gate records where and on
 # what it ran, and the files in $ctl decide how it ends. A fake gh and a fake
 # ravnix-notify record what they are asked to post; a fake systemd-run and a
-# fake nix fail, so nothing here reaches GitHub, Matrix, systemd or nix. Run
+# fake nix fail, so nothing here reaches GitHub, Matrix, systemd or nix. A
+# fake sleep (RAVNIX_GATE_SLEEP) records each pause and returns at once. Run
 # it with:
 #
 #   bash scripts/tests/gate-run.test.sh
@@ -33,6 +34,7 @@ fake_gate() {
 		'sha="$(git rev-parse HEAD)"
 printf "start %s %s [%s]\n" "$sha" "$PWD" "$*" >>"$c/gate.log"
 echo $$ >"$c/gate.pid"
+[[ ! -e /proc/$$/fd/9 ]] || : >"$c/fd9-gate"
 [[ ! -e "$c/running" ]] || : >"$c/overlap"
 : >"$c/running"
 cp a.md "$c/seen-a.md"
@@ -65,27 +67,52 @@ new_repo() {
 	printf 'committed\n' >"$repo/a.md"
 	git -C "$repo" add -A
 	git -C "$repo" commit -qm 'the commit under test'
-	# One line per status: SHA|STATE|CONTEXT|REPO|DESCRIPTION. With gh-fail
-	# present it fails as gh does without a network.
+	# One line per status: SHA|STATE|CONTEXT|REPO|DESCRIPTION. It counts its
+	# calls in gh.count and fails each call whose number gh-fail-calls lists,
+	# as gh does for a commit GitHub does not have yet. A commit is found
+	# (repos/R/commits/SHA, logged to lookups) unless gh-no-commit exists; a
+	# status post fails as gh does without a network while gh-post-fail
+	# exists. A call that inherited the gate's lock marks fd9-gh.
 	# shellcheck disable=SC2016 # the fake's code, for its own shell
 	write_script "$bin/gh" "c='$ctl'" \
 		'printf "%s\n" "$*" >>"$c/gh.log"
-[[ ! -e "$c/gh-fail" ]] || { echo "error connecting to api.github.com" >&2; exit 1; }
-sha="" state="" context="" desc="" slug=""
+n=$(($(cat "$c/gh.count" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$c/gh.count"
+[[ ! -e /proc/$$/fd/9 ]] || : >"$c/fd9-gh"
+if [[ -f "$c/gh-fail-calls" ]] && grep -qx "$n" "$c/gh-fail-calls"; then
+	echo "gh: No commit found for SHA (HTTP 422)" >&2
+	exit 1
+fi
+sha="" state="" context="" desc="" slug="" kind=""
 for a; do
 	case "$a" in
-	repos/*/statuses/*) sha="${a##*/}" slug="${a#repos/}" slug="${slug%/statuses/*}" ;;
+	repos/*/commits/*) kind=commit sha="${a##*/}" ;;
+	repos/*/statuses/*) kind=status sha="${a##*/}" slug="${a#repos/}" slug="${slug%/statuses/*}" ;;
 	state=*) state="${a#state=}" ;;
 	context=*) context="${a#context=}" ;;
 	description=*) desc="${a#description=}" ;;
 	esac
 done
+if [[ "$kind" == commit ]]; then
+	[[ ! -e "$c/gh-no-commit" ]] || { echo "gh: No commit found for SHA: $sha (HTTP 422)" >&2; exit 1; }
+	printf "%s\n" "$sha" >>"$c/lookups"
+	exit 0
+fi
+[[ "$kind" == status ]] || { echo "the fake gh knows no $*" >&2; exit 64; }
+[[ ! -e "$c/gh-post-fail" ]] || { echo "error connecting to api.github.com" >&2; exit 1; }
 printf "%s|%s|%s|%s|%s\n" "$sha" "$state" "$context" "$slug" "$desc" >>"$c/statuses"
 printf "%s\n" "$PWD" >>"$c/gh.pwd"'
 	# shellcheck disable=SC2016 # the fake's code, for its own shell
 	write_script "$bin/ravnix-notify" "c='$ctl'" \
 		'printf "%s\n" "$*" >>"$c/notify.log"
+[[ ! -e /proc/$$/fd/9 ]] || : >"$c/fd9-notify"
 [[ ! -e "$c/notify-fail" ]] || exit 78'
+	# Logs each pause it is asked for and returns at once; with slow-sleep
+	# present it sleeps for real (30 s at most).
+	# shellcheck disable=SC2016 # the fake's code, for its own shell
+	write_script "$bin/fake-sleep" "c='$ctl'" \
+		'printf "%s\n" "$1" >>"$c/sleeps"
+[[ ! -e "$c/slow-sleep" ]] || exec sleep 30'
 	write_script "$bin/systemd-run" "echo 'gate-run.sh called systemd-run' >&2" 'exit 99'
 	write_script "$bin/nix" "echo 'the fake gate calls no nix' >&2" 'exit 99'
 }
@@ -101,7 +128,7 @@ next_commit() {
 # Runs gate-run.sh from outside the checkout, as a systemd unit does.
 gate_run() {
 	capture env -C "$scratch" PATH="$bin:$PATH" XDG_CACHE_HOME="$cache" \
-		"$repo/scripts/gate-run.sh" "$@"
+		RAVNIX_GATE_SLEEP="$bin/fake-sleep" "$repo/scripts/gate-run.sh" "$@" 9>&-
 }
 # The same in the background, its output in $ctl/out-NAME and its pid in
 # bg_pid (not printed, so it stays a child of the test that waits for it).
@@ -110,7 +137,8 @@ gate_run_bg() {
 	local name="$1"
 	shift
 	env -C "$scratch" PATH="$bin:$PATH" XDG_CACHE_HOME="$cache" \
-		"$repo/scripts/gate-run.sh" "$@" >"$ctl/out-$name" 2>&1 &
+		RAVNIX_GATE_SLEEP="$bin/fake-sleep" "$repo/scripts/gate-run.sh" "$@" \
+		>"$ctl/out-$name" 2>&1 9>&- &
 	bg_pid=$!
 }
 
@@ -193,7 +221,7 @@ a_passing_gate_posts_pending_then_success() {
 	sha="$(head_sha)"
 	gate_run "$sha"
 	expect_status 0
-	expect_states "$sha" "pending success "
+	expect_states "$sha" "pending pending success "
 	[[ -z "$(awk -F'|' '$3 != "ravnix/gate"' "$ctl/statuses")" ]] || {
 		echo "  a status went to another context: $(cat "$ctl/statuses")"
 		return 1
@@ -205,6 +233,15 @@ a_passing_gate_posts_pending_then_success() {
 	expect_desc "$sha" success "passed in "
 	# A pending status that never ends says how to rerun the gate.
 	expect_desc "$sha" pending "scripts/gate-run.sh ${sha:0:12}"
+	expect_desc "$sha" pending "running since"
+	[[ "$(cat "$ctl/lookups")" == "$sha" ]] || {
+		echo "  expected one look for $sha on GitHub before the first status, got: $(cat "$ctl/lookups")"
+		return 1
+	}
+	[[ ! -e "$ctl/sleeps" ]] || {
+		echo "  a gate whose commit and statuses went through paused: $(cat "$ctl/sleeps")"
+		return 1
+	}
 	expect_notified_once "passed" "${sha:0:12}"
 	# The full gate, not the fast one.
 	[[ "$(cat "$ctl/gate.log")" == "start $sha $cache/ravnix/gate/$sha []"*"end $sha" ]] || {
@@ -223,7 +260,7 @@ a_failing_gate_posts_failure_naming_the_failed_checks() {
 	printf '1\n' >"$ctl/fail"
 	gate_run "$sha"
 	expect_status 1
-	expect_states "$sha" "pending failure "
+	expect_states "$sha" "pending pending failure "
 	expect_desc "$sha" failure "failed in "
 	expect_desc "$sha" failure "flake: vm-login, tool-bench"
 	expect_notified_once "failed" "${sha:0:12}" "vm-login, tool-bench"
@@ -238,7 +275,7 @@ a_failed_step_without_checks_is_named() {
 	printf '3\n' >"$ctl/fail"
 	gate_run "$sha"
 	expect_status 3
-	expect_states "$sha" "pending failure "
+	expect_states "$sha" "pending pending failure "
 	expect_desc "$sha" failure ": style"
 	# A gate that says nothing of what failed still says how it ended.
 	new_repo
@@ -307,7 +344,7 @@ the_gate_runs_on_the_pushed_commit_in_a_clean_worktree() {
 		echo "  expected a clean detached worktree of the commit, got: $(cat "$ctl/seen-tree")"
 		return 1
 	}
-	expect_states "$pushed" "pending success "
+	expect_states "$pushed" "pending pending success "
 	expect_states "$now" ""
 	# The user's work is as it was.
 	[[ "$(head_sha)" == "$now" && "$(cat "$repo/a.md")" == dirty && -e "$repo/untracked.md" ]] || {
@@ -359,8 +396,13 @@ a_second_gate_waits_for_the_first() {
 		echo "  expected the gates one after the other, got: $(cat "$ctl/gate.log")"
 		return 1
 	}
-	expect_states "$a" "pending success "
-	expect_states "$b" "pending success "
+	expect_states "$a" "pending pending success "
+	expect_states "$b" "pending pending success "
+	# The second pending of b goes out once b holds the lock, after a ended.
+	[[ "$(awk -F'|' '{ printf "%s %s,", substr($1, 1, 7), $2 }' "$ctl/statuses")" == *"${a:0:7} success,${b:0:7} pending,"* ]] || {
+		echo "  expected b's second pending after a's success: $(cat "$ctl/statuses")"
+		return 1
+	}
 	expect_worktree_removed "$a"
 	expect_worktree_removed "$b"
 }
@@ -395,7 +437,7 @@ a_short_hash_is_posted_as_the_full_one() {
 	sha="$(head_sha)"
 	gate_run "${sha:0:12}"
 	expect_status 0
-	expect_states "$sha" "pending success "
+	expect_states "$sha" "pending pending success "
 }
 
 the_status_goes_to_the_repository_named() {
@@ -403,7 +445,7 @@ the_status_goes_to_the_repository_named() {
 	local sha
 	sha="$(head_sha)"
 	capture env -C "$scratch" PATH="$bin:$PATH" XDG_CACHE_HOME="$cache" \
-		RAVNIX_GATE_REPO=owner/repo "$repo/scripts/gate-run.sh" "$sha"
+		RAVNIX_GATE_SLEEP="$bin/fake-sleep" RAVNIX_GATE_REPO=owner/repo "$repo/scripts/gate-run.sh" "$sha"
 	expect_status 0
 	[[ "$(awk -F'|' '{ print $4 }' "$ctl/statuses" | sort -u)" == owner/repo ]] || {
 		echo "  expected every status to go to owner/repo: $(cat "$ctl/statuses")"
@@ -447,14 +489,14 @@ a_status_that_cannot_be_posted_does_not_change_the_verdict() {
 	new_repo
 	local sha
 	sha="$(head_sha)"
-	: >"$ctl/gh-fail"
+	: >"$ctl/gh-post-fail"
 	gate_run "$sha"
 	expect_status 0
 	expect_err "could not post"
 	expect_notified_once "passed"
 	new_repo
 	sha="$(head_sha)"
-	: >"$ctl/gh-fail"
+	: >"$ctl/gh-post-fail"
 	printf '4\n' >"$ctl/fail"
 	gate_run "$sha"
 	expect_status 4
@@ -468,7 +510,7 @@ a_message_that_cannot_be_sent_does_not_change_the_verdict() {
 	gate_run "$sha"
 	expect_status 0
 	expect_err "Matrix"
-	expect_states "$sha" "pending success "
+	expect_states "$sha" "pending pending success "
 }
 
 # Review Focus 5: a gate stopped before it ends (a reboot, systemctl stop)
@@ -490,7 +532,7 @@ a_stopped_gate_leaves_its_status_pending_and_says_how_to_rerun() {
 		echo "  expected exit 143, got $rc: $(cat "$ctl/out-stopped")"
 		return 1
 	}
-	expect_states "$sha" "pending "
+	expect_states "$sha" "pending pending "
 	expect_notified_once "pending" "scripts/gate-run.sh $sha"
 	# The gate itself was stopped too, not left running on its own.
 	! kill -0 "$(cat "$ctl/gate.pid")" 2>/dev/null || {
@@ -529,6 +571,199 @@ a_gate_stopped_while_it_waits_leaves_its_status_pending() {
 	}
 }
 
+# Fix round 1, item 1: pre-push runs before git sends the objects, so the
+# commit may not be on GitHub yet when the gate starts. The gate waits for it
+# with a backoff of about 10 minutes, and a commit that never arrives means
+# the push failed: no gate, no status, one message.
+a_commit_github_does_not_have_yet_is_waited_for() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	printf '%s\n' 1 2 3 >"$ctl/gh-fail-calls"
+	gate_run "$sha"
+	expect_status 0
+	expect_states "$sha" "pending pending success "
+	[[ "$(awk 'END { print NR }' "$ctl/sleeps")" == 3 && "$(cat "$ctl/lookups")" == "$sha" ]] || {
+		echo "  expected three pauses and then one look that found $sha: $(cat "$ctl/sleeps" "$ctl/lookups" 2>/dev/null)"
+		return 1
+	}
+	# The pauses grow.
+	[[ "$(sort -n "$ctl/sleeps")" == "$(cat "$ctl/sleeps")" && "$(head -1 "$ctl/sleeps")" != "$(tail -1 "$ctl/sleeps")" ]] || {
+		echo "  expected growing pauses, got: $(cat "$ctl/sleeps")"
+		return 1
+	}
+}
+
+a_commit_that_never_reaches_github_runs_no_gate() {
+	new_repo
+	local sha total
+	sha="$(head_sha)"
+	: >"$ctl/gh-no-commit"
+	gate_run "$sha"
+	expect_status 3
+	expect_no_status
+	[[ ! -e "$ctl/gate.log" ]] || {
+		echo "  a gate ran for a commit GitHub never had: $(cat "$ctl/gate.log")"
+		return 1
+	}
+	expect_notified_once "${sha:0:12}" "GitHub" "no gate ran" "scripts/gate-run.sh $sha"
+	expect_err "GitHub"
+	# Bounded at about 10 minutes, in more than a few tries.
+	total="$(awk '{ t += $1 } END { print t }' "$ctl/sleeps")"
+	local tries
+	tries="$(awk 'END { print NR }' "$ctl/sleeps")"
+	((total >= 540 && total <= 660 && tries >= 5)) || {
+		echo "  expected pauses of about 600 s in all, got $total: $(cat "$ctl/sleeps")"
+		return 1
+	}
+	[[ ! -e "$ctl/lookups" ]] || return 1
+	[[ ! -e "$cache/ravnix/gate/$sha" ]] || {
+		echo "  a worktree was made for a commit GitHub never had"
+		return 1
+	}
+}
+
+a_gate_stopped_while_it_waits_for_github_says_no_status_went_out() {
+	new_repo
+	local sha pid rc=0
+	sha="$(head_sha)"
+	: >"$ctl/gh-no-commit"
+	: >"$ctl/slow-sleep"
+	gate_run_bg waiting "$sha"
+	pid="$bg_pid"
+	wait_for "$ctl/sleeps" ""
+	kill -TERM "$pid"
+	wait "$pid" || rc=$?
+	[[ "$rc" == 143 ]] || {
+		echo "  expected exit 143, got $rc: $(cat "$ctl/out-waiting")"
+		return 1
+	}
+	expect_no_status
+	expect_notified_once "no status" "scripts/gate-run.sh $sha"
+}
+
+the_final_status_is_retried() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	# The look for the commit, two pendings, then the success fails once.
+	printf '4\n' >"$ctl/gh-fail-calls"
+	gate_run "$sha"
+	expect_status 0
+	expect_states "$sha" "pending pending success "
+	expect_no_err "could not post"
+	[[ "$(awk 'END { print NR }' "$ctl/sleeps")" == 1 ]] || {
+		echo "  expected one pause before the retry, got: $(cat "$ctl/sleeps" 2>/dev/null)"
+		return 1
+	}
+	# A status that keeps failing is given up after a few short tries.
+	new_repo
+	sha="$(head_sha)"
+	: >"$ctl/gh-post-fail"
+	gate_run "$sha"
+	expect_status 0
+	local total
+	total="$(awk '{ t += $1 } END { print t }' "$ctl/sleeps")"
+	((total > 0 && total <= 3 * 60)) || {
+		echo "  expected a few short retries per status, got: $(cat "$ctl/sleeps")"
+		return 1
+	}
+}
+
+# Fix round 1, item 5.
+a_failed_checkout_posts_failure_and_says_so() {
+	new_repo
+	local sha real
+	sha="$(head_sha)"
+	real="$(command -v git)"
+	# shellcheck disable=SC2016 # the fake's code, for its own shell
+	write_script "$bin/git" "real='$real'" \
+		'if [[ "$1 $2" == "worktree add" ]]; then echo "fatal: could not create the worktree" >&2; exit 128; fi' \
+		'exec "$real" "$@"'
+	gate_run "$sha"
+	expect_status 128
+	expect_states "$sha" "pending pending failure "
+	expect_desc "$sha" failure "worktree"
+	expect_notified_once "${sha:0:12}" "worktree" "scripts/gate-run.sh $sha"
+	[[ ! -e "$ctl/gate.log" ]] || {
+		echo "  a gate ran without its worktree"
+		return 1
+	}
+}
+
+the_lock_is_not_inherited_by_what_the_gate_runs() {
+	[[ -d /proc/self/fd ]] || {
+		echo "  /proc/self/fd is missing, so this test cannot look"
+		return 1
+	}
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	gate_run "$sha"
+	expect_status 0
+	local f
+	for f in fd9-gate fd9-gh fd9-notify; do
+		[[ ! -e "$ctl/$f" ]] || {
+			echo "  the lock's fd 9 reached ${f#fd9-}"
+			return 1
+		}
+	done
+}
+
+# Fix round 1, item 2: the gate of a push to main runs in the foreground,
+# with the lock and a clean worktree, and posts and waits for nothing.
+the_local_mode_posts_nothing_and_waits_for_no_commit() {
+	new_repo
+	local pushed
+	pushed="$(head_sha)"
+	next_commit 'moved on'
+	printf 'dirty\n' >"$repo/a.md"
+	: >"$ctl/gh-no-commit"
+	gate_run --local "$pushed"
+	expect_status 0
+	[[ "$(cat "$ctl/gate.log")" == "start $pushed $cache/ravnix/gate/$pushed []"*"end $pushed" &&
+		"$(cat "$ctl/seen-a.md")" == committed ]] || {
+		echo "  expected the full gate of $pushed in its own worktree, got: $(cat "$ctl/gate.log")"
+		return 1
+	}
+	[[ ! -e "$ctl/gh.log" && ! -e "$ctl/notify.log" && ! -e "$ctl/sleeps" ]] || {
+		echo "  the local gate called gh, ravnix-notify or paused: $(cat "$ctl/gh.log" "$ctl/notify.log" "$ctl/sleeps" 2>/dev/null)"
+		return 1
+	}
+	expect_worktree_removed "$pushed"
+	# It exits with the gate's status, and waits on the lock.
+	new_repo
+	pushed="$(head_sha)"
+	printf '6\n' >"$ctl/fail"
+	gate_run --local "$pushed"
+	expect_status 6
+	[[ ! -e "$ctl/gh.log" && ! -e "$ctl/notify.log" ]] || return 1
+	new_repo
+	pushed="$(head_sha)"
+	local fd pid rc=0
+	mkdir -p "$cache/ravnix/gate"
+	exec {fd}>>"$cache/ravnix/gate/lock"
+	flock "$fd"
+	# The gate must not inherit the test's hold on the lock.
+	gate_run_bg local --local "$pushed" {fd}>&-
+	pid="$bg_pid"
+	wait_for "$ctl/out-local" "waits"
+	sleep 0.3
+	[[ ! -e "$ctl/gate.log" ]] || {
+		exec {fd}>&-
+		echo "  the local gate ran while another held the lock"
+		return 1
+	}
+	exec {fd}>&-
+	wait "$pid" || rc=$?
+	[[ "$rc" == 0 && -e "$ctl/gate.log" ]] || {
+		echo "  the local gate exited $rc: $(cat "$ctl/out-local")"
+		return 1
+	}
+	gate_run --local
+	expect_status 2
+}
+
 tests=(
 	a_passing_gate_posts_pending_then_success
 	a_failing_gate_posts_failure_naming_the_failed_checks
@@ -544,6 +779,13 @@ tests=(
 	a_message_that_cannot_be_sent_does_not_change_the_verdict
 	a_stopped_gate_leaves_its_status_pending_and_says_how_to_rerun
 	a_gate_stopped_while_it_waits_leaves_its_status_pending
+	a_commit_github_does_not_have_yet_is_waited_for
+	a_commit_that_never_reaches_github_runs_no_gate
+	a_gate_stopped_while_it_waits_for_github_says_no_status_went_out
+	the_final_status_is_retried
+	a_failed_checkout_posts_failure_and_says_so
+	the_lock_is_not_inherited_by_what_the_gate_runs
+	the_local_mode_posts_nothing_and_waits_for_no_commit
 )
 
 run_tests "${tests[@]}"
