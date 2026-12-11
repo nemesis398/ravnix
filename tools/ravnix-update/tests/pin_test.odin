@@ -19,6 +19,7 @@ pin_env :: proc(t: ^testing.T) -> ^Env {
 	answer_at(w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
 	answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
 	answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no", 0, " M flake.lock\n")
+	answer_at(w, PRIVATE, "git rev-list --count origin/main..main", 0, "0\n")
 	answer_at(w, PRIVATE, "git show :flake.lock", 0, fmt.aprintf(`{{"nodes":{{"root":{{"inputs":{{"ravnix":"ravnix"}}}},"ravnix":{{"locked":{{"lastModified":1765324800,"rev":"%s","type":"github"}}}}}},"root":"root","version":7}}`, PIN_REV, allocator = e.a))
 	// The key is not held, so a line comes before each touch.
 	answer_at(w, "", "ssh -O check forge.example", 255, "")
@@ -102,4 +103,51 @@ pin_never_resets_a_foreign_commit :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(e.w, "git reset"), 0)
 	testing.expect_value(t, count(e.w, "git push"), 1)
 	testing.expect(t, strings.contains(output(e.w), "not the pin commit"))
+}
+
+@(test)
+pin_pushes_a_private_main_that_is_ahead :: proc(t: ^testing.T) {
+	// The lock pins this ravnix already, but Claude committed a fix on the
+	// private main during a stop: it goes to the remote, after its key line.
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, PRIVATE, "git status --porcelain --untracked-files=no", 0, "")
+	answer_at(e.w, PRIVATE, "git rev-list --count origin/main..main", 0, "1\n")
+	append(&e.w.lines, "", "")
+	testing.expect(t, ru.pin(&e.r))
+	testing.expect_value(t, count(e.w, "git commit"), 0)
+	testing.expect_value(t, count(e.w, "git push origin main"), 1)
+	line := trace_index(e.w, "Next: push of the private main on forge.example")
+	testing.expect(t, line >= 0 && line < trace_index(e.w, "$ git push origin main"))
+	testing.expect_value(t, len(e.w.lines), 0)
+}
+
+@(test)
+pin_ahead_push_refused_is_a_stop :: proc(t: ^testing.T) {
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, PRIVATE, "git status --porcelain --untracked-files=no", 0, "")
+	answer_at(e.w, PRIVATE, "git rev-list --count origin/main..main", 0, "1\n")
+	answer_at(e.w, PRIVATE, "git push origin main", 1, "", " ! [rejected]        main -> main (fetch first)\n")
+	append(&e.w.lines, "", "", "n")
+	testing.expect(t, !ru.pin(&e.r))
+	testing.expect_value(t, count(e.w, "git reset"), 0)
+	testing.expect_value(t, count(e.w, "claude"), 0)
+}
+
+@(test)
+pin_second_push_goes_through :: proc(t: ^testing.T) {
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	refuse_push(e, true)
+	answer_seq(e.w, PRIVATE, "git push origin main", answer(e.w, 1, "", " ! [rejected]        main -> main (fetch first)\n"), answer(e.w, 0, "", ""))
+	append(&e.w.lines, "", "", "", "", "")
+	testing.expect(t, ru.pin(&e.r))
+	testing.expect_value(t, count(e.w, "git push origin main"), 2)
+	testing.expect_value(t, count(e.w, "git reset --hard origin/main"), 1)
+	testing.expect_value(t, count(e.w, "git commit -m " + PIN_SUBJECT), 2)
+	testing.expect(t, !strings.contains(output(e.w), "stopped"))
 }

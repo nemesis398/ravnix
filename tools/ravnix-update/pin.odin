@@ -5,6 +5,7 @@
 package ravnix_update
 
 import "core:fmt"
+import "core:strconv"
 import "core:strings"
 
 // pin updates the private flake's ravnix input, builds the hosts as the
@@ -32,8 +33,7 @@ pin :: proc(r: ^Runner) -> bool {
 			return false
 		}
 		if strings.trim_space(string(sres.stdout)) == "" {
-			hwrite(r.hooks, "ravnix-update: the private flake already pins this ravnix; nothing to push\n")
-			return true
+			return push_ahead(r, host)
 		}
 		if !build_private_hosts(r) {
 			return false
@@ -83,6 +83,30 @@ pin :: proc(r: ^Runner) -> bool {
 		}
 	}
 	return false
+}
+
+// push_ahead pushes a private main that the lock left alone but that is
+// ahead of its remote: a fix Claude committed there during a stop. A
+// refusal is a stop; nothing of it is reset. False is a stop.
+push_ahead :: proc(r: ^Runner, host: string) -> bool {
+	private := r.cfg.private_checkout
+	res, ok := step_run(r, "count the commits to push", git(private, "rev-list", "--count", "origin/main..main"))
+	ahead, counted := strconv.parse_int(strings.trim_space(string(res.stdout)), 10)
+	if !ok || !counted {
+		stop(r, .Pin, fmt.tprintf("cannot compare main with origin/main in %s", private), res)
+		return false
+	}
+	if ahead == 0 {
+		hwrite(r.hooks, "ravnix-update: the private flake already pins this ravnix; nothing to push\n")
+		return true
+	}
+	hwrite(r.hooks, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, pushing them\n", ahead))
+	key_line(r, "push of the private main", host)
+	if pres, pok := step_run(r, "push main", git(private, "push", "origin", "main")); !pok {
+		stop(r, .Pin, fmt.tprintf("git push origin main fails in %s; the commits stay, push them by hand", private), pres)
+		return false
+	}
+	return true
 }
 
 // pin_subject is the commit subject: the pinned ravnix revision (staged

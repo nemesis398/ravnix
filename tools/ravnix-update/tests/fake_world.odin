@@ -18,6 +18,11 @@ Fake_World :: struct {
 	// What one command answers, by "<dir>: <argv>" or by "<argv>" alone;
 	// these come before the answers by argv[0].
 	exact:   map[string]ru.Run_Result,
+	// Answers in turn, by the same keys as exact and before them: each call
+	// takes the next one, and the last one stays.
+	seqs:    map[string][dynamic]ru.Run_Result,
+	// The calls ("$ <argv>") and everything written, in one order.
+	trace:   [dynamic]string,
 	// What the user types, in turn; running out is the end of input.
 	lines:   [dynamic]string,
 	out:     [dynamic]string,
@@ -31,6 +36,8 @@ fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
 	w.dirs = make([dynamic]string, a)
 	w.answers = make(map[string]ru.Run_Result, a)
 	w.exact = make(map[string]ru.Run_Result, a)
+	w.seqs = make(map[string][dynamic]ru.Run_Result, a)
+	w.trace = make([dynamic]string, a)
 	w.lines = make([dynamic]string, a)
 	w.out = make([dynamic]string, a)
 	w.clock = time.unix(1_800_000_000, 0)
@@ -46,6 +53,17 @@ world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
 	line := strings.join(cmd.argv, " ", w.a)
 	append(&w.calls, line)
 	append(&w.dirs, strings.clone(cmd.dir, w.a))
+	append(&w.trace, strings.concatenate({"$ ", line}, w.a))
+	keys := [2]string{strings.concatenate({cmd.dir, ": ", line}, w.a), line}
+	for key in keys {
+		if list, ok := &w.seqs[key]; ok && len(list) > 0 {
+			res := list[0]
+			if len(list) > 1 {
+				ordered_remove(list, 0)
+			}
+			return res
+		}
+	}
 	if res, ok := w.exact[strings.concatenate({cmd.dir, ": ", line}, w.a)]; ok {
 		return res
 	}
@@ -59,6 +77,26 @@ world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
 answer_at :: proc(w: ^Fake_World, dir, line: string, code: int, stdout: string, stderr := "") {
 	key := line if dir == "" else strings.concatenate({dir, ": ", line}, w.a)
 	w.exact[key] = answer(w, code, stdout, stderr)
+}
+
+// answer_seq sets what one command answers in dir ("" for any dir) at
+// each call in turn; the last answer stays.
+answer_seq :: proc(w: ^Fake_World, dir, line: string, results: ..ru.Run_Result) {
+	key := line if dir == "" else strings.concatenate({dir, ": ", line}, w.a)
+	list := make([dynamic]ru.Run_Result, w.a)
+	append(&list, ..results)
+	w.seqs[key] = list
+}
+
+// trace_index is the place of the first entry of the trace from on that
+// holds text, or -1.
+trace_index :: proc(w: ^Fake_World, text: string, from := 0) -> int {
+	for i in max(from, 0) ..< len(w.trace) {
+		if strings.contains(w.trace[i], text) {
+			return i
+		}
+	}
+	return -1
 }
 
 // count_in says how many calls in dir start with the words given.
@@ -94,6 +132,7 @@ world_read_line :: proc(data: rawptr) -> (string, bool) {
 world_write :: proc(data: rawptr, s: string) {
 	w := (^Fake_World)(data)
 	append(&w.out, strings.clone(s, w.a))
+	append(&w.trace, strings.clone(s, w.a))
 }
 
 world_terminal :: proc(data: rawptr) -> bool {
