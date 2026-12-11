@@ -66,8 +66,10 @@ it.
    into the tool's `README.md`.
 6. **Run the gate before you say done, and show its output.** The gate is
    `scripts/check.sh`. The git hooks run its fast part on every commit and
-   all of it before every push, and the Claude Code Stop hook runs the fast
-   part before you stop. There is no CI, so nothing catches what the hooks
+   all of it before a push to `main`; a branch push runs the fast part and
+   starts the full gate detached, whose GitHub status `ravnix/gate` the merge
+   into `main` requires (approved by the maintainer on 2026-12-10). The
+   Claude Code Stop hook runs the fast part before you stop. There is no CI, so nothing catches what the hooks
    miss: never pass `--no-verify` or override `core.hooksPath` (a guard
    refuses both), and never weaken a check, skip a test or widen an exemption
    to get green without the maintainer's explicit approval.
@@ -80,7 +82,7 @@ it.
 
 ```sh
 scripts/check.sh --fast                      # what pre-commit and the Stop hook run
-scripts/check.sh                             # the full gate, as pre-push runs it
+scripts/check.sh                             # the full gate: before a push to main, detached after a branch push
 RAVNIX_CHECK_JOBS=2 scripts/check.sh         # two checks at once, up to 4.3 GB of RAM each
 RAVNIX_CHECK_REMOTE=1 scripts/check.sh       # build on nix's remote builders, not only here
 nix build .#checks.x86_64-linux.NAME         # one Nix check
