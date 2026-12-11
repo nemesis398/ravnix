@@ -5,7 +5,10 @@
 #   scripts/check.sh --fast   the fast steps, which .githooks/pre-commit and
 #                             the Stop hook run
 #   scripts/check.sh          the fast steps and then the slow ones, which
-#                             .githooks/pre-push runs
+#                             .githooks/pre-push runs before a push to
+#                             main; a branch push runs --fast and starts
+#                             this detached (scripts/gate-run.sh), whose
+#                             status the merge into main requires
 #
 # The fast steps:
 #   - boundary: scripts/check-public.sh with the deny list that git config
