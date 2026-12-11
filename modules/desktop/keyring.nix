@@ -49,11 +49,20 @@
 # ran no unlock, the keyring stayed locked, and typing its password into the
 # prompt made gnome-keyring re-key it to the login password.)
 #
-# The service needs nothing of the graphical session, only the session bus.
-# Its first call may start the Secret Service: the daemon that PAM started
-# for the login waits, without its secrets component, until a client starts
-# gnome-keyring-daemon --start through D-Bus, which then hands the work to
-# it. That is the same start Helium's first lookup would cause.
+# The service needs nothing of the graphical session, only the session bus,
+# and the Secret Service on it. The daemon that PAM started for the login
+# (--daemonize --login) runs without its secrets component until a
+# gnome-keyring-daemon --start initializes it. Started through D-Bus, that
+# is gnome-keyring's service file, --start --foreground: it hands the work
+# to PAM's daemon and then sleeps beside it until the logout, a second
+# daemon in every session. So ravnix-keyring-secrets.service runs the
+# --start itself, without --foreground, before graphical-session-pre.target
+# and in every graphical session, also without autoUnlock: it initializes
+# PAM's daemon, which takes org.freedesktop.secrets, and exits. Without
+# PAM's daemon the --start runs one of its own, which stays in the unit (it
+# remains active) until the logout stops it. The unlock waits for the name
+# without starting anything and starts the Secret Service through D-Bus
+# only when it has no owner after 10 s.
 {
   config,
   lib,
@@ -79,74 +88,99 @@ let
         '';
 in
 {
-  config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = config.services.gnome.gnome-keyring.enable;
-        message = "ravnix.desktop.keyring.autoUnlock needs gnome-keyring: services.gnome.gnome-keyring.enable is off.";
-      }
-    ];
-
-    systemd.user.targets.ravnix-keyring = {
-      description = "The login keyring's unlock has run";
-      wants = [ "ravnix-keyring-unlock.service" ];
-      after = [ "ravnix-keyring-unlock.service" ];
-      # graphical-session.target is said here although it follows from the
-      # pre target: a target that is PartOf another is ordered after it by
-      # systemd's implicit target dependencies unless the unit orders itself
-      # otherwise, and after graphical-session.target while before its pre
-      # target is a cycle, which systemd breaks by dropping this target's start.
-      before = [
-        "graphical-session-pre.target"
-        "graphical-session.target"
-        "xdg-desktop-autostart.target"
-      ];
-      wantedBy = [
-        "graphical-session-pre.target"
-        "xdg-desktop-autostart.target"
-      ];
-      # graphical-session-pre.target too: it is the one that stops at a logout
-      # (graphical-session.target stays active), and without it the target
-      # outlived the logout, so a second login in the same boot ran no unlock.
-      partOf = [
-        "graphical-session.target"
-        "graphical-session-pre.target"
-      ];
-    };
-
-    systemd.user.services.ravnix-keyring-unlock = {
-      description = "Unlock the login keyring with its stored password";
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = lib.getExe tool;
-        # Found by name in ~/.config/credstore.encrypted/ (the user
-        # manager's $XDG_CONFIG_HOME/credstore.encrypted); a missing file is
-        # not an error, the tool reports it.
-        LoadCredentialEncrypted = "ravnix-keyring-login";
-        # Bounds the wait of the session and the login layout if the bus
-        # does not answer; the tool itself gives up after 10 s.
-        TimeoutStartSec = "15s";
-        # The tool's line carries this name, which journald takes from the
-        # stream the user manager opens, so `journalctl --user -t` always
-        # finds it. `-u` does not: the tool exits right after its line, and
-        # when journald reads the process's cgroup only after that, the line
-        # has no _SYSTEMD_USER_UNIT.
-        SyslogIdentifier = "ravnix-keyring-unlock";
-        # No core dump with the password in it; the tool also makes itself
-        # undumpable, which keeps ptrace and /proc/PID/mem out as well.
-        LimitCORE = 0;
-        UMask = "0077";
-        NoNewPrivileges = true;
-        LockPersonality = true;
-        MemoryDenyWriteExecute = true;
-        RestrictAddressFamilies = [ "AF_UNIX" ];
-        RestrictRealtime = true;
-        SystemCallArchitectures = "native";
+  config = lib.mkMerge [
+    (lib.mkIf config.services.gnome.gnome-keyring.enable {
+      systemd.user.services.ravnix-keyring-secrets = {
+        description = "Start the Secret Service in the login's gnome-keyring daemon";
+        wantedBy = [ "graphical-session-pre.target" ];
+        before = [ "graphical-session-pre.target" ];
+        # It stops at a logout, so the next login runs it again for its own
+        # daemon.
+        partOf = [ "graphical-session-pre.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          # The wrapper of services.gnome.gnome-keyring, with CAP_IPC_LOCK
+          # for a daemon that --start runs when PAM started none.
+          ExecStart = "/run/wrappers/bin/gnome-keyring-daemon --start --components=secrets";
+          RemainAfterExit = true;
+          # It prints the daemon's environment, which nothing here reads.
+          StandardOutput = "null";
+        };
       };
-    };
+    })
+    (lib.mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = config.services.gnome.gnome-keyring.enable;
+          message = "ravnix.desktop.keyring.autoUnlock needs gnome-keyring: services.gnome.gnome-keyring.enable is off.";
+        }
+      ];
 
-    environment.systemPackages = [ setupCommand ];
+      systemd.user.targets.ravnix-keyring = {
+        description = "The login keyring's unlock has run";
+        wants = [ "ravnix-keyring-unlock.service" ];
+        after = [ "ravnix-keyring-unlock.service" ];
+        # graphical-session.target is said here although it follows from the
+        # pre target: a target that is PartOf another is ordered after it by
+        # systemd's implicit target dependencies unless the unit orders itself
+        # otherwise, and after graphical-session.target while before its pre
+        # target is a cycle, which systemd breaks by dropping this target's start.
+        before = [
+          "graphical-session-pre.target"
+          "graphical-session.target"
+          "xdg-desktop-autostart.target"
+        ];
+        wantedBy = [
+          "graphical-session-pre.target"
+          "xdg-desktop-autostart.target"
+        ];
+        # graphical-session-pre.target too: it is the one that stops at a logout
+        # (graphical-session.target stays active), and without it the target
+        # outlived the logout, so a second login in the same boot ran no unlock.
+        partOf = [
+          "graphical-session.target"
+          "graphical-session-pre.target"
+        ];
+      };
 
-    ravnix.desktop.sessionLayout.after = [ "ravnix-keyring.target" ];
-  };
+      systemd.user.services.ravnix-keyring-unlock = {
+        description = "Unlock the login keyring with its stored password";
+        wants = [ "ravnix-keyring-secrets.service" ];
+        after = [ "ravnix-keyring-secrets.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = lib.getExe tool;
+          # Found by name in ~/.config/credstore.encrypted/ (the user
+          # manager's $XDG_CONFIG_HOME/credstore.encrypted); a missing file is
+          # not an error, the tool reports it.
+          LoadCredentialEncrypted = "ravnix-keyring-login";
+          # Bounds the wait of the session and the login layout if the bus
+          # does not answer: the tool gives up on a call after 10 s, and waits
+          # at most 10 s for the Secret Service's name before the call that
+          # starts it.
+          TimeoutStartSec = "25s";
+          # The tool's line carries this name, which journald takes from the
+          # stream the user manager opens, so `journalctl --user -t` always
+          # finds it. `-u` does not: the tool exits right after its line, and
+          # when journald reads the process's cgroup only after that, the line
+          # has no _SYSTEMD_USER_UNIT.
+          SyslogIdentifier = "ravnix-keyring-unlock";
+          # No core dump with the password in it; the tool also makes itself
+          # undumpable, which keeps ptrace and /proc/PID/mem out as well.
+          LimitCORE = 0;
+          UMask = "0077";
+          NoNewPrivileges = true;
+          LockPersonality = true;
+          MemoryDenyWriteExecute = true;
+          RestrictAddressFamilies = [ "AF_UNIX" ];
+          RestrictRealtime = true;
+          SystemCallArchitectures = "native";
+        };
+      };
+
+      environment.systemPackages = [ setupCommand ];
+
+      ravnix.desktop.sessionLayout.after = [ "ravnix-keyring.target" ];
+    })
+  ];
 }
