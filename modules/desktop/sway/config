@@ -158,7 +158,7 @@ input type:keyboard {
 # The Dygma Defy is the main keyboard: its firmware assumes a US host layout,
 # and EurKEY (`eu`) is US on every key without AltGr. It adds the umlauts on
 # Right Alt, at the firmware's letter codes: AltGr+a/o/u/s types ä ö ü ß,
-# with Shift Ä Ö Ü ẞ. The Windows laptop has no EurKEY (its installer needs
+# with Shift Ä Ö Ü and §. The Windows laptop has no EurKEY (its installer needs
 # admin), so PowerToys maps the same eight shortcuts to text there, and the
 # fingers do the same on both. xkb_options / repeat_* are repeated here on purpose: a device-specific
 # input block does NOT inherit `type:keyboard` settings (it would otherwise sit
