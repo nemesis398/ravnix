@@ -40,8 +40,8 @@ Named colors in fill, stroke and stop-color attributes (white, black, gray)
 are recolored like their hex value. --check also refuses any named color
 left there and any hex with alpha (#rgba, #rrggbbaa).
 
-A PNG that is not one (some "PNGs" of 9.4.0 are empty files) is skipped and
-named on stderr.
+A PNG that is not one (some "PNGs" of 9.4.0 and 10.0.0 are empty files) is
+skipped and named on stderr.
 """
 
 import json
@@ -64,8 +64,13 @@ NAMED = {"white": "#ffffff", "black": "#000000", "gray": "#808080", "grey": "#80
 NAMED_ATTR = re.compile(r'(?:fill|stroke|stop-color)="(white|black|gr[ae]y)"')
 ALPHA_HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{4})(?![0-9a-fA-F])")
 # In a .html file: the inline SVG, and the start page's script values of its
-# tiles' labels.
-HTML_REGIONS = re.compile(r'<svg[\s>].*?</svg>|(?:gradientColor(?:Start|End)|bgColorWinXP):"#[0-9a-fA-F]{3,6}"', re.S)
+# tiles' labels. An SVG ends before the next one begins: 10.0.0's start page
+# keeps templates like `<svg class=icon><use href=#pin>` in its script, never
+# closed, and a region from one of them to the next `</svg>` took in the
+# page's CSS.
+HTML_REGIONS = re.compile(
+    r'<svg[\s>](?:(?!<svg[\s>]).)*?</svg>|(?:gradientColor(?:Start|End)|bgColorWinXP):"#[0-9a-fA-F]{3,6}"', re.S
+)
 
 
 def rgb(hex_color):
