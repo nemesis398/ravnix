@@ -568,11 +568,22 @@ a_push_of_main_and_a_branch_runs_only_the_full_gate() {
 	sha="$(head_sha)"
 	stage b.md 'on topic'
 	commit_without_hooks -m 'add b'
-	pre_push_lines "refs/heads/topic $(head_sha) refs/heads/topic $zero" \
+	local topic
+	topic="$(head_sha)"
+	pre_push_lines "refs/heads/topic $topic refs/heads/topic $zero" \
 		"refs/heads/main $sha refs/heads/main $zero"
 	expect_status 0
 	expect_full_gate
 	expect_units 0
+	# The branch gets no detached gate, and the hook says so and how to run it.
+	[[ "$out" == *"refs/heads/topic"*"no detached gate"*"scripts/gate-run.sh $topic"* ]] || {
+		echo "  expected the hook to say topic gets no detached gate, got: $out"
+		return 1
+	}
+	[[ "$out" != *"refs/heads/main"*"no detached gate"* ]] || {
+		echo "  the hook named main as a branch without a detached gate: $out"
+		return 1
+	}
 }
 
 another_local_branch_pushed_to_main_runs_the_full_gate() {
@@ -581,6 +592,18 @@ another_local_branch_pushed_to_main_runs_the_full_gate() {
 	expect_status 0
 	expect_full_gate
 	expect_units 0
+}
+
+# systemd-run's default Type=simple reports a unit started before its
+# program runs, so an exec that fails would still read as started.
+the_detached_gate_is_started_as_type_exec() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	pre_push_lines "refs/heads/topic $sha refs/heads/topic $zero"
+	expect_status 0
+	expect_units 1
+	expect_unit_args "--property=Type=exec "
 }
 
 a_failing_full_gate_on_main_starts_no_detached_gate() {
@@ -838,6 +861,7 @@ tests=(
 	a_push_of_main_and_a_branch_runs_only_the_full_gate
 	another_local_branch_pushed_to_main_runs_the_full_gate
 	a_failing_full_gate_on_main_starts_no_detached_gate
+	the_detached_gate_is_started_as_type_exec
 	a_branch_push_runs_the_fast_gate_and_starts_one_detached_gate
 	each_pushed_branch_tip_gets_its_own_detached_gate
 	a_deleted_branch_starts_no_gate
