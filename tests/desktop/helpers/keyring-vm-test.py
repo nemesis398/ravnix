@@ -74,18 +74,22 @@ def tool_lines(since, missing=False):
     the stream the user manager opened, while _SYSTEMD_USER_UNIT comes from
     the process's cgroup, which journald finds no more when the tool has
     exited before it read the line. Systemd's note about a missing
-    credential, which the user manager logs with the unit's name in
-    USER_UNIT=, must be there exactly when missing is set. It waits a few
-    seconds first and checks that the user manager ran the unlock once, so
-    that a second run, early or late, fails the test (the layout's wrapper
-    once re-ran it)."""
+    credential must be there for this run exactly when missing is set. The
+    note comes from systemd-executor in the unit's cgroup, which tags it
+    with USER_INVOCATION_ID= but not USER_UNIT=, so it is matched on the
+    run's own invocation ID, read from the unit after the run, and on its
+    message. It waits a few seconds first and checks that the user manager
+    ran the unlock once, so that a second run, early or late, fails the test
+    (the layout's wrapper once re-ran it)."""
     machine.sleep(5)
     runs = unlock_runs(since)
     assert runs == 1, f"the unlock ran {runs} times in one login"
     after = f"--after-cursor={shlex.quote(since)} --no-pager -o cat"
     out = as_user(f"journalctl --user -t ravnix-keyring-unlock {after}")
     lines = [l for l in out.splitlines() if l.strip()]
-    systemd = machine.succeed(f"journalctl {after} USER_UNIT=ravnix-keyring-unlock.service _UID={UID}")
+    invocation = as_user("systemctl --user show -P InvocationID ravnix-keyring-unlock.service").strip()
+    assert invocation, "the unlock has no invocation ID after its run"
+    systemd = machine.succeed(f"journalctl {after} USER_INVOCATION_ID={invocation} _UID={UID}")
     notes = [l for l in systemd.splitlines() if l == SYSTEMD_NO_CREDENTIAL]
     assert len(notes) == (1 if missing else 0), f"systemd's credential note: {systemd}"
     return lines
