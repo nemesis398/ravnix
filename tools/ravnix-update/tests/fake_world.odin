@@ -15,6 +15,9 @@ Fake_World :: struct {
 	dirs:    [dynamic]string,
 	// What each program answers, by argv[0]; no entry is success with no output.
 	answers: map[string]ru.Run_Result,
+	// What one command answers, by "<dir>: <argv>" or by "<argv>" alone;
+	// these come before the answers by argv[0].
+	exact:   map[string]ru.Run_Result,
 	// What the user types, in turn; running out is the end of input.
 	lines:   [dynamic]string,
 	out:     [dynamic]string,
@@ -27,6 +30,7 @@ fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
 	w.calls = make([dynamic]string, a)
 	w.dirs = make([dynamic]string, a)
 	w.answers = make(map[string]ru.Run_Result, a)
+	w.exact = make(map[string]ru.Run_Result, a)
 	w.lines = make([dynamic]string, a)
 	w.out = make([dynamic]string, a)
 	w.clock = time.unix(1_800_000_000, 0)
@@ -39,9 +43,33 @@ world_hooks :: proc(w: ^Fake_World) -> ru.Hooks {
 
 world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
 	w := (^Fake_World)(data)
-	append(&w.calls, strings.join(cmd.argv, " ", w.a))
+	line := strings.join(cmd.argv, " ", w.a)
+	append(&w.calls, line)
 	append(&w.dirs, strings.clone(cmd.dir, w.a))
+	if res, ok := w.exact[strings.concatenate({cmd.dir, ": ", line}, w.a)]; ok {
+		return res
+	}
+	if res, ok := w.exact[line]; ok {
+		return res
+	}
 	return w.answers[cmd.argv[0]]
+}
+
+// answer_at sets what one command answers in dir ("" for any dir).
+answer_at :: proc(w: ^Fake_World, dir, line: string, code: int, stdout: string, stderr := "") {
+	key := line if dir == "" else strings.concatenate({dir, ": ", line}, w.a)
+	w.exact[key] = answer(w, code, stdout, stderr)
+}
+
+// count_in says how many calls in dir start with the words given.
+count_in :: proc(w: ^Fake_World, dir, prefix: string) -> int {
+	n := 0
+	for c, i in w.calls {
+		if w.dirs[i] == dir && strings.has_prefix(c, prefix) {
+			n += 1
+		}
+	}
+	return n
 }
 
 world_now :: proc(data: rawptr) -> time.Time {
