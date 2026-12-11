@@ -82,9 +82,11 @@ duration() {
 
 # Prints what failed, read from the gate's output in $1: the step that
 # failed, and the checks check.sh names under "N of M checks failed:", as
-# "flake: a, b". Prints nothing when the output names neither.
+# "flake: a, b". Prints nothing when the output names neither, or when
+# there is no output, as when the gate never started.
 failed_list() {
 	local line step="" in_list=0 checks=()
+	[[ -f "$1" && -r "$1" ]] || return 0
 	while IFS= read -r line; do
 		line="${line%$'\r'}"
 		if [[ "$line" =~ ^check\.sh:\ [0-9]+\ of\ [0-9]+\ checks\ failed:$ ]]; then
@@ -192,7 +194,7 @@ cleanup() {
 		remove_worktree
 	fi
 	[[ -z "$root" ]] || git -C "$root" worktree prune 2>/dev/null || true
-	[[ -z "$log" ]] || rm -f -- "$log"
+	[[ -z "$log" ]] || rm -f -- "$log" || true
 }
 
 # shellcheck disable=SC2329 # the traps of INT, TERM and HUP call it
@@ -289,18 +291,24 @@ main() {
 
 	worktree="$dir/$sha"
 	log="$dir/$sha.log"
+	# Each step here may fail; under errexit that would end the run after
+	# pending with no verdict, so each failure is posted and sent.
+	local start=$SECONDS status=0 took subject="" failed step=""
+	subject="$(git log -1 --format=%s "$sha")" || subject="?"
 	if [[ -e "$worktree" ]]; then
-		remove_worktree
+		remove_worktree 9>&- || { status=$? step="removing the old worktree"; }
 	fi
-	git worktree prune 9>&-
-	local start=$SECONDS status=0 took subject failed
-	subject="$(git log -1 --format=%s "$sha")"
-	git worktree add --quiet --detach "$worktree" "$sha" 9>&- || status=$?
+	if ((status == 0)); then
+		git worktree prune 9>&- || { status=$? step="git worktree prune"; }
+	fi
+	if ((status == 0)); then
+		git worktree add --quiet --detach "$worktree" "$sha" 9>&- || { status=$? step="git worktree add"; }
+	fi
 	if ((status != 0)); then
 		took="$(duration $((SECONDS - start)))"
-		echo "gate-run.sh: could not check $short out into $worktree (git worktree add exit $status)." >&2
-		post failure "failed in $took: the worktree could not be made (git worktree add exit $status)"
-		notify "ravnix gate failed on $short ($subject): the worktree could not be made (git worktree add exit $status). Rerun it: scripts/gate-run.sh $sha"
+		echo "gate-run.sh: could not check $short out into $worktree ($step exit $status)." >&2
+		post failure "failed in $took: the worktree could not be made ($step exit $status)"
+		notify "ravnix gate failed on $short ($subject): the worktree could not be made ($step exit $status). Rerun it: scripts/gate-run.sh $sha"
 		exit "$status"
 	fi
 
@@ -317,7 +325,7 @@ main() {
 		post success "passed in $took"
 		notify "ravnix gate passed on $short ($subject) in $took."
 	else
-		failed="$(failed_list "$log")"
+		failed="$(failed_list "$log")" || failed=""
 		post failure "failed in $took: ${failed:-exit $status}"
 		notify "ravnix gate failed on $short ($subject) after $took: ${failed:-exit $status}. The log is in the journal of the unit ravnix-gate-$short."
 	fi
