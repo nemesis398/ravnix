@@ -2,12 +2,14 @@
 # editors' CSS and icon sprites patched at install.
 #
 # Why a patch and not only the interface theme (modules/desktop/onlyoffice):
-# ONLYOFFICE 9.4.0 hands a local theme to the editors but never applies one
-# that is already selected at start (Common.UI.Themes.setTheme returns when
+# ONLYOFFICE (9.4.0, and 10.0.0 still) hands a local theme to the editors
+# but never applies one that is already selected at start
+# (Common.UI.Themes.setTheme returns when
 # the id equals window.uitheme.id), and when it does apply it, its rule
 # `:root .ravnix` has the specificity of app.css's
 # `:root .theme-dark,:root .theme-type-dark` and stands before it, so every
-# stock value wins. Seen on 2026-12-10 with CEF's remote debugging. The window
+# stock value wins. Seen on 2026-12-10 with CEF's remote debugging, and read
+# again in 10.0.0's common/main/lib/controller/Themes.js. The window
 # and the start page take the theme file as they should.
 #
 # What the patch does to each editor's app.css (word, cell, slide, pdf, visio):
@@ -196,10 +198,12 @@ let
       # At start each editor decides on the dark page by looking the theme up
       # in its list before it has put a local theme there, so with ravnix it
       # always starts light. It falls back to the theme it started with.
-      startdark='s/const (\w)=(\w)\[(\w)\]&&"dark"==\2\[\3\]\.type&&window\.uitheme\.iscontentdark/$n++; "const $1=\"dark\"==($2\[$3\]?$2\[$3\].type:window.uitheme.type)&&window.uitheme.iscontentdark"/ge'
-      for app in documenteditor spreadsheeteditor pdfeditor; do
-        count editors/web-apps/apps/$app/main/app.js "$startdark" startdark
-      done
+      # 10.0.0 loads this code unbundled, from the one Themes.js all editors
+      # share (\x27 is a single quote, which the shell's quotes cannot hold),
+      # so it reaches the presentation and diagram editors as well, whose
+      # SDKs only store the flag.
+      startdark='s/const\s+(\w+)\s*=\s*(\w+)\[(\w+)\]\s*&&\s*\2\[\3\]\.type\s*==\s*[\x27"]dark[\x27"]\s*&&\s*window\.uitheme\.iscontentdark/$n++; "const $1 = ($2\[$3\] ? $2\[$3\].type : window.uitheme.type) == \"dark\" && window.uitheme.iscontentdark"/ge'
+      count editors/web-apps/apps/common/main/lib/controller/Themes.js "$startdark" startdark
       # The dark page: Base, outlined in Surface2 (the stock outline is
       # written as a pattern, so no hex stands here).
       pagefill='s/\{(\w+):58,(\w+):58,(\w+):58\}/$n++; "{$1:${toString (builtins.elemAt page 0)},$2:${toString (builtins.elemAt page 1)},$3:${toString (builtins.elemAt page 2)}}"/ge'
@@ -225,7 +229,8 @@ let
       # that turns near-black into near-white.
       content='s/(AscCommon\.(\w+)=function\(\w,\w,\w\)\{var \w=\{\},\w=\{\};[^}]{0,200}?255-\(197\/255\*[^}]{0,200}?return \w\})/$n++; "$1;AscCommon.$2=window.ravnixDarkContent(AscCommon.$2)"/ge'
       ink='s/(AscCommon\.(\w+)=function\((\w),(\w),(\w)\)\{return 10>\3&&10>\4&&10>\5\?\{[^}]*\}:\{[^}]*\}\})/$n++; "$1;AscCommon.$2=window.ravnixDarkInk(AscCommon.$2)"/ge'
-      shade='s/"rgb\("\+(\w+)\+","\+\1\+","\+\1\+"\)"/$n++; "window.ravnixShade($1)"/ge'
+      # The minified files are wrapped, at times between two of its tokens.
+      shade='s/"rgb\("\s*\+\s*(\w+)\s*\+\s*","\s*\+\s*\1\s*\+\s*","\s*\+\s*\1\s*\+\s*"\)"/$n++; "window.ravnixShade($1)"/ge'
       for sdk in word cell slide visio; do
         count editors/sdkjs/$sdk/sdk-all.js "$content" content
         count editors/sdkjs/$sdk/sdk-all.js "$shade" shade

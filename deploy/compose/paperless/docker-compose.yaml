@@ -106,7 +106,7 @@ x-logging: &logging
 
 services:
   webserver:
-    image: ghcr.io/paperless-ngx/paperless-ngx:3.3.4
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
     restart: unless-stopped
     user: "${PAPERLESS_UID:?set PAPERLESS_UID in .env}:${PAPERLESS_GID:?set PAPERLESS_GID in .env}"
     depends_on:
@@ -223,7 +223,7 @@ services:
     logging: *logging
 
   exporter:
-    image: ghcr.io/paperless-ngx/paperless-ngx:3.3.4
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
     restart: unless-stopped
     user: "${PAPERLESS_UID:?set PAPERLESS_UID in .env}:${PAPERLESS_GID:?set PAPERLESS_GID in .env}"
     # Only once the webserver is healthy, which is after its migrations, so

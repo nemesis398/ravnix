@@ -188,7 +188,7 @@ machine.succeed(
         "dbus-run-session -- sh -ec '"
         'printf %s "$0" | gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 & '
         "d=$!; for i in $(seq 100); do busctl --user status org.freedesktop.secrets >/dev/null 2>&1 && break; sleep 0.1; done; "
-        'printf %s "$1" | secret-tool store --collection=login --label="Chromium Safe Storage" application chromium; '
+        f'printf %s "$1" | secret-tool store --collection={LOGIN} --label="Chromium Safe Storage" application chromium; '
         "kill $d; wait $d || true"
         f"' {shlex.quote(KEYRING_PASSWORD)} {shlex.quote(SECRET)}"
     )

@@ -512,7 +512,14 @@ let
       with subtest("sane-airscan finds a scanner that DNS-SD announces, and scans"):
         machine.wait_for_unit("avahi-daemon.service")
         machine.wait_for_unit("fake-scanner.service")
-        machine.succeed("grep -q airscan /etc/sane-config/dll.d/* /etc/sane-config/dll.conf")
+        # NixOS lists the extra backends in /etc/sane.d/dll.d/nixos.conf and
+        # writes the default list, with escl commented out, to
+        # /etc/sane.d/dll.conf; sane-backends reads /etc/sane.d itself and
+        # loads the backends from /run/current-system/sw/lib/sane.
+        machine.succeed("grep -qx airscan /etc/sane.d/dll.d/nixos.conf")
+        machine.succeed("test -e /run/current-system/sw/lib/sane/libsane-airscan.so.1")
+        machine.succeed("grep -q '^# escl disabled' /etc/sane.d/dll.conf")
+        machine.fail("grep -qx escl /etc/sane.d/dll.conf")
         machine.wait_until_succeeds("bash -lc 'scanimage -L' | grep -q \"Fake Scanner\"", timeout=180)
         listing = login("scanimage -L")
         # One entry, from airscan: sane-backends' own escl backend would list

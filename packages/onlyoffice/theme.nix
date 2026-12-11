@@ -11,7 +11,7 @@
 #     which writes the keys out as CSS variables) take it from there.
 #   - ./default.nix writes `colors` out as CSS variables at the end of each
 #     editor's app.css. The editors would take them from the JSON as well,
-#     but ONLYOFFICE 9.4.0 never applies a local theme that is selected at
+#     but ONLYOFFICE (9.4.0, 10.0.0) never applies a local theme selected at
 #     start, and when it does, its rule loses to app.css (default.nix says
 #     why). So `colors` holds more than colors: the radius variables, the
 #     font, the shadows and the icon opacities are the editors' variables.

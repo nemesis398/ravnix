@@ -9,6 +9,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:sys/linux"
 import "core:time"
+import "core:unicode/utf8"
 
 // The windows that put Sway into mode "game": an app_id, or the class of an
 // XWayland window. To add one, read it with
@@ -121,11 +122,59 @@ json_depth_ok :: proc(data: []u8) -> bool {
 	return true
 }
 
+// json_strings_repaired copies a JSON text with its strings made valid JSON:
+// a raw control byte becomes its \u00XX escape and each byte that is no part
+// of a UTF-8 sequence becomes \ufffd, the replacement character. Bytes
+// outside strings, and the byte after a backslash, stay as they are.
+json_strings_repaired :: proc(data: []u8, allocator := context.allocator) -> [dynamic]u8 {
+	hex := "0123456789abcdef"
+	out := make([dynamic]u8, 0, len(data) + 16, allocator)
+	in_string, escaped := false, false
+	for i := 0; i < len(data); {
+		b := data[i]
+		w := 1
+		switch {
+		case !in_string:
+			in_string = b == '"'
+		case escaped:
+			escaped = false
+		case b == '\\':
+			escaped = true
+		case b == '"':
+			in_string = false
+		case b < ' ':
+			append(&out, '\\', 'u', '0', '0', hex[b >> 4], hex[b & 0xf])
+			i += 1
+			continue
+		case b >= utf8.RUNE_SELF:
+			r: rune
+			r, w = utf8.decode_rune_in_bytes(data[i:])
+			if r == utf8.RUNE_ERROR && w == 1 {
+				append(&out, `\ufffd`)
+				i += 1
+				continue
+			}
+		}
+		append(&out, ..data[i:i + w])
+		i += w
+	}
+	return out
+}
+
+// parse_json reads one JSON text. Sway copies a window title's bytes into
+// its JSON as they are, and Odin's parser refuses, as RFC 8259 asks, a string
+// with a raw control byte or bytes that are no UTF-8 in it; such a text is
+// read again with its strings repaired, so one title cannot hide the tree.
 parse_json :: proc(data: []u8, allocator := context.allocator) -> (v: json.Value, ok: bool) {
 	if !json_depth_ok(data) {
 		return nil, false
 	}
 	value, err := json.parse(data, .JSON, false, allocator)
+	if err == .Invalid_String {
+		repaired := json_strings_repaired(data, allocator)
+		defer delete(repaired)
+		value, err = json.parse(repaired[:], .JSON, false, allocator)
+	}
 	if err != .None {
 		return nil, false
 	}

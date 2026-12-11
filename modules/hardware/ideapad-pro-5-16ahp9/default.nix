@@ -132,13 +132,13 @@ in
     ./keys.nix
   ];
 
-  # The kernel and the NVIDIA driver of the Fedora power baseline, the one
-  # stack measured on this laptop: kernel 7.2.15 and driver 615.78.08 (the
-  # open modules). Task 3.7 compares huginn against it, so the same pair
-  # leaves only the configuration to differ. 7.2 is no LTS kernel: when a
-  # nixpkgs bump drops linuxPackages_7_2, the evaluation fails, loudly, and
-  # the kernel is moved on purpose then, with the baseline measured again.
-  boot.kernelPackages = lib.mkDefault pkgs.linuxPackages_7_2;
+  # The newest kernel nixpkgs has, so a nixpkgs bump always moves it and
+  # never stops at a kernel series that reached its end of life. It was
+  # pinned to 7.2, the kernel of the Fedora power baseline (7.2.15 with
+  # driver 615.78.08), until nixpkgs dropped 7.2; the maintainer chose the
+  # newest kernel over another pin (2026-12-11). A new kernel series can
+  # change the idle draw, so measure the baseline again after a large step.
+  boot.kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
 
   hardware = {
     cpu.amd.updateMicrocode = true;
@@ -150,7 +150,7 @@ in
     amdgpu.initrd.enable = true;
 
     nvidia = {
-      # NVIDIA's new-feature branch, 615 with this kernel (see above).
+      # NVIDIA's new-feature branch, built for the kernel above.
       package = lib.mkDefault config.boot.kernelPackages.nvidiaPackages.latest;
       # The open kernel modules, which NVIDIA recommends for Ada GPUs such
       # as the RTX 4050, and which Fedora runs on this laptop today.

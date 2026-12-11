@@ -67,7 +67,7 @@ name: restic
 
 services:
   rest-server:
-    image: docker.io/restic/rest-server:0.14.0
+    image: docker.io/restic/rest-server:0.15.0
     restart: unless-stopped
     user: "${RESTIC_UID:?set RESTIC_UID in .env}:${RESTIC_GID:?set RESTIC_GID in .env}"
     # The binary itself, not the image's entrypoint script, so the flags

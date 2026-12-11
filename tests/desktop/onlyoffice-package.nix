@@ -78,8 +78,11 @@ let
       cp -r ${stock}/$d/img/v2 out/share/desktopeditors/$d/img/
     done
     for app in ${lib.concatStringsSep " " apps}; do
-      cp ${stock}/editors/web-apps/apps/$app/main/index*.html ${stock}/editors/web-apps/apps/$app/main/app.js out/share/desktopeditors/editors/web-apps/apps/$app/main/
+      cp ${stock}/editors/web-apps/apps/$app/main/index*.html out/share/desktopeditors/editors/web-apps/apps/$app/main/
     done
+    c=editors/web-apps/apps/common/main/lib/controller
+    mkdir -p out/share/desktopeditors/$c
+    cp ${stock}/$c/Themes.js out/share/desktopeditors/$c/
     for sdk in ${lib.concatStringsSep " " sdks}; do
       mkdir -p out/share/desktopeditors/editors/sdkjs/$sdk
       cp ${stock}/editors/sdkjs/$sdk/sdk-all.js ${stock}/editors/sdkjs/$sdk/sdk-all-min.js out/share/desktopeditors/editors/sdkjs/$sdk/
@@ -205,11 +208,10 @@ pkgs.runCommand "desktop-onlyoffice-package"
       html=$root/editors/web-apps/apps/$app/main/index.html
       rg -qF 'getItem("content-theme")!="light"' "$html" || fail "$app: the dark document mode is not the default"
     done
-    for app in documenteditor spreadsheeteditor pdfeditor; do
-      js=$root/editors/web-apps/apps/$app/main/app.js
-      rg -qF '"dark"==(' "$js" || fail "$app: at start the dark page still needs the theme in the list"
-      rg -qP 'const \w=\w\[\w\]&&"dark"==\w\[\w\]\.type&&window\.uitheme\.iscontentdark' "$js" && fail "$app: the stock start check is left"
-    done
+    # The editors share one Themes.js (10.0.0 ships it unbundled).
+    js=$root/editors/web-apps/apps/common/main/lib/controller/Themes.js
+    rg -qF ': window.uitheme.type) == "dark" && window.uitheme.iscontentdark' "$js" || fail "Themes.js: at start the dark page still needs the theme in the list"
+    rg -qP 'const\s+\w+\s*=\s*\w+\[\w+\]\s*&&\s*\w+\[\w+\]\.type\s*==\s*[\x27"]dark[\x27"]\s*&&\s*window\.uitheme\.iscontentdark' "$js" && fail "Themes.js: the stock start check is left"
     left=$(rg -lF 'getItem("content-theme")=="dark"' $root/editors/web-apps/apps || true)
     [ -z "$left" ] || fail "pages still light by default: $left"
     word=$root/editors/sdkjs/word/sdk-all-min.js
@@ -228,7 +230,7 @@ pkgs.runCommand "desktop-onlyoffice-package"
         cp "$js" check.js && node --check check.js || fail "$js: does not parse after the patch"
       done
       js=$root/editors/sdkjs/$sdk/sdk-all.js
-      rg -qP '"rgb\("\+(\w+)\+","\+\1\+","\+\1\+"\)"' "$js" && fail "$sdk: a scroll color is still one grey level"
+      rg -qUP '"rgb\("\s*\+\s*(\w+)\s*\+\s*","\s*\+\s*\1\s*\+\s*","\s*\+\s*\1\s*\+\s*"\)"' "$js" && fail "$sdk: a scroll color is still one grey level"
       [ "$(rg -oF 'window.ravnixShade(' "$js" | wc -l)" -ge 7 ] || fail "$sdk: the scroll colors do not go through the helper"
       rg -qF '=window.ravnixDarkContent(AscCommon.' "$js" || fail "$sdk: the dark colors do not go through the helper"
     done

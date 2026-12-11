@@ -9,8 +9,8 @@
 #                 the mode `down` used
 #
 # handy-launch gets a shell stand-in that logs its environment and arguments.
-# handy-ptt gets stand-ins that look like ravnix's Handy (packages/handy, 0.10.0
-# on nixpkgs' recipe) to pgrep, and the real pgrep. What the wrapped stand-in
+# handy-ptt gets stand-ins that look like ravnix's Handy (packages/handy,
+# nixpkgs' Handy in the theme) to pgrep, and the real pgrep. What the wrapped stand-in
 # shares with that Handy, and what is only assumed:
 #
 #   shared (and asserted below against the real package, so a bump or a change
@@ -20,7 +20,7 @@
 #       .handy-wrapped (the kernel names it after the file) and its argv[0] is
 #       the name it was started by, the full path of bin/handy from
 #       handy-launch, a bare `handy` from a shell
-#     - the store path is called handy-VERSION, and VERSION is 0.10.0
+#     - the store path is called handy-VERSION, and VERSION is 0.10.0 or later
 #     - the command line has --start-hidden and --toggle-post-process
 #       (`handy --help`), and a second Handy forwards --toggle-post-process to
 #       the running one; SIGUSR2 is the plain toggle; the model catalog
@@ -33,8 +33,8 @@
 #     - the transcription worker that 0.10.0 starts beside the app names its
 #       process Handy-worker, which the pattern does not take (a decoy below)
 #     - the wrapper does not set WEBKIT_DISABLE_DMABUF_RENDERER, which would
-#       override 0.10.0's own choice of WebKit renderer (packages/handy)
-#   and the launcher of ravnix runs this Handy, not nixpkgs' 0.9.8
+#       override Handy's own choice of WebKit renderer (packages/handy)
+#   and the launcher of ravnix runs this Handy, the themed one
 #   only modeled (the stand-in is a 40-line C program, Handy is a Tauri
 #   application): the signal handling, and the stream itself, which the pactl
 #   stand-in fakes under the name asserted above
@@ -191,7 +191,7 @@ pkgs.runCommand "desktop-handy"
     grep -aq -- '/bin/.handy-wrapped' "$n/bin/handy" || fail "Handy's bin/handy does not exec bin/.handy-wrapped any more"
     grep -aq -- '--inherit-argv0' "$n/bin/handy" || fail "Handy's bin/handy does not inherit argv0 any more: the stand-in's wrapper must change with it"
     case $n in */*-handy-[0-9]*) ;; *) fail "Handy is not in a store path called handy-VERSION: $n";; esac
-    case $n in */*-handy-0.10.0) ;; *) fail "ravnix's Handy is not 0.10.0, the version whose settings huginn takes over from Fedora: $n";; esac
+    ${lib.optionalString (!lib.versionAtLeast handy.version "0.10.0") ''fail "ravnix's Handy is ${handy.version}, older than the 0.10.0 whose settings huginn takes over from Fedora"''}
     # The launcher of ravnix runs this Handy.
     grep -q "$n/bin/handy" ${realLaunch}/bin/handy-launch || fail "handy-launch does not run ravnix's Handy ($n): $(grep exec ${realLaunch}/bin/handy-launch)"
     # The flags handy-launch and handy-ptt pass exist. --help is answered by
