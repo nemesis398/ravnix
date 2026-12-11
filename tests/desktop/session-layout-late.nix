@@ -211,8 +211,6 @@ pkgs.runCommand "desktop-session-layout-late"
     PATH=$PWD/racebin:$PATH python3 $LAYOUT 8 race.app "sleep 600" > race.out 2>&1 &
     layout=$!
     wait_until 45 has_window race.app || bad "the race window never appeared"
-    [ -e "$RACE_MARK/mapped-first" ] \
-      || bad "the race window did not map before the subscription reached Sway"
     if wait_until 10 on_workspace race.app 8; then
       pass "a window that maps before Sway registered the subscription goes home"
     else
@@ -221,6 +219,9 @@ pkgs.runCommand "desktop-session-layout-late"
     sleep 1
     [ "$(focused)" = holder ] && pass "the focus stayed on the holder after the race" \
       || bad "after the race the focus is on '$(focused)', not on the holder"
+    # checked last: the wrapper sees the window a poll after this shell may
+    [ -e "$RACE_MARK/mapped-first" ] \
+      || bad "the race window did not map before the subscription reached Sway"
 
     # Sway gone: the watch of the app that never mapped ends, and does not spin.
     grep -q "for late windows of" run3/sway-session-layout.log \
