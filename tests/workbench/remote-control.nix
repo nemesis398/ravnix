@@ -22,6 +22,11 @@
 #     the rbw on the PATH finds its agent by itself, cannot be read, whether
 #     it existed before the start or not, while a shell of the user reaches
 #     it.
+#   - a unit unsets DISABLE_TELEMETRY, DO_NOT_TRACK and
+#     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, so Claude Code takes a
+#     session a project starts, and keeps DISABLE_ERROR_REPORTING and
+#     DISABLE_AUTOUPDATER; in the VM, its process has no DISABLE_TELEMETRY
+#     while the user manager has it.
 #   - every unit's git goes through its own ssh wrapper (GIT_SSH_COMMAND),
 #     also a unit with no push remote; in the VM, against a fake forge (an
 #     sshd with git-shell that takes both deploy keys for both of its
@@ -195,6 +200,19 @@ let
         ) "the vault's unit ${unit} spawns at all: ${exec listed unit}")
         (lib.optional (lib.any (lib.hasInfix "rbw") env) "${unit} sets an rbw variable: ${toString env}")
         (lib.optional (!lib.elem "ANTHROPIC_API_KEY" unset) "${unit} keeps ANTHROPIC_API_KEY")
+        # Claude Code refuses a session a project starts while flag
+        # evaluation is off (modules/common/claude-code.nix).
+        (lib.optional (
+          !lib.all (v: lib.elem v unset) [
+            "DISABLE_TELEMETRY"
+            "DO_NOT_TRACK"
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+          ]
+        ) "${unit} keeps a variable that turns feature flags off: ${toString unset}")
+        (lib.optional (lib.any (v: lib.elem v unset) [
+          "DISABLE_ERROR_REPORTING"
+          "DISABLE_AUTOUPDATER"
+        ]) "${unit} unsets the error reports' or the auto-updater's switch: ${toString unset}")
         (lib.optional (
           !lib.any (lib.hasPrefix "GIT_SSH_COMMAND=/nix/store/") env
         ) "${unit} has no ssh wrapper of its own, so its git would take the user's ssh: ${toString env}")
@@ -239,6 +257,9 @@ let
       {
         echo "ssh:''${SSH_AUTH_SOCK-unset}"
         echo "agent:''${RBW_AGENT-unset}"
+        echo "telemetry:''${DISABLE_TELEMETRY-unset}"
+        echo "dnt:''${DO_NOT_TRACK-unset}"
+        echo "errors:''${DISABLE_ERROR_REPORTING-unset}"
         if ${pkgs.coreutils}/bin/ls "$XDG_RUNTIME_DIR/rbw" >/dev/null 2>&1 || [ -e "$XDG_RUNTIME_DIR/rbw/socket" ]; then
           echo rbw:reached
         else
@@ -422,9 +443,11 @@ let
       with subtest("a unit's process reaches no rbw, whether its directory came before the start or after"):
           for case in ("made after the start", "there before the start"):
               seen = probe("claude-remote-control.service", "work")
-              assert seen == ["ssh:unset", "agent:unset", "rbw:hidden"], (case, seen)
+              assert seen == ["ssh:unset", "agent:unset", "telemetry:unset", "dnt:unset", "errors:1", "rbw:hidden"], (case, seen)
           # The user's own shell does reach it, so the probe can tell.
           assert as_user("ls $XDG_RUNTIME_DIR/rbw").split() == ["socket"]
+          # And the user manager has the telemetry off, which the unit unsets.
+          assert "DISABLE_TELEMETRY=1" in as_user("systemctl --user show-environment").splitlines()
 
       with subtest("a folder that is the vault through a symlink, with worktree on, is skipped and says why"):
           as_user("rm -f ~/go; systemctl --user start claude-remote-control-notes.service")

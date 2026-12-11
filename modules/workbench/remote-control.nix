@@ -161,6 +161,14 @@
 #     it, and it comes up by itself at every boot.
 #   - ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL are unset for it, so the login
 #     is the one that counts.
+#   - It runs with telemetry on, the one exception to ravnix's switch
+#     (modules/common/claude-code.nix says why): with DISABLE_TELEMETRY or
+#     DO_NOT_TRACK set, Claude Code evaluates no feature flags and declines
+#     every session a claude.ai project starts on the host. The unit unsets
+#     both, and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which Claude Code
+#     names beside them as turning the flags off (2.1.345). The settings'
+#     env, which beats the unit's environment, does not set them.
+#     DISABLE_ERROR_REPORTING and DISABLE_AUTOUPDATER stay set.
 #
 # Known gap (Task 4.3): a session started from the phone does not get the
 # tokens of ravnix.shell.secretEnv. They reach `claude` through the shell
@@ -485,6 +493,10 @@ in
                 "ANTHROPIC_BASE_URL"
                 "SSH_AUTH_SOCK"
                 "RBW_AGENT"
+                # Feature flags on, or no thread of a project (the header).
+                "DISABLE_TELEMETRY"
+                "DO_NOT_TRACK"
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
               ];
               ExecCondition = lib.getExe (readyFor e);
               ExecStartPre = [

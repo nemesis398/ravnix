@@ -24,11 +24,30 @@
 # Why telemetry and error reports are off (the maintainer's choice,
 # 2026-11-08, on both hosts): Claude Code would send usage events and crash
 # reports of its own. DISABLE_TELEMETRY and DISABLE_ERROR_REPORTING turn them
-# off, and like the auto-updater's switch they are set wherever Claude Code
-# gets its environment: the settings' env, the shell's session variables,
-# and the user manager's, which the herdr panes and the Remote Control unit
-# start from. ravnix's own claude-telemetry report reads Claude Code's local
-# files and is not affected.
+# off. DISABLE_ERROR_REPORTING is set, like the auto-updater's switch,
+# wherever Claude Code gets its environment: the settings' env, the shell's
+# session variables, and the user manager's, which the herdr panes and the
+# Remote Control units start from. ravnix's own claude-telemetry report reads
+# Claude Code's local files and is not affected.
+#
+# The one exception: the Remote Control units run with telemetry on
+# (modules/workbench/remote-control.nix; the maintainer's ruling of
+# 2026-12-11). With DISABLE_TELEMETRY or DO_NOT_TRACK set, Claude Code
+# evaluates no feature flags, and so never receives the minimum version a
+# session started remotely requires; `claude remote-control` then declines
+# every thread a claude.ai project starts on the host ("cannot take a session
+# started remotely on it: the version such sessions require cannot be
+# received while feature-flag evaluation is off"; 2.1.345). So
+# DISABLE_TELEMETRY is a session variable alone, in the shell and the user
+# manager, which every other claude still starts from, and each unit unsets
+# it. It stays out of the settings' env because Claude Code applies that
+# block to its own environment at the start, over what the process got: a
+# claude started with DISABLE_TELEMETRY unset, or set to 0, still has it as
+# the settings' 1 (seen in a hook's environment, 2.1.345), so a unit's
+# UnsetEnvironment could not undo it. The key ravnix wrote there before stays
+# in the mutable file through home-manager's merge (below), so the step
+# ravnixClaudeTelemetry takes it out, when it is still ravnix's "1"; another
+# value is the user's own and is kept. Error reports stay off in the units.
 #
 # Why the settings are mutable: Claude Code writes its own settings file,
 # from /config, the model picker and the permission prompts, and a store
@@ -78,15 +97,38 @@ let
   # Off on every host, wherever Claude Code gets its environment.
   switches = {
     DISABLE_AUTOUPDATER = "1";
-    DISABLE_TELEMETRY = "1";
     DISABLE_ERROR_REPORTING = "1";
   };
-  # What the login shell and the user manager get: the switches, and the
-  # Artifact tool off, which stays out of the settings' env (the comment on
-  # config.home.sessionVariables below says why).
+  # What the login shell and the user manager get: the switches, the
+  # telemetry and the Artifact tool off, both of which stay out of the
+  # settings' env (the header says why for the telemetry, the comment on
+  # config.home.sessionVariables below for the Artifact tool).
   sessionEnv = switches // {
+    DISABLE_TELEMETRY = "1";
     CLAUDE_CODE_DISABLE_ARTIFACT = "1";
   };
+  # Takes ravnix's former DISABLE_TELEMETRY=1 out of the settings' env (the
+  # header), as claude-leaf-config.nix takes out the old status line.
+  dropTelemetry = pkgs.writeShellScript "ravnix-claude-drop-telemetry" ''
+    set -u
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.diffutils
+        pkgs.jq
+      ]
+    }''${PATH:+:$PATH}
+    file=$1 store=$2
+    fail() {
+      printf 'ravnix: cannot take DISABLE_TELEMETRY out of %s: %s\n' "$file" "$1" >&2
+      exit 1
+    }
+    . ${steps}/cas.sh || fail "cannot load ${steps}/cas.sh"
+    cas_resolve "$file" "$store" || exit 0
+    [[ -e $cas_target ]] || exit 0
+    cas_apply "$file" \
+      'if (.env? | type == "object") and .env.DISABLE_TELEMETRY == "1" then del(.env.DISABLE_TELEMETRY) else . end'
+  '';
   entries = json.generate "ravnix-claude-hooks.json" config.ravnix.claude.hookEntries;
 
   # The step tells ravnix's hooks by this prefix, so it can only take out
@@ -134,6 +176,16 @@ in
     ''
   );
 
+  config.home.activation.ravnixClaudeTelemetry = lib.mkIf cfg.mutableSettings (
+    lib.hm.dag.entryAfter [ "claudeCodeSettings" ] ''
+      if [[ -v DRY_RUN ]]; then
+        echo ${lib.escapeShellArg "Would take ravnix's old DISABLE_TELEMETRY out of ${settingsFile}"}
+      else
+        ${dropTelemetry} ${lib.escapeShellArg settingsFile} ${builtins.storeDir}
+      fi
+    ''
+  );
+
   config.programs.claude-code = {
     enable = lib.mkDefault true;
     mutableSettings = lib.mkDefault true;
@@ -154,8 +206,8 @@ in
   # user settings nor `enableArtifact: false`, which wins over every other
   # source. That is how the launcher was found out on Fedora, where this was
   # environment.d/80-claude-code.conf. The switches above (no autoupdater, no
-  # telemetry, no error reporting) go to the same two places as well as to the
-  # settings' env.
+  # error reporting) go to the same two places as well as to the settings' env;
+  # the telemetry's goes to these two alone (the header).
   config.home.sessionVariables = sessionEnv;
   config.systemd.user.sessionVariables = sessionEnv;
 

@@ -368,12 +368,15 @@ pkgs.testers.runNixOSTest {
         code, out = fill("https://forge.test:8443/" + USER + "/missing.git")
         assert code != 0 and "Forge - API token (missing)" in out, out
 
-    with subtest("Claude Code's telemetry and error reports are off wherever it gets its environment"):
+    with subtest("Claude Code's telemetry and error reports are off wherever it gets its environment, the telemetry outside the settings"):
+        settings_env = json.loads(as_user("cat ~/.claude/settings.json"))["env"]
         for var in ["DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"]:
             assert var + "=1" in as_user("systemctl --user show-environment").splitlines(), var
             assert as_user("echo $" + var).strip() == "1", var
             assert as_user("bash -ic 'echo $" + var + "' 2>/dev/null").strip() == "1", var
-            assert json.loads(as_user("cat ~/.claude/settings.json"))["env"][var] == "1", var
+        # A settings env value would beat the Remote Control units' unset.
+        assert settings_env["DISABLE_ERROR_REPORTING"] == "1", settings_env
+        assert "DISABLE_TELEMETRY" not in settings_env, settings_env
 
     with subtest("locked from the terminal ai-unlock ran in, the agent asks that terminal nothing"):
         # The terminal stays open, as a herdr pane does: its rbw was the

@@ -192,17 +192,18 @@ let
       ok = cc.mutableSettings && cc.configDir == "/home/alice/.claude";
     }
     {
-      name = "the settings env turns the auto-updater, the telemetry and the error reports off and names the skill values";
+      # Not the telemetry: a settings env value beats a unit's
+      # UnsetEnvironment, and the Remote Control units need it unset.
+      name = "the settings env turns the auto-updater and the error reports off, leaves the telemetry to the environment, and names the skill values";
       ok =
         settings.env == {
           DISABLE_AUTOUPDATER = "1";
-          DISABLE_TELEMETRY = "1";
           DISABLE_ERROR_REPORTING = "1";
           RAVNIX_SKILL_VALUES = "/home/alice/.config/ravnix/skill-values.json";
         };
     }
     {
-      name = "so do the session variables, and the user manager's for the three switches";
+      name = "the session variables and the user manager's turn all three off, the telemetry too";
       ok =
         lib.all
           (
