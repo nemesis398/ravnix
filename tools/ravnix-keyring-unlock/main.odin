@@ -40,8 +40,11 @@ SECRETS :: "org.freedesktop.secrets"
 // The longest password the tool sends: gnome-keyring takes no longer login
 // password (gkd-main.c, read_login_password).
 MAX_PASSWORD :: 8192
-// How long the whole conversation may take. The first call may start the
-// Secret Service; gnome-keyring is up in well under a second.
+// How long the reads and writes of one phase may take, all of them
+// together: before the wait for the Secret Service, during each of its asks,
+// and after it. conn_rearm starts the budget again for each. The first call
+// after the wait may start the Secret Service; gnome-keyring is up in well
+// under a second.
 TIMEOUT :: 10 * time.Second
 // How long the tool waits for org.freedesktop.secrets to get an owner
 // before it makes the call that starts it, and how often it asks meanwhile.
