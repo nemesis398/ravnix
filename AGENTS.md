@@ -69,10 +69,11 @@ it.
    all of it before a push to `main`; a branch push runs the fast part and
    starts the full gate detached, whose GitHub status `ravnix/gate` the merge
    into `main` requires (approved by the maintainer on 2026-12-10). The
-   Claude Code Stop hook runs the fast part before you stop. There is no CI, so nothing catches what the hooks
-   miss: never pass `--no-verify` or override `core.hooksPath` (a guard
-   refuses both), and never weaken a check, skip a test or widen an exemption
-   to get green without the maintainer's explicit approval.
+   Claude Code Stop hook runs the fast part before you stop. There is no CI,
+   so nothing catches what the hooks miss: never pass `--no-verify` or
+   override `core.hooksPath` (a guard refuses both), and never weaken a
+   check, skip a test or widen an exemption to get green without the
+   maintainer's explicit approval.
 7. **Commit in Conventional Commits 1.0.0, in English.** One logical change
    per commit, a subject in the imperative of at most 72 characters, and a
    body that says why when that is not obvious. An agent's commit names the

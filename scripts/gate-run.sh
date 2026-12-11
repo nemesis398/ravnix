@@ -180,11 +180,16 @@ wait_pid=""
 local_mode=0
 posted=0
 
+# Removes the worktree, also one that git no longer knows.
+remove_worktree() {
+	git -C "$root" worktree remove --force --force "$worktree" 2>/dev/null ||
+		rm -rf -- "$worktree"
+}
+
 # shellcheck disable=SC2329 # the EXIT trap calls it
 cleanup() {
 	if [[ -n "$worktree" && -e "$worktree" ]]; then
-		git -C "$root" worktree remove --force --force "$worktree" 2>/dev/null ||
-			rm -rf -- "$worktree"
+		remove_worktree
 	fi
 	[[ -z "$root" ]] || git -C "$root" worktree prune 2>/dev/null || true
 	[[ -z "$log" ]] || rm -f -- "$log"
@@ -285,7 +290,7 @@ main() {
 	worktree="$dir/$sha"
 	log="$dir/$sha.log"
 	if [[ -e "$worktree" ]]; then
-		git worktree remove --force --force "$worktree" 2>/dev/null || rm -rf -- "$worktree"
+		remove_worktree
 	fi
 	git worktree prune 9>&-
 	local start=$SECONDS status=0 took subject failed
