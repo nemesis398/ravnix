@@ -116,7 +116,15 @@ def one_keyring_daemon():
     and nothing started the Secret Service through D-Bus, whose service file
     runs a second daemon that sleeps beside PAM's until the logout."""
     as_user("systemctl --user is-active ravnix-keyring-secrets.service")
-    daemons = machine.succeed(f"pgrep -u {USER} -a -f '[b]in/gnome-keyring-daemon' || true").strip().splitlines()
+    # The session's autostart entries run gnome-keyring-daemon --start
+    # --components=pkcs11 and the like, which initialize PAM's daemon and
+    # exit; the count waits up to 20 s for them. The --foreground of a start
+    # through D-Bus never exits.
+    for _ in range(20):
+        daemons = machine.succeed(f"pgrep -u {USER} -a -f '[b]in/gnome-keyring-daemon' || true").strip().splitlines()
+        if len(daemons) == 1:
+            break
+        machine.sleep(1)
     activated = as_user(
         "systemctl --user list-units --all --plain --no-legend 'dbus-*org.freedesktop.secrets*'"
     ).strip()
