@@ -107,7 +107,7 @@ name: nix-builder
 
 x-nix-image: &nix-image nixos/nix:2.35.4
 x-bridge: &bridge br-nix-builder
-x-nixpkgs: &nixpkgs ${NIX_BUILDER_NIXPKGS:-github:NixOS/nixpkgs/f9a75f41be3a74eab55d3a7679d34ad6cc0da977}
+x-nixpkgs: &nixpkgs ${NIX_BUILDER_NIXPKGS:-github:NixOS/nixpkgs/a349d4b3ce421fa2a68b233bf13609665ebf0884}
 # Each must give no answer from the builder while the egress rule holds, and
 # must answer from the host: the cache's port on this host's address, which
 # the rule's input chain drops, and a LAN target, which its output chain
