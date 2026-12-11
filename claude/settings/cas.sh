@@ -118,17 +118,28 @@ cas_cleanup() {
 
 # Takes the lock, or fails after the waits.
 cas_lock() {
-    local delay now mtime
+    local delay now mtime why
     # shellcheck disable=SC2086  # a list of numbers
     for delay in ${RAVNIX_CAS_LOCK_DELAYS-0.2 0.4 0.8 1.6 3.2 4 4 4} ''; do
         while :; do
-            if mkdir -- "$cas_lock_dir" 2>/dev/null; then
+            if why=$(LC_ALL=C mkdir -- "$cas_lock_dir" 2>&1); then
                 cas_held=1
                 cas_lock_stamp=$(cas_stamp)
                 return 0
             fi
-            [[ -d $cas_lock_dir ]] || fail "cannot make the lock $cas_lock_dir"
-            # Gone since mkdir looked: try again at once.
+            # mkdir's own answer says whether the lock was there. A look at
+            # the directory after it cannot: its holder may have let go in
+            # between, which made four runs at once under load fail with a
+            # lock "that cannot be made" (2026-12-11).
+            [[ $why == *"File exists"* ]] || fail "cannot make the lock $cas_lock_dir: ${why##*: }"
+            if [[ ! -d $cas_lock_dir ]]; then
+                # Something that is no directory has the lock's name: no
+                # one's lock, and nothing that waiting removes.
+                [[ ! -e $cas_lock_dir && ! -L $cas_lock_dir ]] ||
+                    fail "cannot make the lock $cas_lock_dir: something that is not a directory has its name"
+                # Gone since mkdir looked: its holder let go. Try again at once.
+                continue
+            fi
             mtime=$(stat -c %Y -- "$cas_lock_dir" 2>/dev/null) || continue
             now=$(date +%s)
             ((now - mtime >= cas_stale)) || break

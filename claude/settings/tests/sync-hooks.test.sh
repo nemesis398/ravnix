@@ -202,7 +202,10 @@ CASE="a file it has nothing to change in is left byte for byte, its own layout i
 check 'cmp -s "$F" "$D/before"'
 
 setup '{"model": "opus", "hooks": {"SessionStart": ['"$HERDR"']}}'
-for _ in 1 2 3 4; do "$BASH" "$SYNC" "$F" "$P" "$E" "$STORE" 2>>"$D/err" & done
+# With the lock's own waits, not the short ones of these tests: four runs
+# that each hold the lock for a jq pass outlast 60 ms on a busy machine
+# (the gate, 2026-12-11), and this case is about the lock, not the clock.
+for _ in 1 2 3 4; do env -u RAVNIX_CAS_LOCK_DELAYS "$BASH" "$SYNC" "$F" "$P" "$E" "$STORE" 2>>"$D/err" & done
 wait
 RC=0 ERR=$(<"$D/err")
 CASE="four runs at once leave one whole file, each entry in it once, and no temporary file"
