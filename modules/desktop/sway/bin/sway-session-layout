@@ -95,6 +95,9 @@ POLL = 0.1
 LATE_CAP = 300.0  # after DEADLINE, watch this long for an app still missing
 RESUBSCRIBE = 0.5  # first wait before subscribing again to the window events,
 RESUBSCRIBE_MAX = 5.0  # doubled after each subscription that heard nothing
+LIVE = 3.5  # swaymsg's 3 s wait for Sway's answer to a subscription, and a
+#             margin: a subscription still running this long after it started
+#             has been answered, so Sway registered it
 
 LOG = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "sway-session-layout.log"
 
@@ -331,18 +334,22 @@ def place_late(apps, placed, stream):
     """Place the windows of the apps still missing at the deadline as they map.
     An app is watched until SETTLE after its first late window (a window it
     swaps in, or a second vault window, goes home too), an app that never maps
-    until LATE_CAP. The stream was opened before the deadline's last pass, so a
-    window that mapped in between is in it. A stream that fails or ends is
-    opened again, followed by a pass over the tree for what mapped meanwhile."""
+    until LATE_CAP. The stream was started before the deadline's last pass, but
+    swaymsg runs on while Sway registers the subscription, so a window that
+    maps after that pass and before the registration is in neither. So the
+    tree is looked at once more LIVE after each subscription started, when it
+    is surely live. A stream that fails or ends is opened again, followed by a
+    pass over the tree for what mapped meanwhile."""
     pending = {app["app_id"]: app for app in apps if not app["placed"]}
     cap = time.monotonic() + LATE_CAP
     settle = {}  # app_id: when its watch ends, once a late window is placed
     retry_tree = None  # when to look at the tree again after Sway did not answer
+    live_pass = time.monotonic() + LIVE  # the pass once the subscription is live
     backoff = RESUBSCRIBE
     log(f"watching up to {LATE_CAP:.0f}s more for late windows of: {', '.join(pending)}")
 
     def until():
-        return min([cap, *settle.values(), *([retry_tree] if retry_tree else [])])
+        return min([cap, *settle.values(), *(t for t in (retry_tree, live_pass) if t)])
 
     def over():
         """Drop the apps whose settle time has passed; True when none is left
@@ -382,7 +389,11 @@ def place_late(apps, placed, stream):
             if over():
                 done = True
                 break
-            if retry_tree is not None and time.monotonic() >= retry_tree:
+            now = time.monotonic()
+            if live_pass is not None and now >= live_pass:
+                live_pass = None
+                retry_tree = tree_pass()
+            elif retry_tree is not None and now >= retry_tree:
                 retry_tree = tree_pass()
             if event is None:
                 continue
@@ -416,6 +427,7 @@ def place_late(apps, placed, stream):
             ended = "no window events"
             break
         retry_tree = tree_pass()
+        live_pass = time.monotonic() + LIVE
     missing = [app_id for app_id in pending if app_id not in settle]
     if missing:
         log(f"stopped watching, no window appeared for: {', '.join(missing)}")
@@ -443,8 +455,9 @@ def place(apps):
     # Deadline. Something never showed a window - most likely an app that puts
     # up an error dialog under a DIFFERENT app_id when it fails to start. Stop enforcing the order so an app is not held back
     # forever by one that is never coming, then report what is missing.
-    # The events are subscribed to first, so no window falls between this
-    # last pass and the late watch.
+    # The subscription is started first, so a window that maps after this
+    # last pass is in its events once Sway has registered it. One that maps
+    # before the registration is found by the late watch's pass LIVE later.
     stream = subscribe()
     place_pass(apps, placed, enforce_order=False)
     missing = [app["app_id"] for app in apps if not app["placed"]]
