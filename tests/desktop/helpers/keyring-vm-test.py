@@ -119,9 +119,15 @@ def one_keyring_daemon():
     # The session's autostart entries run gnome-keyring-daemon --start
     # --components=pkcs11 and the like, which initialize PAM's daemon and
     # exit; the count waits up to 20 s for them. The --foreground of a start
-    # through D-Bus never exits.
+    # through D-Bus never exits. It counts the user's processes whose argv[0]
+    # ends in gnome-keyring-daemon, as the sandbox stage does, so that no
+    # other command line that names the daemon counts.
     for _ in range(20):
-        daemons = machine.succeed(f"pgrep -u {USER} -a -f '[b]in/gnome-keyring-daemon' || true").strip().splitlines()
+        daemons = machine.succeed(
+            f"for p in $(pgrep -u {USER}); do "
+            "a=$(head -zn1 /proc/$p/cmdline 2>/dev/null | tr -d '\\0'); "
+            'case $a in *gnome-keyring-daemon) echo "$p $a" ;; esac; done'
+        ).strip().splitlines()
         if len(daemons) == 1:
             break
         machine.sleep(1)

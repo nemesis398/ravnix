@@ -169,7 +169,10 @@ starts_the_secret_service_when_the_wait_is_over :: proc(t: ^testing.T) {
 	took := time.tick_since(start)
 	testing.expectf(t, r.outcome == .Unlocked, "%v: %s", r.outcome, r.detail)
 	testing.expect(t, f.started)
-	testing.expectf(t, took >= 300 * time.Millisecond && took < 2 * time.Second, "took %v", took)
+	// The lower bound is the claim. The upper one only has to stay below the
+	// default NAME_WAIT of 10 s, so that a wait that ignores its argument
+	// fails, and leaves a loaded machine room.
+	testing.expectf(t, took >= 300 * time.Millisecond && took < 5 * time.Second, "took %v", took)
 	testing.expect_value(t, len(f.passwords), 1)
 	if len(f.calls) > 2 {
 		testing.expect_value(t, f.calls[len(f.calls) - 4], "Get")
