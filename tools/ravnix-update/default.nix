@@ -7,9 +7,9 @@ buildOdinTool {
   src = ./.;
   tests = ./tests;
   bench = ./bench;
-  # Until lock-diff (Task 4) the bench counts the words of bench/input.txt.
   benchArgs = [
-    "count"
-    "input.txt"
+    "lock-diff"
+    "old.lock"
+    "new.lock"
   ];
 }

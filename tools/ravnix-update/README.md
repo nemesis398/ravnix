@@ -18,5 +18,6 @@ another run holds the lock.
 `child.odin` is a copy of claude-roll's (itself ravnix-notify's); a shared
 library is out of scope. Keep the copies in step by hand.
 
-The bench counts the words of `bench/input.txt` through the `count`
-subcommand until `lock-diff` replaces it.
+The bench runs `ravnix-update lock-diff bench/old.lock bench/new.lock`,
+the difference of two hand-made locks; it prints one line per top-level
+input that moved.

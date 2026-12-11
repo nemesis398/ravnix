@@ -180,29 +180,35 @@ main_with :: proc(args: []string, hooks: Hooks) -> int {
 	return EXIT_OK
 }
 
-// count_words is the template's bench work, until lock-diff replaces it.
-count_words :: proc(text: string) -> (words, unique: int) {
-	seen := make(map[string]struct{})
-	defer delete(seen)
-	rest := text
-	for word in strings.fields_iterator(&rest) {
-		seen[word] = {}
-		words += 1
+// lock_diff_main is the lock-diff subcommand, the bench's work: one line
+// per input that moved between two flake.lock files.
+lock_diff_main :: proc(old_path, new_path: string) -> int {
+	old, oerr := os.read_entire_file(old_path, context.allocator)
+	if oerr != nil {
+		fmt.eprintfln("ravnix-update: cannot read %s", old_path)
+		return EXIT_STOP
 	}
-	return words, len(seen)
+	defer delete(old)
+	new, nerr := os.read_entire_file(new_path, context.allocator)
+	if nerr != nil {
+		fmt.eprintfln("ravnix-update: cannot read %s", new_path)
+		return EXIT_STOP
+	}
+	defer delete(new)
+	changes, err := lock_diff(old, new, context.temp_allocator)
+	if err != "" {
+		fmt.eprintfln("ravnix-update: %s", err)
+		return EXIT_STOP
+	}
+	for c in changes {
+		fmt.println(format_change(c))
+	}
+	return EXIT_OK
 }
 
 main :: proc() {
-	if len(os.args) == 3 && os.args[1] == "count" {
-		data, err := os.read_entire_file(os.args[2], context.allocator)
-		if err != nil {
-			fmt.eprintfln("ravnix-update: cannot read %s", os.args[2])
-			os.exit(EXIT_STOP)
-		}
-		defer delete(data)
-		words, unique := count_words(string(data))
-		fmt.printfln("%d words, %d unique", words, unique)
-		return
+	if len(os.args) == 4 && os.args[1] == "lock-diff" {
+		os.exit(lock_diff_main(os.args[2], os.args[3]))
 	}
 	os.exit(main_with(os.args[1:], {}))
 }
