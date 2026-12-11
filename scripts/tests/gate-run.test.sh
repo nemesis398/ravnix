@@ -710,6 +710,43 @@ the_lock_is_not_inherited_by_what_the_gate_runs() {
 	done
 }
 
+# Whole-branch fix round, item 2: under errexit, a step that fails between
+# the pending post and the verdict must still end in a failure and a
+# message, never in a pending status nobody hears of.
+a_failed_prune_posts_failure_and_says_so() {
+	new_repo
+	local sha real
+	sha="$(head_sha)"
+	real="$(command -v git)"
+	# shellcheck disable=SC2016 # the fake's code, for its own shell
+	write_script "$bin/git" "real='$real'" \
+		'if [[ "$1 $2" == "worktree prune" ]]; then echo "fatal: cannot prune" >&2; exit 128; fi' \
+		'exec "$real" "$@"'
+	gate_run "$sha"
+	expect_status 128
+	expect_states "$sha" "pending pending failure "
+	expect_desc "$sha" failure "prune"
+	expect_notified_once "${sha:0:12}" "prune" "scripts/gate-run.sh $sha"
+	[[ ! -e "$ctl/gate.log" ]] || {
+		echo "  a gate ran without its worktree"
+		return 1
+	}
+}
+
+a_gate_that_never_wrote_its_log_posts_failure() {
+	new_repo
+	local sha
+	sha="$(head_sha)"
+	# setsid fails before the gate starts, so nothing writes the log.
+	write_script "$bin/setsid" 'echo "setsid: failed to execute" >&2' 'exit 1'
+	gate_run "$sha"
+	expect_status 1
+	expect_states "$sha" "pending pending failure "
+	expect_desc "$sha" failure "exit 1"
+	expect_notified_once "${sha:0:12}" "failed" "exit 1"
+	expect_worktree_removed "$sha"
+}
+
 # Fix round 1, item 2: the gate of a push to main runs in the foreground,
 # with the lock and a clean worktree, and posts and waits for nothing.
 the_local_mode_posts_nothing_and_waits_for_no_commit() {
@@ -786,6 +823,8 @@ tests=(
 	a_failed_checkout_posts_failure_and_says_so
 	the_lock_is_not_inherited_by_what_the_gate_runs
 	the_local_mode_posts_nothing_and_waits_for_no_commit
+	a_failed_prune_posts_failure_and_says_so
+	a_gate_that_never_wrote_its_log_posts_failure
 )
 
 run_tests "${tests[@]}"
