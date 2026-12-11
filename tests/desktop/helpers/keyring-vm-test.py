@@ -121,11 +121,12 @@ def one_keyring_daemon():
     # exit; the count waits up to 20 s for them. The --foreground of a start
     # through D-Bus never exits. It counts the user's processes whose argv[0]
     # ends in gnome-keyring-daemon, as the sandbox stage does, so that no
-    # other command line that names the daemon counts.
+    # other command line that names the daemon counts. A process that ends
+    # between pgrep and the read is skipped: it is no daemon of the session.
     for _ in range(20):
         daemons = machine.succeed(
             f"for p in $(pgrep -u {USER}); do "
-            "a=$(head -zn1 /proc/$p/cmdline 2>/dev/null | tr -d '\\0'); "
+            "a=$(head -zn1 /proc/$p/cmdline 2>/dev/null | tr -d '\\0') || continue; "
             'case $a in *gnome-keyring-daemon) echo "$p $a" ;; esac; done'
         ).strip().splitlines()
         if len(daemons) == 1:
