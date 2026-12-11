@@ -105,6 +105,10 @@ in
           RemainAfterExit = true;
           # It prints the daemon's environment, which nothing here reads.
           StandardOutput = "null";
+          # It comes before graphical-session-pre.target, so a --start that
+          # hangs would hold the login for systemd's default of 90 s. The
+          # unlock after it waits for the name anyway.
+          TimeoutStartSec = "10s";
         };
       };
     })
@@ -154,7 +158,8 @@ in
           # manager's $XDG_CONFIG_HOME/credstore.encrypted); a missing file is
           # not an error, the tool reports it.
           LoadCredentialEncrypted = "ravnix-keyring-login";
-          # Bounds the wait of the session and the login layout if the bus
+          # With the 10 s of ravnix-keyring-secrets.service before it, this
+          # bounds the wait of the session and the login layout if the bus
           # does not answer: the tool gives up on a call after 10 s, and waits
           # at most 10 s for the Secret Service's name before the call that
           # starts it.

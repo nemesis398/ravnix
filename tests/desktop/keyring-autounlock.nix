@@ -128,7 +128,14 @@ let
       ) "${name}: the secrets unit does not come before graphical-session-pre.target"
       ++ lib.optional (
         !lib.elem "graphical-session-pre.target" u.partOf
-      ) "${name}: the secrets unit outlives the logout, so the next login does not run it";
+      ) "${name}: the secrets unit outlives the logout, so the next login does not run it"
+      # It comes before graphical-session-pre.target, so a --start that
+      # hangs holds the login; systemd's default would be 90 s.
+      ++ lib.optional (
+        !(sc ? TimeoutStartSec) || seconds sc.TimeoutStartSec > 10
+      ) "${name}: a hung --start of the secrets unit holds the login for ${toString (sc.TimeoutStartSec or 90)} s, more than 10 s";
+  # A time span of systemd's in seconds: a number, or a string "Ns".
+  seconds = v: if builtins.isInt v then v else lib.toInt (lib.removeSuffix "s" v);
   unitText = host: name: (units host).units.${name}.text or "";
   # What the login layout's wrapper starts (sway.nix): ravnix-keyring.target
   # as its dependency, never as the anchor of the start.
