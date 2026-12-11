@@ -2,12 +2,14 @@
 # a layout app whose window maps after the layout's 30 s DEADLINE still goes
 # to its own workspace, and the focus stays on the window that had it. Before
 # this, the late window landed on the current workspace and took the keyboard,
-# which sent the keys of glue-reconnect to Obsidian. A window of the same app
-# opened after the late one was placed is the user's own and stays where it
+# which sent the keys of glue-reconnect to Obsidian. A later window of the
+# app, opened after the watch has ended, is the user's own and stays where it
 # opens, so the layout is not a permanent rule. When Sway is too busy to
 # answer, the watch's subscription fails or ends; the watch subscribes again
-# and finds a window that mapped in the gap in the tree. When Sway is gone,
-# the watch ends.
+# and finds a window that mapped in the gap in the tree. A window that maps
+# after the subscription started but before Sway registered it is found by a
+# second look at the tree once the subscription is surely live. When Sway is
+# gone, the watch ends.
 {
   pkgs,
   ...
@@ -29,6 +31,34 @@ let
           done
           echo "[common/ipc-client.c:86] Unable to receive IPC response" >&2
           exit 1
+        fi
+        ;;
+    esac
+    exec $real "$@"
+  '';
+  # swaymsg whose first subscription reaches Sway late: once the deadline's
+  # last pass is logged, it opens a race.app window and waits for it to map
+  # (at most 2.5 s, inside swaymsg's own 3 s), and only then subscribes. The
+  # window is in neither the pass nor the events. Every other call is the
+  # real swaymsg.
+  raceSwaymsg = pkgs.writeShellScript "swaymsg" ''
+    real=${pkgs.sway}/bin/swaymsg
+    case "$*" in
+      *subscribe*)
+        if mkdir "$RACE_MARK" 2>/dev/null; then
+          for _ in $(seq 50); do
+            grep -q "gave up after" "$XDG_RUNTIME_DIR/sway-session-layout.log" && break
+            sleep 0.02
+          done
+          ${pkgs.foot}/bin/foot --app-id race.app sleep 600 < /dev/null > /dev/null 2>&1 &
+          for _ in $(seq 25); do
+            if $real -t get_tree | ${pkgs.jq}/bin/jq -e 'any(.. ; .app_id? == "race.app")' \
+              > /dev/null; then
+              touch "$RACE_MARK/mapped-first"
+              break
+            fi
+            sleep 0.1
+          done
         fi
         ;;
     esac
@@ -171,6 +201,27 @@ pkgs.runCommand "desktop-session-layout-late"
     wait_until 20 layout_gone && pass "the layout exits once the gap app is placed" \
       || bad "the layout still runs after the gap app was placed"
 
+    # Sway slow to register the subscription: the window maps after the
+    # deadline's last pass and before Sway sends events to the watch.
+    swaymsg '[app_id=holder] focus' > /dev/null
+    rm -f $XDG_RUNTIME_DIR/sway-session-layout.log
+    mkdir racebin
+    ln -s ${raceSwaymsg} racebin/swaymsg
+    export RACE_MARK=$PWD/race-subscribed
+    PATH=$PWD/racebin:$PATH python3 $LAYOUT 8 race.app "sleep 600" > race.out 2>&1 &
+    layout=$!
+    wait_until 45 has_window race.app || bad "the race window never appeared"
+    [ -e "$RACE_MARK/mapped-first" ] \
+      || bad "the race window did not map before the subscription reached Sway"
+    if wait_until 10 on_workspace race.app 8; then
+      pass "a window that maps before Sway registered the subscription goes home"
+    else
+      bad "the race window is on workspace '$(workspace_of race.app)', not 8"
+    fi
+    sleep 1
+    [ "$(focused)" = holder ] && pass "the focus stayed on the holder after the race" \
+      || bad "after the race the focus is on '$(focused)', not on the holder"
+
     # Sway gone: the watch of the app that never mapped ends, and does not spin.
     grep -q "for late windows of" run3/sway-session-layout.log \
       || bad "the never.app layout is not in its late watch"
@@ -188,6 +239,6 @@ pkgs.runCommand "desktop-session-layout-late"
       cat $f >&2
     done
     kill $layout $never $sway 2>/dev/null || true
-    [ "$(grep -c '^PASS' $out)" -ge 12 ] || { echo "too few cases passed" >&2; fail=1; }
+    [ "$(grep -c '^PASS' $out)" -ge 14 ] || { echo "too few cases passed" >&2; fail=1; }
     exit $fail
   ''
