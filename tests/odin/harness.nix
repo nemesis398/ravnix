@@ -267,8 +267,8 @@ pkgs.runCommand "odin-harness"
     expect "a leak fails although its assertion holds" fail "Memory failure" \
       odin-tool-tests fixture "$tool" ./tests-leak out.leak
     expect "a failed assertion fails" fail "expected 1 + 1 to be 3" odin-tool-tests fixture "$tool" ./tests-fail out.fail
-    expect "a panic fails" fail "Index 3 is out of range 0..<3" odin-tool-tests fixture "$tool" ./tests-panic out.panic
-    expect "a package without tests fails" fail "no @(test) procedure" \
+    expect "a panic fails" fail "Bounds check failed: 3 is out of range 0..<3" odin-tool-tests fixture "$tool" ./tests-panic out.panic
+    expect "a package without tests fails" fail "no procedures with @(test) attribute found" \
       odin-tool-tests fixture "$tool" ./tests-none out.none
     expect "a test that exits early fails" fail "ended the process" \
       odin-tool-tests fixture "$tool" ./tests-exit out.exit
