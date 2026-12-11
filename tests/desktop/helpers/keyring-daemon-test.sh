@@ -70,7 +70,7 @@ in_session "$fixture" '
 		busctl --address="$DBUS_SESSION_BUS_ADDRESS" status org.freedesktop.secrets >/dev/null 2>&1 && break
 		sleep 0.1
 	done
-	printf %s "$SECRET" | secret-tool store --collection=login --label="Chromium Safe Storage" application chromium
+	printf %s "$SECRET" | secret-tool store --collection=/org/freedesktop/secrets/collection/login --label="Chromium Safe Storage" application chromium
 	kill $daemon; wait $daemon || true
 '
 keyring=$fixture/home/.local/share/keyrings/login.keyring
