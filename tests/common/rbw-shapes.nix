@@ -3,8 +3,9 @@
 # from the start of the user's manager, point SSH_AUTH_SOCK at its socket in
 # the shell and in the user manager, have rbw start that unit instead of an
 # agent of its own (RBW_AGENT), ask the master password through the guard,
-# and give Claude Code DISABLE_TELEMETRY and DISABLE_ERROR_REPORTING in its
-# settings, the shell and the user manager. The token helper answers for the
+# and give Claude Code DISABLE_TELEMETRY and DISABLE_ERROR_REPORTING in the
+# shell and the user manager, and DISABLE_ERROR_REPORTING alone in its
+# settings. The token helper answers for the
 # remotes of ravnix.secrets.gitTokens alone, with no other helper beside it;
 # the Proxmox update key is a block of the server's ssh config; and the
 # assertions that keep both from opening more are shown to fire.
@@ -126,12 +127,17 @@ let
     ++ check (lib.hasInfix "ravnix-pinentry" (
       h.programs.rbw.settings.pinentry or ""
     )) "${name}: rbw asks for the master password without the guard"
+    # The telemetry switch stays out of the settings' env, which would beat
+    # the Remote Control units' UnsetEnvironment (modules/common/claude-code.nix).
+    ++ check (
+      h.programs.claude-code.settings.env.DISABLE_ERROR_REPORTING or null == "1"
+    ) "${name}: Claude Code's settings lack DISABLE_ERROR_REPORTING=1"
+    ++ check (
+      !(h.programs.claude-code.settings.env ? DISABLE_TELEMETRY)
+    ) "${name}: Claude Code's settings set DISABLE_TELEMETRY, which no Remote Control unit could unset"
     ++ lib.concatMap (
       var:
-      check (
-        h.programs.claude-code.settings.env.${var} or null == "1"
-      ) "${name}: Claude Code's settings lack ${var}=1"
-      ++ check (h.home.sessionVariables.${var} or null == "1") "${name}: the shell lacks ${var}=1"
+      check (h.home.sessionVariables.${var} or null == "1") "${name}: the shell lacks ${var}=1"
       ++ check (
         h.systemd.user.sessionVariables.${var} or null == "1"
       ) "${name}: the user manager lacks ${var}=1"

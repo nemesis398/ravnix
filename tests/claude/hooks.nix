@@ -12,6 +12,14 @@
 # hook runs twice beside galdr's plugin (Review Focus 2), and the foreign
 # hooks are kept.
 #
+# And a switch from a settings file that still holds DISABLE_TELEMETRY=1,
+# which ravnix wrote into the settings' env before it left that to the
+# environment (modules/common/claude-code.nix): the step
+# ravnixClaudeTelemetry takes it out, and keeps a value of the user's own;
+# it runs before reloadSystemd, so the units restart onto the cleaned file,
+# and a home that declares DISABLE_TELEMETRY in the settings' env itself
+# keeps it, instead of having it written and taken out at every switch.
+#
 # And a switch without galdr's status line (galdr off, or galdr left out of
 # its plugins) from a settings file that names ravnix's old status line
 # wrapper: home-manager's merge keeps an undeclared key, so the step
@@ -25,31 +33,37 @@
   ...
 }:
 let
-  mkHome =
-    galdr:
+  mkHome = galdr: mkHomeWith galdr { };
+  mkHomeWith =
+    galdr: extra:
     inputs.home-manager.lib.homeManagerConfiguration {
-    inherit pkgs;
-    modules = [
-      self.homeModules.options
-      ../../templates/default/me.nix
-      {
-        home = {
-          username = "alice";
-          homeDirectory = "/home/alice";
-          stateVersion = "26.05";
-        };
-        warnings = lib.mkForce [ ];
-        ravnix.claude.galdr = galdr;
-      }
-      self.homeModules.claude-skills
-    ];
-  };
+      inherit pkgs;
+      modules = [
+        self.homeModules.options
+        ../../templates/default/me.nix
+        {
+          home = {
+            username = "alice";
+            homeDirectory = "/home/alice";
+            stateVersion = "26.05";
+          };
+          warnings = lib.mkForce [ ];
+          ravnix.claude.galdr = galdr;
+        }
+        self.homeModules.claude-skills
+        extra
+      ];
+    };
   # As both hosts have it: galdr's status line replaces the old one.
   home = mkHome { enable = true; };
   galdrOff = mkHome { enable = false; };
   noGaldrPlugin = mkHome {
     enable = true;
     plugins = [ "journal" ];
+  };
+  # A downstream flake that declares the telemetry switch in the settings.
+  ownTelemetry = mkHomeWith { enable = true; } {
+    programs.claude-code.settings.env.DISABLE_TELEMETRY = "1";
   };
   retired = [
     "prune-claude-tmp"
@@ -190,6 +204,49 @@ pkgs.runCommand "claude-hooks"
         echo "FAIL: $case: the user's status line is not kept"; status=1
       fi
     done
+
+    echo "==> a switch from settings that still hold the telemetry switch"
+    # home-manager's merge keeps an undeclared key, so ravnixClaudeTelemetry
+    # takes out the DISABLE_TELEMETRY=1 that ravnix wrote into the settings'
+    # env before, and keeps every other key, a value of the user's own too.
+    # envAfter <settings JSON> [activation package]: the env after a switch
+    # from it.
+    envAfter() {
+      printf '%s' "$1" > settings.json
+      script=$(steps "''${2:-${home.activationPackage}}/activate" claudeCodeSettings ravnixClaudeTelemetry)
+      ${lib.getExe pkgs.bash} -eu -o pipefail -c "''${script//\/home\/alice\/.claude\/settings.json/$PWD/settings.json}" || return 1
+      jq -e '.model == "x"' settings.json >/dev/null || return 1
+      jq -cS '.env' settings.json
+    }
+    got=$(envAfter '{"model":"x","env":{"DISABLE_TELEMETRY":"1","MINE":"y"}}')
+    if [ "$got" = '{"DISABLE_AUTOUPDATER":"1","DISABLE_ERROR_REPORTING":"1","MINE":"y","RAVNIX_SKILL_VALUES":"/home/alice/.config/ravnix/skill-values.json"}' ]; then
+      echo "ok: ravnix's old telemetry switch is taken out of the settings' env, the rest kept"
+    else
+      echo "FAIL: after the switch the settings' env is $got"; status=1
+    fi
+    if [ "$(envAfter '{"model":"x","env":{"DISABLE_TELEMETRY":"true"}}' | jq -r '.DISABLE_TELEMETRY')" = true ]; then
+      echo "ok: a telemetry switch of the user's own value is kept"
+    else
+      echo "FAIL: the user's own DISABLE_TELEMETRY is not kept"; status=1
+    fi
+    if [ "$(envAfter '{"model":"x"}' | jq 'has("DISABLE_TELEMETRY")')" = false ]; then
+      echo "ok: settings without the switch stay without it"
+    else
+      echo "FAIL: the switch is put into settings that lacked it"; status=1
+    fi
+    # The Remote Control units restart at reloadSystemd; they must find the
+    # file cleaned by then, not by the luck of the steps' names.
+    order=$(grep -o '^_iNote "Activating %s" "\(ravnixClaudeTelemetry\|reloadSystemd\)"$' ${home.activationPackage}/activate | cut -d'"' -f4 | tr '\n' ' ')
+    if [ "$order" = "ravnixClaudeTelemetry reloadSystemd " ]; then
+      echo "ok: the telemetry step runs before reloadSystemd"
+    else
+      echo "FAIL: the steps run in the order $order, not ravnixClaudeTelemetry reloadSystemd"; status=1
+    fi
+    if [ "$(envAfter '{"model":"x"}' ${ownTelemetry.activationPackage} | jq -r '.DISABLE_TELEMETRY')" = 1 ]; then
+      echo "ok: a DISABLE_TELEMETRY the settings declare is kept"
+    else
+      echo "FAIL: the step takes out a DISABLE_TELEMETRY the settings declare"; status=1
+    fi
 
     [ "$status" = 0 ]
     touch "$out"
