@@ -317,7 +317,10 @@ done
 echo "a writer at the same time"
 
 setup '{"model": "x"}'
-for _ in 1 2 3 4; do "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" 2>>"$D/err" & done
+# With the lock's own waits, not the short ones of these tests: four runs
+# that each hold the lock for a jq pass outlast 60 ms on a busy machine
+# (the gate, 2026-12-11), and this case is about the lock, not the clock.
+for _ in 1 2 3 4; do env -u RAVNIX_CAS_LOCK_DELAYS "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" 2>>"$D/err" & done
 wait
 RC=0 ERR=$(<"$D/err")
 CASE="four runs at once leave one whole file, each server in it once, and no temporary file"
@@ -429,6 +432,46 @@ mkdir "$F.lock"; touch -d '1 minute ago' "$F.lock"
 sync
 CASE="a stale lock (older than 10 s) is taken over, and removed after"
 check '[[ $(servers | tr "\n" " ") == "alpha beta " && -z $(stray) ]]'
+
+# A holder can let go of the lock between the step's mkdir, which found it,
+# and the step's next look. Four runs at once under load did, in the gate
+# (2026-12-11). The first mkdir of the lock here answers as if the lock were
+# there, and no directory is: the step has to try again, not fail.
+setup '{"model": "x"}'
+mkdir "$D/bin"
+cat >"$D/bin/mkdir" <<EOF
+#!$BASH
+if [[ \${@: -1} == "$F.lock" && ! -e "$D/raced" ]]; then
+    : >"$D/raced"
+    echo "mkdir: cannot create directory '$F.lock': File exists" >&2
+    exit 1
+fi
+exec $(type -P mkdir) "\$@"
+EOF
+chmod +x "$D/bin/mkdir"
+PATH="$D/bin:$PATH" "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" 2>"$D/err"; RC=$? ERR=$(<"$D/err")
+CASE="a lock let go of between the step's mkdir and its next look: the step takes it then, and writes"
+if [[ -e $D/raced && $RC -eq 0 && $ERR == "" && $(servers | tr "\n" " ") == "alpha beta " && -z $(stray) ]]; then ok
+else bad "expected the step to try again and write, with nothing on stderr and no lock left"; fi
+
+# A mkdir that fails for another reason than a lock that is there is an
+# error, and says which.
+setup '{"model": "x"}'
+mkdir "$D/bin"
+cat >"$D/bin/mkdir" <<EOF
+#!$BASH
+if [[ \${@: -1} == "$F.lock" ]]; then
+    echo "mkdir: cannot create directory '$F.lock': Permission denied" >&2
+    exit 1
+fi
+exec $(type -P mkdir) "\$@"
+EOF
+chmod +x "$D/bin/mkdir"
+cp "$F" "$D/before"
+PATH="$D/bin:$PATH" "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" 2>"$D/err"; RC=$? ERR=$(<"$D/err")
+CASE="a lock that cannot be made for another reason: the step fails, names the lock and the reason, and leaves the file"
+if [[ $RC -ne 0 && $ERR == *"cannot make the lock $F.lock"*"Permission denied"* ]] && cmp -s "$F" "$D/before"; then ok
+else bad "expected a failure naming the lock and 'Permission denied', with the config as it was"; fi
 
 setup '{"model": "x"}'
 mv "$F" "$D/real.json"; ln -s real.json "$F"
@@ -647,7 +690,10 @@ for start in none '{"user": ["alpha"], "projects": {"/home/alice/p": ["proj"]}}'
 done
 
 setup '{"model": "x"}' "$OURS" none "$PROJ"
-for _ in 1 2 3 4; do "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" "" "$P" 2>>"$D/err" & done
+# With the lock's own waits, not the short ones of these tests: four runs
+# that each hold the lock for a jq pass outlast 60 ms on a busy machine
+# (the gate, 2026-12-11), and this case is about the lock, not the clock.
+for _ in 1 2 3 4; do env -u RAVNIX_CAS_LOCK_DELAYS "$BASH" "$SYNC" "$F" "$T" "$S" "$STORE" "" "$P" 2>>"$D/err" & done
 wait
 RC=0 ERR=$(<"$D/err")
 CASE="four runs at once with project servers leave one whole file with each server once"
