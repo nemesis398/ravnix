@@ -28,9 +28,9 @@ apply_on_y :: proc(t: ^testing.T) {
 		e.w,
 		"Inputs: none moved",
 		"Update the systems now? [y/N]",
-		"Next: update-huginn on this machine, touch the key when it blinks",
+		"Next: update-huginn (it may ask for a password or a PIN first) on this machine, touch the key when it blinks ",
 		"$ update-huginn",
-		"Next: update-muninn --verbose on this machine, touch the key when it blinks",
+		"Next: update-muninn --verbose (it may ask for a password or a PIN first) on this machine, touch the key when it blinks ",
 		"$ update-muninn --verbose",
 	)
 	testing.expect_value(t, count(e.w, "update-"), 2)

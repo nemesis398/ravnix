@@ -202,7 +202,7 @@ ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
 		}
 		// The command asks on the terminal (sudo, a passphrase, a PIN) and
 		// may need a touch; the line comes before each of them.
-		hwrite(r.hooks, fmt.tprintf("Next: %s on this machine, touch the key when it blinks (it may ask for a password or a PIN first) ", command))
+		hwrite(r.hooks, fmt.tprintf("Next: %s (it may ask for a password or a PIN first) on this machine, touch the key when it blinks ", command))
 		_, _ = hread_line(r.hooks)
 		log_line(r, fmt.tprintf("$ %s  (apply, on the terminal)\n", command))
 		code := interactive(r.hooks, {argv = argv})
