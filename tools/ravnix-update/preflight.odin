@@ -40,10 +40,25 @@ preflight :: proc(r: ^Runner, resuming: bool) -> bool {
 }
 
 git :: proc(dir: string, args: ..string) -> Cmd {
+	return program_in(dir, "git", ..args)
+}
+
+// program_in is the command program args, run in dir.
+program_in :: proc(dir, program: string, args: ..string) -> Cmd {
 	argv := make([]string, len(args) + 1, context.temp_allocator)
-	argv[0] = "git"
+	argv[0] = program
 	copy(argv[1:], args)
 	return {argv = argv, dir = dir}
+}
+
+// main_remote is the remote main tracks: branch.main.remote, or origin.
+main_remote :: proc(r: ^Runner, dir: string) -> string {
+	if res, ok := step_run(r, "find main's remote", git(dir, "config", "--get", "branch.main.remote")); ok {
+		if name := strings.trim_space(string(res.stdout)); name != "" {
+			return name
+		}
+	}
+	return "origin"
 }
 
 // check_local refuses a checkout off its branch or with a change to a
@@ -86,12 +101,7 @@ check_local :: proc(r: ^Runner, c: Checkout) -> bool {
 // bring_up fetches the checkout's remote, with the key line first, and
 // fast-forwards main. On a bump branch main is left alone.
 bring_up :: proc(r: ^Runner, c: Checkout) -> bool {
-	remote := "origin"
-	if res, ok := step_run(r, "find main's remote", git(c.path, "config", "--get", "branch.main.remote")); ok {
-		if name := strings.trim_space(string(res.stdout)); name != "" {
-			remote = name
-		}
-	}
+	remote := main_remote(r, c.path)
 	res, ok := step_run(r, "find the remote's URL", git(c.path, "remote", "get-url", remote))
 	if !ok {
 		stop(r, .Preflight, fmt.tprintf("the %s checkout %s has no remote %s", c.name, c.path, remote), res)

@@ -62,6 +62,17 @@ read_lock :: proc(data: []byte, allocator := context.allocator) -> (inputs: []Lo
 	return list[:], ""
 }
 
+// find_input is the input of that name in inputs; found is false when there
+// is none.
+find_input :: proc(inputs: []Locked_Input, name: string) -> (input: Locked_Input, found: bool) {
+	for i in inputs {
+		if i.name == name {
+			return i, true
+		}
+	}
+	return {}, false
+}
+
 // lock_diff lists the top-level inputs whose revision differs between the
 // two locks, sorted by name. An input only one lock has counts as moved,
 // from or to nothing. The error is "" when it is fine.

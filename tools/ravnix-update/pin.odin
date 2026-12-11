@@ -124,12 +124,8 @@ pin_subject :: proc(r: ^Runner) -> (subject, err: string) {
 	if lerr != "" {
 		return "", fmt.tprintf("cannot read the private flake.lock: %s", lerr)
 	}
-	rev := ""
-	for i in inputs {
-		if i.name == "ravnix" {
-			rev = i.rev
-		}
-	}
+	ravnix, _ := find_input(inputs, "ravnix")
+	rev := ravnix.rev
 	if rev == "" {
 		return "", "the private flake.lock has no ravnix input"
 	}

@@ -20,15 +20,18 @@ GATE_GRACE :: 10 * time.Minute
 GATE_POLL :: time.Minute
 
 gh :: proc(dir: string, args: ..string) -> Cmd {
-	argv := make([]string, len(args) + 1, context.temp_allocator)
-	argv[0] = "gh"
-	copy(argv[1:], args)
-	return {argv = argv, dir = dir}
+	return program_in(dir, "gh", ..args)
+}
+
+// short_sha is a commit as the gate's unit and the messages name it, twelve
+// characters.
+short_sha :: proc(sha: string) -> string {
+	return sha[:min(12, len(sha))]
 }
 
 // gate_unit is the user unit of the gate of sha, as pre-push names it.
 gate_unit :: proc(sha: string) -> string {
-	return fmt.tprintf("ravnix-gate-%s", sha[:min(12, len(sha))])
+	return fmt.tprintf("ravnix-gate-%s", short_sha(sha))
 }
 
 // keep_state saves the state, so a resume finds the push and the pull
@@ -66,7 +69,7 @@ merge_pr :: proc(r: ^Runner, dir, branch, host: string) -> bool {
 		stop(r, .Merge, fmt.tprintf("cannot read the tip of %s in %s", branch, dir), res)
 		return false
 	}
-	short := sha[:min(12, len(sha))]
+	short := short_sha(sha)
 
 	// A resume whose tip is pushed already does not push again; a fix
 	// committed since moves the tip, and then the new tip is pushed and
@@ -237,7 +240,7 @@ GATE_ENV :: [?]string{"PATH", "RAVNIX_CHECK_JOBS", "RAVNIX_CHECK_REMOTE", "XDG_C
 // to the checkout's own repository. A start that fails is said; the wait
 // goes on, and its timeout ends it.
 start_gate :: proc(r: ^Runner, dir, sha, unit: string) {
-	hwrite(r.hooks, fmt.tprintf("ravnix-update: no %s on %s 10 minutes after the push; starting the gate as %s\n", GATE_CONTEXT, sha[:min(12, len(sha))], unit))
+	hwrite(r.hooks, fmt.tprintf("ravnix-update: no %s on %s 10 minutes after the push; starting the gate as %s\n", GATE_CONTEXT, short_sha(sha), unit))
 	script, _ := filepath.join({dir, "scripts", "gate-run.sh"}, context.temp_allocator)
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, "systemd-run", "--user", "--quiet", "--collect", "--property=Type=exec", "--unit", unit)

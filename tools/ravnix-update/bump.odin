@@ -69,11 +69,9 @@ bump :: proc(r: ^Runner) -> bool {
 		return false
 	}
 	inputs, _ := read_lock(new_res.stdout)
-	nixpkgs := Locked_Input{rev = "unknown"}
-	for i in inputs {
-		if i.name == "nixpkgs" {
-			nixpkgs = i
-		}
+	nixpkgs, has_nixpkgs := find_input(inputs, "nixpkgs")
+	if !has_nixpkgs {
+		nixpkgs = {rev = "unknown"}
 	}
 	names := make([]string, len(changes), context.temp_allocator)
 	body := strings.builder_make(context.temp_allocator)

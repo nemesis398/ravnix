@@ -103,12 +103,7 @@ moved_inputs :: proc(r: ^Runner) -> []Input_Change {
 // remote_host is the SSH host of the checkout's main remote, "" when it is
 // not reached over SSH.
 remote_host :: proc(r: ^Runner, dir: string) -> string {
-	remote := "origin"
-	if res, ok := step_run(r, "find main's remote", git(dir, "config", "--get", "branch.main.remote")); ok {
-		if name := strings.trim_space(string(res.stdout)); name != "" {
-			remote = name
-		}
-	}
+	remote := main_remote(r, dir)
 	res, ok := step_run(r, "find the remote's URL", git(dir, "remote", "get-url", remote))
 	if !ok {
 		return ""
