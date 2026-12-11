@@ -25,8 +25,10 @@
 #   - a unit unsets DISABLE_TELEMETRY, DO_NOT_TRACK and
 #     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, so Claude Code takes a
 #     session a project starts, and keeps DISABLE_ERROR_REPORTING and
-#     DISABLE_AUTOUPDATER; in the VM, its process has no DISABLE_TELEMETRY
-#     while the user manager has it.
+#     DISABLE_AUTOUPDATER; in the VM, its process has none of the three
+#     while the user manager has them all, and a unit whose user or folder
+#     settings set one in their env (which beats the unit's unset) is
+#     skipped, and the journal names the file and the variable.
 #   - every unit's git goes through its own ssh wrapper (GIT_SSH_COMMAND),
 #     also a unit with no push remote; in the VM, against a fake forge (an
 #     sshd with git-shell that takes both deploy keys for both of its
@@ -259,6 +261,7 @@ let
         echo "agent:''${RBW_AGENT-unset}"
         echo "telemetry:''${DISABLE_TELEMETRY-unset}"
         echo "dnt:''${DO_NOT_TRACK-unset}"
+        echo "nonessential:''${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC-unset}"
         echo "errors:''${DISABLE_ERROR_REPORTING-unset}"
         if ${pkgs.coreutils}/bin/ls "$XDG_RUNTIME_DIR/rbw" >/dev/null 2>&1 || [ -e "$XDG_RUNTIME_DIR/rbw/socket" ]; then
           echo rbw:reached
@@ -441,9 +444,13 @@ let
       as_user("systemctl --user stop rbw-agent.service || true; rm -rf $XDG_RUNTIME_DIR/rbw")
 
       with subtest("a unit's process reaches no rbw, whether its directory came before the start or after"):
+          # The user manager gets the other two flag switches too, so the
+          # unit's unset of them is what the probe sees.
+          as_user("systemctl --user set-environment DO_NOT_TRACK=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
           for case in ("made after the start", "there before the start"):
               seen = probe("claude-remote-control.service", "work")
-              assert seen == ["ssh:unset", "agent:unset", "telemetry:unset", "dnt:unset", "errors:1", "rbw:hidden"], (case, seen)
+              assert seen == ["ssh:unset", "agent:unset", "telemetry:unset", "dnt:unset", "nonessential:unset", "errors:1", "rbw:hidden"], (case, seen)
+          as_user("systemctl --user unset-environment DO_NOT_TRACK CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
           # The user's own shell does reach it, so the probe can tell.
           assert as_user("ls $XDG_RUNTIME_DIR/rbw").split() == ["socket"]
           # And the user manager has the telemetry off, which the unit unsets.
@@ -455,6 +462,28 @@ let
           machine.fail("test -e " + HOME + "/rc-notes.log")
           journal = as_user("journalctl --user -u claude-remote-control-notes.service --no-pager -o cat", False)[1]
           assert "is the vault" in journal, journal
+
+      with subtest("a flag switch in the user's or the folder's settings, which beats the unit's unset, skips the unit and says why"):
+          # home-manager's merge has written the user's settings by now.
+          machine.wait_for_unit("home-manager-" + USER + ".service")
+          unit = "claude-remote-control-plain.service"
+          as_user("cp ~/.claude/settings.json ~/settings.bak && mkdir -p ~/plain/.claude")
+          for var, path in (("DO_NOT_TRACK", HOME + "/.claude/settings.json"),
+                            ("DISABLE_TELEMETRY", HOME + "/plain/.claude/settings.json"),
+                            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", HOME + "/plain/.claude/settings.local.json")):
+              as_user("python3 -c " + shlex.quote(
+                  "import json, os, sys\n"
+                  "p, v = sys.argv[1], sys.argv[2]\n"
+                  "d = json.load(open(p)) if os.path.exists(p) else {}\n"
+                  "d.setdefault('env', {})[v] = '1'\n"
+                  "json.dump(d, open(p, 'w'))") + " " + path + " " + var)
+              as_user("rm -f ~/go ~/rc-plain.log; systemctl --user restart " + unit)
+              assert as_user("systemctl --user is-active " + unit, False)[1].strip() == "inactive", (var, path)
+              machine.fail("test -e " + HOME + "/rc-plain.log")
+              journal = as_user("journalctl --user -u " + unit + " --no-pager -o cat", False)[1]
+              assert path + " sets " + var + " in its env" in journal, (var, path, journal)
+              as_user("cp ~/settings.bak ~/.claude/settings.json && rm -rf ~/plain/.claude && mkdir -p ~/plain/.claude")
+          as_user("mv ~/settings.bak ~/.claude/settings.json && rm -rf ~/plain/.claude")
 
       KEYS = HOME + "/.local/state/ravnix-deploy-keys"
       PUB = KEYS + "/.deploy-keys.pub"

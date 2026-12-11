@@ -166,9 +166,15 @@
 #     DO_NOT_TRACK set, Claude Code evaluates no feature flags and declines
 #     every session a claude.ai project starts on the host. The unit unsets
 #     both, and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which Claude Code
-#     names beside them as turning the flags off (2.1.345). The settings'
-#     env, which beats the unit's environment, does not set them.
-#     DISABLE_ERROR_REPORTING and DISABLE_AUTOUPDATER stay set.
+#     names beside them as turning the flags off (2.1.345). A settings'
+#     env beats the unit's environment, and ravnix's declared settings set
+#     none of the three; but a value the user puts into ~/.claude/settings.json
+#     (or a downstream flake declares there), or the folder's
+#     .claude/settings.json or settings.local.json env, still would, and
+#     the unit would decline every thread with nothing in the journal. So
+#     the unit's condition skips it when one of those files sets one, and
+#     names the file and the variable. DISABLE_ERROR_REPORTING and
+#     DISABLE_AUTOUPDATER stay set.
 #
 # Known gap (Task 4.3): a session started from the phone does not get the
 # tokens of ravnix.shell.secretEnv. They reach `claude` through the shell
@@ -242,8 +248,18 @@ in
     ]) entries;
 
     home-manager.users.${user} =
-      { ... }:
+      { config, ... }:
       let
+        userSettings = "${config.programs.claude-code.configDir}/settings.json";
+        # What turns Claude Code's feature flags off (the header).
+        flagSwitches = [
+          "DISABLE_TELEMETRY"
+          "DO_NOT_TRACK"
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+        ];
+        declaredSwitches = lib.filter (
+          v: (config.programs.claude-code.settings.env or { }) ? ${v}
+        ) flagSwitches;
         readyFor =
           e:
           pkgs.writeShellApplication {
@@ -284,6 +300,24 @@ in
                   exit 1
                 fi
               ''}
+              # A settings' env beats the unit's unset of the flag switches
+              # (the header), and Claude Code would then decline every
+              # thread a project starts, saying nothing here.
+              for settings in ${lib.escapeShellArg userSettings} "$dir/.claude/settings.json" "$dir/.claude/settings.local.json"; do
+                [ -f "$settings" ] || continue
+                status=0
+                found=$(jq -r --argjson names ${lib.escapeShellArg (builtins.toJSON flagSwitches)} \
+                  '[.env? // {} | objects | keys[] | select(IN($names[]))] | join(", ")' \
+                  "$settings" 2>/dev/null) || status=$?
+                if [ "$status" != 0 ]; then
+                  echo "$settings is not JSON (jq exit $status), so it cannot be told whether its env turns Claude Code's feature flags off; Remote Control does not start, and the file is as it was" >&2
+                  exit 1
+                fi
+                if [ -n "$found" ]; then
+                  echo "$settings sets $found in its env, which beats this unit's unset and turns Claude Code's feature flags off, so claude remote-control would decline every thread a claude.ai project starts here; take it out of that file's env, then start this unit" >&2
+                  exit 1
+                fi
+              done
               # The folder: claude remote-control refuses one it does not trust.
               status=0
               jq -e --arg a "$dir" --arg b "$physical" \
@@ -514,6 +548,11 @@ in
         };
       in
       {
+        # A downstream flake's declared switch: the condition would skip
+        # every unit, so say so at the switch already.
+        warnings =
+          lib.optional (declaredSwitches != [ ])
+            "programs.claude-code.settings.env sets ${lib.concatStringsSep ", " declaredSwitches}, which beats the Remote Control units' unset and turns Claude Code's feature flags off, so the units will not start (modules/workbench/remote-control.nix)";
         systemd.user.services =
           lib.listToAttrs (map unitFor entries)
           // lib.optionalAttrs (pushed != [ ]) {

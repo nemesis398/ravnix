@@ -39,15 +39,21 @@
 # started remotely on it: the version such sessions require cannot be
 # received while feature-flag evaluation is off"; 2.1.345). So
 # DISABLE_TELEMETRY is a session variable alone, in the shell and the user
-# manager, which every other claude still starts from, and each unit unsets
-# it. It stays out of the settings' env because Claude Code applies that
+# manager, and each unit unsets it; a claude started with neither of their
+# environments (cron, `env -i`) has telemetry on. It stays out of the
+# settings' env because Claude Code applies that
 # block to its own environment at the start, over what the process got: a
 # claude started with DISABLE_TELEMETRY unset, or set to 0, still has it as
 # the settings' 1 (seen in a hook's environment, 2.1.345), so a unit's
 # UnsetEnvironment could not undo it. The key ravnix wrote there before stays
 # in the mutable file through home-manager's merge (below), so the step
 # ravnixClaudeTelemetry takes it out, when it is still ravnix's "1"; another
-# value is the user's own and is kept. Error reports stay off in the units.
+# value is the user's own and is kept. It runs before reloadSystemd, so the
+# units restart onto the cleaned file, and not at all when the settings
+# declare DISABLE_TELEMETRY themselves (a downstream flake's choice, which
+# the step would otherwise take out after every merge wrote it back; the
+# Remote Control units then refuse to start and say why). Error reports
+# stay off in the units.
 #
 # Why the settings are mutable: Claude Code writes its own settings file,
 # from /config, the model picker and the permission prompts, and a store
@@ -176,15 +182,18 @@ in
     ''
   );
 
-  config.home.activation.ravnixClaudeTelemetry = lib.mkIf cfg.mutableSettings (
-    lib.hm.dag.entryAfter [ "claudeCodeSettings" ] ''
-      if [[ -v DRY_RUN ]]; then
-        echo ${lib.escapeShellArg "Would take ravnix's old DISABLE_TELEMETRY out of ${settingsFile}"}
-      else
-        ${dropTelemetry} ${lib.escapeShellArg settingsFile} ${builtins.storeDir}
-      fi
-    ''
-  );
+  config.home.activation.ravnixClaudeTelemetry =
+    lib.mkIf (cfg.mutableSettings && !(cfg.settings.env ? DISABLE_TELEMETRY))
+      (
+        # After the merge, and before the units restart (the header).
+        lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "claudeCodeSettings" ] ''
+          if [[ -v DRY_RUN ]]; then
+            echo ${lib.escapeShellArg "Would take ravnix's old DISABLE_TELEMETRY out of ${settingsFile}"}
+          else
+            ${dropTelemetry} ${lib.escapeShellArg settingsFile} ${builtins.storeDir}
+          fi
+        ''
+      );
 
   config.programs.claude-code = {
     enable = lib.mkDefault true;
