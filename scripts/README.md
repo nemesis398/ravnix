@@ -6,7 +6,7 @@ of each script.
 
 | Script | Does |
 | --- | --- |
-| `check.sh` | the gate: `--fast` (boundary check, style check with `tools/check-style`, built from the index and cached in the git directory, shellcheck) on every commit and stop, the full gate (adds the flake step, which checks what `nix flake check` did with a nix process per check, then `claude-code-verify` on the Claude Code download against Anthropic's live release manifest, remembering what it verified) before every push |
+| `check.sh` | the gate: `--fast` (boundary check, style check with `tools/check-style`, built from the index and cached in the git directory, shellcheck) on every commit and stop, the full gate (adds the flake step, which checks what `nix flake check` did with a nix process per check, then `claude-code-verify` on the Claude Code download against Anthropic's live release manifest, remembering what it verified) before a push to `main` and in the detached gate of a branch push |
 | `gate-run.sh` | the full gate of one pushed commit, which `pre-push` starts detached for a branch push: a clean worktree of the commit, the result posted to GitHub as the commit status `ravnix/gate` and sent to Matrix; [The detached gate](#the-detached-gate) below |
 | `check-public.sh` | the public-boundary check: no deny-list value in any file, file name or link target |
 | `lib/flake-outputs.nix` | what the flake step checks of the outputs other than the checks (packages, overlays, modules, templates), in one evaluation that reads no check; an output it does not know fails the step |
@@ -186,12 +186,20 @@ Findings that are not fixed, so nobody mistakes them for covered.
   all a forged line can do, since a reachable manifest is still checked
   live, and it is no larger than the user account itself, the gate's trust
   boundary: a program that can write the record can edit `check.sh` as well.
-- The full gate that `pre-push` runs for a push to `main` builds the flake's
-  checks from the work tree (the tracked files with their work-tree
-  contents, copied once when the flake step starts), not from exactly the
-  commits being pushed. The claude-code step reads the work tree again, on
-  its own. The detached gate of a branch push runs on a worktree of the
-  pushed commit and has neither gap.
+- The full gate that `check.sh` runs by hand builds the flake's checks from
+  the work tree (the tracked files with their work-tree contents, copied
+  once when the flake step starts), not from exactly one commit. The
+  claude-code step reads the work tree again, on its own. The gate of a push
+  runs `gate-run.sh` on a worktree of the pushed commit, for `main` and for
+  a branch alike, and has neither gap.
+- `git push --dry-run` runs pre-push as well, so a dry run of a branch push
+  starts a detached gate of a commit GitHub never gets: it waits about 10
+  minutes and then says on Matrix that the gate did not run. Stop it with
+  `systemctl --user stop ravnix-gate-SHORT`, or let it end.
+- A commit that GitHub makes itself, such as "Update branch" on a pull
+  request, never meets pre-push, so no gate runs for it and the merge stays
+  blocked. Fetch it and run its gate by hand: `git fetch`, then
+  `scripts/gate-run.sh SHA`.
 - `gate-run.sh` takes the GitHub repository from the URL pushed to when it is
   a `github.com` URL, and otherwise lets `gh` find it from the checkout's
   remotes, which fails with more than one GitHub remote and no
