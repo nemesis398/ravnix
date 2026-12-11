@@ -69,22 +69,26 @@ def unlock_runs(since):
 
 
 def tool_lines(since, missing=False):
-    """What the tool printed since the cursor: the lines from the unit's
-    cgroup, without systemd's note about a missing credential, which must be
-    there exactly when missing is set. It waits a few seconds first and
-    checks that the user manager ran the unlock once, so that a second run,
-    early or late, fails the test (the layout's wrapper once re-ran it)."""
+    """What the tool printed since the cursor, read as the option's
+    description says, by the unit's SyslogIdentifier=: journald takes it from
+    the stream the user manager opened, while _SYSTEMD_USER_UNIT comes from
+    the process's cgroup, which journald finds no more when the tool has
+    exited before it read the line. Systemd's note about a missing
+    credential, which the user manager logs with the unit's name in
+    USER_UNIT=, must be there exactly when missing is set. It waits a few
+    seconds first and checks that the user manager ran the unlock once, so
+    that a second run, early or late, fails the test (the layout's wrapper
+    once re-ran it)."""
     machine.sleep(5)
     runs = unlock_runs(since)
     assert runs == 1, f"the unlock ran {runs} times in one login"
-    out = machine.succeed(
-        f"journalctl --after-cursor={shlex.quote(since)} --no-pager -o cat "
-        f"_SYSTEMD_USER_UNIT=ravnix-keyring-unlock.service _UID={UID} || true"
-    )
+    after = f"--after-cursor={shlex.quote(since)} --no-pager -o cat"
+    out = as_user(f"journalctl --user -t ravnix-keyring-unlock {after}")
     lines = [l for l in out.splitlines() if l.strip()]
-    notes = [l for l in lines if l == SYSTEMD_NO_CREDENTIAL]
-    assert len(notes) == (1 if missing else 0), f"systemd's credential note: {lines}"
-    return [l for l in lines if l != SYSTEMD_NO_CREDENTIAL]
+    systemd = machine.succeed(f"journalctl {after} USER_UNIT=ravnix-keyring-unlock.service _UID={UID}")
+    notes = [l for l in systemd.splitlines() if l == SYSTEMD_NO_CREDENTIAL]
+    assert len(notes) == (1 if missing else 0), f"systemd's credential note: {systemd}"
+    return lines
 
 
 def setup(password):
@@ -175,6 +179,7 @@ lines = tool_lines(since)
 assert lines == ["ravnix-keyring-unlock: unlocked the login keyring"], f"the tool said: {lines}"
 
 # Helium's cookie key comes back without a prompt.
+
 got = as_user("timeout 10 secret-tool lookup application chromium </dev/null").strip()
 assert got == SECRET, "the cookie key did not come back"
 machine.fail("pgrep -f gcr-prompter")

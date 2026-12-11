@@ -126,6 +126,12 @@ in
         # Bounds the wait of the session and the login layout if the bus
         # does not answer; the tool itself gives up after 10 s.
         TimeoutStartSec = "15s";
+        # The tool's line carries this name, which journald takes from the
+        # stream the user manager opens, so `journalctl --user -t` always
+        # finds it. `-u` does not: the tool exits right after its line, and
+        # when journald reads the process's cgroup only after that, the line
+        # has no _SYSTEMD_USER_UNIT.
+        SyslogIdentifier = "ravnix-keyring-unlock";
         # No core dump with the password in it; the tool also makes itself
         # undumpable, which keeps ptrace and /proc/PID/mem out as well.
         LimitCORE = 0;

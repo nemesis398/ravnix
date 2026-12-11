@@ -225,7 +225,7 @@ in
         unlock the keyring; when the credential no longer decrypts, the
         service fails with systemd's decryption error, and
         `systemctl --user --failed` lists it. Read what it did with
-        `journalctl --user -u ravnix-keyring-unlock`.
+        `journalctl --user -t ravnix-keyring-unlock`.
 
         The manual way, without the setup command: change the keyring's
         password to one of its own yourself, then store it with these lines.
