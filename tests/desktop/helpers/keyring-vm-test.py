@@ -110,9 +110,32 @@ def setup(password):
     )
 
 
+def one_keyring_daemon():
+    """The session has one gnome-keyring-daemon, the one PAM started, and it
+    owns the Secret Service: ravnix-keyring-secrets.service initialized it,
+    and nothing started the Secret Service through D-Bus, whose service file
+    runs a second daemon that sleeps beside PAM's until the logout."""
+    as_user("systemctl --user is-active ravnix-keyring-secrets.service")
+    daemons = machine.succeed(f"pgrep -u {USER} -a -f '[b]in/gnome-keyring-daemon' || true").strip().splitlines()
+    activated = as_user(
+        "systemctl --user list-units --all --plain --no-legend 'dbus-*org.freedesktop.secrets*'"
+    ).strip()
+    pid = as_user(
+        "busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus "
+        "GetConnectionUnixProcessID s org.freedesktop.secrets"
+    ).split()[1]
+    owner = machine.succeed(f"tr '\\0' ' ' < /proc/{pid}/cmdline")
+    if len(daemons) != 1 or activated or "--login" not in owner:
+        diagnose("the keyring daemons")
+    assert len(daemons) == 1, f"gnome-keyring-daemon runs {len(daemons)} times: {daemons}"
+    assert not activated, f"the Secret Service was started through D-Bus: {activated}"
+    assert "--login" in owner, f"the Secret Service is {owner}"
+
+
 def login():
     """Log in through greetd's initial session, without a password, and
-    wait until the session's keyring step has run and Helium is up."""
+    wait until the session's keyring step has run and Helium is up, with
+    one keyring daemon."""
     machine.succeed("rm -f /run/greetd.run")
     machine.systemctl("restart greetd")
     wait_for("Sway", lambda: machine.execute(f"pgrep -u {USER} -x sway")[0] == 0)
@@ -121,6 +144,7 @@ def login():
         lambda: as_user("systemctl --user is-active ravnix-keyring.target", check=False)[0] == 0,
     )
     wait_for("Helium", lambda: machine.execute(f"pgrep -u {USER} -f '/share/helium/helium'")[0] == 0)
+    one_keyring_daemon()
 
 
 def logout():
