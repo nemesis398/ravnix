@@ -1,0 +1,105 @@
+// Step 6: pin the private flake on the merged ravnix.
+package ravnix_update_tests
+
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import ru ".."
+
+PIN_REV :: "1234567890abcdef1234567890abcdef12345678"
+PIN_SUBJECT :: "chore(flake): pin ravnix 1234567, nixpkgs, home-manager, disko and catppuccin of 2027-01-15"
+BASE :: "base0000000000000000000000000000000000000"
+
+pin_env :: proc(t: ^testing.T) -> ^Env {
+	e := env_make(t)
+	e.r.cfg.inputs = INPUTS[:]
+	e.r.state.step = .Pin
+	e.r.state.branch = ""
+	w := e.w
+	answer_at(w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
+	answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
+	answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no", 0, " M flake.lock\n")
+	answer_at(w, PRIVATE, "git show :flake.lock", 0, fmt.aprintf(`{{"nodes":{{"root":{{"inputs":{{"ravnix":"ravnix"}}}},"ravnix":{{"locked":{{"lastModified":1765324800,"rev":"%s","type":"github"}}}}}},"root":"root","version":7}}`, PIN_REV, allocator = e.a))
+	// The key is not held, so a line comes before each touch.
+	answer_at(w, "", "ssh -O check forge.example", 255, "")
+	return e
+}
+
+@(test)
+pin_updates_builds_commits_pushes :: proc(t: ^testing.T) {
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	append(&e.w.lines, "", "")
+	testing.expect(t, ru.pin(&e.r))
+	update := index_of(e.w, PRIVATE, "nix flake update ravnix")
+	build_huginn := index_of(e.w, PRIVATE, "nix build --no-link .#nixosConfigurations.huginn.config.system.build.toplevel")
+	build_muninn := index_of(e.w, PRIVATE, "nix build --no-link .#nixosConfigurations.muninn.config.system.build.toplevel")
+	commit := index_of(e.w, PRIVATE, "git commit -m " + PIN_SUBJECT)
+	push := index_of(e.w, PRIVATE, "git push origin main")
+	testing.expect(t, update >= 0 && update < build_huginn && build_huginn < build_muninn && build_muninn < commit && commit < push)
+	testing.expect_value(t, count(e.w, "git push"), 1)
+	testing.expect_value(t, count(e.w, "git reset"), 0)
+	// No build carries an override: the pin locks the merged ravnix.
+	for c in e.w.calls {
+		testing.expect(t, !strings.contains(c, "--override-input"), c)
+	}
+	testing.expect(t, strings.contains(output(e.w), "Next: push of the pin on forge.example, touch the key when it blinks"))
+	testing.expect_value(t, len(e.w.lines), 0)
+}
+
+@(test)
+pin_nothing_to_pin :: proc(t: ^testing.T) {
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, PRIVATE, "git status --porcelain --untracked-files=no", 0, "")
+	append(&e.w.lines, "")
+	testing.expect(t, ru.pin(&e.r))
+	testing.expect_value(t, count(e.w, "git commit"), 0)
+	testing.expect_value(t, count(e.w, "git push"), 0)
+	testing.expect_value(t, count(e.w, "nix build"), 0)
+	testing.expect(t, strings.contains(output(e.w), "already pins"))
+}
+
+// refuse_first_push makes the first push fail as a remote does that has
+// moved on, and sets what the pin commit looks like to the checks.
+refuse_push :: proc(e: ^Env, ours: bool) {
+	w := e.w
+	answer_at(w, PRIVATE, "git push origin main", 1, "", " ! [rejected]        main -> main (fetch first)\n")
+	subject := PIN_SUBJECT if ours else "fix(huginn): something Claude did"
+	parent := BASE if ours else "other00000000000000000000000000000000000"
+	answer_at(w, PRIVATE, "git log -1 --format=%s%n%P", 0, fmt.aprintf("%s\n%s\n", subject, parent, allocator = e.a))
+}
+
+@(test)
+pin_retries_once_after_non_fast_forward :: proc(t: ^testing.T) {
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	refuse_push(e, true)
+	append(&e.w.lines, "", "", "", "", "")
+	// The fake refuses every push, so the second refusal is the stop.
+	testing.expect(t, !ru.pin(&e.r))
+	testing.expect_value(t, count(e.w, "git push"), 2)
+	testing.expect_value(t, count(e.w, "git reset --hard origin/main"), 1)
+	testing.expect_value(t, count(e.w, "git commit -m " + PIN_SUBJECT), 2)
+	reset := index_of(e.w, PRIVATE, "git reset --hard origin/main")
+	fetch := index_of(e.w, PRIVATE, "git fetch origin")
+	ff := index_of(e.w, PRIVATE, "git merge --ff-only origin/main")
+	testing.expect(t, index_of(e.w, PRIVATE, "git push") < reset && reset < fetch && fetch < ff)
+	testing.expect_value(t, e.r.state.step, ru.Step.Pin)
+}
+
+@(test)
+pin_never_resets_a_foreign_commit :: proc(t: ^testing.T) {
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	refuse_push(e, false)
+	append(&e.w.lines, "", "", "n")
+	testing.expect(t, !ru.pin(&e.r))
+	testing.expect_value(t, count(e.w, "git reset"), 0)
+	testing.expect_value(t, count(e.w, "git push"), 1)
+	testing.expect(t, strings.contains(output(e.w), "not the pin commit"))
+}
