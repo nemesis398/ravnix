@@ -88,6 +88,18 @@ let
       );
     in
     if m == null then "" else lib.head m;
+  # A constant of the tool in whole seconds, from its source, or null.
+  toolSeconds =
+    constant:
+    let
+      m = builtins.match ".*\n${constant} :: ([0-9]+) [*] time[.]Second\n.*" (
+        builtins.readFile ../../tools/ravnix-keyring-unlock/main.odin
+      );
+    in
+    if m == null then null else lib.toInt (lib.head m);
+  # The budget of each phase, and the wait for the Secret Service's name.
+  toolTimeout = toolSeconds "TIMEOUT";
+  toolNameWait = toolSeconds "NAME_WAIT";
   # The variable the wrapper sets and the tool reads, from the source too.
   itemVariable = "RAVNIX_KEYRING_RBW_ITEM";
   toolReadsItem = lib.hasInfix ''os.get_env("${itemVariable}"'' (
@@ -162,6 +174,16 @@ let
       ++ lib.optional (
         sc.LoadCredentialEncrypted or "" != credential
       ) "${name}: the service does not load the credential ${credential} by name"
+      # The wait for the name and one call that hangs after it fit; the
+      # worst case of every phase at its limit does not (keyring.nix).
+      ++ lib.optional (
+        toolTimeout == null || toolNameWait == null
+      ) "${name}: TIMEOUT or NAME_WAIT in the tool's main.odin is no longer whole seconds"
+      ++ lib.optional (
+        toolTimeout != null
+        && toolNameWait != null
+        && seconds (sc.TimeoutStartSec or 90) < toolNameWait + toolTimeout
+      ) "${name}: the service's start timeout ${toString (sc.TimeoutStartSec or 90)} is shorter than the tool's wait of ${toString toolNameWait} s and one call of ${toString toolTimeout} s"
       # Active after its run, the service would keep the decrypted password
       # in its credentials directory for the whole session.
       ++ lib.optional (

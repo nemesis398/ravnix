@@ -160,9 +160,15 @@ in
           LoadCredentialEncrypted = "ravnix-keyring-login";
           # With the 10 s of ravnix-keyring-secrets.service before it, this
           # bounds the wait of the session and the login layout if the bus
-          # does not answer: the tool gives up on a call after 10 s, and waits
-          # at most 10 s for the Secret Service's name before the call that
-          # starts it.
+          # does not answer. It holds the tool's wait of 10 s for the Secret
+          # Service's name (NAME_WAIT) and one call after it that gets no
+          # answer for 10 s (TIMEOUT), which the eval stage checks against
+          # the tool's source. It does not hold the worst case: each phase
+          # has 10 s of its own (connecting, each ask of the wait, the calls
+          # after it), so a bus that answers just in time in every phase, an
+          # ask begun just before the wait ends and the credential's
+          # decryption add up to 40 s and more. systemd then kills the tool:
+          # the keyring stays locked and nothing leaks.
           TimeoutStartSec = "25s";
           # The tool's line carries this name, which journald takes from the
           # stream the user manager opens, so `journalctl --user -t` always
