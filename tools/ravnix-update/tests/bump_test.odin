@@ -243,3 +243,46 @@ build_announces_private_host_key :: proc(t: ^testing.T) {
 	testing.expect(t, ssh >= 0 && ssh < first_nix)
 	testing.expect_value(t, count(e.w, "ssh"), 1)
 }
+
+@(test)
+bump_subject_names_nixpkgs_only_when_it_moved :: proc(t: ^testing.T) {
+	e := bump_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, RAVNIX, "git show HEAD:flake.lock", 0, old_lock())
+	answer_at(e.w, RAVNIX, "git show :flake.lock", 0, disko_only_lock())
+	testing.expect(t, ru.bump(&e.r))
+	testing.expect_value(t, count_in(e.w, RAVNIX, "git commit -m build(flake): bump disko -m "), 1)
+	testing.expect_value(t, count(e.w, "nixpkgs bbbbbbb"), 0)
+}
+
+// disko_only_lock is old_lock with disko moved and nothing else.
+disko_only_lock :: proc() -> string {
+	return lock_json("aaaaaaa1111111111111111111111111111111aa", "fffffff2222222222222222222222222222222ff", "ccccccc", "eeeeeee", DAY_OLD, DAY_NEW)
+}
+
+@(test)
+baselines_text_without_a_nixpkgs_move :: proc(t: ^testing.T) {
+	// The branch moved disko only.
+	e := bump_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, RAVNIX, "git show HEAD:flake.lock", 0, disko_only_lock())
+	answer_at(e.w, RAVNIX, "nix eval .#checks.x86_64-linux --apply builtins.attrNames --json", 0, `["energy-bench"]`)
+	answer_at(e.w, RAVNIX, "nix build --no-link --print-out-paths .#checks.x86_64-linux.energy-bench.measure", 0, "/nix/store/m-energy\n")
+	answer_at(e.w, RAVNIX, "git status --porcelain --untracked-files=no", 0, " M tools/energy/bench/baseline.json\n")
+	testing.expect(t, ru.record_baselines(&e.r))
+	testing.expect_value(t, count_in(e.w, RAVNIX, "git commit -m perf(tools): record the moved baselines -m "), 1)
+	testing.expect_value(t, count(e.w, "nixpkgs"), 0)
+
+	// With nixpkgs moved both stay as they are.
+	f := bump_env(t)
+	defer env_destroy(f)
+	context.allocator = f.a
+	answer_at(f.w, RAVNIX, "git show HEAD:flake.lock", 0, new_lock())
+	answer_at(f.w, RAVNIX, "nix eval .#checks.x86_64-linux --apply builtins.attrNames --json", 0, `["energy-bench"]`)
+	answer_at(f.w, RAVNIX, "nix build --no-link --print-out-paths .#checks.x86_64-linux.energy-bench.measure", 0, "/nix/store/m-energy\n")
+	answer_at(f.w, RAVNIX, "git status --porcelain --untracked-files=no", 0, " M tools/energy/bench/baseline.json\n")
+	testing.expect(t, ru.record_baselines(&f.r))
+	testing.expect_value(t, count_in(f.w, RAVNIX, "git commit -m perf(tools): record the baselines on the bumped nixpkgs -m The bumped nixpkgs moved the callgrind counts of energy"), 1)
+}

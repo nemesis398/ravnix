@@ -50,6 +50,7 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		kernel := ref(private, host, "boot.kernelPackages.kernel.version")
 		hardware := ref(private, host, "hardware")
 
+		progress_text(r, fmt.tprintf("%s: comparing versions", host))
 		old_path := ""
 		if res, eok := step_run(r, fmt.tprintf("evaluate the old %s", host), {argv = {"nix", "eval", "--raw", toplevel}, dir = private}); eok {
 			old_path = strings.clone(strings.trim_space(string(res.stdout)))
@@ -62,6 +63,7 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		h.old_nvidia = eval_text(r, {"nix", "eval", "--raw", hardware, "--apply", NVIDIA_VERSION}, private)
 		h.new_nvidia = eval_text(r, {"nix", "eval", "--raw", "--override-input", "ravnix", override, hardware, "--apply", NVIDIA_VERSION}, private)
 
+		progress_text(r, fmt.tprintf("%s: building", host))
 		res, bok := step_run(r, fmt.tprintf("build %s", host), {argv = {"nix", "build", "--no-link", "--print-out-paths", "--override-input", "ravnix", override, toplevel}, dir = private})
 		new_path := strings.trim_space(string(res.stdout))
 		if !bok || new_path == "" {
@@ -70,6 +72,7 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		}
 		new_path = strings.clone(new_path)
 		if h.old_on_machine {
+			progress_text(r, fmt.tprintf("%s: comparing the closures", host))
 			// The whole difference goes to the log; the summary keeps the sum.
 			if dres, dok := step_run(r, fmt.tprintf("compare the closures of %s", host), {argv = {"nix", "store", "diff-closures", old_path, new_path}, dir = private}); dok {
 				h.closure = closure_change(string(dres.stdout))
@@ -80,6 +83,7 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		append(&hosts, h)
 	}
 	s.hosts = hosts[:]
+	progress_end(r, fmt.tprintf("%s build", and_list(r.cfg.hosts)))
 	return s, true
 }
 

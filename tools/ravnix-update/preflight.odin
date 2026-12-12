@@ -67,6 +67,7 @@ main_remote :: proc(r: ^Runner, dir: string) -> string {
 // check_local refuses a checkout off its branch or with a change to a
 // tracked file. Untracked files are fine.
 check_local :: proc(r: ^Runner, c: Checkout) -> bool {
+	progress_text(r, fmt.tprintf("checking %s", c.name))
 	res, ok := step_run(r, "find the branch", git(c.path, "symbolic-ref", "--short", "HEAD"))
 	if !ok {
 		stop(r, .Preflight, fmt.tprintf("the %s checkout %s is on no branch, it must be on %s", c.name, c.path, c.branch), res)
@@ -104,6 +105,7 @@ check_local :: proc(r: ^Runner, c: Checkout) -> bool {
 // bring_up fetches the checkout's remote, with the key line first, and
 // fast-forwards main. On a bump branch main is left alone.
 bring_up :: proc(r: ^Runner, c: Checkout) -> bool {
+	progress_text(r, fmt.tprintf("fetching %s", c.name))
 	remote := main_remote(r, c.path)
 	res, ok := step_run(r, "find the remote's URL", git(c.path, "remote", "get-url", remote))
 	if !ok {

@@ -7,7 +7,9 @@ import "core:testing"
 import ru ".."
 
 PIN_REV :: "1234567890abcdef1234567890abcdef12345678"
-PIN_SUBJECT :: "chore(flake): pin ravnix 1234567, nixpkgs, home-manager, disko and catppuccin of 2027-01-15"
+// No lock to compare in the fakes: the subject names no input.
+PIN_SUBJECT :: "chore(flake): pin ravnix 1234567 of 2027-01-15"
+OLD_PIN_REV :: "0123456789abcdef0123456789abcdef01234567"
 BASE :: "base0000000000000000000000000000000000000"
 
 pin_env :: proc(t: ^testing.T) -> ^Env {
@@ -150,4 +152,44 @@ pin_second_push_goes_through :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(e.w, "git reset --keep origin/main"), 1)
 	testing.expect_value(t, count(e.w, "git commit -m " + PIN_SUBJECT), 2)
 	testing.expect(t, !strings.contains(output(e.w), "stopped"))
+}
+
+// pin_lock is the private flake.lock that pins ravnix at rev.
+pin_lock :: proc(rev: string) -> string {
+	return fmt.aprintf(`{{"nodes":{{"root":{{"inputs":{{"ravnix":"ravnix"}}}},"ravnix":{{"locked":{{"lastModified":1765324800,"rev":"%s","type":"github"}}}}}},"root":"root","version":7}}`, rev)
+}
+
+@(test)
+pin_subject_names_moved_inputs_only :: proc(t: ^testing.T) {
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	append(&e.w.lines, "", "")
+	answer_at(e.w, PRIVATE, "git show HEAD:flake.lock", 0, pin_lock(OLD_PIN_REV))
+	answer_at(e.w, RAVNIX, "git show " + OLD_PIN_REV + ":flake.lock", 0, old_lock())
+	answer_at(e.w, RAVNIX, "git show " + PIN_REV + ":flake.lock", 0, disko_only_lock())
+	testing.expect(t, ru.pin(&e.r))
+	testing.expect_value(t, count_in(e.w, PRIVATE, "git commit -m chore(flake): pin ravnix 1234567, disko of 2027-01-15"), 1)
+
+	// Both locks the same: no input is named.
+	f := pin_env(t)
+	defer env_destroy(f)
+	context.allocator = f.a
+	append(&f.w.lines, "", "")
+	answer_at(f.w, PRIVATE, "git show HEAD:flake.lock", 0, pin_lock(OLD_PIN_REV))
+	answer_at(f.w, RAVNIX, "git show " + OLD_PIN_REV + ":flake.lock", 0, old_lock())
+	answer_at(f.w, RAVNIX, "git show " + PIN_REV + ":flake.lock", 0, old_lock())
+	testing.expect(t, ru.pin(&f.r))
+	testing.expect_value(t, count_in(f.w, PRIVATE, "git commit -m chore(flake): pin ravnix 1234567 of 2027-01-15"), 1)
+
+	// A revision that is not in the checkout: no input is named.
+	g := pin_env(t)
+	defer env_destroy(g)
+	context.allocator = g.a
+	append(&g.w.lines, "", "")
+	answer_at(g.w, PRIVATE, "git show HEAD:flake.lock", 0, pin_lock(OLD_PIN_REV))
+	answer_at(g.w, RAVNIX, "git show " + OLD_PIN_REV + ":flake.lock", 128, "", "fatal: bad object\n")
+	answer_at(g.w, RAVNIX, "git show " + PIN_REV + ":flake.lock", 0, old_lock())
+	testing.expect(t, ru.pin(&g.r))
+	testing.expect_value(t, count_in(g.w, PRIVATE, "git commit -m chore(flake): pin ravnix 1234567 of 2027-01-15"), 1)
 }

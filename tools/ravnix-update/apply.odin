@@ -71,9 +71,11 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	if resuming {
 		say(&r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
 	}
+	progress_begin(&r, .Preflight, "checking ravnix")
 	if !preflight(&r, resuming) {
 		return EXIT_STOP
 	}
+	progress_end(&r, "both checkouts clean, main up to date")
 	switch {
 	case r.state.step == .Preflight:
 		r.state.step = .Bump
@@ -84,6 +86,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	for {
 		cur := r.state.step
 		ok := false
+		begin_step(&r, cur)
 		switch cur {
 		case .Preflight:
 			ok = true
@@ -101,6 +104,9 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 			}
 		case .Merge:
 			ok = merge(&r)
+			if ok {
+				progress_end(&r, "pull request merged")
+			}
 		case .Pin:
 			ok = pin(&r)
 		case .Ask:
@@ -121,6 +127,24 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 			r.state.step = Step(int(cur) + 1)
 		}
 		keep_state(&r)
+	}
+}
+
+// begin_step starts the line of step with what it does first. The question
+// has none.
+begin_step :: proc(r: ^Runner, step: Step) {
+	switch step {
+	case .Preflight, .Ask:
+	case .Bump:
+		progress_begin(r, step, fmt.tprintf("updating %s", and_list(r.cfg.inputs)))
+	case .Baselines:
+		progress_begin(r, step, "listing the benches")
+	case .Build:
+		progress_begin(r, step, "comparing versions")
+	case .Merge:
+		progress_begin(r, step, "pushing the branch")
+	case .Pin:
+		progress_begin(r, step, "updating the ravnix pin")
 	}
 }
 
