@@ -1,0 +1,14 @@
+{
+  "org.nixos.bootspec.v1": {
+    "init": "/nix/store/system-42/init",
+    "initrd": "/nix/store/initrd-linux-7.2.9/initrd",
+    "kernel": "/nix/store/linux-7.2.9/bzImage",
+    "kernelParams": [
+      "loglevel=3"
+    ],
+    "label": "NixOS 27.05 (Linux 7.2.9)",
+    "system": "x86_64-linux",
+    "toplevel": "/nix/store/system-42"
+  },
+  "org.nixos.specialisation.v1": {}
+}

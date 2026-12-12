@@ -1,0 +1,98 @@
+# ravnix-generations
+
+Makes the boot menu one a person can choose from: it names the entries by
+date, change, kernel and days worked, and decides which systems stay in it.
+`modules/common/generations.nix` runs it on every host that starts with
+systemd-boot.
+
+```
+alpha                 12 Dec 15:52  Bluetooth fix            Linux 7.3.8
+alpha, before         12 Dec 14:28  Allow window asks again  Linux 7.3.8
+alpha, worked 6 days   6 Dec 19:55  NAS folders in Thunar    Linux 7.2.9
+```
+
+```sh
+ravnix-generations note TEXT [--esp DIR] [--host NAME]
+ravnix-generations worked
+ravnix-generations titles [--esp DIR] [--host NAME]
+ravnix-generations prune [--dry-run]
+```
+
+All of it runs as root, except `prune --dry-run`, which anyone may run. The
+exit code is 0 when it is done, 1 when something failed, with the reason on
+standard error, and 2 for wrong arguments.
+
+- **`note`** stores what changed in the running system, then sets the titles.
+- **`worked`** adds an hour to the booted system. A system that was only
+  switched to has not proven that it starts, so it gets none.
+- **`titles`** rewrites the `title` line of the entries in
+  `DIR/loader/entries`, and nothing else.
+- **`prune`** deletes the generations that do not stay, through `nix-env`
+  from `PATH`, and prints what stays and why, and what goes. The menu follows
+  only when the boot loader is installed again, which the module's unit does
+  next.
+
+`--esp` is `/boot` by default, `--host` the machine's host name. `--root DIR`
+puts a directory in place of `/` for all of it (the profile, the systems,
+`/run`, the state, and `/boot` unless `--esp` is given); the tests and the
+bench use it.
+
+## The title
+
+The host alone is the system that the `system` profile points to; every other
+one is `, before`. From 24 hours on, either says `, worked N days` instead.
+The date is that of the generation's link, in local time. The change is cut to
+40 characters. The kernel is the one that the label in the system's
+`boot.json` names. Columns are as wide as their widest text, in characters,
+and what is not known is left blank.
+
+An entry is rewritten only when its name is `nixos-*.conf`, it has one
+`title` and one `version`, that generation exists, and its `init=` is that
+generation's. So specialisations, other profiles and other systems keep their
+entries byte for byte. The new file is written next to the old one, synced and
+renamed over it, so an entry is whole whenever the power goes. NixOS's builder
+finds an entry again by its file's name, which does not change, and so leaves
+the new title alone.
+
+## What stays
+
+- the system the profile points to, the running one and the booted one;
+- the newest four;
+- of each of the last four weeks, counted back from now, the one with the
+  most hours, and at a tie the newest.
+
+A system that is several generations counts once, as its newest, or as the one
+that the profile points to. `prune` deletes nothing when the state is broken,
+or when it cannot tell what is running or booted.
+
+## The state
+
+`/var/lib/ravnix/generations.json`, by store path, because one system can be
+several generations:
+
+```json
+{"systems": {"/nix/store/…": {"note": "Bluetooth fix", "hours": 31}}}
+```
+
+Without the file, `titles` does nothing. When it is empty or broken, `titles`
+and `prune` touch nothing and fail, and the next `note` or `worked` moves it
+aside to `generations.json.broken` and starts a new one.
+
+## Known gaps
+
+- After a broken state, the hours of every system start at 0 again. The next
+  prune then keeps the newest system of each week, not the one that worked
+  longest; the old numbers are in `generations.json.broken`.
+- `worked` does not rewrite the menu, so `worked N days` is as old as the last
+  switch, note or prune.
+- Between the prune and the new menu, entries of deleted generations are still
+  in the menu. They start, since nothing is collected before the new menu is
+  written, unless another collection runs in those seconds, or Nix's own one
+  for a disk that is nearly full (`min-free`).
+- After a rollback the menu can hold up to eleven systems: the profile's, the
+  running and the booted one can all be older than the newest four.
+- A `note` run by hand looks for the entries in `/boot`. A host whose entries
+  are elsewhere needs `--esp`.
+- With boot counting (`boot.loader.systemd-boot.bootCounting`) the builder
+  compares an entry's content with the hash in its name, so a changed title
+  would reset the counter at every switch. The module stays off there.
