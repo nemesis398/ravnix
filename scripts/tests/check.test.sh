@@ -1806,6 +1806,49 @@ two_jobs_report_the_first_failing_check_in_order() {
 	expect_err "2 of 3 checks failed"
 }
 
+# The gate says how far it is: a line when a check starts and when it has a
+# result, whose evaluation failing or building counts alike.
+
+the_full_gate_says_how_far_it_is() {
+	new_repo
+	checks_named alpha beta gamma
+	gate
+	expect_status 0
+	local want got
+	want="$(printf '%s\n' 'check.sh: progress 0 of 3, running alpha' 'check.sh: progress 1 of 3' \
+		'check.sh: progress 1 of 3, running beta' 'check.sh: progress 2 of 3' \
+		'check.sh: progress 2 of 3, running gamma' 'check.sh: progress 3 of 3')"
+	got="$(grep '^check.sh: progress ' <<<"$out" || true)"
+	[[ "$got" == "$want" ]] || {
+		printf '  expected the progress lines:\n%s\n  got:\n%s\n' "$want" "$got"
+		return 1
+	}
+}
+
+progress_names_every_running_check() {
+	new_repo
+	checks_named alpha beta gamma
+	printf '2\n' >"$bin/build.barrier"
+	capture in_repo env PATH="$bin:$PATH" TMPDIR="$tmp" XDG_STATE_HOME="$state" RAVNIX_CHECK_JOBS=2 scripts/check.sh
+	expect_status 0
+	expect_out "check.sh: progress 0 of 3, running alpha beta"
+	expect_out "check.sh: progress 3 of 3"
+}
+
+a_failed_check_counts_as_done() {
+	new_repo
+	checks_named alpha beta gamma
+	fail_check 7 "$(check_of beta)"
+	gate
+	expect_status 7
+	[[ "$(grep '^check.sh: progress ' <<<"$out" | tail -n 1)" == "check.sh: progress 3 of 3" ]] || {
+		echo "  the last progress line is not '3 of 3': $out"
+		return 1
+	}
+	expect_err "1 of 3 checks failed"
+	expect_err "  beta (exit 7)"
+}
+
 three_jobs_build_three_checks_at_a_time_and_never_more() {
 	new_repo
 	checks_named alpha beta gamma delta epsilon zeta
@@ -2528,6 +2571,9 @@ tests=(
 	with_ram_for_one_check_one_builds_at_a_time
 	two_jobs_build_two_checks_at_a_time_and_never_more
 	two_jobs_report_the_first_failing_check_in_order
+	the_full_gate_says_how_far_it_is
+	progress_names_every_running_check
+	a_failed_check_counts_as_done
 	three_jobs_build_three_checks_at_a_time_and_never_more
 	an_interrupted_gate_stops_the_builds_it_started
 	an_interrupted_gate_stops_in_the_default_mode_too

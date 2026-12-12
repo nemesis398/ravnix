@@ -43,6 +43,7 @@ cp a.md "$c/seen-a.md"
 end=$((SECONDS + 30))
 while [[ -e "$c/hold" ]] && ((SECONDS < end)); do sleep 0.05; done
 rm -f "$c/running"
+[[ ! -e "$c/progress-output" ]] || cat "$c/progress-output"
 printf "end %s\n" "$sha" >>"$c/gate.log"
 if [[ -e "$c/fail" ]]; then
 	[[ ! -e "$c/fail-output" ]] || cat "$c/fail-output" >&2
@@ -266,6 +267,26 @@ a_failing_gate_posts_failure_naming_the_failed_checks() {
 	expect_desc "$sha" failure "flake: vm-login, tool-bench"
 	expect_notified_once "failed" "${sha:0:12}" "vm-login, tool-bench"
 	expect_worktree_removed "$sha"
+}
+
+progress_lines_are_not_failures() {
+	new_repo
+	local sha plain with
+	sha="$(head_sha)"
+	printf '%s\n' 'flake: building' 'check.sh: 2 of 9 checks failed:' '  vm-login (exit 1)' \
+		'  tool-bench (exit 100)' '' 'check.sh: flake failed (exit 1)' >"$ctl/fail-output"
+	printf '1\n' >"$ctl/fail"
+	gate_run "$sha"
+	plain="$(desc_of "$sha" failure)"
+	printf '%s\n' 'check.sh: progress 0 of 9, running vm-login tool-bench' 'check.sh: progress 8 of 9' \
+		'check.sh: progress 9 of 9' >"$ctl/progress-output"
+	gate_run "$sha"
+	with="$(desc_of "$sha" failure)"
+	expect_status 1
+	[[ "$plain" == *"flake: vm-login, tool-bench"* && "${plain#*flake: }" == "${with#*flake: }" ]] || {
+		printf '  expected the same description with progress lines:\n  %s\n  %s\n' "$plain" "$with"
+		return 1
+	}
 }
 
 a_failed_step_without_checks_is_named() {
@@ -826,6 +847,7 @@ the_local_mode_posts_nothing_and_waits_for_no_commit() {
 tests=(
 	a_passing_gate_posts_pending_then_success
 	a_failing_gate_posts_failure_naming_the_failed_checks
+	progress_lines_are_not_failures
 	a_failed_step_without_checks_is_named
 	the_description_fits_in_140_characters
 	the_gate_runs_on_the_pushed_commit_in_a_clean_worktree
