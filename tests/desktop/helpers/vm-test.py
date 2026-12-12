@@ -309,8 +309,9 @@ cycle(32, "the full bar again")
 wait_for("one Waybar again", lambda: waybars() == 1)
 
 # ── the bar's colors on a real screen ─────────────────────────────────────────
-swaymsg("exec", "grim /tmp/screen.png")
-machine.wait_for_file("/tmp/screen.png")
+# Not through Sway's exec, which returns at once: the file is there before grim
+# has written all of it, and a copy of it is cut short.
+as_user("grim /tmp/screen.png")
 machine.copy_from_machine("/tmp/screen.png", "")
 pixels = Counter(png_pixels(machine.out_dir / "screen.png"))
 mantle = rgb(MANTLE)
