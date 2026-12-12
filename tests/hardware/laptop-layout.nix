@@ -64,7 +64,6 @@ let
     # With it, one filter holds the keyboard, and it is kanata.
     ++ check (!colemak.systemd.services.copilot-key-super.enable) "copilot-key-super runs beside kanata"
     ++ check (lib.hasPrefix (builtins.unsafeDiscardStringContext (lib.getExe pkgs.kanata) + " ") exec) "laptop-layout runs ${exec}, not nixpkgs' kanata"
-    ++ check (lib.hasInfix ''linux-dev-names-include ("AT Translated Set 2 keyboard")'' kbd) "kanata is not held to the built-in keyboard"
     ++ check (lib.hasInfix "linux-output-device-name \"laptop-layout\"" kbd) "kanata's output device is not named laptop-layout"
     ++ check (lib.elem "multi-user.target" (unit.wantedBy or [ ])) "laptop-layout is not wanted by multi-user.target"
     ++ check (lib.elem "greetd.service" (unit.before or [ ])) "laptop-layout does not start before the login screen"

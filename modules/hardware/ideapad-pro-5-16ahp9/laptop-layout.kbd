@@ -28,6 +28,9 @@
 (defalias
   ;; The Copilot key sends Super, Shift and F23 together and lets them go in
   ;; reverse, so the Super and the Shift have to go before a symbol comes.
+  ;; They are the same keys as the left Super and the left Shift, so one that a
+  ;; finger holds is let go too, and stays so until it is pressed again. The
+  ;; right Shift stays.
   sym (multi (release-key lmet) (release-key lsft) (layer-while-held symbols))
 )
 

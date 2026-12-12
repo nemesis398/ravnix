@@ -20,6 +20,10 @@
 #     Restart=always, it would take this way out away.
 #   - A crash or a kill restarts it after 2 s, at most 5 starts in 60 s, and
 #     then it stays off as well.
+#   - A kanata whose reader hangs while it holds the keyboard does not crash:
+#     every key is dead, the quit chord too, which the reader looks for. The
+#     only ways out are another keyboard, or the power button and the generation
+#     before in the boot menu.
 #
 # A keyboard that goes away and comes back while kanata runs is taken again, but
 # only once in a row: kanata 1.12 never reads its inotify queue, and the kernel
@@ -66,7 +70,9 @@ in
       serviceConfig = {
         Type = "notify";
         # --nodelay: no 2 s pause at the start. The pause is for a start by
-        # hand, whose Enter is still down.
+        # hand, whose Enter is still down. It is not needed for that either:
+        # kanata itself waits until all keys are up before it grabs the
+        # keyboard, for 5 s at most.
         ExecStart = "${lib.getExe pkgs.kanata} --nodelay --no-wait --cfg ${layout}";
         Restart = "on-failure";
         RestartSec = 2;

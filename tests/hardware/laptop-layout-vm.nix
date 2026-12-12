@@ -6,11 +6,12 @@
 # printed <, `backslash` the printed #. evtest watches kanata's output.
 #
 # helpers/laptop-layout.py holds the tests, each under a subtest of its own:
-# the unit, the login screen, every key of the base layer, the 30 symbols with
-# the Copilot key at its measured timing, no key left down, other keyboards
-# left alone, EurKEY and the umlauts in a real Sway with the input blocks of
-# our config, a keyboard that goes away, a killed kanata, the quit chord, and
-# a kanata that keeps dying.
+# the unit, the login screen, every key of the base layer, other keyboards left
+# alone, the Copilot key at its measured timing (the 30 symbols, several in one
+# hold, rolls, keys held across it, the keys it leaves alone), with no key left
+# down after each, EurKEY and the umlauts in a real
+# Sway with the input blocks of our config, a keyboard that goes away, a killed
+# kanata, the quit chord, and a kanata that keeps dying.
 #
 # What only the laptop can show: whether its keyboard reports the quit chord's
 # three keys together, and how the Super and Shift that the Copilot key sends
