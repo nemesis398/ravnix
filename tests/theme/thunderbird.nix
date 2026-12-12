@@ -48,6 +48,11 @@ let
     "--color-text-critical" = palette.red;
     "--color-text-warning" = palette.peach;
     "--color-text-success" = palette.green;
+    # No warm hue for an icon, and a warning's bar is a wash.
+    "--folder-color-folder" = roles.accent;
+    "--color-yellow-30" = roles.accent;
+    "--unread-indicator-fill" = roles.accent;
+    "--message-bar-background-color" = roles.wash;
     "border-radius" = "0";
     "box-shadow" = "none";
   };
@@ -86,6 +91,15 @@ let
         sheet "userContent" mauve
       )
     ) "userContent.css is not limited to Thunderbird's own pages"
+    # In a mail it only fills what Thunderbird itself would fill.
+    ++ lib.optional (
+      !lib.hasInfix (
+        "@-moz-document url-prefix(\"imap:\"), url-prefix(\"mailbox:\") {\n:root {\n"
+        + "  --color-gray-90: ${roles.canvas} !important;\n"
+        + "  --color-text-base-dark: ${roles.text} !important;\n"
+        + "  --color-text-highlight-dark: ${roles.accent} !important;\n}\n"
+      ) (sheet "userContent" mauve)
+    ) "userContent.css does not give a mail the ground of the window"
     ++ map (h: "the light rendering holds ${h}, which is no color of Latte") (
       lib.filter (h: !(lib.elem (lib.toLower h) (lib.attrValues lightPalette))) (
         lib.unique (colors.hexes (light.chrome + light.content))

@@ -26,7 +26,10 @@
 # THE LOOK (docs/style.md) is ./mail/style.nix, from the roles.
 #
 # EXCEPTIONS (docs/style.md, rule 9). The body of a message looks as its
-# sender wrote it, adapted to a dark window by Thunderbird itself.
+# sender wrote it: on white in a light flavor, and adapted by Thunderbird
+# itself in a dark one, where what the sender left open (ground, text, links)
+# is from the roles. Radio buttons stay round, because that is how they differ
+# from checkboxes.
 {
   config,
   lib,

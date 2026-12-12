@@ -65,6 +65,11 @@ let
       "--input-text-color" = roles.text;
       "--input-border-color" = roles.line;
       "--search-field-placeholder" = roles.placeholder;
+      # The pages in a tab (settings, add-ons).
+      "--text-color" = roles.text;
+      "--text-color-deemphasized" = roles.secondary;
+      "--text-color-disabled" = roles.placeholder;
+      "--in-content-page-color" = roles.text;
     }
     # The titlebar strip, focused or not.
     // same roles.dock [
@@ -110,6 +115,27 @@ let
       "--new-folder-color"
       "--tree-card-border-focus"
       "--folderpane-unread-new-count-background"
+      # Icons: a folder of any kind, and the star of a new message (these two
+      # names are the star's fill and line, and the next its line in a table).
+      "--folder-color-archive"
+      "--folder-color-draft"
+      "--folder-color-folder"
+      "--folder-color-folder-filter"
+      "--folder-color-folder-rss"
+      "--folder-color-inbox"
+      "--folder-color-newsletter"
+      "--folder-color-outbox"
+      "--folder-color-rss"
+      "--folder-color-sent"
+      "--folder-color-spam"
+      "--folder-color-template"
+      "--folder-color-trash"
+      "--color-yellow-30"
+      "--color-amber-50"
+      "--color-yellow-40"
+      # The dot of an unread message.
+      "--unread-indicator-fill"
+      "--unread-indicator-stroke"
     ]
     // same roles.deepest [
       "--selected-item-text-color"
@@ -205,6 +231,7 @@ let
       "--color-warning-hover"
       "--color-warning-pressed"
       "--color-text-warning"
+      "--folder-color-warning"
     ]
     // same palette.green [
       "--color-success-default"
@@ -234,6 +261,12 @@ let
     color = roles.text;
   };
 
+  paper = {
+    "--color-gray-90" = roles.canvas;
+    "--color-text-base-dark" = roles.text;
+    "--color-text-highlight-dark" = roles.accent;
+  };
+
   # The strip with the search field, which would take GTK's title bar color.
   strip = {
     background-color = roles.dock;
@@ -249,10 +282,43 @@ let
     "--panel-shadow" = "none";
   };
 
+  # The bar above a message (blocked pictures, an invitation): a wash, and the
+  # icon alone says what kind it is.
+  bar = {
+    "--message-bar-background-color" = roles.wash;
+    "--message-bar-text-color" = roles.text;
+    "--icon-color-warning" = palette.peach;
+    "--icon-color-critical" = palette.red;
+    "--icon-color-success" = palette.green;
+  };
+
+  # The row under the pointer in a menu, which GTK would fill with the accent.
+  row = {
+    background-color = roles.selected;
+    color = roles.text;
+  };
+
+  # Thunderbird draws a checkbox with round corners that no radius reaches.
+  box = {
+    appearance = "none";
+    background-color = roles.canvas;
+    border = "1px solid ${roles.line}";
+  };
+  boxChecked = {
+    background = "${roles.accent} url(\"chrome://global/skin/icons/check.svg\") center / contain no-repeat";
+    border-color = roles.accent;
+    "-moz-context-properties" = "fill";
+    fill = roles.deepest;
+  };
+
   sheet = ''
     ${block ":root:not(svg)" (tokens // ground)}
     ${block "#navigation-toolbox" strip}
     ${block ":is(menupopup, panel, panel-list, tooltip):not(.autoscroller)" floating}
+    ${block "notification-message" bar}
+    ${block ":is(menu, menuitem)[_moz-menuactive]:not([disabled])" row}
+    ${block ":is(input[type=\"checkbox\"]:not(.toggle-checkbox), .checkbox-check)" box}
+    ${block ":is(input[type=\"checkbox\"]:not(.toggle-checkbox):checked, checkbox[checked] > .checkbox-check)" boxChecked}
     ${block "*:not(input[type=\"radio\"]), ::before, ::after" {
       border-radius = "0";
       box-shadow = "none";
@@ -269,6 +335,15 @@ in
   content = ''
     @-moz-document url-prefix("about:"), url-prefix("chrome:") {
     ${sheet}
+    }
+    /* The paper of a new message, which has a gray of its own when dark. */
+    @-moz-document url("about:blank?compose") {
+    ${block "body" ground}
+    }
+    /* A mail that is read, where it sets no color of its own: the values that
+       Thunderbird's messageBody.css takes when dark, and nothing else. */
+    @-moz-document url-prefix("imap:"), url-prefix("mailbox:") {
+    ${block ":root" paper}
     }
   '';
 }
