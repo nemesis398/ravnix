@@ -228,9 +228,11 @@ with subtest("the output is what Sway and libinput look for"):
     machine.succeed(f"libinput quirks list /dev/input/{out} | grep -x AttrKeyboardIntegration=internal")
 
 with subtest("the login screen gets the layout, before any login"):
-    ready = int(prop("ActiveEnterTimestampMonotonic"))
+    # The order says that kanata starts first, not that it has the keyboard by
+    # then. That it has it when somebody types is what the typed text shows.
+    started = int(prop("ExecMainStartTimestampMonotonic"))
     greeter = int(prop("ExecMainStartTimestampMonotonic", "greetd"))
-    assert 0 < ready <= greeter, f"kanata ready at {ready}, the greeter started at {greeter}"
+    assert 0 < started <= greeter, f"kanata started at {started}, the greeter at {greeter}"
     machine.wait_until_tty_matches("1", "Username")
     for place in "ertuio":
         machine.send_key(place)

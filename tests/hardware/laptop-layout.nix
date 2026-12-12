@@ -77,6 +77,7 @@ let
     # always would take the way back to German away.
     ++ map (line: "laptop-layout's unit lacks ${line}") (
       lib.filter (line: !has line) [
+        "Type=exec"
         "Restart=on-failure"
         "RestartSec=2"
         "StartLimitBurst=5"
@@ -89,6 +90,8 @@ let
         "DeviceAllow=/dev/uinput rw"
         "CapabilityBoundingSet="
         "PrivateNetwork=true"
+        "PrivateUsers=true"
+        "RestrictAddressFamilies=none"
         "ProtectSystem=strict"
         "ProtectHome=true"
         "NoNewPrivileges=true"

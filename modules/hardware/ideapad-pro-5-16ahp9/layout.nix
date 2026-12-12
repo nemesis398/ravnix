@@ -30,14 +30,16 @@
 # drops a new event that equals the last one there. The second time the keys
 # stay German until the service is restarted (seen in the VM).
 #
-# The service is up before the login screen, and the console reads US keys, so
+# The service starts before the login screen, and the console reads US keys, so
 # the password is typed in the layout there too. The passphrase of the disk is
-# asked before any service runs, with the keys as they always were.
+# asked before any service runs, with the keys as they always were. kanata's
+# message to systemd that it is ready comes before it takes the keyboard, so
+# the unit does not wait for it: Type=exec, and no socket is needed.
 #
-# The hardening is copilot-key-super's (keys.nix has the reasons), with three
-# differences that kanata needs or allows: it opens /dev/uinput to read and
-# write, it tells systemd through a unix socket when it is ready, and it runs
-# in a user namespace of its own.
+# The hardening is copilot-key-super's (keys.nix has the reasons), with two
+# differences: kanata opens /dev/uinput to read and write, and it runs in a user
+# namespace of its own. It has no address family, so it reaches neither the
+# D-Bus nor the journal's socket, only its own output.
 #
 # WHAT THE JOURNAL GETS. kanata reads every password, so nothing about a key may
 # be logged, and no time of one. By itself it logs each change of the layer,
@@ -75,7 +77,7 @@ in
       startLimitBurst = 5;
       startLimitIntervalSec = 60;
       serviceConfig = {
-        Type = "notify";
+        Type = "exec";
         # --nodelay: no 2 s pause at the start. The pause is for a start by
         # hand, whose Enter is still down. It is not needed for that either:
         # kanata itself waits until all keys are up before it grabs the
@@ -83,8 +85,6 @@ in
         ExecStart = "${lib.getExe pkgs.kanata} --nodelay --no-wait --cfg ${layout}";
         Restart = "on-failure";
         RestartSec = 2;
-        # The login screen waits for the start, so a hanging one ends soon.
-        TimeoutStartSec = 10;
 
         DynamicUser = true;
         SupplementaryGroups = [
@@ -106,7 +106,7 @@ in
         PrivateIPC = true;
         PrivateUsers = true;
         IPAddressDeny = "any";
-        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictAddressFamilies = [ "none" ];
         RestrictNamespaces = true;
         RestrictRealtime = true;
         RestrictSUIDSGID = true;
