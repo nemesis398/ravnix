@@ -123,6 +123,7 @@ is_user_name :: proc(name: string) -> bool {
 // the popup's own lines come first.
 askpass_message :: proc(req: Request, allocator: runtime.Allocator) -> string {
 	b := strings.builder_make(allocator)
+	strings.write_string(&b, again_note(req))
 	strings.write_string(&b, "ssh-agent asks for a signature\n\n")
 	for line in req.prompt {
 		strings.write_string(&b, "  ")
@@ -158,8 +159,7 @@ askpass :: proc(cfg: Config, args: []string, hint: string, allocator: runtime.Al
 	if req.password {
 		return password_askpass(cfg, req, allocator)
 	}
-	res := run_popup(askpass_command(cfg, req, allocator), popup_env(cfg, req, allocator), ENTRIES, cfg.timeout, allocator)
-	d.answer = answer_of(res, cfg.min_read)
+	d.answer = ask_popup(cfg, req, askpass_command, allocator)
 	return
 }
 

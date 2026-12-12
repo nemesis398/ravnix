@@ -21,6 +21,10 @@ import "core:unicode/utf8"
 TIMEOUT :: 30 * time.Second
 MIN_READ :: 1 * time.Second
 
+// The most popups one question gets: an Allow that came too soon asks again,
+// but a key held down must not do so for ever.
+MAX_POPUPS :: 3
+
 // The longest command line the popup shows, in bytes: a longer one gets no
 // popup, since a cut would hide its tail, which is where a padded command
 // puts what it runs. And how far up the process tree sshd is looked for.
@@ -134,6 +138,8 @@ Request :: struct {
 	// askpass: the key's comment starts with PASSWORD_PREFIX, so the popup
 	// asks for the user's password and not for Allow or Deny.
 	password:    bool,
+	// The popup before this one was answered too soon, and the message says so.
+	again:       bool,
 }
 
 default_config :: proc() -> Config {
@@ -744,10 +750,16 @@ origin_text :: proc(o: Origin, allocator: runtime.Allocator) -> string {
 	return ""
 }
 
+// again_note stands above the message of a popup that asks again.
+again_note :: proc(req: Request) -> string {
+	return "Allow came too quickly and did not count. Choose again.\n\n" if req.again else ""
+}
+
 // message is the popup's text, above its two entries.
 message :: proc(req: Request, allocator: runtime.Allocator) -> string {
 	return fmt.aprintf(
-		"sudo wants a tap on the security key\n\ncommand  %s\nuser     %s\nfrom     %s\n\nAllow, then touch the key. Deny, Esc or %d s: no tap.",
+		"%ssudo wants a tap on the security key\n\ncommand  %s\nuser     %s\nfrom     %s\n\nAllow, then touch the key. Deny, Esc or %d s: no tap.",
+		again_note(req),
 		req.command,
 		sanitize(req.user, 64, allocator),
 		origin_text(req.origin, allocator),
@@ -855,6 +867,23 @@ answer_of :: proc(res: Popup_Result, min_read: time.Duration) -> Answer {
 	return .Failed
 }
 
+// ask_popup shows the popup that command builds and returns its answer. After
+// an Allow that came too soon it shows a new one, which says why and waits as
+// long as the first; that Allow never counts, and after MAX_POPUPS the answer
+// stays .Too_Soon.
+ask_popup :: proc(cfg: Config, req: Request, command: proc(cfg: Config, req: Request, allocator: runtime.Allocator) -> []string, allocator: runtime.Allocator) -> (answer: Answer) {
+	req := req
+	env := popup_env(cfg, req, allocator)
+	for _ in 0 ..< MAX_POPUPS {
+		answer = answer_of(run_popup(command(cfg, req, allocator), env, ENTRIES, cfg.timeout, allocator), cfg.min_read)
+		if answer != .Too_Soon {
+			break
+		}
+		req.again = true
+	}
+	return
+}
+
 // Decision is what one run decided, for the exit status and the dry run.
 Decision :: struct {
 	skip:   Skip,
@@ -888,7 +917,6 @@ decide :: proc(cfg: Config, allocator: runtime.Allocator) -> (d: Decision) {
 		d.answer = .Deny
 		return
 	}
-	res := run_popup(popup_command(cfg, req, allocator), popup_env(cfg, req, allocator), ENTRIES, cfg.timeout, allocator)
-	d.answer = answer_of(res, cfg.min_read)
+	d.answer = ask_popup(cfg, req, popup_command, allocator)
 	return
 }

@@ -148,6 +148,27 @@ askpass_every_other_answer_refuses :: proc(t: ^testing.T) {
 }
 
 @(test)
+askpass_asks_again_after_a_too_quick_allow :: proc(t: ^testing.T) {
+	f: Fixture
+	askpass_fixture(t, &f)
+	defer destroy(&f)
+	context.allocator = virtual.arena_allocator(&f.arena)
+	again_cfg(&f)
+	d := ask(t, &f, COUNT_POPUPS + "if [ $n = 1 ]; then " + QUICK + "; else " + READ + "; fi\n", PROMPT)
+	testing.expect_value(t, d, tap.Decision{skip = .None, answer = .Allow})
+	testing.expect_value(t, popups(&f), "2")
+	first, _ := read(&f, "popup-1-args")
+	second, _ := read(&f, "popup-2-args")
+	testing.expect(t, strings.contains(first, "--mesg=ssh-agent asks for a signature\n\n  Allow use of key git"), first)
+	testing.expect(t, strings.contains(second, "--mesg=" + AGAIN + "ssh-agent asks for a signature\n\n  Allow use of key git"), second)
+
+	d = ask(t, &f, COUNT_POPUPS + QUICK + "\n", PROMPT)
+	testing.expect_value(t, d.answer, tap.Answer.Too_Soon)
+	testing.expect(t, !tap.allowed(d))
+	testing.expect_value(t, popups(&f), "3")
+}
+
+@(test)
 askpass_refuses_while_the_screen_is_locked :: proc(t: ^testing.T) {
 	f: Fixture
 	askpass_fixture(t, &f)
