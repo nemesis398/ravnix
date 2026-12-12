@@ -52,12 +52,13 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		kernel := ref(private, host, "boot.kernelPackages.kernel.version")
 		hardware := ref(private, host, "hardware")
 
-		progress_text(r, fmt.tprintf("%s: comparing versions", host))
+		progress_text(r, fmt.tprintf("%s: reading the old version", host))
 		old_path := ""
 		defer first_eval = false
 		if res, eok := step_run(r, fmt.tprintf("evaluate the old %s", host), {argv = {"nix", "eval", "--raw", toplevel}, dir = private, may_ask = first_eval}); eok {
 			old_path = strings.clone(strings.trim_space(string(res.stdout)))
 		}
+		progress_text(r, fmt.tprintf("%s: comparing versions", host))
 		if old_path != "" {
 			_, h.old_on_machine = step_run(r, fmt.tprintf("look for the old %s", host), {argv = {"nix", "path-info", old_path}, dir = private})
 		}

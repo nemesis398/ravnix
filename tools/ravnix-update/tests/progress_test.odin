@@ -343,6 +343,16 @@ a_command_that_may_ask_draws_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(e.w.out) - before, 3)
 	testing.expect(t, strings.has_prefix(e.w.out[before], "\r[6/7] Pin"), e.w.out[before])
 
+	// One that fails may leave its question open, with no newline after it
+	// (Ctrl-D at ssh's question about an unknown host): the row is cleared,
+	// so the stop does not go on behind the question.
+	e.w.answers["ssh-ask"] = answer(e.w, 255, "", "")
+	before = len(e.w.out)
+	_, ok = ru.step_run(&e.r, "ask", {argv = {"ssh-ask"}, may_ask = true})
+	testing.expect(t, !ok)
+	testing.expect_value(t, len(e.w.out) - before, 2)
+	testing.expect_value(t, e.w.out[before + 1], "\r\x1b[K")
+
 	// No terminal, nothing drawn: no newline is added either.
 	f := live_env(t, 0)
 	defer env_destroy(f)
@@ -351,5 +361,8 @@ a_command_that_may_ask_draws_nothing :: proc(t: ^testing.T) {
 	before = len(f.w.out)
 	_, ok = ru.step_run(&f.r, "ask", {argv = {"ssh-ask"}, may_ask = true})
 	testing.expect(t, ok)
+	f.w.answers["ssh-ask"] = answer(f.w, 255, "", "")
+	_, ok = ru.step_run(&f.r, "ask", {argv = {"ssh-ask"}, may_ask = true})
+	testing.expect(t, !ok)
 	testing.expect_value(t, len(f.w.out), before)
 }

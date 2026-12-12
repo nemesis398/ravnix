@@ -98,6 +98,10 @@ step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bo
 	log_line(r, output_of(res))
 	log_line(r, fmt.tprintf("-> exit %d\n", res.exit_code))
 	ok = succeeded(res)
+	if cmd.may_ask && !ok && hcolumns(r.hooks) > 0 {
+		// A question nobody answered may stand there without a newline.
+		hwrite(r.hooks, "\r\x1b[K")
+	}
 	return
 }
 
