@@ -5,12 +5,14 @@ package ravnix_update
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
 
 BUMP_BRANCH_PREFIX :: "chore/bump-inputs-"
 BASELINES_SUBJECT :: "perf(tools): record the baselines on the bumped nixpkgs"
+BASELINES_SUBJECT_MOVED :: "perf(tools): record the moved baselines"
 
 // bump makes the branch (unless a resume is already on it), updates the
 // configured inputs and commits flake.lock. What is new is measured against
@@ -65,7 +67,8 @@ bump :: proc(r: ^Runner) -> bool {
 		return false
 	}
 	if string(main_res.stdout) == string(new_res.stdout) && own == 0 {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: nothing new in %s; the private flake is pinned next\n", strings.join(r.cfg.inputs, " ", context.temp_allocator)))
+		progress_end(r, "nothing new")
+		say(r, fmt.tprintf("ravnix-update: nothing new in %s; the private flake is pinned next\n", strings.join(r.cfg.inputs, " ", context.temp_allocator)))
 		if res, cok := step_run(r, "back to main", git(dir, "checkout", "main")); !cok {
 			stop(r, .Bump, "cannot go back to main", res)
 			return false
@@ -74,12 +77,13 @@ bump :: proc(r: ^Runner) -> bool {
 		r.state.step = .Pin
 		// An empty branch left behind is untidy, not wrong.
 		if _, dok := step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !dok {
-			hwrite(r.hooks, fmt.tprintf("ravnix-update: the empty branch %s stays in %s; delete it by hand\n", branch, dir))
+			say(r, fmt.tprintf("ravnix-update: the empty branch %s stays in %s; delete it by hand\n", branch, dir))
 		}
 		return true
 	}
 	if string(old_res.stdout) == string(new_res.stdout) {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: no newer lock to commit; going on with the commits of %s\n", branch))
+		progress_end(r, "no newer lock")
+		say(r, fmt.tprintf("ravnix-update: no newer lock to commit; going on with the commits of %s\n", branch))
 		return true
 	}
 	changes, derr := lock_diff(old_res.stdout, new_res.stdout)
@@ -98,12 +102,34 @@ bump :: proc(r: ^Runner) -> bool {
 		names[i] = c.name
 		fmt.sbprintln(&body, format_change(c))
 	}
-	subject := fmt.tprintf("build(flake): bump %s to nixpkgs %s of %s", and_list(names), short_rev(nixpkgs.rev), day_of(nixpkgs.date))
+	// Only a move of nixpkgs says which nixpkgs the baselines come from.
+	subject := fmt.tprintf("build(flake): bump %s", and_list(names))
+	if slice.contains(names, "nixpkgs") {
+		subject = fmt.tprintf("%s to nixpkgs %s of %s", subject, short_rev(nixpkgs.rev), day_of(nixpkgs.date))
+	}
 	if res, cok := step_run(r, "commit the lock", git(dir, "commit", "-m", subject, "-m", strings.trim_right(strings.to_string(body), "\n"), "--", "flake.lock")); !cok {
 		stop_taking_back(r, .Bump, "cannot commit flake.lock", res, dir, "flake.lock")
 		return false
 	}
+	progress_end(r, moved_text(changes))
 	return true
+}
+
+// moved_text is the moved inputs for the line of the step: each as name,
+// old day and new day.
+moved_text :: proc(changes: []Input_Change) -> string {
+	parts := make([]string, len(changes), context.temp_allocator)
+	for c, i in changes {
+		old, new := "none", "none"
+		if c.old_rev != "" {
+			old = day_of(c.old_date)
+		}
+		if c.new_rev != "" {
+			new = day_of(c.new_date)
+		}
+		parts[i] = fmt.tprintf("%s %s -> %s", c.name, old, new)
+	}
+	return strings.join(parts, ", ", context.temp_allocator)
 }
 
 // count_commits counts the commits of range (a..b) in dir.
@@ -154,11 +180,18 @@ record_baselines :: proc(r: ^Runner) -> bool {
 		stop(r, .Baselines, fmt.tprintf("the list of checks is not a JSON list: %v", err), res)
 		return false
 	}
+	total := 0
+	for name in names {
+		if strings.has_suffix(name, "-bench") {
+			total += 1
+		}
+	}
 	installed := make([dynamic]string, context.temp_allocator)
 	for name in names {
 		if !strings.has_suffix(name, "-bench") {
 			continue
 		}
+		progress_text(r, fmt.tprintf("%d of %d measured, now %s", len(installed), total, bench_dir(name)))
 		attr := fmt.tprintf(".#checks.x86_64-linux.%s.measure", name)
 		mres, mok := step_run(r, fmt.tprintf("measure %s", name), {argv = {"nix", "build", "--no-link", "--print-out-paths", attr}, dir = dir})
 		out := strings.trim_space(string(mres.stdout))
@@ -195,6 +228,7 @@ record_baselines :: proc(r: ^Runner) -> bool {
 		}
 	}
 	if len(moved) == 0 {
+		progress_end(r, fmt.tprintf("%d measured, 0 moved", total))
 		return true
 	}
 	add := make([dynamic]string, context.temp_allocator)
@@ -204,13 +238,34 @@ record_baselines :: proc(r: ^Runner) -> bool {
 		stop_taking_back(r, .Baselines, "cannot stage the baselines", ares, dir, ..installed[:])
 		return false
 	}
-	body := fmt.tprintf("The bumped nixpkgs moved the callgrind counts of %s; measured with the .measure of each bench check.", and_list(tools[:]))
+	subject, cause := BASELINES_SUBJECT, "bumped nixpkgs"
+	if !nixpkgs_moved(r) {
+		subject, cause = BASELINES_SUBJECT_MOVED, "bump"
+	}
+	body := fmt.tprintf("The %s moved the callgrind counts of %s; measured with the .measure of each bench check.", cause, and_list(tools[:]))
 	commit := make([dynamic]string, context.temp_allocator)
-	append(&commit, "commit", "-m", BASELINES_SUBJECT, "-m", body, "--")
+	append(&commit, "commit", "-m", subject, "-m", body, "--")
 	append(&commit, ..moved[:])
 	if cres, cok := step_run(r, "commit the baselines", git(dir, ..commit[:])); !cok {
 		stop_taking_back(r, .Baselines, "cannot commit the baselines", cres, dir, ..installed[:])
 		return false
 	}
+	progress_end(r, fmt.tprintf("%d measured, %d moved", total, len(moved)))
 	return true
+}
+
+// nixpkgs_moved is whether the branch moved nixpkgs against main. A lock
+// that cannot be read counts as moved: the commit then says what it always
+// said.
+nixpkgs_moved :: proc(r: ^Runner) -> bool {
+	changes, readable := moved_inputs(r)
+	if !readable {
+		return true
+	}
+	for c in changes {
+		if c.name == "nixpkgs" {
+			return true
+		}
+	}
+	return false
 }

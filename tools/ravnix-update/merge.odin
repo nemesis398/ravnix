@@ -38,25 +38,45 @@ gate_unit :: proc(sha: string) -> string {
 // request; a failure is said and changes nothing else.
 keep_state :: proc(r: ^Runner) {
 	if !save_state(r.dir, r.state) {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
+		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
 	}
 }
 
+// merge_begins is what step 5 does first, for its line: a run whose merge
+// GitHub took already only brings main up, and one that pushed before may
+// have nothing to push.
+merge_begins :: proc(st: State) -> string {
+	switch {
+	case st.merged:
+		return "bringing main up"
+	case st.pushed_sha != "":
+		return "looking for the pull request"
+	}
+	return "pushing the branch"
+}
+
 // merge brings the bump branch into main through its pull request once the
-// gate passed on the branch's tip, and sets the state to Pin. False is a
-// stop.
+// gate passed on the branch's tip, sets the state to Pin and ends the
+// step's line. False is a stop.
 merge :: proc(r: ^Runner) -> bool {
 	dir := r.cfg.ravnix_checkout
 	branch := r.state.branch
 	if branch == "" {
 		r.state.step = .Pin
+		progress_end(r, "nothing to merge")
 		return true
 	}
 	remote := remote_url(r, dir)
 	if !r.state.merged && !merge_pr(r, dir, branch, remote) {
 		return false
 	}
-	return bring_main_up(r, dir, branch, remote)
+	// Bringing main up clears the number.
+	pr := r.state.pr
+	if !bring_main_up(r, dir, branch, remote) {
+		return false
+	}
+	progress_end(r, fmt.tprintf("pull request %d merged", pr) if pr > 0 else "pull request merged")
+	return true
 }
 
 // merge_pr pushes the branch's tip, finds or opens its pull request, waits
@@ -74,7 +94,9 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	// A resume whose tip is pushed already does not push again; a fix
 	// committed since moves the tip, and then the new tip is pushed and
 	// waited on.
-	if r.state.pushed_sha != sha {
+	pushed := r.state.pushed_sha != sha
+	if pushed {
+		progress_text(r, "pushing the branch")
 		key_line(r, "push of the bump branch", remote)
 		if res, ok = step_run(r, "push the bump branch", git(dir, "push", "-u", "origin", branch)); !ok {
 			stop(r, .Merge, fmt.tprintf("git push -u origin %s fails", branch), res)
@@ -90,15 +112,16 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 		return false
 	}
 	if merged {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: pull request %d of %s is merged already\n", r.state.pr, short))
+		say(r, fmt.tprintf("ravnix-update: pull request %d of %s is merged already\n", r.state.pr, short))
 		r.state.merged = true
 		keep_state(r)
 		return true
 	}
-	if !wait_for_gate(r, dir, sha, short) {
+	if !wait_for_gate(r, dir, sha, short, pushed) {
 		return false
 	}
 
+	progress_text(r, "merging")
 	pr := fmt.tprintf("%d", r.state.pr) if r.state.pr > 0 else branch
 	if res, ok = step_run(r, "merge the pull request", gh(dir, "pr", "merge", pr, "--merge", "--match-head-commit", sha)); !ok {
 		stop(r, .Merge, fmt.tprintf("gh pr merge %s fails", pr), res)
@@ -115,6 +138,7 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res: Run_Result
 	ok: bool
+	progress_text(r, "bringing main up")
 	key_line(r, "fetch of the merged main", remote)
 	if res, ok = step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
 		stop(r, .Merge, fmt.tprintf("cannot go back to main in %s", dir), res)
@@ -130,11 +154,11 @@ bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	}
 	// The branch is merged; one left behind is untidy, not wrong.
 	if _, ok = step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !ok {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: the merged branch %s stays in %s; delete it by hand\n", branch, dir))
+		say(r, fmt.tprintf("ravnix-update: the merged branch %s stays in %s; delete it by hand\n", branch, dir))
 	}
 	ref := strings.concatenate({"repos/{owner}/{repo}/git/refs/heads/", branch}, context.temp_allocator)
 	if _, ok = step_run(r, "drop the remote bump branch", gh(dir, "api", "-X", "DELETE", ref)); !ok {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: the merged branch %s stays on GitHub; delete it by hand\n", branch))
+		say(r, fmt.tprintf("ravnix-update: the merged branch %s stays on GitHub; delete it by hand\n", branch))
 	}
 	r.state.branch = ""
 	r.state.pr = 0
@@ -151,6 +175,7 @@ bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 // request is merged at the pushed tip: a merge GitHub took before the state
 // could say so. Found false is a stop.
 find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool) {
+	progress_text(r, "looking for the pull request")
 	res, ok := step_run(r, "find the pull request", gh(dir, "pr", "view", branch, "--json", "number,state,headRefOid", "--jq", `"\(.number) \(.state) \(.headRefOid)"`))
 	if ok {
 		// One line: number, state and head commit.
@@ -166,6 +191,7 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool
 			}
 		}
 	}
+	progress_text(r, "opening the pull request")
 	res, ok = step_run(r, "open the pull request", gh(dir, "pr", "create", "--base", "main", "--head", branch, "--fill-first"))
 	if !ok {
 		stop(r, .Merge, fmt.tprintf("gh pr create fails for %s", branch), res)
@@ -189,8 +215,11 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool
 // wait_for_gate looks at the gate's status on sha each minute until it is
 // success, a failure (a stop with the gate's journal) or the configured
 // timeout (a stop). No status at all 10 minutes after the push means no
-// gate started; it is started by hand, once.
-wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
+// gate started; it is started by hand, once. Between two looks the live line
+// shows how far the gate is; without a terminal there is one line a minute.
+// How long the gate took is kept for the next run when this run pushed sha
+// and saw its gate at work: one that is green at the first look ran before.
+wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> bool {
 	timeout := r.cfg.gate_timeout_minutes
 	start := hnow(r.hooks)
 	deadline := time.time_add(start, time.Duration(timeout) * time.Minute)
@@ -199,11 +228,20 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
 	endpoint := strings.concatenate({"repos/{owner}/{repo}/commits/", sha, "/status"}, context.temp_allocator)
 	query := fmt.tprintf(`.statuses[] | select(.context=="%s") | .state`, GATE_CONTEXT)
 	started_by_hand := false
+	gate_start := pushed
+	seen_at_work := false
+	hint := ""
+	if minutes, known := load_last_gate(r.dir); known {
+		hint = fmt.tprintf("(last gate %d)", minutes)
+	}
 	for {
 		res, ok := step_run(r, "look at the gate's status", gh(dir, "api", endpoint, "--jq", query))
 		state := strings.trim_space(string(res.stdout)) if ok else ""
 		switch state {
 		case "success":
+			if pushed_now && seen_at_work {
+				save_last_gate(r.dir, time.diff(gate_start, hnow(r.hooks)))
+			}
 			return true
 		case "failure", "error":
 			journal, _ := step_run(r, "read the gate's journal", {argv = {"journalctl", "--user", "-u", unit, "--no-pager", "-o", "cat", "-n", fmt.tprintf("%d", ERROR_TAIL)}})
@@ -213,6 +251,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
 		now := hnow(r.hooks)
 		if ok && state == "" && !started_by_hand && time.diff(pushed, now) >= GATE_GRACE {
 			started_by_hand = true
+			gate_start = now
 			start_gate(r, dir, sha, unit)
 		}
 		if time.diff(now, deadline) <= 0 {
@@ -224,8 +263,13 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
 			)
 			return false
 		}
+		seen_at_work |= ok
+		if hcolumns(r.hooks) > 0 {
+			watch_gate(r, unit, state, ok, hint)
+			continue
+		}
 		waited := int(time.duration_minutes(time.diff(start, now)))
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: waiting for %s on %s: %s, %d of %d minutes\n", GATE_CONTEXT, short, state if state != "" else ("no status yet" if ok else "the status cannot be read"), waited, timeout))
+		say(r, fmt.tprintf("ravnix-update: waiting for %s on %s: %s, %d of %d minutes\n", GATE_CONTEXT, short, status_text(state, ok), waited, timeout))
 		hsleep(r.hooks, GATE_POLL)
 	}
 }
@@ -240,7 +284,7 @@ GATE_ENV :: [?]string{"PATH", "RAVNIX_CHECK_JOBS", "RAVNIX_CHECK_REMOTE", "XDG_C
 // to the checkout's own repository. A start that fails is said; the wait
 // goes on, and its timeout ends it.
 start_gate :: proc(r: ^Runner, dir, sha, unit: string) {
-	hwrite(r.hooks, fmt.tprintf("ravnix-update: no %s on %s 10 minutes after the push; starting the gate as %s\n", GATE_CONTEXT, short_sha(sha), unit))
+	say(r, fmt.tprintf("ravnix-update: no %s on %s 10 minutes after the push; starting the gate as %s\n", GATE_CONTEXT, short_sha(sha), unit))
 	script, _ := filepath.join({dir, "scripts", "gate-run.sh"}, context.temp_allocator)
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, "systemd-run", "--user", "--quiet", "--collect", "--property=Type=exec", "--unit", unit)
@@ -255,6 +299,6 @@ start_gate :: proc(r: ^Runner, dir, sha, unit: string) {
 		dir  = dir,
 	}
 	if _, ok := step_run(r, "start the gate", cmd); !ok {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: the gate did not start; run it with: scripts/gate-run.sh %s\n", sha))
+		say(r, fmt.tprintf("ravnix-update: the gate did not start; run it with: scripts/gate-run.sh %s\n", sha))
 	}
 }

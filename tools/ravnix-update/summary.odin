@@ -36,11 +36,13 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 	ravnix := r.cfg.ravnix_checkout
 	private := r.cfg.private_checkout
 	override := fmt.aprintf("git+file:%s", ravnix)
-	s.changes = moved_inputs(r)
+	s.changes, _ = moved_inputs(r)
 	// The private flake fetches its homelab input over SSH from its own
 	// remote's host when it is not in the store yet.
 	key_line(r, "build of the hosts in the private flake", remote_url(r, private))
 	hosts := make([dynamic]Host_Summary)
+	// The first eval of the private flake may fetch an input over SSH.
+	first_eval := true
 	for host in r.cfg.hosts {
 		h := Host_Summary{host = host}
 		ref :: proc(private, host, attr: string) -> string {
@@ -50,8 +52,10 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		kernel := ref(private, host, "boot.kernelPackages.kernel.version")
 		hardware := ref(private, host, "hardware")
 
+		progress_text(r, fmt.tprintf("%s: comparing versions", host))
 		old_path := ""
-		if res, eok := step_run(r, fmt.tprintf("evaluate the old %s", host), {argv = {"nix", "eval", "--raw", toplevel}, dir = private}); eok {
+		defer first_eval = false
+		if res, eok := step_run(r, fmt.tprintf("evaluate the old %s", host), {argv = {"nix", "eval", "--raw", toplevel}, dir = private, may_ask = first_eval}); eok {
 			old_path = strings.clone(strings.trim_space(string(res.stdout)))
 		}
 		if old_path != "" {
@@ -62,6 +66,7 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		h.old_nvidia = eval_text(r, {"nix", "eval", "--raw", hardware, "--apply", NVIDIA_VERSION}, private)
 		h.new_nvidia = eval_text(r, {"nix", "eval", "--raw", "--override-input", "ravnix", override, hardware, "--apply", NVIDIA_VERSION}, private)
 
+		progress_text(r, fmt.tprintf("%s: building", host))
 		res, bok := step_run(r, fmt.tprintf("build %s", host), {argv = {"nix", "build", "--no-link", "--print-out-paths", "--override-input", "ravnix", override, toplevel}, dir = private})
 		new_path := strings.trim_space(string(res.stdout))
 		if !bok || new_path == "" {
@@ -70,6 +75,7 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		}
 		new_path = strings.clone(new_path)
 		if h.old_on_machine {
+			progress_text(r, fmt.tprintf("%s: comparing the closures", host))
 			// The whole difference goes to the log; the summary keeps the sum.
 			if dres, dok := step_run(r, fmt.tprintf("compare the closures of %s", host), {argv = {"nix", "store", "diff-closures", old_path, new_path}, dir = private}); dok {
 				h.closure = closure_change(string(dres.stdout))
@@ -80,24 +86,26 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 		append(&hosts, h)
 	}
 	s.hosts = hosts[:]
+	progress_end(r, fmt.tprintf("%s build", and_list(r.cfg.hosts)))
 	return s, true
 }
 
 // moved_inputs is the lock difference of the checkout's HEAD against main;
-// when it cannot be read the summary just lists no inputs.
-moved_inputs :: proc(r: ^Runner) -> []Input_Change {
+// ok is false when it cannot be read (no change is an empty list and ok), and
+// the summary then lists no inputs.
+moved_inputs :: proc(r: ^Runner) -> (changes: []Input_Change, ok: bool) {
 	dir := r.cfg.ravnix_checkout
 	old, ook := step_run(r, "read main's lock", git(dir, "show", "main:flake.lock"))
 	new, nok := step_run(r, "read the branch's lock", git(dir, "show", "HEAD:flake.lock"))
 	if !ook || !nok {
-		return nil
+		return nil, false
 	}
-	changes, err := lock_diff(old.stdout, new.stdout)
+	list, err := lock_diff(old.stdout, new.stdout)
 	if err != "" {
 		log_line(r, fmt.tprintf("cannot compare the locks: %s\n", err))
-		return nil
+		return nil, false
 	}
-	return changes
+	return list, true
 }
 
 // remote_url is the URL of the checkout's main remote, "" when it has none.

@@ -549,6 +549,22 @@ check_attr() {
 	printf '"%s"' "$out"
 }
 
+# Says how far the flake step is: "check.sh: progress DONE of TOTAL" and,
+# while checks run, ", running NAME..." in the order of the list. DONE
+# counts every check with a result, a failed one too. It is a display: it
+# decides nothing. The caller's finished, live and names are its state.
+progress() {
+	local i line
+	line="$(printf 'check.sh: progress %d of %d' "$finished" "${#names[@]}")"
+	if ((${#live[@]} > 0)); then
+		line+=", running"
+		for i in "${!live[@]}"; do
+			line+=" ${live[i]}"
+		done
+	fi
+	printf '%s\n' "$line"
+}
+
 # Starts nix_ "${@:3}" in the background as the job itself (exec), so the
 # job's pid is nix's and stopping the job stops nix. Its lines are marked
 # [$1] unless $1 is empty, and its stdout goes to the file $2 unless $2 is
@@ -635,6 +651,8 @@ step_flake() {
 	local running=0 next=0
 	local names=() attrs=() results=() failed=()
 	local -A job_check=() job_phase=()
+	local live=()
+	local finished=0
 
 	# A Ctrl-C or a SIGTERM ends the step, not just the nix process running
 	# then: nix catches SIGINT and exits 1, which bash takes as handled.
@@ -716,6 +734,8 @@ step_flake() {
 			if [[ -z "${attrs[i]}" ]]; then
 				printf 'check.sh: no attribute path on the command line can name the check %s\n' "${names[i]}" >&2
 				results[i]=1
+				finished=$((finished + 1))
+				progress
 				continue
 			fi
 			mark=""
@@ -728,6 +748,8 @@ step_flake() {
 			job_check[$!]=$i
 			job_phase[$!]="eval"
 			running=$((running + 1))
+			live[i]="${names[i]}"
+			progress
 		done
 		((running > 0)) || break
 		s=0
@@ -738,6 +760,9 @@ step_flake() {
 		running=$((running - 1))
 		if [[ "$phase" == build ]]; then
 			results[i]=$s
+			unset 'live[i]'
+			finished=$((finished + 1))
+			progress
 			continue
 		fi
 		drv="$(cat -- "$work/drv.$i" 2>/dev/null)" || drv=""
@@ -753,6 +778,11 @@ step_flake() {
 			job_check[$!]=$i
 			job_phase[$!]="build"
 			running=$((running + 1))
+		fi
+		if [[ -n "${results[i]:-}" ]]; then
+			unset 'live[i]'
+			finished=$((finished + 1))
+			progress
 		fi
 	done
 

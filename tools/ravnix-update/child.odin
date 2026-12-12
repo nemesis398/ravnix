@@ -1,6 +1,8 @@
 // The child process runner, as ravnix-notify has it (tools/ravnix-notify/
 // child.odin): a timeout, a cap on the output, and no SIGPIPE. A copy of
-// claude-roll's (README.md); ravnix-update runs git, nix and the rest
+// claude-roll's (README.md) with one thing more, the tick: run_child calls a
+// procedure about once a second while the child runs, which keeps the live
+// line moving (progress.odin). ravnix-update runs git, nix and the rest
 // through it.
 package ravnix_update
 
@@ -31,6 +33,9 @@ spawn_mutex: sync.Mutex
 
 CHUNK :: 4096
 
+// How far apart two ticks are.
+TICK :: time.Second
+
 // run_child runs command with input on its standard input, and returns what
 // it printed, in dir when it is not "", with env as its whole environment
 // when it is not nil. It waits for the child to exit, however long its pipes stay
@@ -40,8 +45,9 @@ CHUNK :: 4096
 // One poll over the pipes and the child's pidfd drives it all, writing the
 // input in pieces that fit the pipe, so a child that never reads cannot stall
 // the write, and a child that is gone does not kill this process (SIGPIPE is
-// ignored).
-run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_output: int, allocator := context.allocator, dir := "", env: []string = nil) -> (res: Child_Result) {
+// ignored). With a tick, the poll waits no longer than until the next one is
+// due, and one that is due is called however busy the child keeps the poll.
+run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_output: int, allocator := context.allocator, dir := "", env: []string = nil, tick: proc(data: rawptr) = nil, tick_data: rawptr = nil) -> (res: Child_Result) {
 	_ = posix.sigignore(.SIGPIPE)
 
 	stdin_r, stdin_w, stdout_r, stdout_w, stderr_r, stderr_w: ^os.File
@@ -74,6 +80,7 @@ run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_
 	}
 	sent := 0
 	deadline := time.tick_add(time.tick_now(), timeout)
+	next_tick := time.tick_add(time.tick_now(), TICK)
 	pid_fd := linux.Fd(process.handle)
 	buf: [CHUNK]byte
 
@@ -82,6 +89,14 @@ run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_
 		if remaining <= 0 {
 			res.timed_out = true
 			break
+		}
+		wait := remaining
+		if tick != nil {
+			if time.tick_diff(time.tick_now(), next_tick) <= 0 {
+				tick(tick_data)
+				next_tick = time.tick_add(time.tick_now(), TICK)
+			}
+			wait = min(wait, time.tick_diff(time.tick_now(), next_tick))
 		}
 		fds: [4]linux.Poll_Fd
 		n := 0
@@ -111,7 +126,7 @@ run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_
 			}
 			n += 1
 		}
-		_, errno := linux.poll(fds[:n], i32(min(remaining / time.Millisecond + 1, 60_000)))
+		_, errno := linux.poll(fds[:n], i32(min(wait / time.Millisecond + 1, 60_000)))
 		if errno == .EINTR {
 			continue
 		}

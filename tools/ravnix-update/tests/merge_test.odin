@@ -48,6 +48,7 @@ merge_world_now :: proc(data: rawptr) -> time.Time {return world_now((^Merge_Wor
 merge_world_sleep :: proc(data: rawptr, d: time.Duration) {world_sleep((^Merge_World)(data).w, d)}
 merge_world_read_line :: proc(data: rawptr) -> (string, bool) {return world_read_line((^Merge_World)(data).w)}
 merge_world_write :: proc(data: rawptr, s: string) {world_write((^Merge_World)(data).w, s)}
+merge_world_columns :: proc(data: rawptr) -> int {return world_columns((^Merge_World)(data).w)}
 
 // gate_statuses sets what the gate's status of sha is at each look.
 gate_statuses :: proc(m: ^Merge_World, sha: string, states: ..string) {
@@ -64,7 +65,7 @@ merge_env :: proc(t: ^testing.T) -> (^Env, ^Merge_World) {
 	m := new(Merge_World, e.a)
 	m.w = e.w
 	m.statuses = make(map[string][dynamic]string, e.a)
-	e.r.hooks = {data = m, run = merge_world_run, now = merge_world_now, sleep = merge_world_sleep, read_line = merge_world_read_line, write = merge_world_write, is_terminal = world_terminal}
+	e.r.hooks = {data = m, run = merge_world_run, now = merge_world_now, sleep = merge_world_sleep, read_line = merge_world_read_line, write = merge_world_write, is_terminal = world_terminal, columns = merge_world_columns}
 	e.r.state.step = .Merge
 	e.r.cfg.gate_timeout_minutes = 90
 	answer_at(e.w, RAVNIX, "git rev-parse refs/heads/" + BUMP, 0, NEW_SHA + "\n")
@@ -119,6 +120,9 @@ push_then_pr_then_merge :: proc(t: ^testing.T) {
 	testing.expect(t, push >= 0 && push < view && view < create && create < status && status < merge)
 	testing.expect(t, merge < checkout && checkout < fetch && fetch < ff && ff < local && local < remote)
 	testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+	expect_asks(t, e.w, "git push -u origin", true)
+	expect_asks(t, e.w, "git fetch origin", true)
+	expect_asks(t, e.w, "gh pr create", false)
 	testing.expect_value(t, count_with(e.w, "gate-run.sh"), 0)
 	testing.expect_value(t, e.r.state.step, ru.Step.Pin)
 	testing.expect_value(t, e.r.state.branch, "")
@@ -246,18 +250,6 @@ gate_timeout_is_a_stop :: proc(t: ^testing.T) {
 }
 
 @(test)
-progress_line_each_minute :: proc(t: ^testing.T) {
-	e, m := merge_env(t)
-	defer env_destroy(e)
-	context.allocator = e.a
-	gate_statuses(m, NEW_SHA, "pending", "pending", "pending", "pending", "pending", "success")
-	start := e.w.clock
-	testing.expect(t, ru.merge(&e.r))
-	testing.expect_value(t, minutes_since(e.w, start), 5)
-	testing.expect_value(t, strings.count(output(e.w), "waiting for ravnix/gate on abcdef012345"), 5)
-}
-
-@(test)
 status_query_failing_is_a_timeout :: proc(t: ^testing.T) {
 	e, m := merge_env(t)
 	defer env_destroy(e)
@@ -270,7 +262,8 @@ status_query_failing_is_a_timeout :: proc(t: ^testing.T) {
 	waited := minutes_since(e.w, start)
 	testing.expect(t, waited >= 90 && waited < 91)
 	testing.expect(t, count(e.w, status_call(NEW_SHA)) > 11)
-	testing.expect_value(t, count_with(e.w, "gate-run.sh " + NEW_SHA), 0)
+	// The stop's notification names the script; nothing runs it.
+	testing.expect_value(t, count_with(e.w, RAVNIX + "/scripts/gate-run.sh " + NEW_SHA), 0)
 	testing.expect_value(t, count(e.w, "systemd-run"), 0)
 	testing.expect(t, strings.contains(output(e.w), "90 minutes"))
 	testing.expect(t, strings.contains(output(e.w), "the status cannot be read"))

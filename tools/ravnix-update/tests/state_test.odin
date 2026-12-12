@@ -8,6 +8,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import ru ".."
 
 Env :: struct {
@@ -39,6 +40,7 @@ env_make :: proc(t: ^testing.T) -> ^Env {
 		state = {step = .Bump, branch = "chore/bump-inputs-2026-12-11", log = filepath.join({e.dir, "run.log"}, e.a) or_else ""},
 		dir   = e.dir,
 		log   = &e.log,
+		progress = {last_answer = e.w.clock},
 	}
 	return e
 }
@@ -168,7 +170,13 @@ second_run_is_locked :: proc(t: ^testing.T) {
 	testing.expect(t, second == nil)
 	testing.expect_value(t, status2, 75)
 	os.close(first)
+	// A child that another test starts holds a copy of the closed file until
+	// its exec, so the lock can look held for a moment (0.4 ms measured).
 	third, status3 := ru.take_run_lock(e.dir)
+	for tries := 0; third == nil && status3 == 75 && tries < 2000; tries += 1 {
+		time.sleep(time.Millisecond)
+		third, status3 = ru.take_run_lock(e.dir)
+	}
 	testing.expect(t, third != nil)
 	testing.expect_value(t, status3, 0)
 	os.close(third)

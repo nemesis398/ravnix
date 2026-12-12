@@ -14,6 +14,8 @@ Runner :: struct {
 	cfg:   Config,
 	hooks: Hooks,
 	state: State,
+	// The live line and the last answer (progress.odin).
+	progress: Progress,
 	// The state directory, and the log of this run (also in state.log's file).
 	dir:   string,
 	log:   ^strings.Builder,
@@ -72,14 +74,32 @@ tail_lines :: proc(all: string, n: int) -> string {
 	return text[idx + 1:]
 }
 
-// step_run runs cmd for the step, logging it and everything it printed. ok
-// is false when it failed: a non-zero exit, no start, a timeout.
+// succeeded is false for a non-zero exit, no start, a timeout and too much
+// output.
+succeeded :: proc(res: Run_Result) -> bool {
+	return res.exit_code == 0 && res.start_error == "" && !res.timed_out && !res.too_much
+}
+
+// step_run runs cmd for the step, logging it and everything it printed, and
+// moves the live line while it runs. ok is false when it failed.
 step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bool) {
 	log_line(r, fmt.tprintf("$ %s  (%s, in %s)\n", strings.join(cmd.argv, " ", context.temp_allocator), what, cmd.dir if cmd.dir != "" else "."))
-	res = hrun(r.hooks, cmd)
+	ticking := cmd
+	if cmd.may_ask {
+		// The line stands still: a tick would erase the question. It ends
+		// first, so the question has a row of its own.
+		break_line(r)
+	} else {
+		ticking.tick = proc(data: rawptr) {progress_tick((^Runner)(data))}
+		ticking.tick_data = r
+	}
+	res = hrun(r.hooks, ticking)
+	if cmd.may_ask {
+		progress_tick(r)
+	}
 	log_line(r, output_of(res))
 	log_line(r, fmt.tprintf("-> exit %d\n", res.exit_code))
-	ok = res.exit_code == 0 && res.start_error == "" && !res.timed_out && !res.too_much
+	ok = succeeded(res)
 	return
 }
 
@@ -130,17 +150,18 @@ claude_prompt :: proc(r: ^Runner, step: Step, what: string) -> string {
 // stop ends the run at step: it says what failed, saves the state and
 // offers Claude Code. The status is 1. A refusal of preflight leaves the
 // state at the step it had: that is where a resume stands, and it must be
-// on disk before the question, at which the tool may be killed.
+// on disk before the question, at which the tool may be killed. The step's
+// line is over: nothing draws on the question, or on Claude's screen.
 stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
+	r.progress.active = false
 	if step != .Preflight {
 		r.state.step = step
 	}
 	if !save_state(r.dir, r.state) {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
+		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
 	}
-	hwrite(r.hooks, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, what, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
-	hwrite(r.hooks, "Start Claude Code to fix this? [Y/n] ")
-	answer, got := hread_line(r.hooks)
+	say(r, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, what, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
+	answer, got := prompt(r, "Start Claude Code to fix this? [Y/n] ", fmt.tprintf("stopped at %v: %s", step, what))
 	if got {
 		a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
 		if a == "" || a == "y" || a == "yes" {

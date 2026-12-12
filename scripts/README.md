@@ -48,6 +48,13 @@ derivation, as `nix flake check` did) and builds it with `nix build DRV^*`,
 and then names every check that failed and exits with the first failing
 status. The header of `check.sh` has the details.
 
+The flake step prints how far it is on its own line of standard output, once
+when a check starts and once when it has a result (a failed one too):
+`check.sh: progress <done> of <total>, running <name> <name>`, or
+`check.sh: progress <done> of <total>` when none runs. The names are in the
+order of the list. `ravnix-update` reads the newest such line from the
+journal of the gate's unit; the line is a display and decides nothing.
+
 `RAVNIX_CHECK_JOBS=N scripts/check.sh` runs N checks at once, each output
 line marked with its check's name; N is any whole number from 1, and
 anything else fails the full gate before its first step. Without it the

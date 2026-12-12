@@ -239,3 +239,90 @@ run_is_locked :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(e.w.calls), 0)
 	testing.expect(t, strings.contains(output(e.w), "another ravnix-update runs"))
 }
+
+// expect_text_order checks that each text comes in the output after the one
+// before it.
+expect_text_order :: proc(t: ^testing.T, out: string, texts: ..string, loc := #caller_location) {
+	at := 0
+	for text in texts {
+		i := strings.index(out[at:], text)
+		testing.expectf(t, i >= 0, "%q does not come after offset %d in %q", text, at, out, loc = loc)
+		if i < 0 {
+			return
+		}
+		at += i + len(text)
+	}
+}
+
+@(test)
+steps_say_what_they_do :: proc(t: ^testing.T) {
+	e := run_env(t, "main")
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.w.columns = 80
+	e.w.ticks = 1
+	answer_seq(e.w, RAVNIX, "git show HEAD:flake.lock", answer(e.w, 0, old_lock(), ""), answer(e.w, 0, new_lock(), ""))
+	append(&e.w.lines, "y", "", "")
+	testing.expect_value(t, run_of(e), 0)
+	expect_text_order(
+		t,
+		output(e.w),
+		"checking ravnix",
+		"checking private",
+		"fetching ravnix",
+		"fetching private",
+		"updating nixpkgs",
+		"0 of 1 measured, now ravnix-update",
+		"huginn: comparing versions",
+		"huginn: building",
+		"huginn: comparing the closures",
+		"muninn: comparing versions",
+		"muninn: building",
+		"pushing the branch",
+		"updating the ravnix pin",
+		"building huginn on the pinned ravnix",
+		"pushing",
+	)
+}
+
+@(test)
+steps_leave_their_results :: proc(t: ^testing.T) {
+	e := run_env(t, "main")
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_seq(e.w, RAVNIX, "git show HEAD:flake.lock", answer(e.w, 0, old_lock(), ""), answer(e.w, 0, new_lock(), ""))
+	append(&e.w.lines, "y", "", "")
+	testing.expect_value(t, run_of(e), 0)
+	out := output(e.w)
+	testing.expect(t, !strings.contains(out, "\x1b"), out)
+	results := []string {
+		"[1/7] Preflight   both checkouts clean, main up to date",
+		"[2/7] Bump        disko 2025-12-01 -> 2025-12-10, nixpkgs 2025-12-01 -> 2025-12-10",
+		"[3/7] Baselines   1 measured, ",
+		"[4/7] Build       huginn and muninn build",
+		"[5/7] Merge       pull request 12 merged",
+		"[6/7] Pin         ravnix 1234567 pinned and pushed",
+	}
+	for r in results {
+		testing.expect_value(t, strings.count(out, r), 1)
+	}
+	expect_text_order(t, out, ..results)
+}
+
+@(test)
+a_resume_starts_at_its_step :: proc(t: ^testing.T) {
+	e := run_env(t, "main")
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.w.columns = 80
+	e.w.ticks = 1
+	save_of(t, e, {step = .Pin, log = "old.log"})
+	append(&e.w.lines, "", "", "")
+	testing.expect_value(t, run_of(e), 0)
+	out := output(e.w)
+	for n in 2 ..= 5 {
+		testing.expect(t, !strings.contains(out, fmt.tprintf("[%d/7]", n)), out)
+	}
+	testing.expect(t, strings.contains(out, "[1/7] Preflight"), out)
+	testing.expect(t, strings.contains(out, "[6/7] Pin"), out)
+}

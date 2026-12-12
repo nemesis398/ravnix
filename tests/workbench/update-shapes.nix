@@ -1,6 +1,7 @@
 # ravnix.update as a host makes it: off writes no file and installs no
 # package; on, with example values, writes /etc/ravnix/update.json, which the
-# tool's own --check-config accepts, and installs ravnix-update; without a
+# tool's own --check-config accepts, and installs ravnix-update and the
+# notify-send it calls; without a
 # private checkout or hosts it is refused by name. The checkout of ravnix
 # follows ravnix.dev.checkout. Evaluated, and the tool run on the file.
 {
@@ -88,6 +89,7 @@ let
 
   json = h: builtins.fromJSON h.config.environment.etc."ravnix/update.json".text;
   has = h: lib.any (n: lib.hasPrefix "ravnix-update" n) (packages h);
+  notifies = h: lib.any (n: lib.hasPrefix "libnotify" n) (packages h);
   checks = [
     [
       (!(etc off ? "ravnix/update.json") && !(has off) && failed off == [ ])
@@ -96,6 +98,10 @@ let
     [
       (failed on == [ ] && has on)
       "ravnix.update on does not install the tool or fails: ${toString (failed on)}"
+    ]
+    [
+      (notifies on && !(notifies off))
+      "ravnix.update on does not install libnotify, or off does"
     ]
     [
       (
