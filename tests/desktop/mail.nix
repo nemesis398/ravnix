@@ -11,7 +11,8 @@
 #     and what you set in its window, under them);
 #   - nothing is reported, no remote content is loaded, no start page, no
 #     question about the default client, no unified folders;
-#   - Thunderbird opens mailto: links, and $mod+Shift+e opens it;
+#   - Thunderbird opens mailto: links, and $mod+Shift+e goes to its window or
+#     opens it;
 #   - without an account there is no Thunderbird, no key and no handler;
 #   - an address that is used twice is refused, whoever uses it;
 #   - the server has no mail program at all: neither Thunderbird nor aerc.
@@ -297,7 +298,9 @@ let
     ++ expect "the mail key" (binds one) [ "bindsym $mod+Shift+e exec $mail" ]
     ++ expect "the mail key's command" (lib.filter (lib.hasPrefix "set $mail ") (
       lines (swayText one)
-    )) [ "set $mail gtk-launch thunderbird" ]
+    )) [
+      "set $mail swaymsg -q '[app_id=\"^thunderbird$\" title=\"Mozilla Thunderbird$\"] focus' || gtk-launch thunderbird"
+    ]
 
     # No account, no program.
     ++ expect "the failed assertions without an account" (failed none) [ ]

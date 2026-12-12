@@ -870,7 +870,7 @@ let
     grep -qxF 'set $work ghostty -e herdr --remote alice@198.51.100.20' ${seamConfig}
     # The mail key: Thunderbird when ravnix.mail has an account (the template
     # sets one), and free, said in the comment, when it has none.
-    grep -qxF 'set $mail gtk-launch thunderbird' ${seamConfig}
+    grep -qE "^set [$]mail swaymsg -q '.* focus' [|][|] gtk-launch thunderbird$" ${seamConfig}
     grep -qxF 'bindsym $mod+Shift+e exec $mail' ${seamConfig}
     if grep -q 'bindsym $mod+Shift+e ' ${plainConfig}; then
       echo "mail has a key while ravnix.mail has no account" >&2; exit 1

@@ -315,9 +315,14 @@ let
     fontSize = toString fontSize.title;
     terminalMain = cfg.terminal.main;
     terminalPlain = cfg.terminal.plain;
+    # The window by its title, because a message being written is a window of
+    # Thunderbird too. Starting Thunderbird again would not do: Sway marks the
+    # window of another workspace urgent and does not go there.
     mailBinding =
       if os.ravnix.mail != { } then
-        "set $mail gtk-launch thunderbird\nbindsym $mod+Shift+e exec $mail"
+        ''
+          set $mail swaymsg -q '[app_id="^thunderbird$" title="Mozilla Thunderbird$"] focus' || gtk-launch thunderbird
+          bindsym $mod+Shift+e exec $mail''
       else
         "# $mod+Shift+e is free: ravnix.mail has no account, so there is no mail program.";
     workspaceOutputs = workspaceBlock;
