@@ -10,7 +10,9 @@
 // Applied per device through the internal keyboard's two `input` blocks in
 // ~/.config/sway/config: the copilot-key-super virtual device (which normally
 // carries every keystroke, since that filter grabs the keyboard) and the raw
-// AT Translated Set 2 keyboard (the fallback when the filter is down).
+// AT Translated Set 2 keyboard (the fallback when the filter is down). The
+// laptop-layout device (ravnix.laptop.keyboardLayout) does not request it:
+// kanata sends Escape for Caps Lock itself.
 
 partial modifier_keys
 xkb_symbols "swap_esc_compose" {

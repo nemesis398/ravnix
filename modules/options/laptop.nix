@@ -1,5 +1,5 @@
 # The laptop shape, huginn: the one disk the installer may write, the
-# monitor layouts kanshi switches between, and the security key's handles
+# monitor layouts kanshi switches between, the built-in keyboard's layout, and the security key's handles
 # for the git hosts.
 { lib, ... }:
 let
@@ -99,6 +99,29 @@ in
       description = ''
         Your monitor layouts, in order: kanshi applies the first profile
         that matches the connected outputs.
+      '';
+    };
+
+    keyboardLayout = mkOption {
+      type = types.enum [
+        "german"
+        "colemak-dh"
+      ];
+      default = "german";
+      example = "colemak-dh";
+      description = ''
+        The layout of the built-in keyboard, and of no other. `german` types
+        what is printed on a German keyboard. `colemak-dh` is the layout of
+        a Dygma Defy: Colemak-DH, the umlauts on AltGr with a, o, u and s
+        (AltGr is the key printed Alt), and the symbols under the Copilot
+        key, which is no second Super then. The Copilot key lets go of a
+        left Shift or left Super that is held, until it is pressed again.
+        The layout holds on the login screen too, so the password is typed
+        in it; the passphrase of the disk is not. Left Ctrl, Space and Esc
+        together give the German keys back until the next start of the
+        service `laptop-layout`. It needs a hardware module that has the
+        layout: so far hardware-ideapad-pro-5-16ahp9; with any other it
+        does nothing.
       '';
     };
 

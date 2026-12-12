@@ -14,6 +14,8 @@
 #   panel.nix    the panel's ABM level, pinned
 #   keys.nix     F4 and F8 reported once: the driver's WMI copies dropped;
 #                the Copilot key as a plain Super (copilot-key-super)
+#   layout.nix   the built-in keyboard in another layout than the printed one
+#                (ravnix.laptop.keyboardLayout), off by default
 #   radios.nix   Bluetooth on after a boot: no rfkill switch of the driver's
 #   console.nix  the firmware's errors off the login screen
 #
@@ -132,6 +134,7 @@ in
     ./nvidia.nix
     ./panel.nix
     ./keys.nix
+    ./layout.nix
     ./radios.nix
     ./console.nix
   ];
