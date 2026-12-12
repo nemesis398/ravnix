@@ -1,0 +1,48 @@
+;; The Dygma Defy's layout on a German ISO laptop keyboard: Colemak-DH, every
+;; letter straight below its place, and the Defy's Symbols layer under the
+;; Copilot key. It sends plain US keys; the host turns AltGr with a, o, u and s
+;; into the umlauts (Sway gives the output device EurKEY).
+;; No key waits on a timer. layout.nix runs it.
+(defcfg
+  ;; Keys that are not below pass as they are: F-keys, arrows, number pad, Esc.
+  process-unmapped-keys no
+  linux-dev-names-include ("AT Translated Set 2 keyboard")
+  ;; Wait for the keyboard instead of failing: it can come after the service.
+  linux-continue-if-no-devs-found yes
+  ;; Sway finds the output as 1:1:laptop-layout. I8042, a built-in keyboard's
+  ;; bus, keeps libinput's disable-while-typing for the touchpad.
+  linux-output-device-name "laptop-layout"
+  linux-output-device-bus-type I8042
+)
+
+;; The keys by their place, named as on a US keyboard. 102d is < and \ is # on
+;; German keycaps.
+(defsrc
+  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
+  tab  q    w    e    r    t    y    u    i    o    p    [    ]
+  caps a    s    d    f    g    h    j    k    l    ;    '    \    ret
+  lsft 102d z    x    c    v    b    n    m    ,    .    /    rsft
+  lctl lmet lalt           spc            ralt f23
+)
+
+(defalias
+  ;; The Copilot key sends Super, Shift and F23 together and lets them go in
+  ;; reverse, so the Super and the Shift have to go before a symbol comes.
+  sym (multi (release-key lmet) (release-key lsft) (layer-while-held symbols))
+)
+
+(deflayer base
+  grv  1    2    3    4    5    6    7    8    9    0    [    ]    bspc
+  tab  q    w    f    p    b    j    l    u    y    =    \    /
+  esc  a    r    s    t    g    m    n    e    i    o    '    lalt ret
+  lsft -    z    x    c    d    v    k    h    ,    .    ;    rsft
+  lctl lmet ralt           spc            bspc @sym
+)
+
+(deflayer symbols
+  _    _    _    _    _    _    _    _    _    _    _    _    _    _
+  _    S-1  S-2  S-3  S-4  S-5  S-6  S-7  S-8  S-/  S-=  _    _
+  _    S-,  S-[  [    S-9  =    -    S-0  ]    S-]  S-.  _    _    _
+  _    _    grv  S-grv \   S-\  S--  S-;  ;    '    S-'  /    _
+  _    _    _              _              _    _
+)

@@ -1,0 +1,119 @@
+# The built-in keyboard's layout, when ravnix.laptop.keyboardLayout asks for
+# one that is not printed on it. "german", the default, changes nothing here:
+# keys.nix stays as it is.
+#
+# "colemak-dh" runs kanata on the built-in keyboard and on no other, with
+# laptop-layout.kbd. kanata grabs the raw keyboard and types US keys on its
+# own virtual keyboard, 1:1:laptop-layout, which Sway's config sets up with
+# EurKEY for the umlauts. Only one program can hold the keyboard, so
+# copilot-key-super is masked then, and the Copilot key is kanata's: it holds
+# the Symbols layer and is no second Super any more.
+#
+# THE WAY BACK. Whenever kanata is not running, the kernel hands the raw
+# keyboard back, and Sway's block for it types German, as printed:
+#   - Left Ctrl, Space and Esc (the key printed Esc, not Caps Lock), held
+#     together, quit kanata. The keys are kanata's and cannot be changed. It
+#     ends itself with SIGTERM, which systemd counts as a clean end, so
+#     Restart=on-failure leaves it stopped: the keyboard stays German until
+#     the next start of the service, which is the next boot, a switch to a
+#     new system, or `systemctl start laptop-layout`. Do not set
+#     Restart=always, it would take this way out away.
+#   - A crash or a kill restarts it after 2 s, at most 5 starts in 60 s, and
+#     then it stays off as well.
+#
+# A keyboard that goes away and comes back while kanata runs is taken again, but
+# only once in a row: kanata 1.12 never reads its inotify queue, and the kernel
+# drops a new event that equals the last one there. The second time the keys
+# stay German until the service is restarted (seen in the VM).
+#
+# The service is up before the login screen, and the console reads US keys, so
+# the password is typed in the layout there too. The passphrase of the disk is
+# asked before any service runs, with the keys as they always were.
+#
+# The hardening is copilot-key-super's (keys.nix has the reasons), with three
+# differences that kanata needs or allows: it opens /dev/uinput to read and
+# write, it tells systemd through a unix socket when it is ready, and it runs
+# in a user namespace of its own. kanata logs no key it reads, unless it is
+# started with --debug or --trace.
+#
+# The build runs kanata's own check on the layout, so a broken one never
+# reaches a laptop. tests/hardware/laptop-layout-vm.nix types every key in a
+# VM under exactly this unit; tests/hardware/laptop-layout.nix checks huginn.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  layout = pkgs.runCommand "laptop-layout.kbd" { } ''
+    ${lib.getExe pkgs.kanata} --check --no-wait --cfg ${./laptop-layout.kbd}
+    cp ${./laptop-layout.kbd} $out
+  '';
+in
+{
+  config = lib.mkIf (config.ravnix.laptop.keyboardLayout == "colemak-dh") {
+    hardware.uinput.enable = true;
+
+    systemd.services.copilot-key-super.enable = false;
+
+    systemd.services.laptop-layout = {
+      description = "Colemak-DH on the built-in keyboard (kanata)";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "greetd.service" ];
+      startLimitBurst = 5;
+      startLimitIntervalSec = 60;
+      serviceConfig = {
+        Type = "notify";
+        # --nodelay: no 2 s pause at the start. The pause is for a start by
+        # hand, whose Enter is still down.
+        ExecStart = "${lib.getExe pkgs.kanata} --nodelay --no-wait --cfg ${layout}";
+        Restart = "on-failure";
+        RestartSec = 2;
+        # The login screen waits for the start, so a hanging one ends soon.
+        TimeoutStartSec = 10;
+
+        DynamicUser = true;
+        SupplementaryGroups = [
+          "input"
+          "uinput"
+        ];
+        DevicePolicy = "closed";
+        DeviceAllow = [
+          "char-input r"
+          "/dev/uinput rw"
+        ];
+        CapabilityBoundingSet = [ "" ];
+        AmbientCapabilities = [ "" ];
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateNetwork = true;
+        PrivateIPC = true;
+        PrivateUsers = true;
+        IPAddressDeny = "any";
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectControlGroups = true;
+        ProtectProc = "invisible";
+        ProcSubset = "pid";
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged @resources"
+        ];
+        UMask = "0077";
+      };
+    };
+  };
+}

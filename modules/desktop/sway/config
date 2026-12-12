@@ -179,6 +179,13 @@ input "13807:18:DYGMA_DEFY_Keyboard" {
 # key from its own virtual device. That device is what sway normally sees, and the
 # raw one takes over only while the filter is down. Settings are repeated in full
 # for the same no-inheritance reason as the Dygma block.
+#
+# The third block is for ravnix.laptop.keyboardLayout = "colemak-dh": kanata holds
+# the raw keyboard then instead of the Copilot filter, and types US keys from its
+# own device, so that one gets EurKEY like the Defy. No xkb_options: kanata itself
+# sends Esc for Caps Lock, and Esc stays Esc, so this device has no Compose key.
+# When kanata stops, the raw keyboard's German block takes over. Without that
+# layout the device does not exist and the block does nothing.
 input "1:1:copilot-key-super" {
     xkb_layout   "de,us"
     xkb_options  "custom:swap_esc_compose"
@@ -189,6 +196,12 @@ input "1:1:copilot-key-super" {
 input "1:1:AT_Translated_Set_2_keyboard" {
     xkb_layout   "de,us"
     xkb_options  "custom:swap_esc_compose"
+    repeat_delay 250
+    repeat_rate  40
+    xkb_numlock  enabled
+}
+input "1:1:laptop-layout" {
+    xkb_layout   "eu"
     repeat_delay 250
     repeat_rate  40
     xkb_numlock  enabled
@@ -315,7 +328,7 @@ bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
 # the two .desktop files of this module. That works because a fuzzel spawned BY
 # fuzzel does get keyboard focus.
 #
-# This laptop's keyboard is German (xkb_layout "de,us" above), where '/' is
+# This laptop's keyboard is German by default (xkb_layout "de,us" above), where '/' is
 # Shift+7, so a binding on $mod+Shift+slash would sit on the same physical chord
 # as the workspace-7 bind. Same reason to avoid $mod+Shift+y and +z for anything
 # new: y and z are swapped between the de laptop keyboard and the us Dygma.
@@ -469,6 +482,8 @@ bindsym $mod+Alt+s move scratchpad
 # Direct resize on the physical -/= keys (+Shift = height).
 # bindcode (not bindsym): on the de layout the `equal` keysym is unreachable, so a
 # keysym bind would never fire from a non-Dygma keyboard. 20 = AE11 (-), 21 = AE12 (=).
+# With ravnix.laptop.keyboardLayout = "colemak-dh" the built-in keyboard sends the
+# two from the keys printed < and P.
 bindcode $mod+20       resize shrink width  100px
 bindcode $mod+21       resize grow   width  100px
 bindcode $mod+Shift+20 resize shrink height 100px
@@ -551,8 +566,8 @@ bindsym XF86AudioPause exec playerctl pause
 
 ### ─── Key bindings — dictation (Handy) ─────────────────────────────────────────
 # Hold $mod+d, speak, let go: Handy transcribes offline and types the text into
-# the focused window. d is the same key on the de laptop board and the us
-# Dygma. Handy's own global shortcut cannot work under sway, so sway owns the
+# the focused window. d is the d of every layout here: a bindsym follows the
+# letter, not the place. Handy's own global shortcut cannot work under sway, so sway owns the
 # key and handy-ptt drives Handy by signal.
 # $mod+d cleans the text up first (filler out, a changed mind resolved, the
 # user's dictionary applied) through a model of the self-hosted chat; it needs
