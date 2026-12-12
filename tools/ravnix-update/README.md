@@ -12,7 +12,8 @@ ravnix-update --check-config FILE
 `--config` defaults to `/etc/ravnix/update.json`, which
 `modules/workbench/update.nix` writes (`ravnixCheckout`, `privateCheckout`,
 `hosts`, `inputs`, `applyCommands`, `gateTimeoutMinutes`; see the options
-`ravnix.update.*`). `--check-config FILE` parses a config and exits 0, or 64
+`ravnix.update.*`; the server module and the laptop both import it).
+`--check-config FILE` parses a config and exits 0, or 64
 with the error; it needs no terminal (the module's check uses it). Without a
 terminal on standard input a run exits 64 before anything runs.
 
@@ -21,7 +22,8 @@ terminal on standard input a run exits 64 before anything runs.
 1. Preflight: both checkouts are clean, on their main branch and in step with
    their remotes, and nothing else runs (it asks before it touches the key).
 2. Bump: a branch `chore/bump-inputs-YYYY-MM-DD`, `nix flake update` of the
-   inputs; an unchanged lock ends the run with "nothing new".
+   inputs; an unchanged lock deletes a branch that has no commit of its own
+   and goes on to the pin ("nothing new").
 3. Baselines: each `*-bench` check is measured again on the new nixpkgs and
    its baseline committed when it moved.
 4. Build: each host is built against the branch (`--override-input ravnix
@@ -40,8 +42,12 @@ error and offers `Start Claude Code to fix this? [Y/n]`. The step, branch,
 pull request and pushed commit are kept in `state.json` under
 `$XDG_STATE_HOME/ravnix/update/`, each run's log is `run-<UTC>.log` there.
 The next run resumes: a branch that is not merged yet starts again at the
-baselines (fix commits stay), and one that GitHub already merged goes on
-to the pin. `--fresh` asks, then drops the branch and the state.
+baselines (fix commits stay), a resume at Bump updates the inputs again on the
+same branch, and one that GitHub already merged goes on to the pin. A stop
+takes back the files the tool itself wrote (`flake.lock`, the baselines)
+before it offers Claude; a resume never does, since the edit could be
+Claude's. A run that preflight refused before any step is not a resume.
+`--fresh` asks, then drops the branch and the state.
 
 ## Exit statuses
 
@@ -64,9 +70,13 @@ input that moved.
 - `push_ahead` stops on a refused push instead of retrying.
 - The apply key line is one text for every command ("it may ask for a password
   or a PIN first"), since the config names no per-command prompt.
-- The test `gate_started_by_hand_after_grace` sets `RAVNIX_CHECK_JOBS` but
-  does not assert the `--setenv` that forwards it.
 - On a resume without a new push the gate's 90 minutes count from the resume.
-- `modules/workbench/update.nix` is imported by the server module only;
-  `hosts/laptop/default.nix` imports `claude-update.nix` on its own and has
-  to import `update.nix` too before a laptop can turn `ravnix.update` on.
+- A Ctrl-C after nix has written a lock leaves `flake.lock` changed; the next
+  run refuses and names the file.
+- When a commit of somebody else sits under the pin and the remote moved, or a
+  push failed for another reason and the remote then moves, nothing is reset.
+  Private `main` and its remote went apart and need a rebase by hand.
+- `find_or_open_pr` takes any failure of `gh pr view` for "no PR". Then
+  `gh pr create` refuses, so the run ends in a stop.
+- `hread_line` reads one byte at a time on purpose: reading ahead would
+  swallow input meant for `claude` and the apply commands.
