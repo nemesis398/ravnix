@@ -233,8 +233,42 @@ prompt :: proc(r: ^Runner, text, note: string) -> (string, bool) {
 // question stands on the cursor's row.
 @(private = "file")
 notify :: proc(r: ^Runner, note: string) {
-	res := hrun(r.hooks, {argv = {"notify-send", "-a", "ravnix-update", "-t", "0", "--", "ravnix-update", note}, timeout = NOTIFY_TIMEOUT})
+	res := hrun(r.hooks, {argv = {"notify-send", "-a", "ravnix-update", "-t", "0", "--", "ravnix-update", note_text(note)}, timeout = NOTIFY_TIMEOUT})
 	if !succeeded(res) {
 		log_line(r, fmt.tprintf("cannot send the notification (exit %d): %s\n", res.exit_code, strings.trim_space(output_of(res))))
 	}
+}
+
+// The runes of a note the notification shows.
+NOTE_RUNES :: 200
+
+// note_text is note as the body of a notification: the service reads the
+// body as markup and shows little of it, so it is the first line, cut to
+// NOTE_RUNES whole runes, with & < and > escaped. Cut first: an entity must
+// not be cut in two.
+@(private = "file")
+note_text :: proc(note: string) -> string {
+	line := note
+	if i := strings.index_byte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	b := strings.builder_make(context.temp_allocator)
+	n := 0
+	for c in line {
+		if n == NOTE_RUNES {
+			break
+		}
+		n += 1
+		switch c {
+		case '&':
+			strings.write_string(&b, "&amp;")
+		case '<':
+			strings.write_string(&b, "&lt;")
+		case '>':
+			strings.write_string(&b, "&gt;")
+		case:
+			strings.write_rune(&b, c)
+		}
+	}
+	return strings.to_string(b)
 }

@@ -287,3 +287,21 @@ run_child_ticks_while_the_child_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, ticks, 1)
 	testing.expect(t, time.tick_since(start) < 10 * time.Second)
 }
+
+@(test)
+a_note_is_one_escaped_line :: proc(t: ^testing.T) {
+	e := live_env(t, 0)
+	defer env_destroy(e)
+	context.allocator = e.a
+	later(e, time.Minute)
+	append(&e.w.lines, "")
+	_, _ = ru.prompt(&e.r, "Go on? ", "a <b> & c\nsecond line")
+	testing.expect_value(t, e.w.calls[0], NOTIFY + "a &lt;b&gt; &amp; c")
+
+	// 200 runes at most, whole ones: the umlaut is two bytes.
+	later(e, time.Minute)
+	append(&e.w.lines, "")
+	_, _ = ru.prompt(&e.r, "Go on? ", strings.repeat("ä", 300))
+	testing.expect_value(t, e.w.calls[1], strings.concatenate({NOTIFY, strings.repeat("ä", 200)}))
+	testing.expect(t, utf8.valid_string(e.w.calls[1]))
+}
