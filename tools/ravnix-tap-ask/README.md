@@ -133,7 +133,7 @@ by accident, for example while the user was typing in the window that the
 popup took the keyboard from. It never counts: the popup opens again, with
 Deny selected and "Allow came too quickly and did not count. Choose again."
 above the message, and waits another 30 seconds. After the third popup in a
-row that was answered too soon (a key held down), it denies. fuzzel's index
+row that was answered too soon (by a program, say), it denies. fuzzel's index
 output is all it reads: exactly `1` is Allow, `0` or an exit 1 with nothing is
 Deny, and anything else fails. After 30 seconds the popup is killed.
 

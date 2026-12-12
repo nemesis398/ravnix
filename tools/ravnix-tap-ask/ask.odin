@@ -22,7 +22,7 @@ TIMEOUT :: 30 * time.Second
 MIN_READ :: 1 * time.Second
 
 // The most popups one question gets: an Allow that came too soon asks again,
-// but a key held down must not do so for ever.
+// but a program that answers at once must not keep it up for ever.
 MAX_POPUPS :: 3
 
 // The longest command line the popup shows, in bytes: a longer one gets no
@@ -873,6 +873,8 @@ answer_of :: proc(res: Popup_Result, min_read: time.Duration) -> Answer {
 // stays .Too_Soon.
 ask_popup :: proc(cfg: Config, req: Request, command: proc(cfg: Config, req: Request, allocator: runtime.Allocator) -> []string, allocator: runtime.Allocator) -> (answer: Answer) {
 	req := req
+	// Answer's zero value is .Allow; no answer is none.
+	answer = .Failed
 	env := popup_env(cfg, req, allocator)
 	for _ in 0 ..< MAX_POPUPS {
 		answer = answer_of(run_popup(command(cfg, req, allocator), env, ENTRIES, cfg.timeout, allocator), cfg.min_read)

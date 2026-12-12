@@ -121,7 +121,6 @@ askpass_every_other_answer_refuses :: proc(t: ^testing.T) {
 		{"sleep 0.3; echo 0\n", .Deny},
 		// Esc, or focus lost.
 		{"exit 1\n", .Deny},
-		{"echo 1\n", .Too_Soon},
 		{"sleep 0.3; echo yes\n", .Failed},
 		{"sleep 0.3; echo 1; exit 3\n", .Failed},
 		{"sleep 0.3; head -c 10000 /dev/zero\n", .Failed},
@@ -166,6 +165,11 @@ askpass_asks_again_after_a_too_quick_allow :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.answer, tap.Answer.Too_Soon)
 	testing.expect(t, !tap.allowed(d))
 	testing.expect_value(t, popups(&f), "3")
+
+	// A second popup that does not start refuses.
+	d = ask(t, &f, COUNT_POPUPS + `rm "$dir/fuzzel"; ` + QUICK + "\n", PROMPT)
+	testing.expect_value(t, d.answer, tap.Answer.Failed)
+	testing.expect_value(t, popups(&f), "1")
 }
 
 @(test)

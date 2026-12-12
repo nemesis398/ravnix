@@ -45,9 +45,9 @@
 # that ran it. Allow (exit 0) goes on to pam_u2f, and the key blinks. Deny,
 # Esc, no answer in 30 s, an Allow sooner than a second (typed through) in
 # three popups in a row, a locked screen, no session, or any failure exits
-# non-zero, which jumps over the one pam_u2f line: the rest of the stack runs as before, so a terminal
-# sudo asks for the password, and a sudo without a terminal fails because it
-# cannot ask. A jump changes no result of the stack, so a failure of the tool
+# non-zero, which jumps over the one pam_u2f line: the rest of the stack runs
+# as before, so a terminal sudo asks for the password, and a sudo without a
+# terminal fails because it cannot ask. A jump changes no result of the stack, so a failure of the tool
 # can only skip the tap, never grant anything. Only sudo has the line:
 # swaylock and tuigreet are the laptop's own screen, and polkit is below.
 #

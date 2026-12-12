@@ -654,8 +654,6 @@ deny_and_its_kin_skip_pam_u2f :: proc(t: ^testing.T) {
 		{"sleep 0.3; echo 0\n", .Deny},
 		// Esc, or focus lost: fuzzel exits 1 with nothing.
 		{"exit 1\n", .Deny},
-		// Allow before the popup can be read.
-		{"echo 1\n", .Too_Soon},
 		// fuzzel never prints these.
 		{"sleep 0.3; echo '1 1'\n", .Failed},
 		{"sleep 0.3; echo 2\n", .Failed},
@@ -721,7 +719,14 @@ a_too_quick_allow_asks_again_and_says_why :: proc(t: ^testing.T) {
 		testing.expect_value(t, popups(&f), "2")
 	}
 
-	// A key held down does not ask for ever.
+	// So does no answer: the second popup is closed after its time.
+	f.cfg.timeout = 2 * time.Second
+	d = popup(t, &f, COUNT_POPUPS + "if [ $n = 1 ]; then " + QUICK + "; else exec sleep 30; fi\n")
+	testing.expect_value(t, d.answer, tap.Answer.Timeout)
+	testing.expect_value(t, popups(&f), "2")
+	f.cfg.timeout = 10 * time.Second
+
+	// What answers at once is not asked for ever.
 	d = popup(t, &f, COUNT_POPUPS + QUICK + "\n")
 	testing.expect_value(t, d.answer, tap.Answer.Too_Soon)
 	testing.expect(t, !tap.allowed(d))

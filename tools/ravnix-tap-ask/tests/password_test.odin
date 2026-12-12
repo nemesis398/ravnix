@@ -200,8 +200,6 @@ password_other_answers_neither_check_nor_count :: proc(t: ^testing.T) {
 		// Enter on nothing.
 		{"sleep 0.3; echo\n", .Deny},
 		{"sleep 0.3; printf ''\n", .Deny},
-		// Sooner than it can be read: typed through.
-		{"printf '%s\\n' 'correct horse battery'\n", .Too_Soon},
 		// Too long to be a password, and more than fuzzel may print.
 		{"sleep 0.3; head -c 600 /dev/zero | tr '\\0' a; echo\n", .Failed},
 		{"sleep 0.3; head -c 10000 /dev/zero | tr '\\0' a\n", .Failed},
@@ -216,8 +214,13 @@ password_other_answers_neither_check_nor_count :: proc(t: ^testing.T) {
 		testing.expectf(t, d.answer == c.answer, "%q: %v, not %v", c.script, d.answer, c.answer)
 		testing.expect(t, !tap.allowed(d), c.script)
 	}
+	// Too soon does not ask again here.
+	again_cfg(&f)
+	d := ask(t, &f, COUNT_POPUPS + "printf '%s\\n' 'correct horse battery'\n", PW_PROMPT)
+	testing.expect_value(t, d.answer, tap.Answer.Too_Soon)
+	testing.expect_value(t, popups(&f), "1")
 	f.cfg.timeout = 500 * time.Millisecond
-	d := ask(t, &f, "exec sleep 30\n", PW_PROMPT)
+	d = ask(t, &f, "exec sleep 30\n", PW_PROMPT)
 	testing.expect_value(t, d.answer, tap.Answer.Timeout)
 	f.cfg.fuzzel = join(&f, "bin/no-such-fuzzel")
 	d = ask(t, &f, RIGHT, PW_PROMPT)
