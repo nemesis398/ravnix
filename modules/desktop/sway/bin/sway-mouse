@@ -35,10 +35,10 @@
 # -----------------
 # logiops emits raw Linux event codes, and those assume a US QWERTY layout. Its
 # own documentation says to write KEY_Y when you mean 'z' on QWERTZ. This laptop
-# is de,us and the Dygma is us, so any letter logid emitted would mean two
+# is de,us and the Dygma is eu, so any letter logid emitted would mean two
 # different things depending on which keyboard was last used. Function keys
-# carry no layout at all, so the trap cannot fire. F13 is the Dygma's mod key,
-# remapped to Super by `custom:f13_super`, hence F14 upward. Real keystrokes are
+# carry no layout at all, so the trap cannot fire. The Dygma's Fn layer has an
+# F13 of its own, hence F14 upward. Real keystrokes are
 # synthesized here with wtype, which brings its own layout and sidesteps the
 # same problem a second time.
 #
