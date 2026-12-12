@@ -219,6 +219,11 @@ let
       app = "wtype";
       bins = [ "wtype" ];
     }
+    {
+      app = "anki";
+      bins = [ "anki" ];
+      desktops = [ "anki" ];
+    }
   ];
   appLine =
     a:
@@ -228,11 +233,12 @@ let
       ++ map (d: "desktop:${d}") (a.desktops or [ ])
     );
 
-  # The five web apps, by the file name of their launcher. The Vaultwarden web
+  # The six web apps, by the file name of their launcher. The Vaultwarden web
   # app is on the spec's list of dropped apps: the browser extension and
   # bitwarden-menu take its place, so no launcher and no option for it may exist.
   webapps = [
     "webapp-claude"
+    "webapp-element"
     "webapp-apple-music"
     "webapp-mealie"
     "webapp-nextcloud"
@@ -250,10 +256,6 @@ let
     Joplin = [
       "joplin"
       "joplin-desktop"
-    ];
-    Anki = [
-      "anki"
-      "anki-bin"
     ];
     "Bitwarden desktop" = [ "bitwarden-desktop" ];
     Element = [ "element-desktop" ];

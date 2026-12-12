@@ -22,7 +22,7 @@
 #   Games          Steam, Prism Launcher, MangoHud, gamemode
 #   Media          mpv, Blanket
 #   Transfer       LocalSend, wl-mirror (presenting)
-#   Study          Packet Tracer
+#   Study          Packet Tracer, Anki (cards sync through AnkiWeb)
 #   Peripherals    Bazecor
 #   Files          Thunar, with gvfs (the trash, smb:// and sftp:// locations,
 #                  removable media through udisks) and tumbler (thumbnails);
@@ -346,6 +346,7 @@ in
     # The wtype of nixpkgs is 0.5, which has the fix for characters dropped in
     # long takes (tests/desktop/wtype.nix); handy-launch puts it first on PATH.
     pkgs.wtype
+    pkgs.anki
     pkgs.obsidian
     # gio, for Electron's trash: Obsidian (and every Electron app) moves a
     # deleted file to the trash with `gio trash`, and without it refuses with

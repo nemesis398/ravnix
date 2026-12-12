@@ -875,6 +875,11 @@ let
       echo "mail has a key while ravnix.desktop.terminal.mail is null" >&2; exit 1
     fi
     grep -qxF '# $mod+Shift+e is free: ravnix.desktop.terminal.mail is not set, so there is no mail window.' ${plainConfig}
+    # Element is a web app window on $mod+Shift+g, whatever the host.
+    for c in ${seamConfig} ${plainConfig}; do
+      grep -qE '^set \$matrix +gtk-launch webapp-element$' $c
+      grep -qxF 'bindsym $mod+Shift+g exec $matrix' $c
+    done
     # The comment's list of free letters is true: none of them is bound.
     for c in ${seamConfig} ${plainConfig}; do
       free=$(sed -n 's/^# FREE on purpose: \([a-z, ]*\)\. .*/\1/p' $c | tr -d ' ' | tr ',' ' ')
