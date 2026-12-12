@@ -44,11 +44,11 @@ titles_say_when_what_and_how_long :: proc(t: ^testing.T) {
 	r := run(&w, "titles")
 	testing.expectf(t, r.code == 0 && r.err == "", "exit %d: %s", r.code, r.err)
 	want := [5]string {
-		"alpha, worked 3 days   3 Dec 14:56  sound after sleep        Linux 7.2.9",
-		"alpha, worked 1 day    6 Dec 14:56  NAS folders in Thunar    Linux 7.2.9",
-		"alpha, before         12 Dec 13:33  Allow window asks again  Linux 7.3.8",
-		"alpha, before         12 Dec 14:06                           Linux 7.3.8",
-		"alpha                 12 Dec 14:46  Bluetooth fix            Linux 7.3.8",
+		"alpha, worked 3 days  2026-12-03 14:56  sound after sleep        Linux 7.2.9",
+		"alpha, worked 1 day   2026-12-06 14:56  NAS folders in Thunar    Linux 7.2.9",
+		"alpha, before         2026-12-12 13:33  Allow window asks again  Linux 7.3.8",
+		"alpha, before         2026-12-12 14:06                           Linux 7.3.8",
+		"alpha                 2026-12-12 14:46  Bluetooth fix            Linux 7.3.8",
 	}
 	for path, i in paths {
 		testing.expect_value(t, title(&w, path), want[i])
@@ -109,7 +109,7 @@ umlauts_count_as_one_and_long_subjects_are_cut :: proc(t: ^testing.T) {
 	testing.expect_value(t, run(&w, "note", strings.repeat("ü", 200)).code, 0)
 
 	cut := strings.concatenate({strings.repeat("ü", 39), "…"})
-	testing.expect_value(t, title(&w, paths[4]), strings.concatenate({"alpha          12 Dec 14:46  ", cut, "  Linux 7.3.8"}))
+	testing.expect_value(t, title(&w, paths[4]), strings.concatenate({"alpha          2026-12-12 14:46  ", cut, "  Linux 7.3.8"}))
 	a, b := title(&w, paths[3]), title(&w, paths[4])
 	testing.expect(t, strings.contains(a, "  Töne für Geräte 🎧  "))
 	testing.expect_value(t, utf8.rune_count(a), utf8.rune_count(b))
@@ -268,8 +268,8 @@ a_system_without_a_kernel_label_has_no_kernel :: proc(t: ^testing.T) {
 	point(&w, len(labels))
 	state(&w, `{"systems": {}}`)
 	testing.expect_value(t, run(&w, "titles").code, 0)
-	testing.expect_value(t, title(&w, paths[0]), "alpha, before  12 Dec 14:56")
-	testing.expect_value(t, title(&w, paths[4]), "alpha          12 Dec 14:56")
+	testing.expect_value(t, title(&w, paths[0]), "alpha, before  2026-12-12 14:56")
+	testing.expect_value(t, title(&w, paths[4]), "alpha          2026-12-12 14:56")
 }
 
 @(test)

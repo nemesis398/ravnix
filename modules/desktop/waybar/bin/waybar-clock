@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Waybar clock module.
 #   default view : time   ("Tue 14:32")
-#   toggled view : date   ("23. June W26 2026"   — format: %d. %B W%V %Y, localised)
+#   toggled view : date   ("W26 2026-06-23")
 # Right-click runs `waybar-clock toggle` (flips view + signals Waybar to refresh now).
 # Left-click (wired in modules.jsonc) opens khal. Hover tooltip = a Nextcloud agenda
 # via khal, or a month `cal` if khal isn't set up yet. Emits Waybar JSON.
@@ -24,7 +24,7 @@ fi
 
 mode="$(cat "$STATE" 2>/dev/null || echo time)"
 if [ "$mode" = date ]; then
-  text="$(date +'W%V %d. %B %Y')"
+  text="$(date +'W%V %Y-%m-%d')"
 else
   text="$(date +'%a %H:%M')"
 fi

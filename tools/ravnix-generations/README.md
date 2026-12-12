@@ -6,9 +6,9 @@ date, change, kernel and days worked, and decides which systems stay in it.
 systemd-boot.
 
 ```
-alpha                 12 Dec 15:52  Bluetooth fix            Linux 7.3.8
-alpha, before         12 Dec 14:28  Allow window asks again  Linux 7.3.8
-alpha, worked 6 days   6 Dec 19:55  NAS folders in Thunar    Linux 7.2.9
+alpha                 2026-12-12 15:52  Bluetooth fix            Linux 7.3.8
+alpha, before         2026-12-12 14:28  Allow window asks again  Linux 7.3.8
+alpha, worked 6 days  2026-12-06 19:55  NAS folders in Thunar    Linux 7.2.9
 ```
 
 ```sh
