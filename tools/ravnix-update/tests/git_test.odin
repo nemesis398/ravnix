@@ -322,6 +322,33 @@ refused_resume_keeps_its_step_on_disk :: proc(t: ^testing.T) {
 }
 
 @(test)
+claude_is_told_where_a_fix_goes :: proc(t: ^testing.T) {
+	told :: proc(t: ^testing.T, e: ^Env, fail: string, texts: ..string, loc := #caller_location) {
+		append(&e.w.git.fails, Fail{prefix = fail})
+		append(&e.w.lines, "y")
+		expect_stop(t, e, "stopped at", loc = loc)
+		prompt := e.w.calls[len(e.w.calls) - 1]
+		testing.expect(t, strings.has_prefix(prompt, "claude "), prompt, loc = loc)
+		for text in texts {
+			testing.expectf(t, strings.contains(prompt, text), "%q is not in: %s", text, prompt, loc = loc)
+		}
+	}
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	ravnix := join("the ravnix checkout ", g.ravnix)
+	private := join("the private checkout ", g.private)
+	// Before the merge each fix has its own branch.
+	told(t, e, "nix build --no-link --print-out-paths --override-input", ravnix, private, "A fix in ravnix goes on the branch " + TODAY_BRANCH, "a fix in the private flake goes on its main")
+	// Merged, but not yet back on main: the branch is spent.
+	told(t, e, "git checkout main", ravnix, private, "commit the fix on the main of the private flake", "ravnix's main takes no commit")
+	testing.expect(t, !strings.contains(e.w.calls[len(e.w.calls) - 1], "goes on the branch"))
+	// No branch any more.
+	told(t, e, "nix build --no-link .#nixosConfigurations", ravnix, private, "commit the fix on the main of the private flake", "ravnix's main takes no commit")
+}
+
+@(test)
 commits_take_only_their_own_files :: proc(t: ^testing.T) {
 	e := git_env(t)
 	defer env_destroy(e)

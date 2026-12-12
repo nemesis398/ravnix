@@ -108,6 +108,25 @@ stop_taking_back :: proc(r: ^Runner, step: Step, what: string, res: Run_Result, 
 	return stop(r, step, strings.concatenate({what, take_back(r, dir, ..files)}, context.temp_allocator), res)
 }
 
+// claude_prompt is the hand-off: what failed, where both checkouts are, and
+// where a fix goes. Until the merge a fix in ravnix belongs on the bump
+// branch; without one, or once it is merged, only the private flake can
+// still take a fix, since ravnix's main is reached through the gate alone.
+claude_prompt :: proc(r: ^Runner, step: Step, what: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	open := r.state.branch != "" && !r.state.merged
+	fmt.sbprintf(&b, "ravnix-update stopped at step %v (%s)%s. ", step, what, fmt.tprintf(" on branch %s", r.state.branch) if open else "")
+	fmt.sbprintf(&b, "Read the log %s, find the cause and fix it. ", r.state.log)
+	fmt.sbprintf(&b, "You are in the ravnix checkout %s; the private checkout %s is added. ", r.cfg.ravnix_checkout, r.cfg.private_checkout)
+	if open {
+		fmt.sbprintf(&b, "A fix in ravnix goes on the branch %s, a fix in the private flake goes on its main; commit it there. ", r.state.branch)
+	} else {
+		strings.write_string(&b, "There is no open bump branch: commit the fix on the main of the private flake; ravnix's main takes no commit. ")
+	}
+	strings.write_string(&b, "Then I run ravnix-update again to resume.")
+	return strings.to_string(b)
+}
+
 // stop ends the run at step: it says what failed, saves the state and
 // offers Claude Code. The status is 1. A refusal of preflight leaves the
 // state at the step it had: that is where a resume stands, and it must be
@@ -125,14 +144,7 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 	if got {
 		a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
 		if a == "" || a == "y" || a == "yes" {
-			prompt := fmt.tprintf(
-				"ravnix-update stopped at step %v (%s) on branch %s. Read the log %s, find the cause and fix it in this checkout; commit the fix on the branch. Then I run ravnix-update again to resume.",
-				step,
-				what,
-				r.state.branch,
-				r.state.log,
-			)
-			interactive(r.hooks, {argv = {"claude", "--add-dir", r.cfg.private_checkout, prompt}, dir = r.cfg.ravnix_checkout})
+			interactive(r.hooks, {argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, what)}, dir = r.cfg.ravnix_checkout})
 		}
 	}
 	return EXIT_STOP
