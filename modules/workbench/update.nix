@@ -106,6 +106,10 @@ in
         gateTimeoutMinutes
         ;
     };
-    environment.systemPackages = [ pkgs.ravnix.ravnix-update ];
+    environment.systemPackages = [
+      pkgs.ravnix.ravnix-update
+      # notify-send, which calls you when a run waits for an answer.
+      pkgs.libnotify
+    ];
   };
 }

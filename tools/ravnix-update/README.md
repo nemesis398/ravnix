@@ -35,6 +35,30 @@ terminal on standard input a run exits 64 before anything runs.
 7. Ask and apply: `Update the systems now? [y/N]`, then each apply command,
    each after a `Next:` line that says what it asks for.
 
+## What it shows
+
+Each of the first six steps has one line, which is redrawn in place about once
+a second while the step runs and stays with the result when it ends:
+
+```
+[3/7] Baselines   19 measured, 1 moved                                     31 s
+[5/7] Merge       gate: 214 of 237 checks, run…             13 min (last time 14)
+```
+
+While the gate runs, the line shows the newest `check.sh: progress` line from
+the journal of the gate's unit, read every 10 seconds. "last time" is how many
+minutes the last green gate took that a run pushed and waited for
+(`last-gate` in the state directory). Both are for the eye only: the status on
+GitHub decides the merge. A line is cut to the terminal's width. When standard
+output is no terminal, or `TERM` is `dumb`, each step writes a plain line when
+it begins and when it ends, and the wait for the gate one line a minute.
+
+A notification (`notify-send`, which the module installs) calls you when the
+tool waits for an answer and your last one is 30 seconds or more ago: before a
+touch of the key, at a stop, at the final question, and before an apply
+command. It stays until you dismiss it. One that cannot be sent is only
+logged.
+
 ## A stop and the resume
 
 A failing step stops the run with status 1, shows the last 30 lines of the
@@ -55,8 +79,10 @@ Claude's. A run that preflight refused before any step is not a resume.
 a bad config or no terminal, 75 another `ravnix-update` runs (a lock in the
 state directory).
 
-`child.odin` is a copy of claude-roll's (itself ravnix-notify's); a shared
-library is out of scope. Keep the copies in step by hand.
+`child.odin` is a copy of claude-roll's (itself ravnix-notify's) with one
+addition: `run_child` calls a procedure about once a second while the child
+runs, which moves the live line. A shared library is out of scope. Keep the
+copies in step by hand.
 
 The bench runs `ravnix-update lock-diff bench/old.lock bench/new.lock`,
 the difference of two hand-made locks; it prints one line per top-level
@@ -70,7 +96,11 @@ input that moved.
 - `push_ahead` stops on a refused push instead of retrying.
 - The apply key line is one text for every command ("it may ask for a password
   or a PIN first"), since the config names no per-command prompt.
-- On a resume without a new push the gate's 90 minutes count from the resume.
+- On a resume without a new push the gate's 90 minutes count from the resume,
+  and so does the time on the line.
+- At 80 columns the names of the running checks are often cut.
+- The live line does not move while `claude` or an apply command runs, since
+  they have the terminal.
 - A Ctrl-C after nix has written a lock leaves `flake.lock` changed; the next
   run refuses and names the file.
 - When a commit of somebody else sits under the pin and the remote moved, or a
