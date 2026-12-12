@@ -1849,6 +1849,31 @@ a_failed_check_counts_as_done() {
 	expect_err "  beta (exit 7)"
 }
 
+a_failed_evaluation_counts_as_done() {
+	new_repo
+	checks_named alpha beta gamma
+	fail_eval 7 "$(check_of gamma)"
+	gate
+	expect_status 7
+	[[ "$(grep '^check.sh: progress ' <<<"$out" | tail -n 1)" == "check.sh: progress 3 of 3" ]] || {
+		echo "  the last progress line is not '3 of 3': $out"
+		return 1
+	}
+	expect_err "1 of 3 checks failed"
+}
+
+a_check_no_attribute_path_names_counts_as_done() {
+	new_repo
+	printf '%s\n' 'ok alpha' 'ok gamma' 'bad "x\"y"' >"$bin/names"
+	gate
+	expect_status 1
+	[[ "$(grep '^check.sh: progress ' <<<"$out" | tail -n 1)" == "check.sh: progress 3 of 3" ]] || {
+		echo "  the last progress line is not '3 of 3': $out"
+		return 1
+	}
+	expect_err "1 of 3 checks failed"
+}
+
 three_jobs_build_three_checks_at_a_time_and_never_more() {
 	new_repo
 	checks_named alpha beta gamma delta epsilon zeta
@@ -2574,6 +2599,8 @@ tests=(
 	the_full_gate_says_how_far_it_is
 	progress_names_every_running_check
 	a_failed_check_counts_as_done
+	a_failed_evaluation_counts_as_done
+	a_check_no_attribute_path_names_counts_as_done
 	three_jobs_build_three_checks_at_a_time_and_never_more
 	an_interrupted_gate_stops_the_builds_it_started
 	an_interrupted_gate_stops_in_the_default_mode_too
