@@ -16,6 +16,9 @@
 #     (it alone declares options.testing): the VM tests run on disks of 1 to
 #     4 GiB, and a floor above the disk would collect garbage in the middle of
 #     a test, paths that a test copied in without a root included.
+#   - A container runs neither weekly job: its store is the host's, or it
+#     comes with the image, where deleting or linking a path frees nothing and
+#     fills the writable layer.
 #   - /tmp is emptied at boot and stays on disk, not tmpfs: it was never the
 #     space problem, a local build still has room in it, and the NVIDIA
 #     suspend spill keeps off RAM (modules/hardware/*/nvidia.nix).
@@ -27,16 +30,24 @@
 # boot menu, which then lists systems that are gone.
 # tests/common/store-cleanup.nix checks both shapes, a host's override and a
 # test node.
-{ lib, options, ... }:
+{
+  config,
+  lib,
+  options,
+  ...
+}:
+let
+  ownStore = !config.boot.isContainer;
+in
 {
   nix.gc = {
-    automatic = lib.mkDefault true;
+    automatic = lib.mkIf ownStore (lib.mkDefault true);
     dates = lib.mkDefault [ "weekly" ];
     options = lib.mkDefault "";
   };
 
   nix.optimise = {
-    automatic = lib.mkDefault true;
+    automatic = lib.mkIf ownStore (lib.mkDefault true);
     dates = lib.mkDefault [ "weekly" ];
   };
 

@@ -6,7 +6,9 @@
 # harm nothing: the GPU still sleeps. At NixOS's level 4 the console prints
 # errors, on top of the greeter; at 3 it prints only what is critical or
 # worse. The journal keeps all of them: `journalctl -k -b -p err`.
+# A default, because NixOS's VM tests set their own level.
 # tests/hardware/console-log-level.nix checks the level.
+{ lib, ... }:
 {
-  boot.consoleLogLevel = 3;
+  boot.consoleLogLevel = lib.mkDefault 3;
 }

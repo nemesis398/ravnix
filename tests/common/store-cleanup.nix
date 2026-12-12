@@ -7,7 +7,9 @@
 # Each shape is evaluated on its own. A host that sets a value plainly must
 # get its own value, not a conflict, since every value is a default. A NixOS
 # test node gets no low-disk floor: the VM tests run on disks of 1 to 4 GiB,
-# where a 5 GiB floor would collect garbage in the middle of a test.
+# where a 5 GiB floor would collect garbage in the middle of a test. A
+# container collects and dedups nothing by the week: its store is the host's
+# or the image's.
 {
   self,
   inputs,
@@ -49,6 +51,11 @@ let
     "${inputs.nixpkgs}/nixos/modules/testing/test-instrumentation.nix"
   ];
 
+  container = build "26.11" [
+    self.nixosModules.server
+    { boot.isContainer = true; }
+  ];
+
   evaluates =
     s:
     (builtins.tryEval (builtins.unsafeDiscardStringContext s.config.system.build.toplevel.drvPath))
@@ -82,6 +89,7 @@ let
 
   o = overridden.config;
   t = testNode.config;
+  n = container.config;
   failures =
     asDecided "server" server
     ++ asDecided "laptop" laptop
@@ -95,7 +103,10 @@ let
     ++ check o.nix.gc.automatic "a host that sets its own nix.gc.options loses the GC timer"
     ++ check (!(t.nix.settings ? min-free)) "a NixOS test node has a min-free"
     ++ check (!(t.nix.settings ? max-free)) "a NixOS test node has a max-free"
-    ++ check t.nix.gc.automatic "a NixOS test node has no GC timer";
+    ++ check t.nix.gc.automatic "a NixOS test node has no GC timer"
+    ++ check (evaluates container) "a container does not evaluate"
+    ++ check (!n.nix.gc.automatic) "a container collects garbage weekly"
+    ++ check (!n.nix.optimise.automatic) "a container dedups its store weekly";
 in
 pkgs.runCommand "common-store-cleanup" { } (
   if failures == [ ] then
