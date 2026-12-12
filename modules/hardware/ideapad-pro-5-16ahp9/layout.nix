@@ -18,17 +18,25 @@
 #     the next start of the service, which is the next boot, a switch to a
 #     new system, or `systemctl start laptop-layout`. Do not set
 #     Restart=always, it would take this way out away.
-#   - A crash or a kill restarts it after 2 s, at most 5 starts in 60 s, and
+#   - A crash or a kill restarts it after 2 s, at most 15 starts in 300 s, and
 #     then it stays off as well.
 #   - A kanata whose reader hangs while it holds the keyboard does not crash:
 #     every key is dead, the quit chord too, which the reader looks for. The
 #     only ways out are another keyboard, or the power button and the generation
 #     before in the boot menu.
 #
-# A keyboard that goes away and comes back while kanata runs is taken again, but
-# only once in a row: kanata 1.12 never reads its inotify queue, and the kernel
-# drops a new event that equals the last one there. The second time the keys
-# stay German until the service is restarted (seen in the VM).
+# A kanata that does not hold the keyboard ends with an error, so the restart
+# tries again: at boot before the keyboard is there, when its node cannot be
+# read yet, when another program has grabbed it, and when it goes away while
+# kanata runs. 15 starts are about half a minute; a keyboard that takes longer
+# stays German until the next start of the service. kanata 1.12 ends by itself
+# only when it finds no keyboard at the start. With a keyboard it could not grab
+# or that went away, it stays up without one and waits for a new device, and
+# that wait misses the second return in a row. kanata-no-keyboard.patch makes
+# `linux-continue-if-no-devs-found no` hold there too. The patch means that
+# kanata is built here, about a minute, and not taken from the cache; when a new
+# version refuses the patch, look whether it ends by itself in both cases (the
+# VM test shows it).
 #
 # The service starts before the login screen, and the console reads US keys, so
 # the password is typed in the layout there too. The passphrase of the disk is
@@ -59,8 +67,11 @@
   ...
 }:
 let
+  kanata = pkgs.kanata.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./kanata-no-keyboard.patch ];
+  });
   layout = pkgs.runCommand "laptop-layout.kbd" { } ''
-    ${lib.getExe pkgs.kanata} --check --no-wait --cfg ${./laptop-layout.kbd}
+    ${lib.getExe kanata} --check --no-wait --cfg ${./laptop-layout.kbd}
     cp ${./laptop-layout.kbd} $out
   '';
 in
@@ -74,15 +85,15 @@ in
       description = "Colemak-DH on the built-in keyboard (kanata)";
       wantedBy = [ "multi-user.target" ];
       before = [ "greetd.service" ];
-      startLimitBurst = 5;
-      startLimitIntervalSec = 60;
+      startLimitBurst = 15;
+      startLimitIntervalSec = 300;
       serviceConfig = {
         Type = "exec";
         # --nodelay: no 2 s pause at the start. The pause is for a start by
         # hand, whose Enter is still down. It is not needed for that either:
         # kanata itself waits until all keys are up before it grabs the
         # keyboard, for 5 s at most.
-        ExecStart = "${lib.getExe pkgs.kanata} --nodelay --no-wait --cfg ${layout}";
+        ExecStart = "${lib.getExe kanata} --nodelay --no-wait --cfg ${layout}";
         Restart = "on-failure";
         RestartSec = 2;
 

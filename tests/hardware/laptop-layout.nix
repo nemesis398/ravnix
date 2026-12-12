@@ -1,7 +1,7 @@
 # The built-in keyboard's layout in huginn's configuration, evaluated as the
 # private flake builds huginn, with the template's values. By default there is
 # no laptop-layout service and copilot-key-super runs. With
-# ravnix.laptop.keyboardLayout = "colemak-dh" nixpkgs' kanata
+# ravnix.laptop.keyboardLayout = "colemak-dh" nixpkgs' kanata, with one patch,
 # runs on the built-in keyboard alone, hardened, before the login screen, with
 # a restart limit and no key or layer in its log, copilot-key-super is masked,
 # and Sway's config has a block for kanata's output device: EurKEY, and the
@@ -36,6 +36,14 @@ let
   exec = builtins.unsafeDiscardStringContext (unit.serviceConfig.ExecStart or "");
   check = cond: msg: lib.optional (!cond) msg;
 
+  # nixpkgs' kanata with the one patch, which makes a kanata without the keyboard
+  # end. No option that logs keys or layers may come with it (layout.nix).
+  kanata = pkgs.kanata.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      ../../modules/hardware/ideapad-pro-5-16ahp9/kanata-no-keyboard.patch
+    ];
+  });
+
   kbd = builtins.readFile ../../modules/hardware/ideapad-pro-5-16ahp9/laptop-layout.kbd;
 
   # A block of Sway's config: its settings, one per line, without the braces.
@@ -64,7 +72,8 @@ let
 
     # With it, one filter holds the keyboard, and it is kanata.
     ++ check (!colemak.systemd.services.copilot-key-super.enable) "copilot-key-super runs beside kanata"
-    ++ check (lib.hasPrefix (builtins.unsafeDiscardStringContext (lib.getExe pkgs.kanata) + " --nodelay --no-wait --cfg /nix/store/") exec) "laptop-layout runs ${exec}, not nixpkgs' kanata with these options"
+    ++ check (lib.hasPrefix (builtins.unsafeDiscardStringContext (lib.getExe kanata) + " --nodelay --no-wait --cfg /nix/store/") exec) "laptop-layout runs ${exec}, not nixpkgs' kanata with kanata-no-keyboard.patch and these options"
+    ++ check (lib.hasInfix "\n  linux-continue-if-no-devs-found no\n" kbd) "kanata goes on without the keyboard"
     ++ check (lib.hasInfix "\n  log-layer-changes no\n" kbd) "kanata logs every press of the Copilot key"
     ++ check (lib.hasInfix ''linux-dev-names-include ("AT Translated Set 2 keyboard")'' kbd) "kanata is not held to the built-in keyboard"
     ++ check (lib.hasInfix "linux-output-device-name \"laptop-layout\"" kbd) "kanata's output device is not named laptop-layout"
@@ -72,16 +81,17 @@ let
     ++ check (lib.elem "greetd.service" (unit.before or [ ])) "laptop-layout does not start before the login screen"
     ++ check colemak.hardware.uinput.enable "hardware.uinput is off"
 
-    # A crash restarts it, at most 5 starts in 60 s. The quit chord ends kanata
-    # by SIGTERM, a clean end for systemd, so on-failure leaves it stopped;
-    # always would take the way back to German away.
+    # A crash, and a start that gets no keyboard, restarts it, at most 15 starts
+    # in 300 s. The quit chord ends kanata by SIGTERM, a clean end for systemd,
+    # so on-failure leaves it stopped; always would take the way back to German
+    # away.
     ++ map (line: "laptop-layout's unit lacks ${line}") (
       lib.filter (line: !has line) [
         "Type=exec"
         "Restart=on-failure"
         "RestartSec=2"
-        "StartLimitBurst=5"
-        "StartLimitIntervalSec=60"
+        "StartLimitBurst=15"
+        "StartLimitIntervalSec=300"
         "DynamicUser=true"
         "SupplementaryGroups=input"
         "SupplementaryGroups=uinput"

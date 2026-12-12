@@ -7,8 +7,9 @@
   ;; Keys that are not below pass as they are: F-keys, arrows, number pad, Esc.
   process-unmapped-keys no
   linux-dev-names-include ("AT Translated Set 2 keyboard")
-  ;; Wait for the keyboard instead of failing: it can come after the service.
-  linux-continue-if-no-devs-found yes
+  ;; Without the keyboard kanata ends with an error, and systemd starts it
+  ;; again (layout.nix).
+  linux-continue-if-no-devs-found no
   ;; The default, yes, writes each press and release of the Copilot key to the
   ;; journal with its time: how many symbols a password has, and when.
   log-layer-changes no

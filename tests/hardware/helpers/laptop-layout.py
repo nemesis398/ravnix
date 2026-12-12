@@ -158,8 +158,8 @@ def held(dev):
 
 
 def wait_until_taken():
-    """Waits until kanata has the keyboard. One that cannot grab it closes it, so
-    it is held when the same kanata still has it open a bit later."""
+    """Waits until kanata has the keyboard. One that cannot grab it ends and
+    closes it, so it is held when the same kanata still has it a bit later."""
     last = None
     for _ in range(300):
         pid = prop("MainPID")
@@ -195,9 +195,11 @@ def assert_german(name):
     machine.succeed(f"systemctl stop {name}")
 
 
-def restart():
+def restart(before_start=""):
     """A fresh start, with the count of the restarts at 0."""
     machine.succeed(f"systemctl stop {UNIT}; systemctl reset-failed {UNIT} || true")
+    if before_start:
+        machine.succeed(before_start)
     machine.succeed(f"systemctl start {UNIT}")
 
 
@@ -393,18 +395,37 @@ with subtest("Sway gives it EurKEY and types the umlauts"):
     machine.wait_until_succeeds("grep -qx 'äöüßÄÖÜ§' /tmp/typed", timeout=20)
     machine.succeed("systemctl stop sway")
 
-with subtest("a keyboard that goes away and comes back is taken again"):
-    raw = node(KEYBOARD)
-    port = machine.succeed(f"basename $(readlink -f /sys/class/input/{raw}/device/device)").strip()
-    machine.succeed(f"echo -n {port} > /sys/bus/serio/drivers/atkbd/unbind")
-    machine.wait_until_succeeds(f"journalctl -u {UNIT} | grep -q 'removing kbd device: /dev/input/{raw}'")
-    machine.succeed(f"echo -n {port} > /sys/bus/serio/drivers/atkbd/bind")
-    machine.wait_until_succeeds(
-        f"[ $(journalctl -u {UNIT} | grep -c 'registering .*{KEYBOARD}') = 3 ]"
-    )
-    time.sleep(1)
-    assert chars(press("e")) == [(US["f"], [])]
-    assert prop("NRestarts") == "0"
+raw = node(KEYBOARD)
+port = machine.succeed(f"basename $(readlink -f /sys/class/input/{raw}/device/device)").strip()
+UNPLUG = f"echo -n {port} > /sys/bus/serio/drivers/atkbd/unbind"
+PLUG = f"echo -n {port} > /sys/bus/serio/drivers/atkbd/bind"
+
+with subtest("a start that cannot take the keyboard is tried again until it can"):
+    mode = machine.succeed(f"stat -c %a /dev/input/{raw}").strip()
+    for what, spoil, mend in (
+        ("unreadable", f"chmod 0 /dev/input/{raw}", f"chmod {mode} /dev/input/{raw}"),
+        (
+            "grabbed by another program",
+            f"systemd-run --collect --unit=foreign evtest --grab /dev/input/{raw}; sleep 1",
+            "systemctl stop foreign",
+        ),
+        ("not there yet", UNPLUG, PLUG),
+    ):
+        print(f"the keyboard is {what}")
+        restart(before_start=spoil)
+        wait_for_restarts(1)
+        machine.succeed(mend)
+        assert_colemak()
+
+with subtest("a keyboard that goes away and comes back is taken again, every time"):
+    restart()
+    for turn in (1, 2, 3):
+        assert_colemak()
+        before = int(prop("NRestarts"))
+        machine.succeed(UNPLUG)
+        wait_for_restarts(before + 1)
+        machine.succeed(PLUG)
+    assert_colemak()
 
 with subtest("a killed kanata comes back"):
     restart()
@@ -438,7 +459,7 @@ with subtest("a kanata that keeps dying leaves the German keys"):
         machine.execute(f"systemctl kill -s KILL {UNIT}")
         time.sleep(0.5)
     machine.wait_until_succeeds(f"systemctl is-failed {UNIT}", timeout=30)
-    assert prop("NRestarts") == "5", prop("NRestarts")
+    assert prop("NRestarts") == "15", prop("NRestarts")
     assert_german("german-failed")
     restart()
     assert_colemak()
