@@ -87,16 +87,14 @@ step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bo
 	ticking := cmd
 	if cmd.may_ask {
 		// The line stands still: a tick would erase the question. It ends
-		// first, so the question has a row of its own.
+		// first, so the question has a row of its own. The next text or tick
+		// draws it again; here it would only repeat the row above.
 		break_line(r)
 	} else {
 		ticking.tick = proc(data: rawptr) {progress_tick((^Runner)(data))}
 		ticking.tick_data = r
 	}
 	res = hrun(r.hooks, ticking)
-	if cmd.may_ask {
-		progress_tick(r)
-	}
 	log_line(r, output_of(res))
 	log_line(r, fmt.tprintf("-> exit %d\n", res.exit_code))
 	ok = succeeded(res)

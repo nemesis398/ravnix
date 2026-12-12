@@ -78,7 +78,7 @@ key_line :: proc(r: ^Runner, what, remote_url: string) {
 	if _, held := step_run(r, "check the SSH master", {argv = argv[:]}); held {
 		return
 	}
-	_, _ = prompt(r, fmt.tprintf("Next: %s on %s, touch the key when it blinks ", what, host), key_note(what))
+	_, _ = prompt(r, fmt.tprintf("Next: %s on %s. Press Enter, then touch the key when it blinks: ", what, host), key_note(what))
 }
 
 // key_note is the notification of a key line.

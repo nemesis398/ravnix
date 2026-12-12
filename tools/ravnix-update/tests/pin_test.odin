@@ -51,7 +51,7 @@ pin_updates_builds_commits_pushes :: proc(t: ^testing.T) {
 	for c in e.w.calls {
 		testing.expect(t, !strings.contains(c, "--override-input"), c)
 	}
-	testing.expect(t, strings.contains(output(e.w), "Next: push of the pin on forge.example, touch the key when it blinks"))
+	testing.expect(t, strings.contains(output(e.w), "Next: push of the pin on forge.example. Press Enter, then touch the key when it blinks: "))
 	testing.expect_value(t, len(e.w.lines), 0)
 }
 

@@ -325,12 +325,18 @@ a_command_that_may_ask_draws_nothing :: proc(t: ^testing.T) {
 	_, ok := ru.step_run(&e.r, "ask", {argv = {"ssh-ask"}, may_ask = true})
 	testing.expect(t, ok)
 	// The line is ended with a newline first; the command itself draws
-	// nothing (no tick), and the line is drawn again after it.
+	// nothing (no tick), and nor does its end: the same text again would
+	// leave a second row of it.
+	testing.expect_value(t, len(e.w.out) - before, 1)
 	testing.expect_value(t, e.w.out[before], "\n")
-	testing.expect_value(t, len(e.w.out) - before, 2)
-	testing.expect(t, strings.has_prefix(e.w.out[before + 1], "\r[6/7] Pin"), e.w.out[before + 1])
+	// What is said next needs no newline of its own.
+	before = len(e.w.out)
+	ru.say(&e.r, "said\n")
+	testing.expect_value(t, len(e.w.out) - before, 1)
+	testing.expect_value(t, e.w.out[before], "said\n")
 
-	// A command that does not ask ticks as before and breaks no line.
+	// A command that does not ask ticks as before and breaks no line, and its
+	// first tick brings the line back.
 	before = len(e.w.out)
 	_, ok = ru.step_run(&e.r, "quiet", {argv = {"nix", "build"}})
 	testing.expect(t, ok)

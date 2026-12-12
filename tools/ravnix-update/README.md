@@ -33,7 +33,8 @@ terminal on standard input a run exits 64 before anything runs.
    default).
 6. Pin: the private flake is locked on the merged ravnix and pushed.
 7. Ask and apply: `Update the systems now? [y/N]`, then each apply command,
-   each after a `Next:` line that says what it asks for.
+   each after a `Next:` line that waits for Enter and says what the command
+   asks for.
 
 ## What it shows
 
@@ -58,8 +59,8 @@ terminal: every `git fetch`, `git push` and `git commit` (an SSH key's PIN or
 passphrase, an unknown host), `nix flake update ravnix` in the private checkout
 and the first `nix eval` of the private flake in step 4. The line is ended
 with a newline first, so the question has a row of its own, and it is drawn
-again when the command is done. The gate wait, the measurements and the
-builds keep ticking.
+again by the next text or the next command's tick. The gate wait, the
+measurements and the builds keep ticking.
 
 A notification (`notify-send`, which the module installs) calls you when the
 tool waits for an answer and your last one is 30 seconds or more ago: before a
