@@ -72,6 +72,20 @@ def journal(text, count):
     machine.wait_until_succeeds(f"[ $(journalctl -u {UNIT} | grep -c '{text}') = {count} ]")
 
 
+def cursor():
+    """The end of the unit's journal."""
+    machine.succeed("journalctl --sync")
+    shown = machine.succeed(f"journalctl -u {UNIT} -n 1 --show-cursor")
+    return shown.strip().splitlines()[-1].removeprefix("-- cursor: ")
+
+
+def assert_quiet(since):
+    """Whatever was typed since, the unit's journal has no line about it."""
+    machine.succeed("journalctl --sync")
+    said = machine.succeed(f"journalctl -u {UNIT} -q -o cat --after-cursor='{since}'")
+    assert said == "", f"typing is logged: {said}"
+
+
 def watch(unit, dev, log):
     machine.succeed(
         f"systemd-run --collect --unit={unit} --property=StandardOutput=file:{log} "
@@ -224,7 +238,8 @@ with subtest("the login screen gets the layout, before any login"):
 
 listen()
 
-with subtest("every key of the base layer"):
+with subtest("every key of the base layer, and none of them in the journal"):
+    since = cursor()
     wrong = []
     for place, want in BASE.items():
         got = chars(press(QEMU.get(place, place)))
@@ -237,6 +252,7 @@ with subtest("every key of the base layer"):
     assert not wrong, f"(place, wanted, got): {wrong}"
     assert chars(press("shift-e")) == [(US["f"], [SHIFT])]
     assert chars(press("meta_l-shift-a")) == [(US["a"], [SHIFT, SUPER])]
+    assert_quiet(since)
 
 with subtest("AltGr and Shift reach the umlauts' letters"):
     for letter, (place, _) in UMLAUTS.items():
@@ -302,6 +318,7 @@ machine.succeed(
 # kanata takes a keyboard of that name that comes later.
 journal(f"registering .*{KEYBOARD}", 2)
 time.sleep(1)
+since = cursor()
 
 with subtest("all 30 symbols with the Copilot key, one per hold"):
     assert len(SYMBOLS) == 30
@@ -348,6 +365,8 @@ with subtest("the Copilot key drops a left Shift that a finger holds, not a righ
     types([(US["f"], [SHIFT])], down(SHIFT), tap(US["e"]), up(SHIFT))
     types([(US["f"], [SHIFT_R])], down(SHIFT_R), COPILOT_DOWN, COPILOT_UP, tap(US["e"]), up(SHIFT_R))
 
+with subtest("nothing that was typed with the Copilot key is in the journal"):
+    assert_quiet(since)
 machine.succeed("systemctl stop second other")
 
 with subtest("Sway gives it EurKEY and types the umlauts"):

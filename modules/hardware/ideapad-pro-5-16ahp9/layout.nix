@@ -37,8 +37,15 @@
 # The hardening is copilot-key-super's (keys.nix has the reasons), with three
 # differences that kanata needs or allows: it opens /dev/uinput to read and
 # write, it tells systemd through a unix socket when it is ready, and it runs
-# in a user namespace of its own. kanata logs no key it reads, unless it is
-# started with --debug or --trace.
+# in a user namespace of its own.
+#
+# WHAT THE JOURNAL GETS. kanata reads every password, so nothing about a key may
+# be logged, and no time of one. By itself it logs each change of the layer,
+# which is every press and release of the Copilot key; laptop-layout.kbd turns
+# that off. What is left at its normal level is about devices, its start and the
+# quit chord. --debug and --trace log every key, --log-layer-changes the layers,
+# and a start without --nodelay the keys let go in its first half second: never
+# for this unit.
 #
 # The build runs kanata's own check on the layout, so a broken one never
 # reaches a laptop. tests/hardware/laptop-layout-vm.nix types every key in a

@@ -9,7 +9,7 @@
 # the unit, the login screen, every key of the base layer, other keyboards left
 # alone, the Copilot key at its measured timing (the 30 symbols, several in one
 # hold, rolls, keys held across it, the keys it leaves alone), with no key left
-# down after each, EurKEY and the umlauts in a real
+# down after each and no line in the journal, EurKEY and the umlauts in a real
 # Sway with the input blocks of our config, a keyboard that goes away, a killed
 # kanata, the quit chord, and a kanata that keeps dying.
 #

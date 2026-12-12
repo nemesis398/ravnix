@@ -1,11 +1,12 @@
 # The built-in keyboard's layout in huginn's configuration, evaluated as the
 # private flake builds huginn, with the template's values. By default there is
 # no laptop-layout service and copilot-key-super runs. With
-# ravnix.laptop.keyboardLayout = "colemak-dh" nixpkgs' kanata runs on the
-# built-in keyboard alone, hardened, before the login screen, with a restart
-# limit, copilot-key-super is masked, and Sway's config has a block for
-# kanata's output device: EurKEY, and the repeat and Num Lock of the raw
-# keyboard, whose German block stays as the fallback.
+# ravnix.laptop.keyboardLayout = "colemak-dh" nixpkgs' kanata
+# runs on the built-in keyboard alone, hardened, before the login screen, with
+# a restart limit and no key or layer in its log, copilot-key-super is masked,
+# and Sway's config has a block for kanata's output device: EurKEY, and the
+# repeat and Num Lock of the raw keyboard, whose German block stays as the
+# fallback.
 # tests/hardware/laptop-layout-vm.nix runs it.
 {
   self,
@@ -63,7 +64,9 @@ let
 
     # With it, one filter holds the keyboard, and it is kanata.
     ++ check (!colemak.systemd.services.copilot-key-super.enable) "copilot-key-super runs beside kanata"
-    ++ check (lib.hasPrefix (builtins.unsafeDiscardStringContext (lib.getExe pkgs.kanata) + " ") exec) "laptop-layout runs ${exec}, not nixpkgs' kanata"
+    ++ check (lib.hasPrefix (builtins.unsafeDiscardStringContext (lib.getExe pkgs.kanata) + " --nodelay --no-wait --cfg /nix/store/") exec) "laptop-layout runs ${exec}, not nixpkgs' kanata with these options"
+    ++ check (lib.hasInfix "\n  log-layer-changes no\n" kbd) "kanata logs every press of the Copilot key"
+    ++ check (lib.hasInfix ''linux-dev-names-include ("AT Translated Set 2 keyboard")'' kbd) "kanata is not held to the built-in keyboard"
     ++ check (lib.hasInfix "linux-output-device-name \"laptop-layout\"" kbd) "kanata's output device is not named laptop-layout"
     ++ check (lib.elem "multi-user.target" (unit.wantedBy or [ ])) "laptop-layout is not wanted by multi-user.target"
     ++ check (lib.elem "greetd.service" (unit.before or [ ])) "laptop-layout does not start before the login screen"
