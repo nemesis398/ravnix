@@ -56,7 +56,7 @@ run_env :: proc(t: ^testing.T, ravnix_branch: string) -> ^Env {
 	answer_at(w, RAVNIX, "gh pr create --base main --head " + BUMP + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
 	answer_at(w, RAVNIX, "gh pr create --base main --head " + TODAY_BRANCH + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
 	answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
-	answer_seq(w, PRIVATE, "git status --porcelain --untracked-files=no", answer(w, 0, "", ""), answer(w, 0, " M flake.lock\n", ""))
+	answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, " M flake.lock\n")
 	answer_at(w, PRIVATE, "git show :flake.lock", 0, fmt.aprintf(`{{"nodes":{{"root":{{"inputs":{{"ravnix":"ravnix"}}}},"ravnix":{{"locked":{{"lastModified":1765324800,"rev":"%s","type":"github"}}}}}},"root":"root","version":7}}`, PIN_REV, allocator = e.a))
 	return e
 }

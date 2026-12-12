@@ -83,6 +83,31 @@ step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bo
 	return
 }
 
+// take_back restores files in dir to their last commit, in the index and
+// the worktree, so what the tool wrote there does not block the resume. It
+// is for files the tool itself wrote in this run, never for one found
+// changed, which may be somebody's work. One at a time: a file that has no
+// commit yet must not keep the others. It returns what to add to the stop's
+// text, "" when all went well.
+take_back :: proc(r: ^Runner, dir: string, files: ..string) -> string {
+	left := make([dynamic]string, context.temp_allocator)
+	for file in files {
+		if _, ok := step_run(r, "take back what was written", git(dir, "restore", "--staged", "--worktree", "--source=HEAD", "--", file)); !ok {
+			append(&left, file)
+		}
+	}
+	if len(left) == 0 {
+		return ""
+	}
+	return fmt.tprintf("; cannot take back %s in %s, restore it before the next run", and_list(left[:]), dir)
+}
+
+// stop_taking_back is stop for a step that has written files in dir and not
+// committed them: they are taken back first, before Claude is offered.
+stop_taking_back :: proc(r: ^Runner, step: Step, what: string, res: Run_Result, dir: string, files: ..string) -> int {
+	return stop(r, step, strings.concatenate({what, take_back(r, dir, ..files)}, context.temp_allocator), res)
+}
+
 // stop ends the run at step: it says what failed, saves the state and
 // offers Claude Code. The status is 1. A refusal of preflight leaves the
 // state at the step it had: that is where a resume stands, and it must be

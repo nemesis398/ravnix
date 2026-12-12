@@ -5,7 +5,6 @@
 package ravnix_update
 
 import "core:fmt"
-import "core:strconv"
 import "core:strings"
 
 // pin updates the private flake's ravnix input, builds the hosts as the
@@ -24,27 +23,30 @@ pin :: proc(r: ^Runner) -> bool {
 
 		key_line(r, "update of the private flake's ravnix pin", host)
 		if res, ok := step_run(r, "update the ravnix input", {argv = {"nix", "flake", "update", "ravnix"}, dir = private}); !ok {
-			stop(r, .Pin, "nix flake update ravnix fails in the private flake", res)
+			stop_taking_back(r, .Pin, "nix flake update ravnix fails in the private flake", res, private, "flake.lock")
 			return false
 		}
-		sres, sok := step_run(r, "look for a moved lock", git(private, "status", "--porcelain", "--untracked-files=no"))
+		// The lock alone: an edit made beside it during the build is no pin.
+		sres, sok := step_run(r, "look for a moved lock", git(private, "status", "--porcelain", "--untracked-files=no", "--", "flake.lock"))
 		if !sok {
-			stop(r, .Pin, "git status fails in the private checkout", sres)
+			stop_taking_back(r, .Pin, "git status fails in the private checkout", sres, private, "flake.lock")
 			return false
 		}
 		if strings.trim_space(string(sres.stdout)) == "" {
 			return push_ahead(r, host)
 		}
-		if !build_private_hosts(r) {
+		if failed, res := build_private_hosts(r); failed != "" {
+			left := take_back(r, private, "flake.lock")
+			stop(r, .Pin, fmt.tprintf("%s does not build on the pinned ravnix%s", failed, left if left != "" else "; the pin was taken back; nix flake update ravnix brings it back"), res)
 			return false
 		}
 		subject, serr := pin_subject(r)
 		if serr != "" {
-			stop(r, .Pin, serr, {})
+			stop_taking_back(r, .Pin, serr, {}, private, "flake.lock")
 			return false
 		}
 		if res, ok := step_run(r, "commit the pin", git(private, "commit", "-m", subject, "--", "flake.lock")); !ok {
-			stop(r, .Pin, "cannot commit flake.lock in the private checkout", res)
+			stop_taking_back(r, .Pin, "cannot commit flake.lock in the private checkout", res, private, "flake.lock")
 			return false
 		}
 		key_line(r, "push of the pin", host)
@@ -56,20 +58,22 @@ pin :: proc(r: ^Runner) -> bool {
 			stop(r, .Pin, "git push origin main fails in the private checkout", pres)
 			return false
 		}
-		if attempt == 1 {
-			stop(r, .Pin, "the private main moved again during the retry; run ravnix-update again", pres)
-			return false
-		}
 		// Only our own unpushed pin commit goes: its subject is the pin's
-		// and its parent is the origin/main we started from.
+		// and its parent is the origin/main we started from. After the second
+		// refusal too, or main and its remote went apart for the next run.
 		lres, lok := step_run(r, "look at HEAD", git(private, "log", "-1", "--format=%s%n%P"))
 		fields := strings.split_lines(strings.trim_space(string(lres.stdout)), context.temp_allocator)
 		if !lok || len(fields) != 2 || fields[0] != subject || fields[1] != base {
 			stop(r, .Pin, fmt.tprintf("the push was refused and HEAD of %s is not the pin commit, so nothing is reset", private), pres)
 			return false
 		}
-		if res, ok := step_run(r, "drop our pin commit", git(private, "reset", "--hard", "origin/main")); !ok {
+		// --keep refuses rather than lose an edit made meanwhile.
+		if res, ok := step_run(r, "drop our pin commit", git(private, "reset", "--keep", "origin/main")); !ok {
 			stop(r, .Pin, "cannot drop the pin commit", res)
+			return false
+		}
+		if attempt == 1 {
+			stop(r, .Pin, "the private main moved again during the retry; our pin commit is dropped, run ravnix-update again", pres)
 			return false
 		}
 		key_line(r, "fetch of the private checkout", host)
@@ -86,13 +90,13 @@ pin :: proc(r: ^Runner) -> bool {
 }
 
 // push_ahead pushes a private main that the lock left alone but that is
-// ahead of its remote: a fix Claude committed there during a stop. A
-// refusal is a stop; nothing of it is reset. False is a stop.
+// ahead of its remote: a fix Claude committed there during a stop. The
+// hosts are built first, as before any push. A refusal is a stop; nothing of
+// it is reset. False is a stop.
 push_ahead :: proc(r: ^Runner, host: string) -> bool {
 	private := r.cfg.private_checkout
-	res, ok := step_run(r, "count the commits to push", git(private, "rev-list", "--count", "origin/main..main"))
-	ahead, counted := strconv.parse_int(strings.trim_space(string(res.stdout)), 10)
-	if !ok || !counted {
+	ahead, res, counted := count_commits(r, private, "origin/main..main")
+	if !counted {
 		stop(r, .Pin, fmt.tprintf("cannot compare main with origin/main in %s", private), res)
 		return false
 	}
@@ -100,7 +104,11 @@ push_ahead :: proc(r: ^Runner, host: string) -> bool {
 		hwrite(r.hooks, "ravnix-update: the private flake already pins this ravnix; nothing to push\n")
 		return true
 	}
-	hwrite(r.hooks, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, pushing them\n", ahead))
+	hwrite(r.hooks, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, building and pushing them\n", ahead))
+	if failed, bres := build_private_hosts(r); failed != "" {
+		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres)
+		return false
+	}
 	key_line(r, "push of the private main", host)
 	if pres, pok := step_run(r, "push main", git(private, "push", "origin", "main")); !pok {
 		stop(r, .Pin, fmt.tprintf("git push origin main fails in %s; the commits stay, push them by hand", private), pres)
@@ -135,15 +143,16 @@ pin_subject :: proc(r: ^Runner) -> (subject, err: string) {
 
 // build_private_hosts builds each host of the private flake as it is
 // locked now, with no override: the pin holds the merged ravnix, so this is
-// what the hosts get. False is a stop.
-build_private_hosts :: proc(r: ^Runner) -> bool {
+// what the hosts get. It returns the first host that does not build, "" when
+// all do, and what its build printed.
+build_private_hosts :: proc(r: ^Runner) -> (failed: string, res: Run_Result) {
 	private := r.cfg.private_checkout
 	for host in r.cfg.hosts {
 		attr := fmt.tprintf(".#nixosConfigurations.%s.config.system.build.toplevel", host)
-		if res, ok := step_run(r, fmt.tprintf("build %s", host), {argv = {"nix", "build", "--no-link", attr}, dir = private}); !ok {
-			stop(r, .Pin, fmt.tprintf("%s does not build on the pinned ravnix", host), res)
-			return false
+		ok: bool
+		if res, ok = step_run(r, fmt.tprintf("build %s", host), {argv = {"nix", "build", "--no-link", attr}, dir = private}); !ok {
+			return host, res
 		}
 	}
-	return true
+	return "", {}
 }

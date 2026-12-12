@@ -5,6 +5,7 @@ package ravnix_update
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 
@@ -85,6 +86,15 @@ bump :: proc(r: ^Runner) -> bool {
 		return false
 	}
 	return true
+}
+
+// count_commits counts the commits of range (a..b) in dir.
+count_commits :: proc(r: ^Runner, dir, range: string) -> (n: int, res: Run_Result, ok: bool) {
+	res, ok = step_run(r, "count the commits", git(dir, "rev-list", "--count", range))
+	if ok {
+		n, ok = strconv.parse_int(strings.trim_space(string(res.stdout)), 10)
+	}
+	return
 }
 
 date_now :: proc(r: ^Runner) -> (y, m, d: int) {
