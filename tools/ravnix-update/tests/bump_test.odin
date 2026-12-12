@@ -20,6 +20,10 @@ bump_env :: proc(t: ^testing.T) -> ^Env {
 	// this procedure's frame.
 	e.r.cfg.inputs = INPUTS[:]
 	e.r.state.branch = ""
+	// The branch has no commit of its own, and main holds the old lock.
+	context.allocator = e.a
+	answer_at(e.w, RAVNIX, "git rev-list --count main.." + TODAY_BRANCH, 0, "0\n")
+	answer_at(e.w, RAVNIX, "git show main:flake.lock", 0, old_lock())
 	return e
 }
 

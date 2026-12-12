@@ -13,10 +13,12 @@ BUMP_BRANCH_PREFIX :: "chore/bump-inputs-"
 BASELINES_SUBJECT :: "perf(tools): record the baselines on the bumped nixpkgs"
 
 // bump makes the branch (unless a resume is already on it), updates the
-// configured inputs and commits flake.lock. When the lock does not move it
-// goes back to main, drops the branch and sets the state to Pin: there is
-// nothing to merge, but the private flake may still be behind ravnix.
-// False is a stop.
+// configured inputs and commits flake.lock. What is new is measured against
+// main, since on a resume the branch may hold a lock that Claude committed;
+// then nothing may be left to commit, and the run goes on. When the lock is
+// main's and the branch has no commit of its own, it goes back to main,
+// drops the branch and sets the state to Pin: there is nothing to merge, but
+// the private flake may still be behind ravnix. False is a stop.
 bump :: proc(r: ^Runner) -> bool {
 	dir := r.cfg.ravnix_checkout
 	branch := r.state.branch
@@ -28,45 +30,61 @@ bump :: proc(r: ^Runner) -> bool {
 			return false
 		}
 		r.state.branch = branch
+		// The update takes minutes; a Ctrl-C in it must not lose the branch.
+		keep_state(r)
+	}
+	main_res, mok := step_run(r, "read main's lock", git(dir, "show", "main:flake.lock"))
+	if !mok {
+		stop(r, .Bump, fmt.tprintf("cannot read main's flake.lock in %s", dir), main_res)
+		return false
 	}
 	old_res, ok := step_run(r, "read the lock before", git(dir, "show", "HEAD:flake.lock"))
 	if !ok {
 		stop(r, .Bump, fmt.tprintf("cannot read flake.lock in %s", dir), old_res)
 		return false
 	}
+	own, own_res, counted := count_commits(r, dir, strings.concatenate({"main..", branch}, context.temp_allocator))
+	if !counted {
+		stop(r, .Bump, fmt.tprintf("cannot compare %s with main in %s", branch, dir), own_res)
+		return false
+	}
 	update := make([dynamic]string, context.temp_allocator)
 	append(&update, "nix", "flake", "update")
 	append(&update, ..r.cfg.inputs)
 	if res, uok := step_run(r, "update the inputs", {argv = update[:], dir = dir}); !uok {
-		stop(r, .Bump, fmt.tprintf("nix flake update %s fails", strings.join(r.cfg.inputs, " ", context.temp_allocator)), res)
+		stop_taking_back(r, .Bump, fmt.tprintf("nix flake update %s fails", strings.join(r.cfg.inputs, " ", context.temp_allocator)), res, dir, "flake.lock")
 		return false
 	}
 	if res, aok := step_run(r, "stage the lock", git(dir, "add", "flake.lock")); !aok {
-		stop(r, .Bump, "cannot stage flake.lock", res)
+		stop_taking_back(r, .Bump, "cannot stage flake.lock", res, dir, "flake.lock")
 		return false
 	}
 	new_res, nok := step_run(r, "read the lock after", git(dir, "show", ":flake.lock"))
 	if !nok {
-		stop(r, .Bump, "cannot read the updated flake.lock", new_res)
+		stop_taking_back(r, .Bump, "cannot read the updated flake.lock", new_res, dir, "flake.lock")
 		return false
 	}
-	if string(old_res.stdout) == string(new_res.stdout) {
+	if string(main_res.stdout) == string(new_res.stdout) && own == 0 {
 		hwrite(r.hooks, fmt.tprintf("ravnix-update: nothing new in %s; the private flake is pinned next\n", strings.join(r.cfg.inputs, " ", context.temp_allocator)))
 		if res, cok := step_run(r, "back to main", git(dir, "checkout", "main")); !cok {
 			stop(r, .Bump, "cannot go back to main", res)
 			return false
 		}
-		if res, dok := step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !dok {
-			stop(r, .Bump, fmt.tprintf("cannot delete the branch %s", branch), res)
-			return false
-		}
 		r.state.branch = ""
 		r.state.step = .Pin
+		// An empty branch left behind is untidy, not wrong.
+		if _, dok := step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !dok {
+			hwrite(r.hooks, fmt.tprintf("ravnix-update: the empty branch %s stays in %s; delete it by hand\n", branch, dir))
+		}
+		return true
+	}
+	if string(old_res.stdout) == string(new_res.stdout) {
+		hwrite(r.hooks, fmt.tprintf("ravnix-update: no newer lock to commit; going on with the commits of %s\n", branch))
 		return true
 	}
 	changes, derr := lock_diff(old_res.stdout, new_res.stdout)
 	if derr != "" {
-		stop(r, .Bump, fmt.tprintf("cannot compare the locks: %s", derr), new_res)
+		stop_taking_back(r, .Bump, fmt.tprintf("cannot compare the locks: %s", derr), new_res, dir, "flake.lock")
 		return false
 	}
 	inputs, _ := read_lock(new_res.stdout)
@@ -81,8 +99,8 @@ bump :: proc(r: ^Runner) -> bool {
 		fmt.sbprintln(&body, format_change(c))
 	}
 	subject := fmt.tprintf("build(flake): bump %s to nixpkgs %s of %s", and_list(names), short_rev(nixpkgs.rev), day_of(nixpkgs.date))
-	if res, cok := step_run(r, "commit the lock", git(dir, "commit", "-m", subject, "-m", strings.trim_right(strings.to_string(body), "\n"))); !cok {
-		stop(r, .Bump, "cannot commit flake.lock", res)
+	if res, cok := step_run(r, "commit the lock", git(dir, "commit", "-m", subject, "-m", strings.trim_right(strings.to_string(body), "\n"), "--", "flake.lock")); !cok {
+		stop_taking_back(r, .Bump, "cannot commit flake.lock", res, dir, "flake.lock")
 		return false
 	}
 	return true
@@ -145,19 +163,20 @@ record_baselines :: proc(r: ^Runner) -> bool {
 		mres, mok := step_run(r, fmt.tprintf("measure %s", name), {argv = {"nix", "build", "--no-link", "--print-out-paths", attr}, dir = dir})
 		out := strings.trim_space(string(mres.stdout))
 		if !mok || out == "" {
-			stop(r, .Baselines, fmt.tprintf("the measurement of %s fails", name), mres)
+			stop_taking_back(r, .Baselines, fmt.tprintf("the measurement of %s fails", name), mres, dir, ..installed[:])
 			return false
 		}
 		target := fmt.tprintf("tools/%s/bench/baseline.json", bench_dir(name))
+		// Before the install: one that fails may have written half of it.
+		append(&installed, target)
 		if ires, iok := step_run(r, "install the baseline", {argv = {"install", "-m", "644", fmt.tprintf("%s/baseline.json", out), target}, dir = dir}); !iok {
-			stop(r, .Baselines, fmt.tprintf("cannot install %s", target), ires)
+			stop_taking_back(r, .Baselines, fmt.tprintf("cannot install %s", target), ires, dir, ..installed[:])
 			return false
 		}
-		append(&installed, target)
 	}
 	sres, sok := step_run(r, "look for moved counts", git(dir, "status", "--porcelain", "--untracked-files=no"))
 	if !sok {
-		stop(r, .Baselines, "git status fails", sres)
+		stop_taking_back(r, .Baselines, "git status fails", sres, dir, ..installed[:])
 		return false
 	}
 	moved := make([dynamic]string, context.temp_allocator)
@@ -182,12 +201,15 @@ record_baselines :: proc(r: ^Runner) -> bool {
 	append(&add, "add", "--")
 	append(&add, ..moved[:])
 	if ares, aok := step_run(r, "stage the baselines", git(dir, ..add[:])); !aok {
-		stop(r, .Baselines, "cannot stage the baselines", ares)
+		stop_taking_back(r, .Baselines, "cannot stage the baselines", ares, dir, ..installed[:])
 		return false
 	}
 	body := fmt.tprintf("The bumped nixpkgs moved the callgrind counts of %s; measured with the .measure of each bench check.", and_list(tools[:]))
-	if cres, cok := step_run(r, "commit the baselines", git(dir, "commit", "-m", BASELINES_SUBJECT, "-m", body)); !cok {
-		stop(r, .Baselines, "cannot commit the baselines", cres)
+	commit := make([dynamic]string, context.temp_allocator)
+	append(&commit, "commit", "-m", BASELINES_SUBJECT, "-m", body, "--")
+	append(&commit, ..moved[:])
+	if cres, cok := step_run(r, "commit the baselines", git(dir, ..commit[:])); !cok {
+		stop_taking_back(r, .Baselines, "cannot commit the baselines", cres, dir, ..installed[:])
 		return false
 	}
 	return true

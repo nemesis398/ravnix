@@ -146,6 +146,41 @@ resume_of_a_merge_still_on_the_branch :: proc(t: ^testing.T) {
 
 // Whatever step fails once the tool has written a file: the checkouts are
 // clean at the stop, and the next run goes through.
+@(test)
+a_stop_takes_back_what_the_tool_wrote :: proc(t: ^testing.T) {
+	Case :: struct {
+		fail: Fail,
+		step: string,
+		says: string,
+	}
+	cases := []Case {
+		{{prefix = "git commit -m build(flake)"}, "Bump", "cannot commit flake.lock"},
+		{{prefix = "nix build --no-link --print-out-paths .#checks.x86_64-linux.b-bench.measure"}, "Baselines", "the measurement of b-bench fails"},
+		{{prefix = "install", skip = 1}, "Baselines", "cannot install tools/b/bench/baseline.json"},
+		{{prefix = "git commit -m perf(tools)"}, "Baselines", "cannot commit the baselines"},
+		{{prefix = "nix build --no-link .#nixosConfigurations.muninn"}, "Pin", "the pin was taken back; nix flake update ravnix brings it back"},
+		{{prefix = "git show :flake.lock", skip = 1}, "Pin", "cannot read the staged flake.lock"},
+		{{prefix = "git commit -m " + PIN_PREFIX}, "Pin", "cannot commit flake.lock in the private checkout"},
+	}
+	base := context.allocator
+	for c in cases {
+		context.allocator = base
+		e := git_env(t)
+		context.allocator = e.a
+		g := e.w.git
+		append(&g.fails, c.fail)
+		expect_stop(t, e, join("stopped at ", c.step), c.says)
+		testing.expectf(t, changes(e.w, g.ravnix) == "", "%s: ravnix has changes: %s", c.says, changes(e.w, g.ravnix))
+		testing.expectf(t, changes(e.w, g.private) == "", "%s: private has changes: %s", c.says, changes(e.w, g.private))
+		expect_done(t, e)
+		testing.expect_value(t, pins(e.w), "1")
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), new_lock())
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:tools/b/bench/baseline.json"), `{"instructions": 2}`)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
 // Only what the tool wrote goes: an edit beside it stays.
 @(test)
 taking_back_leaves_other_edits :: proc(t: ^testing.T) {
@@ -193,6 +228,66 @@ private_main_ahead_is_built_before_its_push :: proc(t: ^testing.T) {
 
 // Ctrl-C during the update must find the branch in the state.
 @(test)
+branch_is_saved_before_the_update :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	look :: proc(w: ^Fake_World) {
+		st, found, _ := ru.load_state(w.git.root[:len(w.git.root) - len("/repos")])
+		testing.expect(w.git.t, found)
+		testing.expect_value(w.git.t, st.step, ru.Step.Bump)
+		testing.expect_value(w.git.t, st.branch, TODAY_BRANCH)
+	}
+	append(&e.w.git.during, During{prefix = "nix flake update nixpkgs", act = look})
+	expect_done(t, e)
+	testing.expect(t, e.w.git.during[0].done)
+}
+
+@(test)
+resume_goes_on_after_claude_committed_the_lock :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	save_of(t, e, {step = .Bump, branch = BUMP})
+	must_git(e.w, g.ravnix, "checkout", "-q", "-b", BUMP)
+	commit_file(e.w, g.ravnix, "flake.lock", new_lock(), "build(flake): bump by hand")
+	expect_done(t, e)
+	testing.expect_value(t, count(e.w, "git commit -m build(flake)"), 0)
+	testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), new_lock())
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:tools/a/bench/baseline.json"), `{"instructions": 2}`)
+}
+
+@(test)
+nothing_new_keeps_a_branch_with_commits :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	g.moves = false
+	save_of(t, e, {step = .Bump, branch = BUMP})
+	must_git(e.w, g.ravnix, "checkout", "-q", "-b", BUMP)
+	commit_file(e.w, g.ravnix, "flake.nix", "{ fixed = true; }\n", "fix: something")
+	expect_done(t, e)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.nix"), "{ fixed = true; }")
+}
+
+@(test)
+nothing_new_drops_an_empty_branch :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	g.moves = false
+	expect_done(t, e)
+	testing.expect(t, strings.contains(output(e.w), "nothing new"))
+	testing.expect_value(t, must_git(e.w, g.ravnix, "branch", "--format=%(refname:short)"), "main")
+	testing.expect_value(t, count(e.w, "gh"), 0)
+	testing.expect_value(t, pins(e.w), "1")
+}
+
+@(test)
 refused_first_run_is_no_resume :: proc(t: ^testing.T) {
 	e := git_env(t)
 	defer env_destroy(e)
@@ -224,4 +319,20 @@ refused_resume_keeps_its_step_on_disk :: proc(t: ^testing.T) {
 	append(&e.w.lines, "y")
 	expect_stop(t, e, "stopped at Preflight", "is on main, it must be on " + BUMP)
 	testing.expect(t, g.during[0].done)
+}
+
+@(test)
+commits_take_only_their_own_files :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	stage :: proc(w: ^Fake_World) {
+		put(w, join(w.git.ravnix, "/notes.txt"), "mine\n")
+		must_git(w, w.git.ravnix, "add", "notes.txt")
+	}
+	append(&g.during, During{prefix = "nix flake update nixpkgs", act = stage})
+	expect_done(t, e)
+	testing.expect_value(t, must_git(e.w, g.ravnix, "log", "--all", "--format=%s", "--", "notes.txt"), "")
+	testing.expect_value(t, changes(e.w, g.ravnix), "A  notes.txt")
 }
