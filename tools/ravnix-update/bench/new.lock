@@ -1,0 +1,180 @@
+{
+  "nodes": {
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "home-manager": "home-manager",
+        "disko": "disko",
+        "catppuccin": "catppuccin",
+        "nix-index-database": "nix-index-database",
+        "flake-parts": "flake-parts",
+        "treefmt-nix": "treefmt-nix",
+        "odin-src": "odin-src",
+        "systems": [
+          "flake-parts",
+          "systems"
+        ]
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1765324800,
+        "narHash": "sha256-d29f7abe323a57ee0cd1fb3ec5dfad46f0d368ed=",
+        "owner": "example",
+        "repo": "nixpkgs",
+        "rev": "d29f7abe323a57ee0cd1fb3ec5dfad46f0d368ed",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "home-manager": {
+      "locked": {
+        "lastModified": 1765328400,
+        "narHash": "sha256-38d63fc0bad73af6aa5934e120a7f04a02f6e6ff=",
+        "owner": "example",
+        "repo": "home-manager",
+        "rev": "38d63fc0bad73af6aa5934e120a7f04a02f6e6ff",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "home-manager",
+        "type": "github"
+      },
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      }
+    },
+    "disko": {
+      "locked": {
+        "lastModified": 1765332000,
+        "narHash": "sha256-95a9601a501d5b9abcefb5e0a2bbb8bba0a7f8d2=",
+        "owner": "example",
+        "repo": "disko",
+        "rev": "95a9601a501d5b9abcefb5e0a2bbb8bba0a7f8d2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "disko",
+        "type": "github"
+      },
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      }
+    },
+    "catppuccin": {
+      "locked": {
+        "lastModified": 1765335600,
+        "narHash": "sha256-959db7c64ddfe7eafb5ebdfbb66b94a953a2551f=",
+        "owner": "example",
+        "repo": "catppuccin",
+        "rev": "959db7c64ddfe7eafb5ebdfbb66b94a953a2551f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "catppuccin",
+        "type": "github"
+      },
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      }
+    },
+    "nix-index-database": {
+      "locked": {
+        "lastModified": 1764561600,
+        "narHash": "sha256-8b53ca92988c6027cfbd28a117d133d54bbc6d50=",
+        "owner": "example",
+        "repo": "nix-index-database",
+        "rev": "8b53ca92988c6027cfbd28a117d133d54bbc6d50",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "nix-index-database",
+        "type": "github"
+      },
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      }
+    },
+    "flake-parts": {
+      "locked": {
+        "lastModified": 1764565200,
+        "narHash": "sha256-608397ab21d522733c20857722b602c537b17f77=",
+        "owner": "example",
+        "repo": "flake-parts",
+        "rev": "608397ab21d522733c20857722b602c537b17f77",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "flake-parts",
+        "type": "github"
+      },
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "systems": "systems"
+      }
+    },
+    "treefmt-nix": {
+      "locked": {
+        "lastModified": 1764568800,
+        "narHash": "sha256-7182c886ed59dbc78ea0de6c04ed6b1a56206a02=",
+        "owner": "example",
+        "repo": "treefmt-nix",
+        "rev": "7182c886ed59dbc78ea0de6c04ed6b1a56206a02",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "treefmt-nix",
+        "type": "github"
+      },
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      }
+    },
+    "odin-src": {
+      "locked": {
+        "lastModified": 1764572400,
+        "narHash": "sha256-c69b4b975a7682d13bf413d13ac5929779af81c1=",
+        "owner": "example",
+        "repo": "odin-src",
+        "rev": "c69b4b975a7682d13bf413d13ac5929779af81c1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "odin-src",
+        "type": "github"
+      }
+    },
+    "systems": {
+      "locked": {
+        "lastModified": 1700000000,
+        "rev": "0c9dc71d2f1ef6c7a29b864c1302bf3ef1f09554",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

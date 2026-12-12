@@ -131,6 +131,7 @@ of those connections needs a touch from someone sitting there.
 | [`ravnix-dict`](tools/ravnix-dict) | Keeps one dictionary of custom words and feeds it to every tool that has a word list |
 | [`claude-code-verify`](tools/claude-code-verify) | Proves that a Claude Code binary is the one Anthropic released |
 | [`claude-roll`](tools/claude-roll) | Moves the Claude Code sessions in herdr onto the newly installed version without ending their work |
+| [`ravnix-update`](tools/ravnix-update) | Brings the flake inputs of the hosts up to date through a bump branch, the gate and the private flake, then asks whether to switch |
 
 ## 📚 Read on
 
