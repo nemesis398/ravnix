@@ -47,7 +47,7 @@ even a crash, can only skip the tap and never grant anything.
 | Exit | When |
 | --- | --- |
 | 0 | the popup's Allow was chosen, a second or more after it opened |
-| 1 | `PAM_TYPE` is not `auth`; the user is not in `/etc/passwd`; the sudo came over ssh (logged); there is no `~/.config/Yubico/u2f_keys` (or it is empty); no FIDO key is plugged in; the command line is longer than 400 bytes; a `swaylock` of the user runs; no Sway of the user's greetd session listens on a Wayland socket; Deny, Esc or a click elsewhere; no answer in 30 seconds; an Allow sooner than a second; the popup did not start or printed what fuzzel never prints |
+| 1 | `PAM_TYPE` is not `auth`; the user is not in `/etc/passwd`; the sudo came over ssh (logged); there is no `~/.config/Yubico/u2f_keys` (or it is empty); no FIDO key is plugged in; the command line is longer than 400 bytes; a `swaylock` of the user runs; no Sway of the user's greetd session listens on a Wayland socket; Deny, Esc or a click elsewhere; no answer in 30 seconds; an Allow sooner than a second in three popups in a row; the popup did not start or printed what fuzzel never prints |
 | 2 | bad usage |
 
 In the order it checks:
@@ -130,9 +130,12 @@ The `from` line is `a terminal on this laptop, TTY` or `a program without a
 terminal, NAME`; a sudo over ssh never gets this far.
 An Allow sooner than a second after the popup opened counts as typed through
 by accident, for example while the user was typing in the window that the
-popup took the keyboard from, and denies. fuzzel's index output is all it
-reads: exactly `1` is Allow, `0` or an exit 1 with nothing is Deny, and
-anything else fails. After 30 seconds the popup is killed.
+popup took the keyboard from. It never counts: the popup opens again, with
+Deny selected and "Allow came too quickly and did not count. Choose again."
+above the message, and waits another 30 seconds. After the third popup in a
+row that was answered too soon (by a program, say), it denies. fuzzel's index
+output is all it reads: exactly `1` is Allow, `0` or an exit 1 with nothing is
+Deny, and anything else fails. After 30 seconds the popup is killed.
 
 `--dry-run` decides without the popup and without a log line, prints the
 reason it would skip or the popup's command line, and exits 0, so you can
@@ -162,7 +165,7 @@ prints nothing on standard output, so its exit status alone decides:
 | Exit | When |
 | --- | --- |
 | 0 | the popup's Allow was chosen, a second or more after it opened |
-| 1 | `SSH_ASKPASS_PROMPT` is not exactly `confirm` (a passphrase, or ssh-agent's `none` notice); no prompt, more than one argument, a prompt that is empty, only whitespace or not UTF-8; a prompt over 400 bytes or 6 lines; the agent's uid is not in `/etc/passwd`; a `swaylock` of that uid runs; no Sway of that uid's greetd session listens on a Wayland socket; Deny, Esc or a click elsewhere; no answer in 30 seconds; an Allow sooner than a second; the popup did not start or printed what fuzzel never prints |
+| 1 | `SSH_ASKPASS_PROMPT` is not exactly `confirm` (a passphrase, or ssh-agent's `none` notice); no prompt, more than one argument, a prompt that is empty, only whitespace or not UTF-8; a prompt over 400 bytes or 6 lines; the agent's uid is not in `/etc/passwd`; a `swaylock` of that uid runs; no Sway of that uid's greetd session listens on a Wayland socket; Deny, Esc or a click elsewhere; no answer in 30 seconds; an Allow sooner than a second in three popups in a row; the popup did not start or printed what fuzzel never prints |
 
 Bad usage exits 1 as well, which ssh-agent takes as a refusal. The reason
 for a refusal goes to standard error, which is the agent's journal.
@@ -220,7 +223,8 @@ each character as `*`, reads nothing and prints what was typed. The answer
 is a password only when it is one line of 1 to 512 bytes with no NUL (which
 would cut what PAM gets) and came a second or more after the popup opened.
 Esc, nothing typed, more, two lines, a NUL, too soon, a crash and no answer
-in 30 s refuse with no check and are not counted.
+in 30 s refuse with no check and are not counted. Too soon does not ask again
+here: nobody types a password within a second.
 
 The password goes from fuzzel's standard output into a buffer that no read
 moves, from there into PAM's conversation, in memory of malloc's that PAM
@@ -292,6 +296,9 @@ input, and answer as the test says. The tests cover:
   headless Sway under the user's systemd, a `wayland-00` of a Sway inside the
   session's, and a `wayland-2` nobody holds; another user's Sway under greetd
   does not count.
+- **A too-soon Allow asks again**, in both modes: the second popup says why
+  above the same question, its Allow counts and its Deny, Esc or failure
+  stands; three too soon in a row refuse.
 - **Every answer but Allow skips the tap**: Deny, Esc, an Allow that is too
   soon, output fuzzel never prints, too much output, a crash, a popup that
   does not start, and no answer, which is killed after the timeout.
@@ -372,8 +379,8 @@ the run reads every file a real one reads and stops before the popup.
   `SSH_ASKPASS=ravnix-tap-ask askpass` does not work as it reads: the agent's
   unit needs a script that runs `ravnix-tap-ask askpass "$@"`.
 - **askpass holds the agent.** ssh-agent waits for its askpass before it
-  serves anything else, so while the popup is open, up to 30 seconds, every
-  other request to that agent waits too.
+  serves anything else, so while the popup is open, up to 30 seconds (two
+  more when it has to ask again), every other request to that agent waits too.
 - **askpass cannot say who asked.** ssh-agent does not know which command on
   the other end of a forwarded socket wants the signature; the popup names
   the key by its comment, which is why each use gets a key of its own. Any

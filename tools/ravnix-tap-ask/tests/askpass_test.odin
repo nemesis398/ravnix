@@ -121,7 +121,6 @@ askpass_every_other_answer_refuses :: proc(t: ^testing.T) {
 		{"sleep 0.3; echo 0\n", .Deny},
 		// Esc, or focus lost.
 		{"exit 1\n", .Deny},
-		{"echo 1\n", .Too_Soon},
 		{"sleep 0.3; echo yes\n", .Failed},
 		{"sleep 0.3; echo 1; exit 3\n", .Failed},
 		{"sleep 0.3; head -c 10000 /dev/zero\n", .Failed},
@@ -145,6 +144,32 @@ askpass_every_other_answer_refuses :: proc(t: ^testing.T) {
 	d = ask(t, &f, "sleep 0.3; echo 1\n", PROMPT)
 	testing.expect_value(t, d.answer, tap.Answer.Failed)
 	testing.expect(t, !tap.allowed(d))
+}
+
+@(test)
+askpass_asks_again_after_a_too_quick_allow :: proc(t: ^testing.T) {
+	f: Fixture
+	askpass_fixture(t, &f)
+	defer destroy(&f)
+	context.allocator = virtual.arena_allocator(&f.arena)
+	again_cfg(&f)
+	d := ask(t, &f, COUNT_POPUPS + "if [ $n = 1 ]; then " + QUICK + "; else " + READ + "; fi\n", PROMPT)
+	testing.expect_value(t, d, tap.Decision{skip = .None, answer = .Allow})
+	testing.expect_value(t, popups(&f), "2")
+	first, _ := read(&f, "popup-1-args")
+	second, _ := read(&f, "popup-2-args")
+	testing.expect(t, strings.contains(first, "--mesg=ssh-agent asks for a signature\n\n  Allow use of key git"), first)
+	testing.expect(t, strings.contains(second, "--mesg=" + AGAIN + "ssh-agent asks for a signature\n\n  Allow use of key git"), second)
+
+	d = ask(t, &f, COUNT_POPUPS + QUICK + "\n", PROMPT)
+	testing.expect_value(t, d.answer, tap.Answer.Too_Soon)
+	testing.expect(t, !tap.allowed(d))
+	testing.expect_value(t, popups(&f), "3")
+
+	// A second popup that does not start refuses.
+	d = ask(t, &f, COUNT_POPUPS + `rm "$dir/fuzzel"; ` + QUICK + "\n", PROMPT)
+	testing.expect_value(t, d.answer, tap.Answer.Failed)
+	testing.expect_value(t, popups(&f), "1")
 }
 
 @(test)

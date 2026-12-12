@@ -654,8 +654,6 @@ deny_and_its_kin_skip_pam_u2f :: proc(t: ^testing.T) {
 		{"sleep 0.3; echo 0\n", .Deny},
 		// Esc, or focus lost: fuzzel exits 1 with nothing.
 		{"exit 1\n", .Deny},
-		// Allow before the popup can be read.
-		{"echo 1\n", .Too_Soon},
 		// fuzzel never prints these.
 		{"sleep 0.3; echo '1 1'\n", .Failed},
 		{"sleep 0.3; echo 2\n", .Failed},
@@ -669,6 +667,70 @@ deny_and_its_kin_skip_pam_u2f :: proc(t: ^testing.T) {
 		testing.expectf(t, d.answer == c.answer, "%q: %v, not %v", c.script, d.answer, c.answer)
 		testing.expect(t, !tap.allowed(d), c.script)
 	}
+}
+
+// COUNT_POPUPS is the start of a fuzzel-case.sh: $n is which popup this is,
+// and popup-N-args keeps its arguments. QUICK answers sooner than again_cfg's
+// min_read and READ later.
+COUNT_POPUPS :: `n=$(($(cat "$dir/popups" 2>/dev/null || echo 0) + 1)); echo "$n" > "$dir/popups"; cp "$dir/fuzzel-args" "$dir/popup-$n-args"; `
+QUICK :: "echo 1"
+READ :: "sleep 1.2; echo 1"
+AGAIN :: "Allow came too quickly and did not count. Choose again.\n\n"
+
+// again_cfg leaves a loaded machine room to start a quick popup in time.
+again_cfg :: proc(f: ^Fixture) {
+	f.cfg.min_read = 1 * time.Second
+	f.cfg.timeout = 10 * time.Second
+}
+
+popups :: proc(f: ^Fixture) -> string {
+	n, _ := read(f, "popups")
+	_ = os.remove(join(f, "bin/popups"))
+	return strings.trim_right(n, "\n")
+}
+
+@(test)
+a_too_quick_allow_asks_again_and_says_why :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture(t, &f)
+	defer destroy(&f)
+	context.allocator = virtual.arena_allocator(&f.arena)
+	again_cfg(&f)
+
+	// The second popup says why it is there, above the same question, and
+	// an Allow that is read counts.
+	d := popup(t, &f, COUNT_POPUPS + "if [ $n = 1 ]; then " + QUICK + "; else " + READ + "; fi\n")
+	testing.expect_value(t, d, tap.Decision{skip = .None, answer = .Allow})
+	testing.expect_value(t, popups(&f), "2")
+	first, _ := read(&f, "popup-1-args")
+	second, _ := read(&f, "popup-2-args")
+	testing.expect(t, strings.contains(first, "--mesg=sudo wants a tap on the security key\n\ncommand  sudo systemctl restart nix-daemon\n"), first)
+	testing.expect(t, strings.contains(second, "--mesg=" + AGAIN + "sudo wants a tap on the security key\n\ncommand  sudo systemctl restart nix-daemon\n"), second)
+	stdin, _ := read(&f, "fuzzel-stdin")
+	testing.expect_value(t, stdin, "Deny\nAllow\n")
+
+	// Deny, Esc and a failure in the second popup stand: no third one.
+	for c in ([]struct {
+			script: string,
+			answer: tap.Answer,
+		}{{"echo 0", .Deny}, {"exit 1", .Deny}, {"echo 2", .Failed}}) {
+		d = popup(t, &f, strings.concatenate({COUNT_POPUPS, "if [ $n = 1 ]; then ", QUICK, "; else ", c.script, "; fi\n"}))
+		testing.expect_value(t, d.answer, c.answer)
+		testing.expect_value(t, popups(&f), "2")
+	}
+
+	// So does no answer: the second popup is closed after its time.
+	f.cfg.timeout = 2 * time.Second
+	d = popup(t, &f, COUNT_POPUPS + "if [ $n = 1 ]; then " + QUICK + "; else exec sleep 30; fi\n")
+	testing.expect_value(t, d.answer, tap.Answer.Timeout)
+	testing.expect_value(t, popups(&f), "2")
+	f.cfg.timeout = 10 * time.Second
+
+	// What answers at once is not asked for ever.
+	d = popup(t, &f, COUNT_POPUPS + QUICK + "\n")
+	testing.expect_value(t, d.answer, tap.Answer.Too_Soon)
+	testing.expect(t, !tap.allowed(d))
+	testing.expect_value(t, popups(&f), "3")
 }
 
 @(test)
