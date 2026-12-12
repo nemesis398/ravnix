@@ -7,8 +7,11 @@
 #   - a state file that is empty, as after a power cut, makes `titles` fail:
 #     the switch does not, and the entries keep their titles. The weekly
 #     garbage collection then stops before it collects anything;
-#   - with a whole state, the prune deletes what does not stay, the menu loses
-#     those entries, and their systems are collected from the store;
+#   - with a whole state, the prune deletes what does not stay. When the menu
+#     cannot be written after it, a collection by hand keeps the systems that
+#     are still in the menu, and one of them starts;
+#   - the next run writes the menu without those entries, and their systems are
+#     collected from the store;
 #   - every entry that is left starts, the oldest one first.
 #
 # The test's own store is in the disk image, so that the garbage collection
@@ -158,12 +161,42 @@ pkgs.testers.runNixOSTest (
             machine.succeed(f"cp /root/state {STATE}; systemctl reset-failed")
             assert json.loads(good) == json.loads(machine.succeed(f"cat {STATE}"))
 
-        with subtest("the collection prunes first, and the menu follows"):
+        with subtest("a menu that cannot be written keeps every system it lists"):
             print(machine.succeed("su nobody -s /bin/sh -c 'ravnix-generations prune --dry-run'"))
             assert sorted(entries()) == [1, 2, 3, 4, 5, 6, 7]
+            # As when a switch runs at the same time.
+            machine.succeed(
+                "systemd-run --unit=other-switch"
+                " flock /run/nixos/switch-to-configuration.lock"
+                " /run/current-system/sw/bin/sleep infinity"
+            )
+            machine.wait_until_fails("flock -n /run/nixos/switch-to-configuration.lock true")
+            machine.fail("systemctl start nix-gc.service")
+            print(machine.succeed("journalctl -b --no-pager -u ravnix-generations-prune"))
+            machine.succeed("systemctl is-active other-switch.service")
+            machine.succeed("systemctl stop other-switch.service; systemctl reset-failed")
+            for n in (2, 3):
+                machine.fail(f"test -e /nix/var/nix/profiles/system-{n}-link")
+            assert entries() == menu, entries()
+            machine.succeed(f"test -e {dead}")
+            machine.succeed("nix-collect-garbage")
+            # It did collect, but nothing that the menu starts.
+            machine.fail(f"test -e {dead}")
+            for path in systems:
+                machine.succeed(f"test -e {path}/init")
+            machine.succeed(f"bootctl set-oneshot {menu[2][0]}")
+            restart()
+            assert booted() == systems[1], booted()
+            assert machine.succeed("cat /etc/variant") == "v1\n"
+            restart()
+            assert booted() == variants[-1], booted()
+
+        with subtest("the collection prunes first, and the menu follows"):
+            dead = machine.succeed("echo dead > /tmp/dead; nix-store --add /tmp/dead").strip()
             machine.succeed("systemctl start nix-gc.service")
             print(machine.succeed("journalctl -b --no-pager -u ravnix-generations-prune -u nix-gc"))
             machine.fail(f"test -e {dead}")
+            assert machine.succeed("ls /nix/var/nix/gcroots/ravnix-generations") == ""
             left = entries()
             # 1 has the hours of its week, 4 to 7 are the newest.
             assert sorted(left) == [1, 4, 5, 6, 7], left

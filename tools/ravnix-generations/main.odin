@@ -1,7 +1,7 @@
 // ravnix-generations: names the entries of the boot menu by date, change,
 // kernel and days worked, and decides which systems stay in it (README.md).
 //
-// This file is the command: its arguments, its exit codes, and the four
+// This file is the command: its arguments, its exit codes, and the five
 // commands. generations.odin reads the system profile and decides what
 // stays, entries.odin writes the titles, state.odin keeps the notes and the
 // hours.
@@ -17,15 +17,23 @@ import "core:time"
 USAGE :: `usage: ravnix-generations note TEXT [--esp DIR] [--host NAME]
        ravnix-generations worked
        ravnix-generations titles [--esp DIR] [--host NAME]
-       ravnix-generations prune [--dry-run]
+       ravnix-generations prune [--limit N] [--dry-run]
+       ravnix-generations release
 
 note    what changed in the running system; then sets the titles again
 worked  one more hour for the booted system
 titles  names this host's NixOS entries in DIR/loader/entries
-prune   deletes the generations that do not stay, and says which
+prune   deletes the generations that do not stay, and says which; their
+        systems stay in the store until release
+release lets the store delete the systems that prune kept back; only after
+        the boot menu was written again
+
+A TEXT that starts with -- goes last, after a --: note -- TEXT
 
 --esp DIR    where the boot entries are (default: /boot)
 --host NAME  the name in the titles (default: this machine's)
+--in-builder titles runs inside a switch, which holds the lock already
+--limit N    how many entries the boot menu shows (default: all)
 --dry-run    prune only says what stays and what goes
 --root DIR   a directory that stands in for / (every command, for tests)
 `
@@ -37,6 +45,8 @@ Env :: struct {
 	esp:    string,
 	host:   string,
 	now:    i64, // seconds since 1970
+	// How long note and titles wait for a switch that is running.
+	patience: time.Duration,
 	out:    ^os.File,
 	errf:   ^os.File,
 	// Deletes generations of a profile; nil or why it failed.
@@ -49,10 +59,12 @@ Why :: union {
 }
 
 Args :: struct {
-	command: string,
-	text:    string,
-	dry_run: bool,
-	help:    bool,
+	command:    string,
+	text:       string,
+	limit:      int, // 0: none
+	dry_run:    bool,
+	in_builder: bool,
+	help:       bool,
 }
 
 // parse_args reads the arguments into a and env; why is "" or what is wrong
@@ -74,7 +86,9 @@ parse_args :: proc(args: []string, env: ^Env) -> (a: Args, why: string) {
 			return
 		case "--dry-run":
 			a.dry_run = true
-		case "--esp", "--host", "--root":
+		case "--in-builder":
+			a.in_builder = true
+		case "--esp", "--host", "--root", "--limit":
 			i += 1
 			if i == len(args) || args[i] == "" {
 				return a, fmt.aprintf("%s needs a value", arg)
@@ -86,6 +100,11 @@ parse_args :: proc(args: []string, env: ^Env) -> (a: Args, why: string) {
 				env.host = args[i]
 			case "--root":
 				env.root = args[i]
+			case "--limit":
+				ok: bool
+				if a.limit, ok = parse_number(args[i]); !ok {
+					return a, "--limit needs a number from 1 on"
+				}
 			}
 		case:
 			return a, fmt.aprintf("unknown option %s", arg)
@@ -105,7 +124,7 @@ parse_args :: proc(args: []string, env: ^Env) -> (a: Args, why: string) {
 		if a.text == "" {
 			return a, "note needs a TEXT that is not blank"
 		}
-	case "worked", "titles", "prune":
+	case "worked", "titles", "prune", "release":
 		if len(rest) != 0 {
 			return a, fmt.aprintf("%s takes no argument: %s", a.command, rest[0])
 		}
@@ -114,6 +133,12 @@ parse_args :: proc(args: []string, env: ^Env) -> (a: Args, why: string) {
 	}
 	if a.dry_run && a.command != "prune" {
 		return a, "only prune takes --dry-run"
+	}
+	if a.limit > 0 && a.command != "prune" {
+		return a, "only prune takes --limit"
+	}
+	if a.in_builder && a.command != "titles" {
+		return a, "only titles takes --in-builder"
 	}
 	return
 }
@@ -154,9 +179,11 @@ run :: proc(args: []string, base: Env) -> int {
 	case "worked":
 		return worked(&env)
 	case "titles":
-		return titles(&env)
+		return titles(&env, a.in_builder)
+	case "release":
+		return release(&env)
 	}
-	return prune(&env, a.dry_run)
+	return prune(&env, a.limit, a.dry_run)
 }
 
 note :: proc(env: ^Env, text: string) -> int {
@@ -168,7 +195,7 @@ note :: proc(env: ^Env, text: string) -> int {
 		complain(env, "the note is not stored: %s", why)
 		return 1
 	}
-	return titles(env)
+	return titles(env, false)
 }
 
 worked :: proc(env: ^Env) -> int {
@@ -183,7 +210,7 @@ worked :: proc(env: ^Env) -> int {
 	return 0
 }
 
-prune :: proc(env: ^Env, dry_run: bool) -> int {
+prune :: proc(env: ^Env, limit: int, dry_run: bool) -> int {
 	// Without the hours, the system that worked longest looks like one that
 	// never started, so a state that cannot be read stops the prune.
 	state, found, why := load_state(env)
@@ -203,12 +230,14 @@ prune :: proc(env: ^Env, dry_run: bool) -> int {
 		return 1
 	}
 
-	verdicts := decide(gens, current, running, booted, state, env.now)
+	verdicts := decide(gens, current, running, booted, state, limit, env.now)
 	gone := make([dynamic]int)
+	systems := make([dynamic]string)
 	#reverse for v in verdicts {
 		date := date_text(v.time)
 		if v.why == "" {
 			append(&gone, v.number)
+			append(&systems, v.path)
 			fmt.fprintfln(env.out, "goes   %4d  %s", v.number, date)
 		} else {
 			fmt.fprintfln(env.out, "stays  %4d  %s  %s", v.number, date, v.why)
@@ -219,6 +248,11 @@ prune :: proc(env: ^Env, dry_run: bool) -> int {
 		return 0
 	}
 	if len(gone) > 0 {
+		// Their entries are in the menu until it is written again.
+		if hwhy := hold_systems(env, systems[:]); hwhy != nil {
+			complain(env, "nothing is deleted: %s", hwhy)
+			return 1
+		}
 		if dwhy := env.delete(profile_path(env), gone[:]); dwhy != nil {
 			complain(env, "cannot delete generations: %s", dwhy)
 			return 1
@@ -230,6 +264,14 @@ prune :: proc(env: ^Env, dry_run: bool) -> int {
 			complain(env, "the state keeps systems that are gone: %s", fwhy)
 			return 1
 		}
+	}
+	return 0
+}
+
+release :: proc(env: ^Env) -> int {
+	if why := release_systems(env); why != nil {
+		complain(env, "deleted systems stay in the store: %s", why)
+		return 1
 	}
 	return 0
 }
@@ -275,6 +317,7 @@ main :: proc() {
 			os.args[1:],
 			Env {
 				now = time.to_unix_seconds(time.now()),
+				patience = 60 * time.Second,
 				out = os.stdout,
 				errf = os.stderr,
 				delete = nix_env_delete,

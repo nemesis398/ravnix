@@ -15,8 +15,14 @@ import "core:slice"
 import "core:strings"
 import "core:sys/linux"
 import "core:sys/posix"
+import "core:time"
 import "core:unicode"
 import "core:unicode/utf8"
+
+// switch-to-configuration holds this lock (flock) from before the builder
+// until the switch is done, and ends at once when it cannot have it.
+SWITCH_DIR :: "/run/nixos"
+SWITCH_LOCK :: SWITCH_DIR + "/switch-to-configuration.lock"
 
 CHANGE_WIDTH :: 40
 HOURS_PROVEN :: 24 // from here on, a system has worked
@@ -44,19 +50,62 @@ Entry :: struct {
 // titles rewrites the title line of every entry that is a generation of this
 // host. Without a state there is nothing to say that the plain titles do
 // not, and with a broken one nothing is touched.
-titles :: proc(env: ^Env) -> int {
+//
+// Outside the builder it first waits for a switch to end: the builder removes
+// entries, and a title written at that moment would bring one back.
+titles :: proc(env: ^Env, in_builder: bool) -> int {
 	_, found, why := load_state(env)
 	if why == nil && !found {
 		return 0
 	}
 	if why == nil {
-		why = set_titles(env)
+		why = set_titles(env) if in_builder else set_titles_alone(env)
 	}
 	if why != nil {
 		complain(env, "the titles of the boot menu are not set: %s", why)
 		return 1
 	}
 	return 0
+}
+
+set_titles_alone :: proc(env: ^Env) -> (why: Why) {
+	// Before the state's lock, which the builder's call needs to end.
+	lock := lock_switch(env) or_return
+	defer linux.close(lock)
+	return set_titles(env)
+}
+
+// lock_switch takes the lock of a switch, which the caller closes, and waits
+// for it as long as env.patience.
+lock_switch :: proc(env: ^Env) -> (lock: linux.Fd, why: Why) {
+	dir := strings.concatenate({env.root, SWITCH_DIR})
+	if !os.is_directory(dir) {
+		// No switch since the machine started.
+		if err := os.make_directory_all(dir, os.perm(0o755)); err != nil && err != .Exist {
+			return -1, fmt.aprintf("cannot make %s: %s", dir, os.error_string(err))
+		}
+	}
+	path := strings.concatenate({env.root, SWITCH_LOCK})
+	fd, e := linux.open(strings.clone_to_cstring(path), {.RDWR, .CREAT, .CLOEXEC, .NOFOLLOW}, {.IRUSR, .IWUSR})
+	if e != .NONE {
+		return -1, fmt.aprintf("cannot open %s: %v", path, e)
+	}
+	start := time.tick_now()
+	for {
+		e = linux.flock(fd, {.EX, .NB})
+		if e == .NONE {
+			return fd, nil
+		}
+		if e != .EINTR && e != .EWOULDBLOCK {
+			linux.close(fd)
+			return -1, fmt.aprintf("cannot lock %s: %v", path, e)
+		}
+		if time.tick_since(start) >= env.patience {
+			linux.close(fd)
+			return -1, fmt.aprintf("a switch is still running after %v; it holds %s", env.patience, path)
+		}
+		time.sleep(50 * time.Millisecond)
+	}
 }
 
 set_titles :: proc(env: ^Env) -> (why: Why) {

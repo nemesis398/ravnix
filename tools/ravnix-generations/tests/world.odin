@@ -11,6 +11,7 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
+import "core:time"
 import tool ".."
 
 // 2026-12-12 14:56:39 UTC, the "now" of every test.
@@ -27,6 +28,8 @@ World :: struct {
 	arena: ^virtual.Arena,
 	root:  string,
 	runs:  int,
+	// How long the command waits for a switch.
+	patience: time.Duration,
 }
 
 Ran :: struct {
@@ -39,7 +42,7 @@ world_make :: proc(t: ^testing.T, arena: ^virtual.Arena) -> World {
 	context.allocator = virtual.arena_allocator(arena)
 	root, err := os.make_directory_temp("", "generations-test-*", context.allocator)
 	testing.expect_value(t, err, nil)
-	w := World{t, arena, root, 0}
+	w := World{t, arena, root, 0, time.Minute}
 	for dir in ([]string{tool.PROFILES, "/nix/store", "/run", "/boot/loader/entries", tool.STATE_DIR}) {
 		testing.expect_value(t, os.make_directory_all(at(&w, dir)), nil)
 	}
@@ -155,7 +158,7 @@ run_with :: proc(w: ^World, delete_generations: proc(profile: string, numbers: [
 	r: Ran
 	r.code = tool.run(
 		args,
-		tool.Env{root = w.root, host = "alpha", now = NOW, out = out, errf = errf, delete = delete_generations},
+		tool.Env{root = w.root, host = "alpha", now = NOW, out = out, errf = errf, patience = w.patience, delete = delete_generations},
 	)
 	os.close(out)
 	os.close(errf)

@@ -6,10 +6,11 @@ buildOdinTool {
   src = ./.;
   tests = ./tests;
   bench = ./bench;
-  # Nine entries get their titles, in a copy of bench/ that stands in for the
-  # root of a machine.
+  # Nine entries get their titles, as after each run of the builder, in a copy
+  # of bench/ that stands in for the root of a machine.
   benchArgs = [
     "titles"
+    "--in-builder"
     "--root"
     "."
     "--esp"

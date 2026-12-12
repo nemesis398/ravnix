@@ -7,6 +7,7 @@ import "core:strconv"
 import "core:strings"
 import "core:testing"
 import "core:thread"
+import "core:time"
 import tool ".."
 
 STATE_FILE :: tool.STATE_DIR + "/generations.json"
@@ -232,7 +233,14 @@ runs_at_the_same_time_lose_nothing :: proc(t: ^testing.T) {
 	for &job, i in jobs {
 		job.root, job.out = w.root, out
 		threads[i] = thread.create_and_start_with_poly_data2(&job, i, proc(job: ^Job, i: int) {
-			env := tool.Env{root = job.root, host = "alpha", now = NOW, out = job.out, errf = job.out}
+			env := tool.Env {
+				root     = job.root,
+				host     = "alpha",
+				now      = NOW,
+				out      = job.out,
+				errf     = job.out,
+				patience = 60 * time.Second,
+			}
 			for &code in job.codes {
 				code = tool.run({"worked"} if i % 2 == 0 else {"note", "x"}, env)
 			}
@@ -269,6 +277,15 @@ wrong_arguments_are_refused :: proc(t: ^testing.T) {
 		{"titles", "--esp", ""},
 		{"titles", "--dry-run"},
 		{"prune", "--dryrun"},
+		{"prune", "--limit"},
+		{"prune", "--limit", "0"},
+		{"prune", "--limit", "-1"},
+		{"prune", "--limit", "five"},
+		{"prune", "--in-builder"},
+		{"titles", "--limit", "5"},
+		{"note", "--in-builder", "x"},
+		{"release", "x"},
+		{"release", "--dry-run"},
 		{"frobnicate"},
 	}
 	for args in wrong {
@@ -278,6 +295,22 @@ wrong_arguments_are_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !os.exists(at(&w, STATE_FILE)))
 	r := run(&w, "--help")
 	testing.expect(t, r.code == 0 && strings.has_prefix(r.out, "usage:"))
-	testing.expect_value(t, run(&w, "note", "--", "--text").code, 0)
-	testing.expect(t, strings.contains(read(&w, STATE_FILE), `"--text"`))
+}
+
+@(test)
+after_two_dashes_note_takes_any_text :: proc(t: ^testing.T) {
+	arena: virtual.Arena
+	w := world_make(t, &arena)
+	context.allocator = virtual.arena_allocator(&arena)
+	defer world_destroy(&w)
+	paths := picture(&w)
+	for text in ([]string{"--text", "--", "--help", "--esp", "--limit 5", "-x", "worked"}) {
+		r := run(&w, "note", "--", text)
+		testing.expectf(t, r.code == 0, "exit %d for %q: %s", r.code, text, r.err)
+		want := strings.concatenate({"  ", text, "  Linux 7.3.8"})
+		testing.expectf(t, strings.has_suffix(title(&w, paths[4]), want), "%q gives %q", text, title(&w, paths[4]))
+	}
+	// Options still go before the dashes.
+	testing.expect_value(t, run(&w, "note", "--host", "beta", "--", "--x").code, 0)
+	testing.expect(t, strings.has_prefix(title(&w, paths[4]), "beta "))
 }
