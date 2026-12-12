@@ -85,8 +85,8 @@ set $cloud         gtk-launch webapp-nextcloud
 set $recipes       gtk-launch webapp-mealie
 set $ai-local      gtk-launch webapp-openwebui
 set $ai-web        gtk-launch webapp-claude
-#   Mail is not here: aerc runs on the server, in a terminal window of its own
-#   ($mail below, set by the glue). Matrix is Element, a web app window.
+#   Mail ($mail, Thunderbird) is set beside its key below, because it is there
+#   only when ravnix.mail has an account. Matrix is Element, a web app window.
 set $matrix        gtk-launch webapp-element
 
 # The file manager is Thunar, the graphical one: drag and drop, the mouse.
@@ -325,9 +325,9 @@ bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
 #
 # FREE on purpose: h, i, j, k, l, q, s, t, u, v, w, x, y. The point of this
 # layer is a keymap you never have to think about, and every bound key is one
-# more to remember. $mod+Shift+e (mail, when the glue sets a mail window) and
-# +g (Element, Matrix in a web app window) are bound; without a mail window e
-# is free too.
+# more to remember. $mod+Shift+e (Thunderbird, when ravnix.mail has an
+# account) and +g (Element, Matrix in a web app window) are bound; without a
+# mail account e is free too.
 
 # Universal copy/paste/cut. Sway has no sendshortcut, so synthesize the legacy
 # clipboard chords with wtype (Wayland-native, no daemon): copy = Ctrl+Insert,

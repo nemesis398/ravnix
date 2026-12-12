@@ -9,6 +9,7 @@
 #                  extension; its DevTools are in the theme
 #                  (packages/helium-devtools-frontend); its native-messaging
 #                  hosts reach Claude Code
+#   Mail           Thunderbird, when ravnix.mail has an account (mail.nix)
 #   Notes          Obsidian
 #   Office         OnlyOffice, in the theme (onlyoffice/)
 #   Passwords      the Bitwarden extension in Helium; rbw, in the common

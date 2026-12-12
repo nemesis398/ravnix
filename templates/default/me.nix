@@ -518,10 +518,11 @@
       };
     };
 
-    # Your mail accounts in aerc, each by a name of your choice: IMAP with TLS
-    # from the start, SMTP with TLS from the start (465) or STARTTLS (587,
-    # with starttls = true). With several accounts, exactly one has
-    # primary = true. Leave it empty for aerc without an account.
+    # Your mail accounts in Thunderbird on the laptop, each by a name of your
+    # choice: IMAP with TLS from the start, SMTP with TLS from the start (465)
+    # or STARTTLS (587, with starttls = true). With several accounts, exactly
+    # one has primary = true. Thunderbird asks for the password of each login
+    # once and keeps it. Leave it empty and Thunderbird is not installed.
     mail.main = {
       address = "alice@example.org";
       primary = true;
@@ -536,7 +537,16 @@
         port = 465;
         starttls = false;
       };
-      passwordItem = "Mail - alice@example.org";
+      # Further addresses you write from, whose mail arrives in this account:
+      # entries of the From menu, each with its own SMTP server and login (the
+      # address, unless `login` says otherwise). smtp.oauth2 = true logs in
+      # through the provider's window, which Gmail wants.
+      senders = {
+        office = {
+          address = "office@example.org";
+          smtp.host = "smtp.example.org";
+        };
+      };
     };
 
     # Your calendar and contacts, copied by vdirsyncer and read in khal. For

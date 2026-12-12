@@ -1,0 +1,121 @@
+# Mail, in Thunderbird on the laptop. The accounts are ravnix.mail
+# (modules/options/workbench.nix); with none, Thunderbird is not installed,
+# mailto: links have no handler and $mod+Shift+e is free. The server has no
+# mail program.
+#
+# An account is an IMAP server and an identity. A sender of it
+# (ravnix.mail.<name>.senders) is one more identity below the same account,
+# with an SMTP server and a login of its own: it is in the From menu of a new
+# message, and has no folders.
+#
+# PASSWORDS are not here. Thunderbird asks once for each login, when it first
+# connects or sends, and keeps the answer in its profile (~/.thunderbird/ravnix,
+# logins.json), by the server's name and the login, so two senders on one
+# server keep a password each. A sender with smtp.oauth2 logs in through a
+# window of the provider instead.
+#
+# WHAT IS DECLARED WINS. home-manager writes the accounts to the profile's
+# user.js, which Thunderbird reads at every start: an account, a sender or a
+# preference below that you change in Thunderbird's settings is back at the
+# next start. Everything else you set there stays. The ids of an account and
+# its identities come from the account's name and the sender's address
+# (home-manager hashes them), so another account beside it changes none of
+# them, and the folders and local settings stay with it. Renaming an account
+# in ravnix.mail makes a new one, which fetches its mail again.
+#
+# THE LOOK (docs/style.md) is ./mail/style.nix, from the roles.
+#
+# EXCEPTIONS (docs/style.md, rule 9). The body of a message looks as its
+# sender wrote it, adapted to a dark window by Thunderbird itself.
+{
+  config,
+  lib,
+  ...
+}:
+let
+  os = config;
+  inherit (os.ravnix) mail user theme;
+  profile = "ravnix";
+  primaries = lib.attrNames (lib.filterAttrs (_: account: account.primary) mail);
+
+  orAddress = sender: if sender.login != null then sender.login else sender.address;
+  smtpOf = server: {
+    inherit (server) host port;
+    tls = {
+      enable = true;
+      useStartTls = server.starttls;
+    };
+  };
+
+  style = import ./mail/style.nix {
+    inherit lib;
+    inherit (theme) palette roles;
+  };
+in
+{
+  config = lib.mkIf (mail != { }) {
+    home-manager.users.${user.username} = {
+      programs.thunderbird = {
+        enable = true;
+        profiles.${profile} = {
+          isDefault = true;
+          # The primary account is at the top, the others by name.
+          accountsOrder = primaries ++ lib.subtractLists primaries (lib.attrNames mail);
+          userChrome = style.chrome;
+          userContent = style.content;
+          settings = {
+            # Nothing is reported to Mozilla or Thunderbird, and nothing is
+            # fetched from them to be shown (the appeals and notes in the
+            # window).
+            "datareporting.healthreport.uploadEnabled" = false;
+            "datareporting.policy.dataSubmissionEnabled" = false;
+            "datareporting.usage.uploadEnabled" = false;
+            "toolkit.telemetry.unified" = false;
+            "mail.inappnotifications.enabled" = false;
+            # Pictures and styles that a message loads from the web tell its
+            # sender that it was read: blocked until you allow them, message
+            # by message or for a sender.
+            "mailnews.message_display.disable_remote_image" = true;
+            "mailnews.start_page.enabled" = false;
+            # The desktop is declared, so there is nothing to ask.
+            "mail.shell.checkDefaultClient" = false;
+            # No bar about the program's license at the first start; it stays
+            # under Help, About.
+            "mail.rights.override" = true;
+
+            # userChrome.css and userContent.css are read only with this.
+            "toolkit.legacyUserProfileCustomizations.stylesheets" = true;
+            # Sway closes and moves windows; no buttons for it in the window.
+            "mail.tabs.drawInTitlebar" = false;
+            # Nothing moves (docs/style.md).
+            "ui.prefersReducedMotion" = 1;
+          };
+        };
+      };
+
+      accounts.email.accounts = lib.mapAttrs (_: account: {
+        primary = account.primary || lib.length (lib.attrNames mail) == 1;
+        inherit (account) address;
+        realName = user.name;
+        userName = orAddress account;
+        imap = {
+          inherit (account.imap) host port;
+          tls.enable = true;
+        };
+        smtp = smtpOf account.smtp;
+        aliases = map (sender: {
+          inherit (sender) address;
+          realName = user.name;
+          userName = orAddress sender;
+          smtp = smtpOf sender.smtp // {
+            authentication = if sender.smtp.oauth2 then "xoauth2" else "plain";
+          };
+        }) (lib.attrValues account.senders);
+        thunderbird.enable = true;
+      }) mail;
+
+      # A mailto: link in the browser writes a message.
+      xdg.mimeApps.defaultApplications."x-scheme-handler/mailto" = [ "thunderbird.desktop" ];
+    };
+  };
+}

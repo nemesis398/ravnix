@@ -37,9 +37,11 @@
 #       server (modules/glue/terminal.nix); the key, the session layout's
 #       terminal on workspace 2 and nothing else read it.
 #       ravnix.desktop.terminal.plain is the second key ($mod+Alt+Return),
-#       a local shell. ravnix.desktop.terminal.mail is the mail key
-#       ($mod+Shift+e), set by the glue to aerc on the server in a window of
-#       its own; null leaves the key free.
+#       a local shell.
+#
+#   The mail key ($mod+Shift+e)
+#       opens Thunderbird, or brings its window to the front, when ravnix.mail
+#       has an account (mail.nix); without one it is free.
 #
 #   A kanshi hook   ravnix.desktop.kanshi.exec (kanshi.nix)
 #   The GPU          ravnix.desktop.gpu.primary, taken from the PRIME bus id
@@ -314,10 +316,10 @@ let
     terminalMain = cfg.terminal.main;
     terminalPlain = cfg.terminal.plain;
     mailBinding =
-      if cfg.terminal.mail != null then
-        "set $mail ${cfg.terminal.mail}\nbindsym $mod+Shift+e exec $mail"
+      if os.ravnix.mail != { } then
+        "set $mail gtk-launch thunderbird\nbindsym $mod+Shift+e exec $mail"
       else
-        "# $mod+Shift+e is free: ravnix.desktop.terminal.mail is not set, so there is no mail window.";
+        "# $mod+Shift+e is free: ravnix.mail has no account, so there is no mail program.";
     workspaceOutputs = workspaceBlock;
     polkitAgent = "${pkgs.lxqt.lxqt-policykit}/bin/lxqt-policykit-agent";
     inherit layoutAfter layoutTab;
@@ -424,11 +426,8 @@ in
         message = "ravnix.link.vault is ${vault}, whose folder name has a double quote, a backslash, a dollar sign, a backtick or a line break, or none: the login layout writes the name into the Sway config between double quotes. Rename the folder.";
       }
       {
-        assertion =
-          !(lib.hasInfix "\n" cfg.terminal.main)
-          && !(lib.hasInfix "\n" cfg.terminal.plain)
-          && !(lib.hasInfix "\n" (toString cfg.terminal.mail));
-        message = "ravnix.desktop.terminal.main, .plain and .mail are one line each: they are written into the Sway config as `set $work ...`.";
+        assertion = !(lib.hasInfix "\n" cfg.terminal.main) && !(lib.hasInfix "\n" cfg.terminal.plain);
+        message = "ravnix.desktop.terminal.main and .plain are one line each: they are written into the Sway config as `set $work ...`.";
       }
       {
         assertion =

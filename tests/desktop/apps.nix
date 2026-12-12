@@ -260,10 +260,6 @@ let
     "Bitwarden desktop" = [ "bitwarden-desktop" ];
     Element = [ "element-desktop" ];
     Sidra = [ "sidra" ];
-    Thunderbird = [
-      "thunderbird"
-      "thunderbird-bin"
-    ];
     pavucontrol = [ "pavucontrol" ];
     blueman = [ "blueman" ];
     nm-connection-editor = [

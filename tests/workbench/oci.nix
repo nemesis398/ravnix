@@ -84,6 +84,7 @@ let
     "tuigreet"
     "obsidian"
     "ghostty"
+    "thunderbird"
     "onlyoffice-desktopeditors"
     "steam"
   ];
@@ -358,7 +359,7 @@ pkgs.runCommand "workbench-oci"
           fail "the closure of the system holds $name" ;;
       esac
     done
-    for want in herdr aerc systemd openssh podman; do
+    for want in herdr iamb systemd openssh podman; do
       grep -Eq "^$want-[0-9]" names.txt ||
         fail "the closure of the system lacks $want"
     done
