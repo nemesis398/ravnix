@@ -60,10 +60,23 @@ run_job :: proc(job: ^Job) -> int {
 		fmt.fprintln(job.out, "ravnix-restic-job: run, prune as a dry run (RESTIC_JOB_PRUNE is not on)")
 	}
 	results := make([]Host_Result, len(job.cfg.hosts))
-	server, why := serve_start(job.rclone, job.cfg.internxt_remote, job.env.tmp, job.opts)
-	if why != "" && stop_requested(job.opts.stop_fd) {
+	// The free space comes first, and rclone about has ended before rclone
+	// serve starts: both may write rclone.conf.
+	free := check_free_space(job)
+	blocked := free.state == .Below_Min || free.state == .Unreadable || free.state == .Stopped
+	server: Server
+	why: string
+	if !blocked {
+		server, why = serve_start(job.rclone, job.cfg.internxt_remote, job.env.tmp, job.opts)
+	}
+	if free.state == .Stopped || (why != "" && stop_requested(job.opts.stop_fd)) {
 		for h, i in job.cfg.hosts {
 			results[i] = {host = h, failure = "not run (stopped)"}
+		}
+	} else if blocked {
+		fmt.fprintfln(job.err, "ravnix-restic-job: %s, so no host runs", free.why)
+		for h, i in job.cfg.hosts {
+			results[i] = {host = h, failure = free.failure}
 		}
 	} else if why != "" {
 		fmt.fprintfln(job.err, "ravnix-restic-job: Internxt cannot be reached, so no host runs: %s", why)
@@ -71,6 +84,9 @@ run_job :: proc(job: ^Job) -> int {
 			results[i] = {host = h, failure = "internxt unreachable"}
 		}
 	} else {
+		if free.state == .Low {
+			fmt.fprintfln(job.err, "ravnix-restic-job: warning: %s", free.why)
+		}
 		job.internxt = strings.concatenate({"rest:http+unix://", server.sock, ":/"})
 		for h, i in job.cfg.hosts {
 			if stop_requested(job.opts.stop_fd) {
@@ -88,13 +104,19 @@ run_job :: proc(job: ^Job) -> int {
 	if stopped {
 		fmt.fprintln(job.err, "ravnix-restic-job: stopped by SIGTERM or SIGINT: the running restic was asked to end with SIGINT, which removes its lock; a lock it left is removed by the next run's unlock")
 	}
-	items := make([]string, len(results))
-	all_ok := !stopped
+	items := make([dynamic]string, len(results), len(results) + 1)
+	hosts_ok := !stopped
 	for r, i in results {
 		items[i] = report_item(r)
-		all_ok &&= r.failure == "" && r.stale == ""
+		hosts_ok &&= r.failure == "" && r.stale == ""
 	}
-	msg := strings.join(items, ", ")
+	// Low on space: the hosts ran, the exit is theirs, the push is down.
+	all_ok := hosts_ok
+	if free.state == .Low {
+		append(&items, fmt.aprintf("internxt low: %d GiB free", free.free_gib))
+		all_ok = false
+	}
+	msg := strings.join(items[:], ", ")
 	if stopped {
 		msg = strings.concatenate({"stopped: ", msg})
 	}
@@ -102,7 +124,90 @@ run_job :: proc(job: ^Job) -> int {
 	if !job.check {
 		push_report(job, "up" if all_ok else "down", msg)
 	}
-	return 0 if all_ok else 1
+	return 0 if hosts_ok else 1
+}
+
+Free_State :: enum {
+	// No limit is set, and rclone about was not asked.
+	Skipped,
+	Ok,
+	// Below warn_free_gib; the hosts run.
+	Low,
+	Below_Min,
+	Unreadable,
+	Stopped,
+}
+
+Free_Space :: struct {
+	state:    Free_State,
+	free_gib: int,
+	// For the log: what is wrong, a sentence that fits before ", so no host
+	// runs".
+	why:      string,
+	// For the report: what each host is said to have.
+	failure:  string,
+}
+
+GIB :: 1 << 30
+// rclone about --json is a few lines.
+MAX_ABOUT :: 1 << 20
+
+// check_free_space asks `rclone about REMOTE: --json` how much Internxt has
+// free, when min_free_gib or warn_free_gib is set, and waits for rclone to
+// end (a call over the short timeout is interrupted), since rclone serve
+// starts next and both may write rclone.conf. A free space below a limit is
+// compared in bytes, so a byte short of the minimum is below it.
+check_free_space :: proc(job: ^Job) -> (res: Free_Space) {
+	min_gib, warn_gib := job.cfg.min_free_gib, job.cfg.warn_free_gib
+	if min_gib == 0 && warn_gib == 0 {
+		return
+	}
+	unreadable :: proc(format: string, args: ..any) -> Free_Space {
+		return {state = .Unreadable, why = fmt.aprintf(format, ..args), failure = "internxt free space unreadable"}
+	}
+	if stop_requested(job.opts.stop_fd) {
+		return {state = .Stopped}
+	}
+	remote := job.cfg.internxt_remote
+	colon := strings.index_byte(remote, ':')
+	if colon <= 0 {
+		return unreadable("the free space of Internxt cannot be read: internxt_remote %q has no REMOTE: part", remote)
+	}
+	cmd := run_child({job.rclone, "about", remote[:colon + 1], "--json"}, nil, job.opts.short_timeout, MAX_ABOUT, stop = job.opts.stop_fd, grace = job.opts.stop_grace)
+	switch {
+	case cmd.start_error != "":
+		return unreadable("the free space of Internxt cannot be read: %s cannot start: %s", job.rclone, cmd.start_error)
+	case cmd.stopped:
+		return {state = .Stopped}
+	case cmd.timed_out:
+		return unreadable("the free space of Internxt cannot be read: rclone about did not finish within %v", job.opts.short_timeout)
+	case cmd.too_much:
+		return unreadable("the free space of Internxt cannot be read: rclone about printed more than %d KiB", MAX_ABOUT >> 10)
+	case cmd.exit_code != 0:
+		return unreadable("the free space of Internxt cannot be read: rclone about exited with %d:\n%s", cmd.exit_code, strings.trim_space(string(cmd.stderr)))
+	}
+	value, err := json.parse_string(string(cmd.stdout), parse_integers = true)
+	if err != nil {
+		return unreadable("the free space of Internxt cannot be read: rclone about did not print JSON (%v)", err)
+	}
+	obj, is_obj := value.(json.Object)
+	n, is_int := obj["free"].(json.Integer)
+	if !is_obj || !is_int || n < 0 {
+		return unreadable("the free space of Internxt cannot be read: rclone about's JSON has no whole number in free")
+	}
+	res.free_gib = int(n / GIB)
+	switch {
+	case min_gib > 0 && n < i64(min_gib) * GIB:
+		res.state = .Below_Min
+		res.why = fmt.aprintf("Internxt has %d GiB free, below the minimum of %d GiB (min_free_gib)", res.free_gib, min_gib)
+		res.failure = fmt.aprintf("internxt below %d GiB free", min_gib)
+	case warn_gib > 0 && n < i64(warn_gib) * GIB:
+		res.state = .Low
+		res.why = fmt.aprintf("Internxt has %d GiB free, below the warning line of %d GiB (warn_free_gib)", res.free_gib, warn_gib)
+	case:
+		res.state = .Ok
+	}
+	return
 }
 
 report_item :: proc(r: Host_Result) -> string {

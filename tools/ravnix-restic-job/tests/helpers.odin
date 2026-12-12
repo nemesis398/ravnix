@@ -25,6 +25,7 @@ NOW :: time.Time{_nsec = 1_800_000_000_000_000_000}
 // writes it.
 FRESH :: "2027-01-15T03:00:00.123456789+01:00"
 REMOTE :: "offsite:Backups/estate-test"
+GIB :: 1 << 30
 PUSH_URL :: "https://kuma.example.test/api/push/tok3nS3cret"
 
 Fixture :: struct {
@@ -40,6 +41,9 @@ Fixture :: struct {
 	hosts:       []string,
 	estate:      []string,
 	stale_hours: int,
+	// The free-space limits in GiB; 0 leaves the key out of the config.
+	min_free:    int,
+	warn_free:   int,
 	env:         job.Env,
 	opts:        job.Options,
 }
@@ -231,7 +235,14 @@ write_config :: proc(f: ^Fixture) {
 	for h, i in f.estate {
 		fmt.sbprintf(&b, "%s%q", ", " if i > 0 else "", h)
 	}
-	fmt.sbprintf(&b, `], "data_dir": %q, "state_dir": %q, "secrets_dir": %q, "internxt_remote": %q, "retention": %q, "stale_hours": %d}`, f.data, f.state, f.secrets, REMOTE, pj(f, f.bin, "ravnix-retention"), f.stale_hours)
+	fmt.sbprintf(&b, `], "data_dir": %q, "state_dir": %q, "secrets_dir": %q, "internxt_remote": %q, "retention": %q, "stale_hours": %d`, f.data, f.state, f.secrets, REMOTE, pj(f, f.bin, "ravnix-retention"), f.stale_hours)
+	if f.min_free != 0 {
+		fmt.sbprintf(&b, `, "min_free_gib": %d`, f.min_free)
+	}
+	if f.warn_free != 0 {
+		fmt.sbprintf(&b, `, "warn_free_gib": %d`, f.warn_free)
+	}
+	strings.write_string(&b, "}")
 	write(f, f.config, strings.to_string(b))
 }
 

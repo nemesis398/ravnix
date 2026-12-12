@@ -10,7 +10,10 @@
 #
 #   ravnix.packages.${system}.ravnix-restic-job-image.override {
 #     retentionFile = ./backups.toml;
-#     jobConfig = { hosts = [ ... ]; estate_names = [ ... ]; internxt_remote = "..."; };
+#     jobConfig = {
+#       hosts = [ ... ]; estate_names = [ ... ]; internxt_remote = "...";
+#       min_free_gib = ...; warn_free_gib = ...;  # optional, 0 or left out: no limit
+#     };
 #   }
 #
 # jobConfig takes the keys of tools/ravnix-restic-job/README.md but data_dir,

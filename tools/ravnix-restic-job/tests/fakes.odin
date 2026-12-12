@@ -37,6 +37,11 @@
 //            until SIGTERM, then writes rclone-stopped. rclone-mode "die"
 //            exits 1 at once, saying why on its standard error; "die-log"
 //            the same, saying it in its --log-file; "silent" never listens.
+//   rclone   about REMOTE: --json prints the file about-json and exits 0;
+//            about-exit (a number) makes it exit with that and say so on its
+//            standard error; about-hang makes it sleep for a minute. While it
+//            runs the file about-running exists, and a serve that starts
+//            while it does writes overlap.
 //   curl     writes its standard input to curl-stdin, exits curl-exit (0).
 //   ravnix-retention flags --target T --host H: prints the flags, which
 //            differ by target (--keep-monthly 6 for nas, 12 for internxt);
@@ -53,6 +58,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
+import "core:time"
 import job ".."
 
 @(init)
@@ -313,6 +319,12 @@ write_snaps :: proc(dir, name: string, snaps: []Fake_Snap) {
 }
 
 fake_rclone :: proc(dir: string, args: []string) -> ! {
+	if len(args) > 0 && args[0] == "about" {
+		fake_about(dir)
+	}
+	if os.exists(in_dir(dir, "about-running")) {
+		_ = os.write_entire_file(in_dir(dir, "overlap"), "serve started while about ran\n")
+	}
 	set: linux.Sig_Set
 	set[0] = 1 << (uint(linux.Signal.SIGTERM) - 1)
 	linux.rt_sigprocmask(.SIG_BLOCK, &set, nil)
@@ -365,6 +377,28 @@ fake_rclone :: proc(dir: string, args: []string) -> ! {
 			os.exit(0)
 		}
 	}
+}
+
+fake_about :: proc(dir: string) -> ! {
+	_ = os.write_entire_file(in_dir(dir, "about-running"), "")
+	if os.exists(in_dir(dir, "about-hang")) {
+		if f, err := os.open(in_dir(dir, "stop-fifo"), {.Write}); err == nil {
+			_, _ = os.write_string(f, "x")
+			os.close(f)
+		}
+		// SIGINT, which the job sends past its time or on a stop, ends it.
+		time.sleep(60 * time.Second)
+	}
+	if text, ok := read_in(dir, "about-exit"); ok {
+		code, _ := strconv.parse_int(strings.trim_space(text))
+		_ = os.remove(in_dir(dir, "about-running"))
+		_, _ = os.write_string(os.stderr, "Failed to create file system for \"offsite:\": the fake login was refused\n")
+		os.exit(code)
+	}
+	text, _ := read_in(dir, "about-json")
+	say(text)
+	_ = os.remove(in_dir(dir, "about-running"))
+	os.exit(0)
 }
 
 fake_curl :: proc(dir: string) -> ! {

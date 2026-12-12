@@ -17,14 +17,19 @@ Config :: struct {
 	internxt_remote: string,
 	retention:       string,
 	stale_hours:     int,
+	// The free space Internxt must keep and the line below which the run
+	// warns, in GiB; 0 is no limit (README.md, "The free space").
+	min_free_gib:    int,
+	warn_free_gib:   int,
 }
 
 DEFAULT_STALE_HOURS :: 48
 MAX_CONFIG_BYTES :: 1 << 20
 // restic and hostnames stop well short of this.
 MAX_NAME :: 253
+MAX_FREE_GIB :: 1 << 20
 
-KEYS :: [?]string{"hosts", "estate_names", "data_dir", "state_dir", "secrets_dir", "internxt_remote", "retention", "stale_hours"}
+KEYS :: [?]string{"hosts", "estate_names", "data_dir", "state_dir", "secrets_dir", "internxt_remote", "retention", "stale_hours", "min_free_gib", "warn_free_gib"}
 
 // read_config reads and checks the config at path. why is "" when it is
 // fine, else what is wrong, naming the key.
@@ -86,6 +91,22 @@ read_config :: proc(path: string) -> (cfg: Config, why: string) {
 			return cfg, fmt.aprintf("%s: stale_hours must be a whole number of hours, from 1 to 8760", path)
 		}
 		cfg.stale_hours = int(n)
+	}
+	limits := [?]struct {
+		key:  string,
+		into: ^int,
+	}{{"min_free_gib", &cfg.min_free_gib}, {"warn_free_gib", &cfg.warn_free_gib}}
+	for limit in limits {
+		if v, present := obj[limit.key]; present {
+			n, is_int := v.(json.Integer)
+			if !is_int || n < 0 || n > MAX_FREE_GIB {
+				return cfg, fmt.aprintf("%s: %s must be a whole number of GiB, from 0 to %d", path, limit.key, MAX_FREE_GIB)
+			}
+			limit.into^ = int(n)
+		}
+	}
+	if cfg.warn_free_gib != 0 && cfg.warn_free_gib < cfg.min_free_gib {
+		return cfg, fmt.aprintf("%s: warn_free_gib (%d) is below min_free_gib (%d), so the warning would never come before the stop; give a larger one, or 0 for none", path, cfg.warn_free_gib, cfg.min_free_gib)
 	}
 	return cfg, ""
 }
