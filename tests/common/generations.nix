@@ -9,6 +9,8 @@
 #     and the prune writes the menu of the profile, not of the running system,
 #     before it releases the systems it deleted;
 #   - the prune knows how many entries the builder shows;
+#   - a garbage collection that deletes generations itself, after the prune
+#     has written the menu, draws a warning, and no other option does;
 #   - a host without systemd-boot, with boot counting or without Nix gets
 #     nothing.
 {
@@ -52,6 +54,13 @@ let
       self.nixosModules.laptop
       { boot.loader.systemd-boot.configurationLimit = limit; }
     ];
+  collecting =
+    options:
+    build [
+      self.nixosModules.laptop
+      { nix.gc.options = options; }
+    ];
+  warned = c: lib.any (lib.hasInfix "nix.gc.options") c.warnings;
   # The bare server shape names no boot loader.
   without = {
     "a host without systemd-boot" = build [ self.nixosModules.server ];
@@ -122,6 +131,15 @@ let
           0
           null
         ]
+    ++ lib.concatMap (o: check (warned (collecting o)) "no warning for nix.gc.options = '${o}'") [
+      "--delete-older-than 30d"
+      "--max-freed 10G --delete-old"
+      "-d"
+    ]
+    ++ lib.concatMap (o: check (!warned (collecting o)) "a warning for nix.gc.options = '${o}'") [
+      ""
+      "--max-freed 10G"
+    ]
     ++ lib.concatLists (lib.mapAttrsToList hasNothing without);
 in
 pkgs.runCommand "common-generations" { } (

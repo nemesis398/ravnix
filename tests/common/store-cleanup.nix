@@ -39,7 +39,7 @@ let
   overridden = build "26.11" [
     self.nixosModules.server
     {
-      nix.gc.options = "--delete-older-than 30d";
+      nix.gc.options = "--max-freed 10G";
       nix.settings.min-free = 1073741824;
       boot.tmp.cleanOnBoot = false;
     }
@@ -86,13 +86,13 @@ let
     asDecided "server" server
     ++ asDecided "laptop" laptop
     ++ check (
-      o.nix.gc.options == "--delete-older-than 30d"
+      o.nix.gc.options == "--max-freed 10G"
     ) "a host's own nix.gc.options does not win: ${o.nix.gc.options}"
     ++ check (
       (o.nix.settings.min-free or null) == 1073741824
     ) "a host's own min-free does not win: ${toString (o.nix.settings.min-free or "unset")}"
     ++ check (!o.boot.tmp.cleanOnBoot) "a host's own boot.tmp.cleanOnBoot = false does not win"
-    ++ check o.nix.gc.automatic "a host that overrides the retention loses the GC timer"
+    ++ check o.nix.gc.automatic "a host that sets its own nix.gc.options loses the GC timer"
     ++ check (!(t.nix.settings ? min-free)) "a NixOS test node has a min-free"
     ++ check (!(t.nix.settings ? max-free)) "a NixOS test node has a max-free"
     ++ check t.nix.gc.automatic "a NixOS test node has no GC timer";

@@ -1,10 +1,10 @@
 # The terminal glue's three commands (modules/glue/terminal/), ravnix-terminal,
 # ravnix-connection and ravnix-mail, built by their own
 # modules/glue/terminal/scripts.nix with stand-ins for herdr, ssh and sleep
-# (helpers/terminal-stand-in.sh), and tested in helpers/terminal.test.bash: when each attaches or connects again,
-# how long each waits, what each says and how often, what each refuses, and
-# what each does without its program. tests/glue/reconnect.nix runs them
-# with the real programs, in VMs.
+# (helpers/terminal-stand-in.sh), and tested in helpers/terminal.test.bash:
+# when each attaches or connects again, how long each waits, what each says
+# and how often, what each refuses, and what each does without its program.
+# tests/glue/reconnect.nix runs them with the real programs, in VMs.
 {
   self,
   pkgs,

@@ -2,10 +2,10 @@
 # Tests for the terminal glue's three commands (modules/glue/terminal/):
 # ravnix-terminal, which the main key runs, ravnix-connection, the main
 # connection, and ravnix-mail, the mail key's window. They run against
-# stand-ins for herdr, ssh and sleep (terminal-stand-in.sh), which record each call and answer from files in
-# FAKE_DIR, so a wait is recorded instead of waited for. The commands come
-# from modules/glue/terminal/scripts.nix, built with the stand-ins; the
-# environment names the builds:
+# stand-ins for herdr, ssh and sleep (terminal-stand-in.sh), which record each
+# call and answer from files in FAKE_DIR, so a wait is recorded instead of
+# waited for. The commands come from modules/glue/terminal/scripts.nix, built
+# with the stand-ins; the environment names the builds:
 #
 #   TERMINAL           ravnix-terminal, with the stand-ins for herdr and sleep
 #   TERMINAL_NOHERDR   the same with a herdr that does not exist

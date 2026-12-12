@@ -53,10 +53,19 @@ let
       cfg.xbootldrMountPoint
     else
       config.boot.loader.efi.efiSysMountPoint;
+  deletesGenerations = lib.any (word: lib.hasPrefix "--delete-old" word || word == "-d") (
+    lib.splitString " " config.nix.gc.options
+  );
 in
 {
   config = lib.mkIf (cfg.enable && !cfg.bootCounting.enable && config.nix.enable) {
     environment.systemPackages = [ tool ];
+
+    warnings = lib.optional deletesGenerations ''
+      nix.gc.options = "${config.nix.gc.options}" deletes generations after the boot menu
+      is written, which then lists systems that no longer start. Leave these options
+      out: ravnix-generations decides which systems stay.
+    '';
 
     # One script with `set -e` runs this after the builder, so a failure has
     # to be caught here.

@@ -8,8 +8,9 @@
 #     assertion, whatever the personal values are (the template sets them);
 #   - on with the three personal values: the wrapped `bwm` is installed, its
 #     config.ini is written with every key and parses (Python's configparser,
-#     which is what bwm reads it with), it has no pinentry key (bwm then asks in
-#     fuzzel, hiding the master password), and the launcher is a valid .desktop file that starts `bwm`;
+#     which is what bwm reads it with), it has no pinentry key (bwm then asks
+#     in fuzzel, hiding the master password), and the launcher is a valid
+#     .desktop file that starts `bwm`;
 #   - on without a value: one failed assertion per missing value, naming the
 #     option and saying what to do, and none for the values that are set;
 #   - the values are typed: one that would break the INI file or bwm's

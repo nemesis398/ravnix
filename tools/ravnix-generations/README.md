@@ -122,12 +122,15 @@ aside to `generations.json.broken` and starts a new one.
   also when the disk is nearly full (`min-free`).
 - After a rollback the menu can hold up to eleven systems: the profile's, the
   running and the booted one can all be older than the newest four.
-- With a limit of N, more than N switches between two prunes push the booted
-  system out of the menu, though not off the disk. The same happens when the
+- With a limit of N, a prune may leave N systems, so each switch after it
+  pushes the oldest one out of the menu, though not off the disk. That can be
+  the booted system, until the next prune. The same happens when the
   profile's, the running and the booted system are more than N.
 - `switch-to-configuration` does not wait for its lock. One that starts in the
-  moment in which `note` or `titles` writes ends with "Could not acquire lock"
-  and has to be started again.
+  moment in which `note` or `titles` writes, or in the seconds in which the
+  weekly run writes the menu, ends with "Could not acquire lock" and has to be
+  started again. The other way round, a switch that is running then stops the
+  weekly run, which collects no garbage until the next week.
 - A `note` run by hand looks for the entries in `/boot`. A host whose entries
   are elsewhere needs `--esp`.
 - With boot counting (`boot.loader.systemd-boot.bootCounting`) the builder

@@ -22,7 +22,9 @@
 #
 # NixOS's own timers run daily (03:15 and 03:45), hence the dates. Every value
 # is a default: a host sets its own plainly, for example
-# `nix.gc.options = "--delete-older-than 30d";`.
+# `nix.gc.options = "--max-freed 10G";`. An option that deletes generations
+# does not belong there: it would run after ./generations.nix has written the
+# boot menu, which then lists systems that are gone.
 # tests/common/store-cleanup.nix checks both shapes, a host's override and a
 # test node.
 { lib, options, ... }:

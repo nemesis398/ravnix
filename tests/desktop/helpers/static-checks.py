@@ -156,8 +156,8 @@ def main():
         expect(re.search(r"^include /etc/sway/config\.d/\*$", sway, re.M), label("sway/config does not include the NixOS session integration"))
         expect(re.search(r"^include ~/\.config/sway/config\.d/\*\.conf$", sway, re.M), label("sway/config does not include config.d"))
         expect(re.search(r"^exec_always waybar-launch$", sway, re.M), label("sway/config does not start Waybar"))
-        # Mail (aerc on the server) and Matrix (Element, a web app) came back as
-        # keys in A2 and A3, so only the clients the design still drops are named.
+        # Mail (aerc on the server) and Matrix (Element, a web app) have their
+        # keys, so only the clients the design drops are named.
         for key in ("thunderbird", "iamb", "vaultwarden", "pavucontrol", "blueman"):
             expect(not re.search(rf"^[^#\n]*\b{key}\b", sway, re.M | re.I), label(f"sway/config still mentions {key}, which the design drops"))
         # The four-finger pinch stays bound, and the Sway config never calls
