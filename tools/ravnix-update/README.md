@@ -76,6 +76,13 @@ input that moved.
 - When a commit of somebody else sits under the pin and the remote moved, or a
   push failed for another reason and the remote then moves, nothing is reset.
   Private `main` and its remote went apart and need a rebase by hand.
+- After an apply command failed, a fix that Claude commits on the private
+  `main` is not pushed: the resume asks again and does not go back to the pin.
+  Push it by hand, or the next fresh run refuses with "main is N commits
+  ahead".
+- On "nothing new", a Ctrl-C between going back to `main` and the next save
+  leaves the bump branch in the state, and the resume refuses; `--fresh` gets
+  out of it.
 - `find_or_open_pr` takes any failure of `gh pr view` for "no PR". Then
   `gh pr create` refuses, so the run ends in a stop.
 - `hread_line` reads one byte at a time on purpose: reading ahead would
