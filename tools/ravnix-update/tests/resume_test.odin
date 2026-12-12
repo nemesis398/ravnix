@@ -300,7 +300,7 @@ steps_leave_their_results :: proc(t: ^testing.T) {
 		"[2/7] Bump        disko 2025-12-01 -> 2025-12-10, nixpkgs 2025-12-01 -> 2025-12-10",
 		"[3/7] Baselines   1 measured, ",
 		"[4/7] Build       huginn and muninn build",
-		"[5/7] Merge       pull request merged",
+		"[5/7] Merge       pull request 12 merged",
 		"[6/7] Pin         ravnix 1234567 pinned and pushed",
 	}
 	for r in results {

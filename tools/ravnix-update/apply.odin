@@ -104,9 +104,6 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 			}
 		case .Merge:
 			ok = merge(&r)
-			if ok {
-				progress_end(&r, "pull request merged")
-			}
 		case .Pin:
 			ok = pin(&r)
 		case .Ask:
@@ -142,7 +139,7 @@ begin_step :: proc(r: ^Runner, step: Step) {
 	case .Build:
 		progress_begin(r, step, "comparing versions")
 	case .Merge:
-		progress_begin(r, step, "pushing the branch")
+		progress_begin(r, step, merge_begins(r.state))
 	case .Pin:
 		progress_begin(r, step, "updating the ravnix pin")
 	}

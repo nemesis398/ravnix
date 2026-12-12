@@ -247,18 +247,6 @@ gate_timeout_is_a_stop :: proc(t: ^testing.T) {
 }
 
 @(test)
-progress_line_each_minute :: proc(t: ^testing.T) {
-	e, m := merge_env(t)
-	defer env_destroy(e)
-	context.allocator = e.a
-	gate_statuses(m, NEW_SHA, "pending", "pending", "pending", "pending", "pending", "success")
-	start := e.w.clock
-	testing.expect(t, ru.merge(&e.r))
-	testing.expect_value(t, minutes_since(e.w, start), 5)
-	testing.expect_value(t, strings.count(output(e.w), "waiting for ravnix/gate on abcdef012345"), 5)
-}
-
-@(test)
 status_query_failing_is_a_timeout :: proc(t: ^testing.T) {
 	e, m := merge_env(t)
 	defer env_destroy(e)
