@@ -39,7 +39,7 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 	s.changes = moved_inputs(r)
 	// The private flake fetches its homelab input over SSH from its own
 	// remote's host when it is not in the store yet.
-	key_line(r, "build of the hosts in the private flake", remote_host(r, private))
+	key_line(r, "build of the hosts in the private flake", remote_url(r, private))
 	hosts := make([dynamic]Host_Summary)
 	for host in r.cfg.hosts {
 		h := Host_Summary{host = host}
@@ -100,15 +100,14 @@ moved_inputs :: proc(r: ^Runner) -> []Input_Change {
 	return changes
 }
 
-// remote_host is the SSH host of the checkout's main remote, "" when it is
-// not reached over SSH.
-remote_host :: proc(r: ^Runner, dir: string) -> string {
+// remote_url is the URL of the checkout's main remote, "" when it has none.
+remote_url :: proc(r: ^Runner, dir: string) -> string {
 	remote := main_remote(r, dir)
 	res, ok := step_run(r, "find the remote's URL", git(dir, "remote", "get-url", remote))
 	if !ok {
 		return ""
 	}
-	return ssh_host_of(string(res.stdout))
+	return strings.trim_space(string(res.stdout))
 }
 
 // eval_text is what a nix eval --raw prints, "?" when it fails; it only
@@ -195,12 +194,7 @@ strip_ansi :: proc(s: string) -> string {
 	return strings.to_string(b)
 }
 
-// print_summary shows the moved inputs and one line per host.
-print_summary :: proc(r: ^Runner, s: Summary) {
-	hwrite(r.hooks, summary_text(s))
-}
-
-// summary_text is what print_summary shows, in the temp allocator.
+// summary_text is the moved inputs and one line per host, in the temp allocator.
 summary_text :: proc(s: Summary) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	if len(s.changes) == 0 {

@@ -184,6 +184,7 @@ gate_started_by_hand_after_grace :: proc(t: ^testing.T) {
 			by_hand = i
 			testing.expect(t, strings.has_prefix(c, "systemd-run --user "))
 			testing.expect(t, strings.contains(c, "--unit " + GATE_UNIT))
+			testing.expect(t, strings.contains(c, "--setenv=RAVNIX_CHECK_JOBS"))
 			testing.expect(t, strings.contains(c, "/src/ravnix/scripts/gate-run.sh " + NEW_SHA))
 		}
 	}
@@ -212,6 +213,7 @@ gate_failure_is_a_stop_with_journal_tail :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "line 50\n"))
 	testing.expect(t, !strings.contains(out, "line 20\n"))
 	testing.expect(t, strings.contains(out, GATE_UNIT))
+	testing.expect(t, strings.contains(out, "scripts/gate-run.sh " + NEW_SHA))
 	testing.expect_value(t, count(e.w, "journalctl --user -u " + GATE_UNIT), 1)
 	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
 	testing.expect_value(t, count(e.w, "claude"), 1)
@@ -271,6 +273,8 @@ status_query_failing_is_a_timeout :: proc(t: ^testing.T) {
 	testing.expect_value(t, count_with(e.w, "gate-run.sh " + NEW_SHA), 0)
 	testing.expect_value(t, count(e.w, "systemd-run"), 0)
 	testing.expect(t, strings.contains(output(e.w), "90 minutes"))
+	testing.expect(t, strings.contains(output(e.w), "the status cannot be read"))
+	testing.expect(t, !strings.contains(output(e.w), "no status yet"))
 	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
 	saved, _, _ := ru.load_state(e.dir)
 	testing.expect_value(t, saved.step, ru.Step.Merge)

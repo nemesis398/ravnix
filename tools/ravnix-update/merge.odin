@@ -52,17 +52,17 @@ merge :: proc(r: ^Runner) -> bool {
 		r.state.step = .Pin
 		return true
 	}
-	host := remote_host(r, dir)
-	if !r.state.merged && !merge_pr(r, dir, branch, host) {
+	remote := remote_url(r, dir)
+	if !r.state.merged && !merge_pr(r, dir, branch, remote) {
 		return false
 	}
-	return bring_main_up(r, dir, branch, host)
+	return bring_main_up(r, dir, branch, remote)
 }
 
 // merge_pr pushes the branch's tip, finds or opens its pull request, waits
 // for the gate and merges, and marks the state merged at once. A pull
 // request GitHub merged already at the pushed tip counts as this merge.
-merge_pr :: proc(r: ^Runner, dir, branch, host: string) -> bool {
+merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res, ok := step_run(r, "find the branch's tip", git(dir, "rev-parse", strings.concatenate({"refs/heads/", branch}, context.temp_allocator)))
 	sha := strings.trim_space(string(res.stdout))
 	if !ok || sha == "" {
@@ -75,7 +75,7 @@ merge_pr :: proc(r: ^Runner, dir, branch, host: string) -> bool {
 	// committed since moves the tip, and then the new tip is pushed and
 	// waited on.
 	if r.state.pushed_sha != sha {
-		key_line(r, "push of the bump branch", host)
+		key_line(r, "push of the bump branch", remote)
 		if res, ok = step_run(r, "push the bump branch", git(dir, "push", "-u", "origin", branch)); !ok {
 			stop(r, .Merge, fmt.tprintf("git push -u origin %s fails", branch), res)
 			return false
@@ -112,10 +112,10 @@ merge_pr :: proc(r: ^Runner, dir, branch, host: string) -> bool {
 
 // bring_main_up checks main out, fast-forwards it to the merge, drops the
 // bump branch here and on GitHub, and sets the state to Pin.
-bring_main_up :: proc(r: ^Runner, dir, branch, host: string) -> bool {
+bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res: Run_Result
 	ok: bool
-	key_line(r, "fetch of the merged main", host)
+	key_line(r, "fetch of the merged main", remote)
 	if res, ok = step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
 		stop(r, .Merge, fmt.tprintf("cannot go back to main in %s", dir), res)
 		return false
@@ -191,7 +191,7 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool
 // timeout (a stop). No status at all 10 minutes after the push means no
 // gate started; it is started by hand, once.
 wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
-	timeout := r.cfg.gate_timeout_minutes if r.cfg.gate_timeout_minutes > 0 else DEFAULT_GATE_TIMEOUT_MINUTES
+	timeout := r.cfg.gate_timeout_minutes
 	start := hnow(r.hooks)
 	deadline := time.time_add(start, time.Duration(timeout) * time.Minute)
 	pushed := time.unix(r.state.pushed_at, 0)
@@ -207,7 +207,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
 			return true
 		case "failure", "error":
 			journal, _ := step_run(r, "read the gate's journal", {argv = {"journalctl", "--user", "-u", unit, "--no-pager", "-o", "cat", "-n", fmt.tprintf("%d", ERROR_TAIL)}})
-			stop(r, .Merge, fmt.tprintf("the gate failed on %s (%s is %s); its log: journalctl --user -u %s", short, GATE_CONTEXT, state, unit), journal)
+			stop(r, .Merge, fmt.tprintf("the gate failed on %s (%s is %s); its log: journalctl --user -u %s; scripts/gate-run.sh %s repeats it if it failed for a passing reason", short, GATE_CONTEXT, state, unit, sha), journal)
 			return false
 		}
 		now := hnow(r.hooks)
@@ -225,7 +225,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string) -> bool {
 			return false
 		}
 		waited := int(time.duration_minutes(time.diff(start, now)))
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: waiting for %s on %s: %s, %d of %d minutes\n", GATE_CONTEXT, short, state if state != "" else "no status yet", waited, timeout))
+		hwrite(r.hooks, fmt.tprintf("ravnix-update: waiting for %s on %s: %s, %d of %d minutes\n", GATE_CONTEXT, short, state if state != "" else ("no status yet" if ok else "the status cannot be read"), waited, timeout))
 		hsleep(r.hooks, GATE_POLL)
 	}
 }

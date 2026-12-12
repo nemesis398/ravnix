@@ -37,13 +37,21 @@ key_line_skipped_while_master_holds :: proc(t: ^testing.T) {
 	defer env_destroy(e)
 	context.allocator = e.a
 	append(&e.w.lines, "")
-	ru.key_line(&e.r, "fetch of the ravnix checkout", "github.com")
-	testing.expect_value(t, count(e.w, "ssh -O check github.com"), 1)
+	ru.key_line(&e.r, "fetch of the ravnix checkout", "git@github.com:o/r.git")
+	testing.expect_value(t, count(e.w, "ssh -O check git@github.com"), 1)
+	// The port of the URL is the port of the check, as git's connection has it.
+	ru.key_line(&e.r, "fetch of the private checkout", "ssh://git@example.org:2222/o/r.git")
+	testing.expect_value(t, count(e.w, "ssh -O check -p 2222 git@example.org"), 1)
+	// A URL without a user is checked without one.
+	ru.key_line(&e.r, "fetch of the private checkout", "ssh://example.org/o/r.git")
+	testing.expect_value(t, count(e.w, "ssh -O check example.org"), 1)
+	ru.key_line(&e.r, "fetch of the private checkout", "example.org:o/r.git")
+	testing.expect_value(t, count(e.w, "ssh -O check example.org"), 2)
 	testing.expect(t, !strings.contains(output(e.w), "Next:"))
 	testing.expect_value(t, len(e.w.lines), 1)
 	// No host is no key: nothing is checked or asked.
-	ru.key_line(&e.r, "fetch of the ravnix checkout", "")
-	testing.expect_value(t, len(e.w.calls), 1)
+	ru.key_line(&e.r, "fetch of the ravnix checkout", "https://github.com/o/r.git")
+	testing.expect_value(t, len(e.w.calls), 4)
 }
 
 @(test)
@@ -53,7 +61,7 @@ key_line_waits_for_enter :: proc(t: ^testing.T) {
 	context.allocator = e.a
 	e.w.answers["ssh"] = answer(e.w, 255, "", "Control socket connect: No such file or directory\n")
 	append(&e.w.lines, "")
-	ru.key_line(&e.r, "fetch of the ravnix checkout", "github.com")
+	ru.key_line(&e.r, "fetch of the ravnix checkout", "git@github.com:o/r.git")
 	testing.expect(t, strings.contains(output(e.w), "Next: fetch of the ravnix checkout on github.com, touch the key when it blinks"))
 	testing.expect_value(t, len(e.w.lines), 0)
 }
@@ -68,8 +76,8 @@ preflight_passes_clean_checkouts :: proc(t: ^testing.T) {
 	testing.expect(t, ru.preflight(&e.r, false))
 	testing.expect_value(t, count_in(e.w, RAVNIX, "git fetch origin"), 1)
 	testing.expect_value(t, count_in(e.w, PRIVATE, "git fetch origin"), 1)
-	testing.expect_value(t, count(e.w, "ssh -O check github.com"), 1)
-	testing.expect_value(t, count(e.w, "ssh -O check forge.example"), 1)
+	testing.expect_value(t, count(e.w, "ssh -O check git@github.com"), 1)
+	testing.expect_value(t, count(e.w, "ssh -O check -p 2222 git@forge.example"), 1)
 	testing.expect_value(t, count(e.w, "git merge"), 0)
 }
 

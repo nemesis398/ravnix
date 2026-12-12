@@ -22,7 +22,7 @@ pin_env :: proc(t: ^testing.T) -> ^Env {
 	answer_at(w, PRIVATE, "git rev-list --count origin/main..main", 0, "0\n")
 	answer_at(w, PRIVATE, "git show :flake.lock", 0, fmt.aprintf(`{{"nodes":{{"root":{{"inputs":{{"ravnix":"ravnix"}}}},"ravnix":{{"locked":{{"lastModified":1765324800,"rev":"%s","type":"github"}}}}}},"root":"root","version":7}}`, PIN_REV, allocator = e.a))
 	// The key is not held, so a line comes before each touch.
-	answer_at(w, "", "ssh -O check forge.example", 255, "")
+	answer_at(w, "", "ssh -O check -p 2222 git@forge.example", 255, "")
 	return e
 }
 

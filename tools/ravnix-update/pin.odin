@@ -12,7 +12,7 @@ import "core:strings"
 // move is nothing to pin. False is a stop.
 pin :: proc(r: ^Runner) -> bool {
 	private := r.cfg.private_checkout
-	host := remote_host(r, private)
+	remote := remote_url(r, private)
 	for attempt in 0 ..< 2 {
 		base_res, bok := step_run(r, "find origin/main", git(private, "rev-parse", "origin/main"))
 		if !bok {
@@ -21,7 +21,7 @@ pin :: proc(r: ^Runner) -> bool {
 		}
 		base := strings.clone(strings.trim_space(string(base_res.stdout)), context.temp_allocator)
 
-		key_line(r, "update of the private flake's ravnix pin", host)
+		key_line(r, "update of the private flake's ravnix pin", remote)
 		if res, ok := step_run(r, "update the ravnix input", {argv = {"nix", "flake", "update", "ravnix"}, dir = private}); !ok {
 			stop_taking_back(r, .Pin, "nix flake update ravnix fails in the private flake", res, private, "flake.lock")
 			return false
@@ -33,7 +33,7 @@ pin :: proc(r: ^Runner) -> bool {
 			return false
 		}
 		if strings.trim_space(string(sres.stdout)) == "" {
-			return push_ahead(r, host)
+			return push_ahead(r, remote)
 		}
 		if failed, res := build_private_hosts(r); failed != "" {
 			left := take_back(r, private, "flake.lock")
@@ -49,7 +49,7 @@ pin :: proc(r: ^Runner) -> bool {
 			stop_taking_back(r, .Pin, "cannot commit flake.lock in the private checkout", res, private, "flake.lock")
 			return false
 		}
-		key_line(r, "push of the pin", host)
+		key_line(r, "push of the pin", remote)
 		pres, pushed := step_run(r, "push main", git(private, "push", "origin", "main"))
 		if pushed {
 			return true
@@ -76,7 +76,7 @@ pin :: proc(r: ^Runner) -> bool {
 			stop(r, .Pin, "the private main moved again during the retry; our pin commit is dropped, run ravnix-update again", pres)
 			return false
 		}
-		key_line(r, "fetch of the private checkout", host)
+		key_line(r, "fetch of the private checkout", remote)
 		if res, ok := step_run(r, "fetch", git(private, "fetch", "origin")); !ok {
 			stop(r, .Pin, "git fetch origin fails in the private checkout", res)
 			return false
@@ -93,7 +93,7 @@ pin :: proc(r: ^Runner) -> bool {
 // ahead of its remote: a fix Claude committed there during a stop. The
 // hosts are built first, as before any push. A refusal is a stop; nothing of
 // it is reset. False is a stop.
-push_ahead :: proc(r: ^Runner, host: string) -> bool {
+push_ahead :: proc(r: ^Runner, remote: string) -> bool {
 	private := r.cfg.private_checkout
 	ahead, res, counted := count_commits(r, private, "origin/main..main")
 	if !counted {
@@ -109,7 +109,7 @@ push_ahead :: proc(r: ^Runner, host: string) -> bool {
 		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres)
 		return false
 	}
-	key_line(r, "push of the private main", host)
+	key_line(r, "push of the private main", remote)
 	if pres, pok := step_run(r, "push main", git(private, "push", "origin", "main")); !pok {
 		stop(r, .Pin, fmt.tprintf("git push origin main fails in %s; the commits stay, push them by hand", private), pres)
 		return false

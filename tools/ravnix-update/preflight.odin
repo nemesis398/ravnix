@@ -110,7 +110,7 @@ bring_up :: proc(r: ^Runner, c: Checkout) -> bool {
 		stop(r, .Preflight, fmt.tprintf("the %s checkout %s has no remote %s", c.name, c.path, remote), res)
 		return false
 	}
-	key_line(r, fmt.tprintf("fetch of the %s checkout", c.name), ssh_host_of(string(res.stdout)))
+	key_line(r, fmt.tprintf("fetch of the %s checkout", c.name), strings.trim_space(string(res.stdout)))
 	res, ok = step_run(r, "fetch", git(c.path, "fetch", remote))
 	if !ok {
 		stop(r, .Preflight, fmt.tprintf("git fetch %s fails in the %s checkout %s", remote, c.name, c.path), res)

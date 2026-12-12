@@ -219,8 +219,7 @@ summary_marks_missing_old_closure :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, !s.hosts[0].old_on_machine)
 	clear(&e.w.out)
-	ru.print_summary(&e.r, s)
-	out := output(e.w)
+	out := ru.summary_text(s)
 	testing.expect(t, strings.contains(out, "nixpkgs 2025-12-01 aaaaaaa -> 2025-12-10 bbbbbbb"))
 	testing.expect(t, strings.contains(out, "huginn: kernel 6.12.1 -> 6.12.9, nvidia 580.1 -> 580.2, old closure not on this machine"))
 	testing.expect(t, strings.contains(out, "muninn: kernel 6.12.1 -> 6.12.9, nvidia 580.1 -> 580.2, closure +1.0 MiB in 2 packages"))
@@ -239,7 +238,7 @@ build_announces_private_host_key :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect(t, strings.contains(output(e.w), "Next: build of the hosts in the private flake on forge.example, touch the key when it blinks"))
 	testing.expect_value(t, len(e.w.lines), 0)
-	ssh := index_of(e.w, "", "ssh -O check forge.example")
+	ssh := index_of(e.w, "", "ssh -O check -p 2222 git@forge.example")
 	first_nix := index_of(e.w, PRIVATE, "nix ")
 	testing.expect(t, ssh >= 0 && ssh < first_nix)
 	testing.expect_value(t, count(e.w, "ssh"), 1)
