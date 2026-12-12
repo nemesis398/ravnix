@@ -83,6 +83,10 @@ in
             # under Help, About.
             "mail.rights.override" = true;
 
+            # Dates and times as the system writes them (LC_TIME), not as the
+            # language of the program does.
+            "intl.regional_prefs.use_os_locales" = true;
+
             # userChrome.css and userContent.css are read only with this.
             "toolkit.legacyUserProfileCustomizations.stylesheets" = true;
             # Sway closes and moves windows; no buttons for it in the window.

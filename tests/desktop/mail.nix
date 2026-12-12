@@ -11,6 +11,7 @@
 #     and what you set in its window, under them);
 #   - nothing is reported, no remote content is loaded, no start page, no
 #     question about the default client, no unified folders;
+#   - dates and times follow the system's LC_TIME;
 #   - Thunderbird opens mailto: links, and $mod+Shift+e goes to its window or
 #     opens it;
 #   - without an account there is no Thunderbird, no key and no handler;
@@ -292,6 +293,8 @@ let
     ++ check (
       !lib.any (lib.hasInfix "smart") (lib.filter lib.isString (lib.attrValues p))
     ) "a unified folder is configured"
+
+    ++ expect "dates by the system's LC_TIME" (p."intl.regional_prefs.use_os_locales" or null) true
 
     # The links and the key.
     ++ expect "the handler of mailto:" (handler one "x-scheme-handler/mailto") [ "thunderbird.desktop" ]
