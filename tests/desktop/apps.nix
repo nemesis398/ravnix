@@ -422,8 +422,7 @@ let
     # removable media; without tumbler it draws no thumbnails.
     ++ lib.optional (!config.services.gvfs.enable) "gvfs is off: Thunar has no trash and mounts nothing"
     ++ lib.optional (!config.services.tumbler.enable) "tumbler is off: Thunar draws no thumbnails"
-    # Thunar's plugins, its actions, WebP thumbnails, and removable media
-    # (2026-12-11).
+    # Thunar's plugins, its actions, and removable media (2026-12-11).
     ++ lib.concatMap (
       plugin:
       lib.optional (
@@ -434,9 +433,6 @@ let
       "thunar-volman"
       "thunar-vcs-plugin"
     ]
-    ++ lib.optional (
-      !lib.elem "webp-pixbuf-loader" (map lib.getName config.programs.gdk-pixbuf.modulePackages)
-    ) "GDK-Pixbuf has no WebP loader: Thunar draws no WebP thumbnails"
     ++ lib.optional (
       !(hm.xdg.configFile."Thunar/uca.xml".force or false)
       || !lib.hasInfix "env NO_MUX=1 ghostty --working-directory=%f" (hm.xdg.configFile."Thunar/uca.xml".text or "")
@@ -558,6 +554,8 @@ pkgs.runCommand "desktop-apps"
     );
     inherit droppedPatterns;
     inherit profile handyLaunch;
+    # Thunar's thumbnails: the tumbler that the desktop runs.
+    inherit (pkgs) tumbler;
     # The Sway config as generated, which the bindings and the login layout
     # read, and the one place that names the apps by their .desktop id.
     swayConfig = hm.xdg.configFile."sway/config".source;
@@ -576,6 +574,11 @@ pkgs.runCommand "desktop-apps"
     while IFS= read -r line; do
       [ -n "$line" ] && fail "$line"
     done < "$evalFailuresPath"
+
+    # --- WebP thumbnails in Thunar: nixpkgs' tumbler brings the loader itself,
+    # so the module adds none.
+    grep -q 'webp-pixbuf-loader' "$tumbler/lib/tumbler-1/tumblerd" ||
+      fail "tumbler no longer brings a WebP loader: Thunar draws no WebP thumbnails"
 
     # --- every app resolves on PATH or as a .desktop file
     while IFS= read -r line; do

@@ -432,11 +432,10 @@ in
   # The file manager (the header, "Files"). nixpkgs' module turns xfconf on,
   # where Thunar keeps its settings. gvfs gives it the trash, network
   # locations and the mounting of removable media; tumbler draws thumbnails
-  # of images, video, PDF, EPUB and RAW photos, and the WebP loader adds
-  # WebP. The plugins: compress and extract in the context menu (through
-  # xarchiver, below), removable media mounted and opened when plugged in
-  # (through the daemon and the xfconf settings in the home part), and git's
-  # state and actions.
+  # of images (WebP among them), video, PDF, EPUB and RAW photos. The plugins:
+  # compress and extract in the context menu (through xarchiver, below),
+  # removable media mounted and opened when plugged in (through the daemon and
+  # the xfconf settings in the home part), and git's state and actions.
   programs.thunar = {
     enable = true;
     plugins = [
@@ -447,7 +446,6 @@ in
   };
   services.gvfs.enable = true;
   services.tumbler.enable = true;
-  programs.gdk-pixbuf.modulePackages = [ pkgs.webp-pixbuf-loader ];
   programs.localsend = {
     enable = true;
     # LocalSend finds the other devices by multicast on 53317, and receives on
