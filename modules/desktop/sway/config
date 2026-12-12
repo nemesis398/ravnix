@@ -160,19 +160,15 @@ input type:keyboard {
 # Right Alt, at the firmware's letter codes: AltGr+a/o/u/s types ä ö ü ß,
 # with Shift Ä Ö Ü and §. The Windows laptop has no EurKEY (its installer needs
 # admin), so PowerToys maps the same eight shortcuts to text there, and the
-# fingers do the same on both. xkb_options / repeat_* are repeated here on purpose: a device-specific
-# input block does NOT inherit `type:keyboard` settings (it would otherwise sit
-# at sway's defaults 600/25).
+# fingers do the same on both. Its mod keys are real Super keys, so the block
+# needs no key remapped.
 #
-# custom:f13_super turns this keyboard's F13 into a real Super, because the
-# firmware emits F13 from the mod key so one layout serves both this laptop and
-# a Windows laptop (where PowerToys does the same translation). It is defined in
-# ~/.config/xkb/ (modules/desktop/sway/xkb) and is DEVICE-SCOPED: the built-in
-# keyboard and other keyboards keep a stock F13. Do not move it up into
-# `type:keyboard`.
+# xkb_options / repeat_* are repeated here on purpose: a device-specific input
+# block does NOT inherit `type:keyboard` settings (it would otherwise sit at
+# sway's defaults 600/25).
 input "13807:18:DYGMA_DEFY_Keyboard" {
     xkb_layout   "eu"
-    xkb_options  "compose:caps,custom:f13_super"
+    xkb_options  "compose:caps"
     repeat_delay 250
     repeat_rate  40
 }
@@ -447,10 +443,9 @@ bindsym --whole-window $mod+button5 workspace next_on_output
 #
 # F-keys and not letters: logid emits raw event codes that assume US QWERTY (its
 # docs say to write KEY_Y where you mean 'z' on QWERTZ) and this laptop is de,us.
-# Function keys carry no layout, so the trap cannot fire. F13 is the Dygma's mod
-# key, remapped to Super by `custom:f13_super` in the xkb files, hence F14
-# upward. These carry no $mod, which is correct: the mouse needs no
-# keyboard-side twin.
+# Function keys carry no layout, so the trap cannot fire. The Dygma's Fn layer
+# has an F13 of its own, hence F14 upward. These carry no $mod, which is
+# correct: the mouse needs no keyboard-side twin.
 #
 # Global:  press = radial menu · left/right = workspace · up = fullscreen
 #          down = floating toggle

@@ -11,8 +11,9 @@
 // the last writer of a key wins. With the custom block first, the system's
 // `inet(evdev)` — which the include drags in for every model, and which is
 // what puts XF86Tools on <FK13> — lands afterwards and silently overwrites the
-// custom key definition. Measured: the modifier_map survived, the keysym did
-// not. Include first, custom last, and the override holds.
+// custom key definition. Measured with a former option on that key: the
+// modifier_map survived, the keysym did not. Include first, custom last, and
+// the override holds.
 //
 // An option declared here does nothing until some device asks for it by name,
 // so adding one is safe for every other keyboard.
@@ -20,5 +21,4 @@
 ! include %S/evdev
 
 ! option = symbols
-  custom:f13_super = +custom(f13_super)
   custom:swap_esc_compose = +custom(swap_esc_compose)

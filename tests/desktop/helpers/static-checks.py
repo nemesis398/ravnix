@@ -198,6 +198,12 @@ def main():
         # F10 and F12 were measured and stay as they are (F9 and F11 stay unbound: their keysyms are not read).
         expect(re.search(r"^bindsym \$mod\+l\s+exec \$lock$", flaptop, re.M), label("50-laptop.conf lost F10 (Super+L locks)"))
         expect(re.search(r"^bindsym XF86Calculator\s+exec \$calc$", flaptop, re.M), label("50-laptop.conf lost F12 (XF86Calculator)"))
+        # The Dygma Defy types the umlauts on Right Alt, and its mod keys are
+        # real Super keys, so no key of it is turned into one.
+        defy = re.search(r'^input "13807:18:DYGMA_DEFY_Keyboard" \{\n(.*?)^\}', code, re.M | re.S)
+        defy = defy.group(1) if defy else ""
+        expect(re.search(r'^\s*xkb_layout\s+"eu"$', defy, re.M), label("sway/config: the Dygma Defy is not on EurKEY (eu)"))
+        expect(re.search(r'^\s*xkb_options\s+"compose:caps"$', defy, re.M), label("sway/config: the Dygma Defy's xkb_options are not compose:caps alone"))
         # swaynag: themed from the roles.
         expect(f"background={roles[variant]['canvas'].lstrip('#')}" in swaynag, label("swaynag/config is not Base"))
         expect(f"border={accent_hex}" in swaynag, label("swaynag/config has no accent frame"))
