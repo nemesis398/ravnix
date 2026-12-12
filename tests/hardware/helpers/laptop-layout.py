@@ -158,8 +158,8 @@ def held(dev):
 
 
 def wait_until_taken():
-    """Waits until kanata has the keyboard. One that cannot grab it ends and
-    closes it, so it is held when the same kanata still has it a bit later."""
+    """Waits until kanata has the keyboard. One that cannot grab it closes it, so
+    it is held when the same kanata still has it open a bit later."""
     last = None
     for _ in range(300):
         pid = prop("MainPID")
@@ -400,15 +400,10 @@ port = machine.succeed(f"basename $(readlink -f /sys/class/input/{raw}/device/de
 UNPLUG = f"echo -n {port} > /sys/bus/serio/drivers/atkbd/unbind"
 PLUG = f"echo -n {port} > /sys/bus/serio/drivers/atkbd/bind"
 
-with subtest("a start that cannot take the keyboard is tried again until it can"):
+with subtest("a start that finds no keyboard is tried again until it does"):
     mode = machine.succeed(f"stat -c %a /dev/input/{raw}").strip()
     for what, spoil, mend in (
         ("unreadable", f"chmod 0 /dev/input/{raw}", f"chmod {mode} /dev/input/{raw}"),
-        (
-            "grabbed by another program",
-            f"systemd-run --collect --unit=foreign evtest --grab /dev/input/{raw}; sleep 1",
-            "systemctl stop foreign",
-        ),
         ("not there yet", UNPLUG, PLUG),
     ):
         print(f"the keyboard is {what}")
@@ -417,15 +412,18 @@ with subtest("a start that cannot take the keyboard is tried again until it can"
         machine.succeed(mend)
         assert_colemak()
 
-with subtest("a keyboard that goes away and comes back is taken again, every time"):
+with subtest("a keyboard that goes away and comes back is taken again"):
     restart()
-    for turn in (1, 2, 3):
-        assert_colemak()
-        before = int(prop("NRestarts"))
-        machine.succeed(UNPLUG)
-        wait_for_restarts(before + 1)
-        machine.succeed(PLUG)
     assert_colemak()
+    before = prop("MainPID")
+    machine.succeed(UNPLUG)
+    machine.wait_until_succeeds(
+        f"journalctl _PID={before} | grep -q 'removing kbd device: /dev/input/'"
+    )
+    machine.succeed(PLUG)
+    assert_colemak()
+    # The same kanata took it, not a new one.
+    assert prop("MainPID") == before, f"{prop('MainPID')}, not {before}"
 
 with subtest("a killed kanata comes back"):
     restart()

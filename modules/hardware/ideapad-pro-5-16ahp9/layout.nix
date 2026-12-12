@@ -25,18 +25,19 @@
 #     only ways out are another keyboard, or the power button and the generation
 #     before in the boot menu.
 #
-# A kanata that does not hold the keyboard ends with an error, so the restart
-# tries again: at boot before the keyboard is there, when its node cannot be
-# read yet, when another program has grabbed it, and when it goes away while
-# kanata runs. 15 starts are about half a minute; a keyboard that takes longer
-# stays German until the next start of the service. kanata 1.12 ends by itself
-# only when it finds no keyboard at the start. With a keyboard it could not grab
-# or that went away, it stays up without one and waits for a new device, and
-# that wait misses the second return in a row. kanata-no-keyboard.patch makes
-# `linux-continue-if-no-devs-found no` hold there too. The patch means that
-# kanata is built here, about a minute, and not taken from the cache; when a new
-# version refuses the patch, look whether it ends by itself in both cases (the
-# VM test shows it).
+# A start that finds no keyboard ends with an error, so the restart tries again:
+# at boot before the keyboard is there, or when its node cannot be read yet. 15
+# starts are about half a minute; a keyboard that takes longer stays German
+# until the next start of the service. One that goes away while kanata runs is
+# taken again when it comes back.
+#
+# In two cases kanata 1.12 stays up without the keyboard, which then stays
+# German until `systemctl restart laptop-layout`:
+#   - Another program holds the keyboard when kanata starts.
+#   - The keyboard goes away twice in a row: kanata misses the second return.
+#     If suspend turns out to do that on the laptop, the fix is a
+#     `systemctl try-restart laptop-layout` after resume, which leaves a kanata
+#     alone that was quit on purpose.
 #
 # The service starts before the login screen, and the console reads US keys, so
 # the password is typed in the layout there too. The passphrase of the disk is
@@ -67,11 +68,8 @@
   ...
 }:
 let
-  kanata = pkgs.kanata.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./kanata-no-keyboard.patch ];
-  });
   layout = pkgs.runCommand "laptop-layout.kbd" { } ''
-    ${lib.getExe kanata} --check --no-wait --cfg ${./laptop-layout.kbd}
+    ${lib.getExe pkgs.kanata} --check --no-wait --cfg ${./laptop-layout.kbd}
     cp ${./laptop-layout.kbd} $out
   '';
 in
@@ -93,7 +91,7 @@ in
         # hand, whose Enter is still down. It is not needed for that either:
         # kanata itself waits until all keys are up before it grabs the
         # keyboard, for 5 s at most.
-        ExecStart = "${lib.getExe kanata} --nodelay --no-wait --cfg ${layout}";
+        ExecStart = "${lib.getExe pkgs.kanata} --nodelay --no-wait --cfg ${layout}";
         Restart = "on-failure";
         RestartSec = 2;
 
