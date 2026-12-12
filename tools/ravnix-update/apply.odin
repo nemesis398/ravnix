@@ -14,9 +14,10 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 	return run_in(cfg, hooks, fresh, state_dir(context.temp_allocator))
 }
 
-// run_in runs the steps with the state and the lock in dir. A state found
-// there is a resume: preflight lets the private main lead, and the run goes
-// on at its step, with the baselines and the build done again while the
+// run_in runs the steps with the state and the lock in dir. A state past
+// Preflight found there is a resume (a first run that preflight refused is
+// not one): preflight lets the private main lead, and the run goes on at
+// its step, with the baselines and the build done again while the
 // branch is not merged (a fix since may move them). Fresh asks before it
 // throws that state and its branch away. The status is the exit status.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
@@ -60,20 +61,15 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		}
 		found = false
 	}
-	if !found {
+	resuming := found && r.state.step != .Preflight
+	if !resuming {
 		r.state = {}
 	}
 	r.state.log = log_path(&r)
-	resuming := found
 	if resuming {
 		hwrite(hooks, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
 	}
-	// A refusal of preflight is not where a resume stands: the state keeps
-	// its step, so the next run does not bump again.
-	at := r.state.step
 	if !preflight(&r, resuming) {
-		r.state.step = at
-		keep_state(&r)
 		return EXIT_STOP
 	}
 	switch {
@@ -158,17 +154,12 @@ drop_last_run :: proc(r: ^Runner) -> bool {
 	dir := r.cfg.ravnix_checkout
 	branch := r.state.branch
 	if branch != "" {
-		at := r.state.step
 		if res, ok := step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
 			stop(r, .Preflight, fmt.tprintf("cannot go back to main in %s to drop %s", dir, branch), res)
-			r.state.step = at
-			keep_state(r)
 			return false
 		}
 		if res, ok := step_run(r, "drop the old bump branch", git(dir, "branch", "-D", branch)); !ok {
 			stop(r, .Preflight, fmt.tprintf("cannot delete the branch %s in %s", branch, dir), res)
-			r.state.step = at
-			keep_state(r)
 			return false
 		}
 		if r.state.pushed_sha != "" {

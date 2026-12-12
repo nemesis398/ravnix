@@ -84,9 +84,13 @@ step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bo
 }
 
 // stop ends the run at step: it says what failed, saves the state and
-// offers Claude Code. The status is 1.
+// offers Claude Code. The status is 1. A refusal of preflight leaves the
+// state at the step it had: that is where a resume stands, and it must be
+// on disk before the question, at which the tool may be killed.
 stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
-	r.state.step = step
+	if step != .Preflight {
+		r.state.step = step
+	}
 	if !save_state(r.dir, r.state) {
 		hwrite(r.hooks, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
 	}

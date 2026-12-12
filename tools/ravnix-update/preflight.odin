@@ -10,6 +10,9 @@ Checkout :: struct {
 	name, path: string,
 	// The branch it must be on.
 	branch:     string,
+	// It may be on main instead: the merge is done, and the last run
+	// stopped on either side of going back.
+	or_main:    bool,
 	// Its main may be ahead of the remote (Claude's fix on resume).
 	may_lead:   bool,
 }
@@ -23,7 +26,7 @@ preflight :: proc(r: ^Runner, resuming: bool) -> bool {
 		ravnix_branch = r.state.branch
 	}
 	checkouts := [2]Checkout {
-		{name = "ravnix", path = r.cfg.ravnix_checkout, branch = ravnix_branch},
+		{name = "ravnix", path = r.cfg.ravnix_checkout, branch = ravnix_branch, or_main = resuming && r.state.merged},
 		{name = "private", path = r.cfg.private_checkout, branch = "main", may_lead = resuming},
 	}
 	for c in checkouts {
@@ -69,7 +72,7 @@ check_local :: proc(r: ^Runner, c: Checkout) -> bool {
 		stop(r, .Preflight, fmt.tprintf("the %s checkout %s is on no branch, it must be on %s", c.name, c.path, c.branch), res)
 		return false
 	}
-	if on := strings.trim_space(string(res.stdout)); on != c.branch {
+	if on := strings.trim_space(string(res.stdout)); on != c.branch && !(c.or_main && on == "main") {
 		stop(r, .Preflight, fmt.tprintf("the %s checkout %s is on %s, it must be on %s", c.name, c.path, on, c.branch), res)
 		return false
 	}
