@@ -15,6 +15,8 @@ Fake_World :: struct {
 	dirs:    [dynamic]string,
 	// The timeout of each call, beside calls.
 	timeouts: [dynamic]time.Duration,
+	// Whether each call may ask a question on the terminal, beside calls.
+	asks:    [dynamic]bool,
 	// What each program answers, by argv[0]; no entry is success with no output.
 	answers: map[string]ru.Run_Result,
 	// What one command answers, by "<dir>: <argv>" or by "<argv>" alone;
@@ -46,6 +48,7 @@ fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
 	w.calls = make([dynamic]string, a)
 	w.dirs = make([dynamic]string, a)
 	w.timeouts = make([dynamic]time.Duration, a)
+	w.asks = make([dynamic]bool, a)
 	w.answers = make(map[string]ru.Run_Result, a)
 	w.exact = make(map[string]ru.Run_Result, a)
 	w.seqs = make(map[string][dynamic]ru.Run_Result, a)
@@ -66,6 +69,7 @@ world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
 	append(&w.calls, line)
 	append(&w.dirs, strings.clone(cmd.dir, w.a))
 	append(&w.timeouts, cmd.timeout)
+	append(&w.asks, cmd.may_ask)
 	append(&w.trace, strings.concatenate({"$ ", line}, w.a))
 	w.clock = time.time_add(w.clock, w.run_time)
 	if cmd.tick != nil {
@@ -131,6 +135,17 @@ count_in :: proc(w: ^Fake_World, dir, prefix: string) -> int {
 		}
 	}
 	return n
+}
+
+// asks_of is whether the first call starting with prefix may ask on the
+// terminal; false for no such call too, so a test also checks it was made.
+asks_of :: proc(w: ^Fake_World, prefix: string) -> (may_ask, found: bool) {
+	for c, i in w.calls {
+		if strings.has_prefix(c, prefix) {
+			return w.asks[i], true
+		}
+	}
+	return false, false
 }
 
 world_now :: proc(data: rawptr) -> time.Time {

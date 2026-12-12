@@ -42,6 +42,10 @@ pin_updates_builds_commits_pushes :: proc(t: ^testing.T) {
 	push := index_of(e.w, PRIVATE, "git push origin main")
 	testing.expect(t, update >= 0 && update < build_huginn && build_huginn < build_muninn && build_muninn < commit && commit < push)
 	testing.expect_value(t, count(e.w, "git push"), 1)
+	expect_asks(t, e.w, "nix flake update ravnix", true)
+	expect_asks(t, e.w, "git commit", true)
+	expect_asks(t, e.w, "git push", true)
+	expect_asks(t, e.w, "nix build", false)
 	testing.expect_value(t, count(e.w, "git reset"), 0)
 	// No build carries an override: the pin locks the merged ravnix.
 	for c in e.w.calls {
@@ -192,4 +196,56 @@ pin_subject_names_moved_inputs_only :: proc(t: ^testing.T) {
 	answer_at(g.w, RAVNIX, "git show " + PIN_REV + ":flake.lock", 0, old_lock())
 	testing.expect(t, ru.pin(&g.r))
 	testing.expect_value(t, count_in(g.w, PRIVATE, "git commit -m chore(flake): pin ravnix 1234567 of 2027-01-15"), 1)
+}
+
+@(rodata)
+ONLY_NIXPKGS := [?]string{"nixpkgs"}
+
+@(test)
+pin_subject_leaves_out_inputs_that_are_not_configured :: proc(t: ^testing.T) {
+	// disko moved in ravnix, but this run does not bump it.
+	e := pin_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.r.cfg.inputs = ONLY_NIXPKGS[:]
+	append(&e.w.lines, "", "")
+	answer_at(e.w, PRIVATE, "git show HEAD:flake.lock", 0, pin_lock(OLD_PIN_REV))
+	answer_at(e.w, RAVNIX, "git show " + OLD_PIN_REV + ":flake.lock", 0, old_lock())
+	answer_at(e.w, RAVNIX, "git show " + PIN_REV + ":flake.lock", 0, disko_only_lock())
+	testing.expect(t, ru.pin(&e.r))
+	testing.expect_value(t, count_in(e.w, PRIVATE, "git commit -m chore(flake): pin ravnix 1234567 of 2027-01-15"), 1)
+}
+
+@(test)
+pin_says_how_many_commits_it_pushed :: proc(t: ^testing.T) {
+	for n, i in ([2]string{"1", "3"}) {
+		e := live_env(t, 0)
+		defer env_destroy(e)
+		context.allocator = e.a
+		e.r.cfg = {ravnix_checkout = RAVNIX, private_checkout = PRIVATE, hosts = HOSTS[:], inputs = INPUTS[:]}
+		w := e.w
+		answer_at(w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
+		answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
+		answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, "")
+		answer_at(w, PRIVATE, "git rev-list --count origin/main..main", 0, fmt.aprintf("%s\n", n))
+		answer_at(w, "", "ssh -O check -p 2222 git@forge.example", 255, "")
+		append(&w.lines, "", "")
+		ru.progress_begin(&e.r, .Pin, "pinning")
+		testing.expect(t, ru.pin(&e.r))
+		want := "1 commit pushed" if i == 0 else "3 commits pushed"
+		testing.expect(t, strings.contains(output(w), want), output(w))
+		testing.expect(t, !strings.contains(output(w), "nothing to pin"), output(w))
+	}
+	// Nothing ahead and nothing moved: nothing to pin.
+	f := live_env(t, 0)
+	defer env_destroy(f)
+	context.allocator = f.a
+	f.r.cfg = {ravnix_checkout = RAVNIX, private_checkout = PRIVATE, hosts = HOSTS[:], inputs = INPUTS[:]}
+	answer_at(f.w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
+	answer_at(f.w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
+	answer_at(f.w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, "")
+	answer_at(f.w, PRIVATE, "git rev-list --count origin/main..main", 0, "0\n")
+	ru.progress_begin(&f.r, .Pin, "pinning")
+	testing.expect(t, ru.pin(&f.r))
+	testing.expect(t, strings.contains(output(f.w), "nothing to pin"), output(f.w))
 }

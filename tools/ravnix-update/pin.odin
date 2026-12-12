@@ -5,6 +5,7 @@
 package ravnix_update
 
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 
 // pin updates the private flake's ravnix input, builds the hosts as the
@@ -23,7 +24,7 @@ pin :: proc(r: ^Runner) -> bool {
 
 		progress_text(r, "updating the ravnix pin")
 		key_line(r, "update of the private flake's ravnix pin", remote)
-		if res, ok := step_run(r, "update the ravnix input", {argv = {"nix", "flake", "update", "ravnix"}, dir = private}); !ok {
+		if res, ok := step_run(r, "update the ravnix input", {argv = {"nix", "flake", "update", "ravnix"}, dir = private, may_ask = true}); !ok {
 			stop_taking_back(r, .Pin, "nix flake update ravnix fails in the private flake", res, private, "flake.lock")
 			return false
 		}
@@ -34,8 +35,14 @@ pin :: proc(r: ^Runner) -> bool {
 			return false
 		}
 		if strings.trim_space(string(sres.stdout)) == "" {
-			ok := push_ahead(r, remote)
-			if ok {
+			pushed, ok := push_ahead(r, remote)
+			switch {
+			case !ok:
+			case pushed == 1:
+				progress_end(r, "1 commit pushed")
+			case pushed > 1:
+				progress_end(r, fmt.tprintf("%d commits pushed", pushed))
+			case:
 				progress_end(r, "nothing to pin")
 			}
 			return ok
@@ -99,30 +106,30 @@ pin :: proc(r: ^Runner) -> bool {
 // push_ahead pushes a private main that the lock left alone but that is
 // ahead of its remote: a fix Claude committed there during a stop. The
 // hosts are built first, as before any push. A refusal is a stop; nothing of
-// it is reset. False is a stop.
-push_ahead :: proc(r: ^Runner, remote: string) -> bool {
+// it is reset. pushed is how many commits went; false is a stop.
+push_ahead :: proc(r: ^Runner, remote: string) -> (pushed: int, ok: bool) {
 	private := r.cfg.private_checkout
 	ahead, res, counted := count_commits(r, private, "origin/main..main")
 	if !counted {
 		stop(r, .Pin, fmt.tprintf("cannot compare main with origin/main in %s", private), res)
-		return false
+		return 0, false
 	}
 	if ahead == 0 {
 		say(r, "ravnix-update: the private flake already pins this ravnix; nothing to push\n")
-		return true
+		return 0, true
 	}
 	say(r, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, building and pushing them\n", ahead))
 	if failed, bres := build_private_hosts(r); failed != "" {
 		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres)
-		return false
+		return 0, false
 	}
 	progress_text(r, "pushing")
 	key_line(r, "push of the private main", remote)
 	if pres, pok := step_run(r, "push main", git(private, "push", "origin", "main")); !pok {
 		stop(r, .Pin, fmt.tprintf("git push origin main fails in %s; the commits stay, push them by hand", private), pres)
-		return false
+		return 0, false
 	}
-	return true
+	return ahead, true
 }
 
 // pin_subject is the commit subject: the pinned ravnix revision (staged
@@ -165,7 +172,8 @@ pin_subject :: proc(r: ^Runner) -> (subject, rev, err: string) {
 }
 
 // moved_in_ravnix names the inputs that ravnix's flake.lock moved from old
-// to new, none when either revision or its lock cannot be read.
+// to new, and only those this tool bumps (r.cfg.inputs). It names none when
+// either revision or its lock cannot be read.
 moved_in_ravnix :: proc(r: ^Runner, old, new: string) -> []string {
 	if old == "" || new == "" {
 		return nil
@@ -181,10 +189,15 @@ moved_in_ravnix :: proc(r: ^Runner, old, new: string) -> []string {
 		return nil
 	}
 	names := make([]string, len(changes), context.temp_allocator)
-	for c, i in changes {
-		names[i] = c.name
+	n := 0
+	for c in changes {
+		// ravnix may have moved other inputs by hand since the last pin.
+		if slice.contains(r.cfg.inputs, c.name) {
+			names[n] = c.name
+			n += 1
+		}
 	}
-	return names
+	return names[:n]
 }
 
 // build_private_hosts builds each host of the private flake as it is

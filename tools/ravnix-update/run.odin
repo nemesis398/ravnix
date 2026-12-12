@@ -85,9 +85,18 @@ succeeded :: proc(res: Run_Result) -> bool {
 step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bool) {
 	log_line(r, fmt.tprintf("$ %s  (%s, in %s)\n", strings.join(cmd.argv, " ", context.temp_allocator), what, cmd.dir if cmd.dir != "" else "."))
 	ticking := cmd
-	ticking.tick = proc(data: rawptr) {progress_tick((^Runner)(data))}
-	ticking.tick_data = r
+	if cmd.may_ask {
+		// The line stands still: a tick would erase the question. It ends
+		// first, so the question has a row of its own.
+		break_line(r)
+	} else {
+		ticking.tick = proc(data: rawptr) {progress_tick((^Runner)(data))}
+		ticking.tick_data = r
+	}
 	res = hrun(r.hooks, ticking)
+	if cmd.may_ask {
+		progress_tick(r)
+	}
 	log_line(r, output_of(res))
 	log_line(r, fmt.tprintf("-> exit %d\n", res.exit_code))
 	ok = succeeded(res)

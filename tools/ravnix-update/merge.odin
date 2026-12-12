@@ -232,7 +232,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> 
 	seen_at_work := false
 	hint := ""
 	if minutes, known := load_last_gate(r.dir); known {
-		hint = fmt.tprintf("(last time %d)", minutes)
+		hint = fmt.tprintf("(last gate %d)", minutes)
 	}
 	for {
 		res, ok := step_run(r, "look at the gate's status", gh(dir, "api", endpoint, "--jq", query))

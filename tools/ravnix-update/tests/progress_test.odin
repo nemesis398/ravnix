@@ -32,9 +32,9 @@ live_line_layout :: proc(t: ^testing.T) {
 
 @(test)
 live_line_minutes_and_hint :: proc(t: ^testing.T) {
-	got := ru.live_line(.Merge, "gate: pending", 780 * time.Second, "(last time 14)", 80)
+	got := ru.live_line(.Merge, "gate: pending", 780 * time.Second, "(last gate 14)", 80)
 	testing.expect(t, strings.has_prefix(got, "[5/7] Merge       gate: pending  "), got)
-	testing.expect(t, strings.has_suffix(got, " 13 min (last time 14)"), got)
+	testing.expect(t, strings.has_suffix(got, " 13 min (last gate 14)"), got)
 	testing.expect_value(t, utf8.rune_count(got), 79)
 	// The edges of the units, and a clock that was set back.
 	testing.expect(t, strings.has_suffix(ru.live_line(.Pin, "x", 59_900 * time.Millisecond, "", 80), " 59 s"))
@@ -50,12 +50,12 @@ live_line_is_cut_to_the_width :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_prefix(got, "[3/7] Baselines   prüfe"), got)
 	testing.expect(t, strings.has_suffix(got, "…  12 s"), got)
 	// A hint that would leave no room for the text goes first.
-	got = ru.live_line(.Merge, long, 780 * time.Second, "(last time 14)", 40)
+	got = ru.live_line(.Merge, long, 780 * time.Second, "(last gate 14)", 40)
 	testing.expect(t, strings.has_prefix(got, "[5/7] Merge       prüfe"), got)
 	testing.expect(t, strings.has_suffix(got, "…  13 min"), got)
 	// However narrow, a line never reaches the last column.
 	for columns in 1 ..= 60 {
-		got = ru.live_line(.Merge, long, 780 * time.Second, "(last time 14)", columns)
+		got = ru.live_line(.Merge, long, 780 * time.Second, "(last gate 14)", columns)
 		testing.expectf(t, utf8.rune_count(got) <= columns - 1, "%d columns: %q", columns, got)
 	}
 	// A wide character takes two cells, and a newline or an escape in a text
@@ -304,4 +304,46 @@ a_note_is_one_escaped_line :: proc(t: ^testing.T) {
 	_, _ = ru.prompt(&e.r, "Go on? ", strings.repeat("ä", 300))
 	testing.expect_value(t, e.w.calls[1], strings.concatenate({NOTIFY, strings.repeat("ä", 200)}))
 	testing.expect(t, utf8.valid_string(e.w.calls[1]))
+}
+
+// expect_asks says the first call starting with prefix was made and does
+// (or does not) carry may_ask.
+expect_asks :: proc(t: ^testing.T, w: ^Fake_World, prefix: string, want: bool, loc := #caller_location) {
+	got, found := asks_of(w, prefix)
+	testing.expectf(t, found, "no call starts with %q", prefix, loc = loc)
+	testing.expectf(t, got == want, "%q: may_ask is %v, want %v", prefix, got, want, loc = loc)
+}
+
+@(test)
+a_command_that_may_ask_draws_nothing :: proc(t: ^testing.T) {
+	e := live_env(t, 80)
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.w.ticks = 3
+	ru.progress_begin(&e.r, .Pin, "pushing")
+	before := len(e.w.out)
+	_, ok := ru.step_run(&e.r, "ask", {argv = {"ssh-ask"}, may_ask = true})
+	testing.expect(t, ok)
+	// The line is ended with a newline first; the command itself draws
+	// nothing (no tick), and the line is drawn again after it.
+	testing.expect_value(t, e.w.out[before], "\n")
+	testing.expect_value(t, len(e.w.out) - before, 2)
+	testing.expect(t, strings.has_prefix(e.w.out[before + 1], "\r[6/7] Pin"), e.w.out[before + 1])
+
+	// A command that does not ask ticks as before and breaks no line.
+	before = len(e.w.out)
+	_, ok = ru.step_run(&e.r, "quiet", {argv = {"nix", "build"}})
+	testing.expect(t, ok)
+	testing.expect_value(t, len(e.w.out) - before, 3)
+	testing.expect(t, strings.has_prefix(e.w.out[before], "\r[6/7] Pin"), e.w.out[before])
+
+	// No terminal, nothing drawn: no newline is added either.
+	f := live_env(t, 0)
+	defer env_destroy(f)
+	context.allocator = f.a
+	ru.progress_begin(&f.r, .Pin, "pushing")
+	before = len(f.w.out)
+	_, ok = ru.step_run(&f.r, "ask", {argv = {"ssh-ask"}, may_ask = true})
+	testing.expect(t, ok)
+	testing.expect_value(t, len(f.w.out), before)
 }

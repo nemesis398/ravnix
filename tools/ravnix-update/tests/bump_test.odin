@@ -80,6 +80,8 @@ bump_commits_lock_on_branch :: proc(t: ^testing.T) {
 	commit := index_of(e.w, RAVNIX, "git commit -m build(flake): bump disko and nixpkgs to nixpkgs bbbbbbb of 2025-12-10 -m ")
 	testing.expect(t, branch >= 0 && branch < update && update < add && add < commit)
 	testing.expect(t, strings.contains(e.w.calls[commit], "nixpkgs 2025-12-01 aaaaaaa -> 2025-12-10 bbbbbbb"))
+	expect_asks(t, e.w, "git commit", true)
+	expect_asks(t, e.w, "git checkout", false)
 	testing.expect_value(t, count(e.w, "git branch -d"), 0)
 
 	// A resume at the bump stays on the branch preflight found.
@@ -238,6 +240,10 @@ build_announces_private_host_key :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect(t, strings.contains(output(e.w), "Next: build of the hosts in the private flake on forge.example, touch the key when it blinks"))
 	testing.expect_value(t, len(e.w.lines), 0)
+	// Only the first eval of the private flake may fetch an input over SSH.
+	expect_asks(t, e.w, "nix eval --raw /src/private#nixosConfigurations.huginn.config.system.build.toplevel", true)
+	expect_asks(t, e.w, "nix eval --raw /src/private#nixosConfigurations.huginn.config.boot", false)
+	expect_asks(t, e.w, "nix build", false)
 	ssh := index_of(e.w, "", "ssh -O check -p 2222 git@forge.example")
 	first_nix := index_of(e.w, PRIVATE, "nix ")
 	testing.expect(t, ssh >= 0 && ssh < first_nix)
@@ -285,4 +291,29 @@ baselines_text_without_a_nixpkgs_move :: proc(t: ^testing.T) {
 	answer_at(f.w, RAVNIX, "git status --porcelain --untracked-files=no", 0, " M tools/energy/bench/baseline.json\n")
 	testing.expect(t, ru.record_baselines(&f.r))
 	testing.expect_value(t, count_in(f.w, RAVNIX, "git commit -m perf(tools): record the baselines on the bumped nixpkgs -m The bumped nixpkgs moved the callgrind counts of energy"), 1)
+}
+
+@(test)
+baselines_text_when_the_locks_do_not_differ_or_cannot_be_read :: proc(t: ^testing.T) {
+	// No change at all is no nixpkgs move: the "moved" text, not the bump's.
+	e := bump_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, RAVNIX, "git show HEAD:flake.lock", 0, old_lock())
+	answer_at(e.w, RAVNIX, "nix eval .#checks.x86_64-linux --apply builtins.attrNames --json", 0, `["energy-bench"]`)
+	answer_at(e.w, RAVNIX, "nix build --no-link --print-out-paths .#checks.x86_64-linux.energy-bench.measure", 0, "/nix/store/m-energy\n")
+	answer_at(e.w, RAVNIX, "git status --porcelain --untracked-files=no", 0, " M tools/energy/bench/baseline.json\n")
+	testing.expect(t, ru.record_baselines(&e.r))
+	testing.expect_value(t, count_in(e.w, RAVNIX, "git commit -m perf(tools): record the moved baselines -m "), 1)
+
+	// A lock that cannot be read counts as moved: the text says what it always said.
+	f := bump_env(t)
+	defer env_destroy(f)
+	context.allocator = f.a
+	answer_at(f.w, RAVNIX, "git show HEAD:flake.lock", 128, "", "fatal: bad object\n")
+	answer_at(f.w, RAVNIX, "nix eval .#checks.x86_64-linux --apply builtins.attrNames --json", 0, `["energy-bench"]`)
+	answer_at(f.w, RAVNIX, "nix build --no-link --print-out-paths .#checks.x86_64-linux.energy-bench.measure", 0, "/nix/store/m-energy\n")
+	answer_at(f.w, RAVNIX, "git status --porcelain --untracked-files=no", 0, " M tools/energy/bench/baseline.json\n")
+	testing.expect(t, ru.record_baselines(&f.r))
+	testing.expect_value(t, count_in(f.w, RAVNIX, "git commit -m perf(tools): record the baselines on the bumped nixpkgs -m "), 1)
 }

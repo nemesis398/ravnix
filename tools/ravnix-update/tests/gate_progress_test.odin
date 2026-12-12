@@ -108,11 +108,11 @@ gate_line_shows_checks_and_last_time :: proc(t: ^testing.T) {
 	for s in e.w.out {
 		if strings.has_prefix(s, "\r[5/7] Merge       gate: 214 of 237 checks, running glue-reconnect  ") {
 			found = true
-			testing.expect(t, strings.has_suffix(s, " (last time 14)\x1b[K"), s)
+			testing.expect(t, strings.has_suffix(s, " (last gate 14)\x1b[K"), s)
 		}
 	}
 	testing.expect(t, found, output(e.w))
-	testing.expect(t, strings.contains(output(e.w), " 1 min (last time 14)"))
+	testing.expect(t, strings.contains(output(e.w), " 1 min (last gate 14)"))
 }
 
 @(test)
@@ -134,7 +134,7 @@ gate_without_progress_says_pending :: proc(t: ^testing.T) {
 		out := output(e.w)
 		testing.expect(t, strings.contains(out, "\r[5/7] Merge       gate: pending  "), out)
 		testing.expect(t, !strings.contains(out, " checks"), out)
-		testing.expect(t, !strings.contains(out, "last time"), out)
+		testing.expect(t, !strings.contains(out, "last gate"), out)
 		testing.expect_value(t, count(e.w, status_call(NEW_SHA)), 4)
 	}
 }
@@ -259,7 +259,7 @@ a_malformed_last_gate_gives_no_hint :: proc(t: ^testing.T) {
 		pendings(m, 1)
 		testing.expect(t, ru.merge(&e.r))
 		testing.expect(t, strings.contains(output(e.w), "gate: pending"))
-		testing.expect(t, !strings.contains(output(e.w), "last time"))
+		testing.expect(t, !strings.contains(output(e.w), "last gate"))
 	}
 }
 

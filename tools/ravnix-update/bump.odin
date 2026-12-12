@@ -258,8 +258,8 @@ record_baselines :: proc(r: ^Runner) -> bool {
 // that cannot be read counts as moved: the commit then says what it always
 // said.
 nixpkgs_moved :: proc(r: ^Runner) -> bool {
-	changes := moved_inputs(r)
-	if changes == nil {
+	changes, readable := moved_inputs(r)
+	if !readable {
 		return true
 	}
 	for c in changes {

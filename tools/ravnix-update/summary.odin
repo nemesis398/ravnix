@@ -36,11 +36,13 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 	ravnix := r.cfg.ravnix_checkout
 	private := r.cfg.private_checkout
 	override := fmt.aprintf("git+file:%s", ravnix)
-	s.changes = moved_inputs(r)
+	s.changes, _ = moved_inputs(r)
 	// The private flake fetches its homelab input over SSH from its own
 	// remote's host when it is not in the store yet.
 	key_line(r, "build of the hosts in the private flake", remote_url(r, private))
 	hosts := make([dynamic]Host_Summary)
+	// The first eval of the private flake may fetch an input over SSH.
+	first_eval := true
 	for host in r.cfg.hosts {
 		h := Host_Summary{host = host}
 		ref :: proc(private, host, attr: string) -> string {
@@ -52,7 +54,8 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 
 		progress_text(r, fmt.tprintf("%s: comparing versions", host))
 		old_path := ""
-		if res, eok := step_run(r, fmt.tprintf("evaluate the old %s", host), {argv = {"nix", "eval", "--raw", toplevel}, dir = private}); eok {
+		defer first_eval = false
+		if res, eok := step_run(r, fmt.tprintf("evaluate the old %s", host), {argv = {"nix", "eval", "--raw", toplevel}, dir = private, may_ask = first_eval}); eok {
 			old_path = strings.clone(strings.trim_space(string(res.stdout)))
 		}
 		if old_path != "" {
@@ -88,20 +91,21 @@ build_hosts :: proc(r: ^Runner) -> (s: Summary, ok: bool) {
 }
 
 // moved_inputs is the lock difference of the checkout's HEAD against main;
-// when it cannot be read the summary just lists no inputs.
-moved_inputs :: proc(r: ^Runner) -> []Input_Change {
+// ok is false when it cannot be read (no change is an empty list and ok), and
+// the summary then lists no inputs.
+moved_inputs :: proc(r: ^Runner) -> (changes: []Input_Change, ok: bool) {
 	dir := r.cfg.ravnix_checkout
 	old, ook := step_run(r, "read main's lock", git(dir, "show", "main:flake.lock"))
 	new, nok := step_run(r, "read the branch's lock", git(dir, "show", "HEAD:flake.lock"))
 	if !ook || !nok {
-		return nil
+		return nil, false
 	}
-	changes, err := lock_diff(old.stdout, new.stdout)
+	list, err := lock_diff(old.stdout, new.stdout)
 	if err != "" {
 		log_line(r, fmt.tprintf("cannot compare the locks: %s\n", err))
-		return nil
+		return nil, false
 	}
-	return changes
+	return list, true
 }
 
 // remote_url is the URL of the checkout's main remote, "" when it has none.

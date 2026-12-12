@@ -131,7 +131,6 @@ draw :: proc(r: ^Runner, text, hint: string, end := "") {
 }
 
 // break_line ends a drawn live line, so what follows has a row of its own.
-@(private = "file")
 break_line :: proc(r: ^Runner) {
 	if r.progress.drawn {
 		hwrite(r.hooks, "\n")

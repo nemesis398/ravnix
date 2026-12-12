@@ -43,7 +43,11 @@ preflight :: proc(r: ^Runner, resuming: bool) -> bool {
 }
 
 git :: proc(dir: string, args: ..string) -> Cmd {
-	return program_in(dir, "git", ..args)
+	cmd := program_in(dir, "git", ..args)
+	// These reach a remote or sign: an SSH key's PIN or passphrase, an
+	// unknown host.
+	cmd.may_ask = len(args) > 0 && (args[0] == "fetch" || args[0] == "push" || args[0] == "commit")
+	return cmd
 }
 
 // program_in is the command program args, run in dir.

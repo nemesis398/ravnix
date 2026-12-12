@@ -42,16 +42,24 @@ a second while the step runs and stays with the result when it ends:
 
 ```
 [3/7] Baselines   19 measured, 1 moved                                     31 s
-[5/7] Merge       gate: 214 of 237 checks, run…             13 min (last time 14)
+[5/7] Merge       gate: 214 of 237 checks, run…             13 min (last gate 14)
 ```
 
 While the gate runs, the line shows the newest `check.sh: progress` line from
-the journal of the gate's unit, read every 10 seconds. "last time" is how many
+the journal of the gate's unit, read every 10 seconds. "last gate" is how many
 minutes the last green gate took that a run pushed and waited for
 (`last-gate` in the state directory). Both are for the eye only: the status on
 GitHub decides the merge. A line is cut to the terminal's width. When standard
 output is no terminal, or `TERM` is `dumb`, each step writes a plain line when
 it begins and when it ends, and the wait for the gate one line a minute.
+
+The line stands still while a command runs that may ask a question on the
+terminal: every `git fetch`, `git push` and `git commit` (an SSH key's PIN or
+passphrase, an unknown host), `nix flake update ravnix` in the private checkout
+and the first `nix eval` of the private flake in step 4. The line is ended
+with a newline first, so the question has a row of its own, and it is drawn
+again when the command is done. The gate wait, the measurements and the
+builds keep ticking.
 
 A notification (`notify-send`, which the module installs) calls you when the
 tool waits for an answer and your last one is 30 seconds or more ago: before a

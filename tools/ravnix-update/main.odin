@@ -30,6 +30,9 @@ Cmd :: struct {
 	timeout:   time.Duration,
 	tick:      proc(data: rawptr),
 	tick_data: rawptr,
+	// The command may ask a question on /dev/tty (an SSH PIN or passphrase,
+	// an unknown host): step_run gives it a row of its own and no tick.
+	may_ask:   bool,
 }
 
 // The seams of the tests. A nil field is the real thing.
