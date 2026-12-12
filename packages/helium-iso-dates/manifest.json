@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "ISO dates",
+  "description": "Pages that use the browser's own date format write 2026-12-13",
+  "version": "1.0.0",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["iso-dates.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    }
+  ]
+}

@@ -27,13 +27,20 @@
 #                                   app run; the headless Helium of the Chrome
 #                                   DevTools MCP server is this package without
 #                                   it.
-#   --load-extension=THEME          when `themeExtension` is set: the browser's
-#                                   frame in the theme (packages/helium-theme),
-#                                   loaded at every start. Chromium keeps only
-#                                   the last --load-extension, so one the
-#                                   user adds replaces it. Helium honors the
-#                                   switch although Google Chrome 137 and later
-#                                   do not (tests/desktop/helium-theme.nix).
+#   --load-extension=THEME,DATES    THEME when `themeExtension` is set: the
+#                                   browser's frame in the theme
+#                                   (packages/helium-theme); DATES when
+#                                   `isoDatesExtension` is set: dates written as
+#                                   2026-12-13 (packages/helium-iso-dates). Both
+#                                   are loaded at every start. ONE list, because
+#                                   Chromium keeps only the last
+#                                   --load-extension, so one the user adds
+#                                   replaces it. Helium honors the switch
+#                                   although Google Chrome 137 and later do not
+#                                   (tests/desktop/helium-theme.nix).
+#
+# With `language` set, the wrapper sets LANGUAGE: Chromium takes its interface
+# language from the environment on Linux and ignores --lang there.
 #
 # With `widevineCdm` set, Helium plays DRM-protected media (Apple Music in a
 # web app streams full tracks only under DRM). Chromium looks for the library
@@ -120,6 +127,12 @@
   devtoolsFrontend ? null,
   # An unpacked Chromium theme (a directory with a manifest.json), or null.
   themeExtension ? null,
+  # The unpacked extension that makes dates ISO (packages/helium-iso-dates), or
+  # null.
+  isoDatesExtension ? null,
+  # The interface language as LANGUAGE takes it ("en_GB"), or null for the
+  # session's.
+  language ? null,
   # Command line arguments that are always set.
   commandLineArgs ? "",
 }:
@@ -205,11 +218,20 @@ let
     devtoolsFrontend != null
   ) ''--add-flags "--custom-devtools-frontend=file://${devtoolsFrontend}/" '';
 
-  # The theme of the browser's frame, or nothing at all. Ends in the space
-  # before the line's \, as devtoolsFlag.
-  themeFlag = lib.optionalString (
-    themeExtension != null
-  ) ''--add-flags "--load-extension=${themeExtension}" '';
+  # The extensions in one --load-extension list (see above), or nothing at all.
+  # Ends in the space before the line's \, as devtoolsFlag.
+  extensions = lib.filter (e: e != null) [
+    themeExtension
+    isoDatesExtension
+  ];
+  extensionsFlag = lib.optionalString (
+    extensions != [ ]
+  ) ''--add-flags "--load-extension=${lib.concatStringsSep "," extensions}" '';
+
+  # The interface language, or nothing at all, as devtoolsFlag.
+  languageFlag = lib.optionalString (
+    language != null
+  ) "--set LANGUAGE ${lib.escapeShellArg language} ";
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "helium";
@@ -312,7 +334,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       --set CHROME_VERSION_EXTRA nixos \
       ${widevineHint} \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform=wayland}}" \
-      --add-flags "--enable-features=${features}" ${devtoolsFlag}${themeFlag}\
+      --add-flags "--enable-features=${features}" ${devtoolsFlag}${extensionsFlag}${languageFlag}\
       --add-flags ${lib.escapeShellArg commandLineArgs}
 
     runHook postInstall
