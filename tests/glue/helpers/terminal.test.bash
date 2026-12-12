@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Tests for the terminal glue's three commands (modules/glue/terminal/):
-# ravnix-terminal, which the main key runs, ravnix-connection, the main
-# connection, and ravnix-mail, the mail key's window. They run against
-# stand-ins for herdr, ssh and sleep (terminal-stand-in.sh), which record each
-# call and answer from files in FAKE_DIR, so a wait is recorded instead of
-# waited for. The commands come from modules/glue/terminal/scripts.nix, built
+# Tests for the terminal glue's two commands (modules/glue/terminal/):
+# ravnix-terminal, which the main key runs, and ravnix-connection, the main
+# connection. They run against stand-ins for herdr, ssh and sleep
+# (terminal-stand-in.sh), which record each call and answer from files in
+# FAKE_DIR, so a wait is recorded instead of waited for. The commands come from modules/glue/terminal/scripts.nix, built
 # with the stand-ins; the environment names the builds:
 #
 #   TERMINAL           ravnix-terminal, with the stand-ins for herdr and sleep
@@ -13,7 +12,6 @@
 #                      sleep, forwarding ravnix-link.sock and sk-agent.sock
 #   CONNECTION_NOSSH   the same with an ssh that does not exist
 #   CONNECTION_ODD     the same forwarding `odd name.sock` and `it's.sock`
-#   MAIL               ravnix-mail, with the stand-in for ssh
 #
 #   bash tests/glue/helpers/terminal.test.bash
 #
@@ -25,7 +23,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/tests/lib.sh
 . "$here/../../../scripts/tests/lib.sh"
 
-: "${TERMINAL:?}" "${TERMINAL_NOHERDR:?}" "${CONNECTION:?}" "${CONNECTION_NOSSH:?}" "${CONNECTION_ODD:?}" "${MAIL:?}"
+: "${TERMINAL:?}" "${TERMINAL_NOHERDR:?}" "${CONNECTION:?}" "${CONNECTION_NOSSH:?}" "${CONNECTION_ODD:?}"
 
 # The clear-screen sequence ravnix-terminal writes before an attempt that
 # follows a wait.
@@ -557,52 +555,7 @@ test_connection_two_at_once_keep_apart() {
 	}
 }
 
-# --- ravnix-mail -------------------------------------------------------------
-
-test_mail_runs_aerc_on_the_server_with_a_terminal_of_its_own() {
-	fresh
-	capture timeout 60 "$MAIL" <<<""
-	expect_status 0
-	expect_calls ssh 1
-	argv ssh 1
-	# ssh -t, so aerc has a terminal on the server; the alias, then the command.
-	has_args -t ravnix-server aerc
-	[[ ${ARGV[0]} == -t && ${#ARGV[@]} == 3 ]] || {
-		echo "  ssh got: ${ARGV[*]}"
-		return 1
-	}
-	# A clean end closes the window with no question.
-	expect_no_out "Press any key"
-	[[ $err != *"Press any key"* ]] || {
-		echo "  asked for a key after a clean end: $err"
-		return 1
-	}
-}
-
-test_mail_stays_until_a_key_when_ssh_or_aerc_fails() {
-	fresh
-	answer ssh 1 status 255
-	answer ssh 1 err "ssh: connect to host failed"
-	# One key press ends the wait; the status is ssh's.
-	capture timeout 60 "$MAIL" <<<"x"
-	expect_status 255
-	expect_err "ssh: connect to host failed"
-	expect_err "ended with 255"
-	expect_err "Press any key"
-	# Without a key it keeps the window open: the command is still waiting.
-	fresh
-	answer ssh 1 status 1
-	status=0
-	(sleep 3 | timeout 2 "$MAIL" >/dev/null 2>&1) || status=$?
-	[[ $status == 124 ]] || {
-		echo "  the command ended (status $status) before a key was pressed"
-		return 1
-	}
-}
-
 tests=(
-	test_mail_runs_aerc_on_the_server_with_a_terminal_of_its_own
-	test_mail_stays_until_a_key_when_ssh_or_aerc_fails
 	test_terminal_detach_closes_the_window
 	test_terminal_shows_what_herdr_says
 	test_terminal_fast_failures_back_off_to_a_cap
