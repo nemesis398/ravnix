@@ -7,9 +7,9 @@
 #
 #   - Nix collects garbage weekly, and only what no system needs any more: it
 #     deletes no generation, so nix.gc.options stays empty. Which systems stay
-#     is not a matter of age alone, and is decided elsewhere. A missed run (a
-#     laptop that was off) catches up at the next boot, which is NixOS's
-#     default (persistent).
+#     is not a matter of age alone: ./generations.nix decides it, and runs
+#     before each collection. A missed run (a laptop that was off) catches up
+#     at the next boot, which is NixOS's default (persistent).
 #   - The store is deduplicated weekly, by hard links.
 #   - Between the runs, Nix collects garbage on its own once a build finds
 #     less than 5 GiB free, until 15 GiB are free. Not in a NixOS test node
