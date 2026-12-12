@@ -159,8 +159,8 @@ The exact values live in the theme module. This table lists the choices that are
 | Lock screen | See *Identity* |
 | Login | The same palette, text only |
 | Boot | Text only. No splash screen. The disk-unlock prompt is plain text |
-| TUIs | Mocha with the accent on the focus marker. Neovim, bat and herdr take a Catppuccin theme they ship or accept; lazygit, btop, fzf, delta, Claude Code, aerc, iamb, khal and wiremix are written from the roles, because their ports have no accent or draw a state hue as decoration; a program that takes nothing but a color name (tldr, nmtui) is mapped onto the terminal's palette |
-| GTK and Qt applications | Catppuccin Mocha in the accent; Qt through Fusion and a KDE color scheme so Kirigami applications follow |
+| TUIs | Mocha with the accent on the focus marker. Neovim, bat and herdr take a Catppuccin theme they ship or accept; lazygit, btop, fzf, delta, Claude Code, iamb, khal and wiremix are written from the roles, because their ports have no accent or draw a state hue as decoration; a program that takes nothing but a color name (tldr, nmtui) is mapped onto the terminal's palette |
+| GTK and Qt applications | Catppuccin Mocha in the accent; Qt through Fusion and a KDE color scheme so Kirigami applications follow. Thunderbird draws its own widgets, so its style sheet is written from the roles |
 | Web applications | Catppuccin userstyles for the app, Mocha, in the accent |
 
 ## 🖼️ Identity: wallpaper, lock screen, logo

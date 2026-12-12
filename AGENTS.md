@@ -17,7 +17,7 @@ its starting point.
 | `flake.nix` | the outputs: `nixosModules`, `homeModules`, `packages`, `checks`, `templates` |
 | `modules/common/` | what both hosts share: shell, prompt, git, CLI tools, Claude Code, the user account |
 | `modules/desktop/` | Sway, Waybar, fuzzel, dunst, swaylock, kanshi, greetd, the graphical applications |
-| `modules/workbench/` | the server side: herdr, mail, chat, calendar, toolchains, Podman |
+| `modules/workbench/` | the server side: herdr, chat, calendar, toolchains, Podman |
 | `modules/hardware/` | one directory per supported laptop model |
 | `modules/glue/` | the pieces that make two hosts one system |
 | `modules/theme/` | the only place that defines colors, line widths, fonts and sizes |
