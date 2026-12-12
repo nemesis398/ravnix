@@ -97,6 +97,7 @@ let
         "ProtectSystem=strict"
         "ProtectHome=true"
         "NoNewPrivileges=true"
+        "LimitCORE=0"
       ]
     )
 

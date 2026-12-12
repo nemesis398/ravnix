@@ -19,7 +19,8 @@
 #     new system, or `systemctl start laptop-layout`. Do not set
 #     Restart=always, it would take this way out away.
 #   - A crash or a kill restarts it after 2 s, at most 15 starts in 300 s, and
-#     then it stays off as well.
+#     then it stays off as well. systemd then refuses a start by hand too, until
+#     the 300 s are over or after `systemctl reset-failed laptop-layout`.
 #   - A kanata whose reader hangs while it holds the keyboard does not crash:
 #     every key is dead, the quit chord too, which the reader looks for. The
 #     only ways out are another keyboard, or the power button and the generation
@@ -28,16 +29,19 @@
 # A start that finds no keyboard ends with an error, so the restart tries again:
 # at boot before the keyboard is there, or when its node cannot be read yet. 15
 # starts are about half a minute; a keyboard that takes longer stays German
-# until the next start of the service. One that goes away while kanata runs is
-# taken again when it comes back.
+# until the next start of the service, with a reset-failed before it.
 #
-# In two cases kanata 1.12 stays up without the keyboard, which then stays
-# German until `systemctl restart laptop-layout`:
+# One that goes away while kanata runs is taken again when it comes back, but
+# not always. In three cases kanata 1.12 stays up without the keyboard, which
+# then stays German until `systemctl restart laptop-layout`:
 #   - Another program holds the keyboard when kanata starts.
-#   - The keyboard goes away twice in a row: kanata misses the second return.
-#     If suspend turns out to do that on the laptop, the fix is a
-#     `systemctl try-restart laptop-layout` after resume, which leaves a kanata
-#     alone that was quit on purpose.
+#   - The keyboard comes back, and udev needs more than about 200 ms to make its
+#     node readable: kanata looks once, after that time.
+#   - The keyboard comes back for the second time, and no other input device
+#     came in between: kanata misses that return.
+# If suspend turns out to make the keyboard go away on the laptop, the fix for
+# the last two is a `systemctl try-restart laptop-layout` after resume, which
+# leaves a kanata alone that was quit on purpose.
 #
 # The service starts before the login screen, and the console reads US keys, so
 # the password is typed in the layout there too. The passphrase of the disk is
@@ -134,6 +138,8 @@ in
           "@system-service"
           "~@privileged @resources"
         ];
+        # No core dump with the last keys in it: kanata aborts when it panics.
+        LimitCORE = 0;
         UMask = "0077";
       };
     };

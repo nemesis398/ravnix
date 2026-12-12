@@ -364,9 +364,11 @@ with subtest("the keys the Symbols layer leaves alone"):
     assert sorted(events[:4]) == [(SHIFT, 0), (SHIFT, 1), (SUPER, 0), (SUPER, 1)], f"{events}"
     assert events[4:] == [(c, v) for c in want for v in (1, 0)], f"{events[4:]}, not {want}"
 
-with subtest("the Copilot key drops a left Shift that a finger holds, not a right one"):
+with subtest("the Copilot key drops a left Shift or Super that a finger holds, not a right Shift"):
     types([char("!"), char("f")], down(SHIFT), COPILOT_DOWN, tap(US["q"]), COPILOT_UP, tap(US["e"]), up(SHIFT))
     types([(US["f"], [SHIFT])], down(SHIFT), tap(US["e"]), up(SHIFT))
+    types([char("!"), char("f")], down(SUPER), COPILOT_DOWN, tap(US["q"]), COPILOT_UP, tap(US["e"]), up(SUPER))
+    types([(US["f"], [SUPER])], down(SUPER), tap(US["e"]), up(SUPER))
     types([(US["f"], [SHIFT_R])], down(SHIFT_R), COPILOT_DOWN, COPILOT_UP, tap(US["e"]), up(SHIFT_R))
 
 with subtest("nothing that was typed with the Copilot key is in the journal"):
