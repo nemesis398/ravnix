@@ -14,6 +14,7 @@
 #   panel.nix    the panel's ABM level, pinned
 #   keys.nix     F4 and F8 reported once: the driver's WMI copies dropped;
 #                the Copilot key as a plain Super (copilot-key-super)
+#   radios.nix   Bluetooth on after a boot: no rfkill switch of the driver's
 #
 # Each file has the Fedora workaround it carries over and why it is still
 # needed. tests/hardware/power.nix runs the power parts in a VM, and
@@ -130,6 +131,7 @@ in
     ./nvidia.nix
     ./panel.nix
     ./keys.nix
+    ./radios.nix
   ];
 
   # The newest kernel nixpkgs has, so a nixpkgs bump always moves it and
