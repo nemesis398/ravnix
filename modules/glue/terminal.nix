@@ -61,14 +61,18 @@
 #             the one session of the server's herdr-server unit (`default`).
 #             One window, so a shell on the laptop needs no second terminal.
 #             The laptop's server is a user unit like the server's
-#             (herdr-server, below): its panes outlive the window and a
-#             switch. herdr connects the saved server by itself and keeps
-#             it connected; a lost connection greys its workspaces out until
-#             herdr is back, and Local stays usable. ravnix-terminal saves
-#             the server when no machine names its alias, in the background,
-#             and attaches again whenever herdr ends with another status
-#             than 0, until a detach (prefix+d) ends herdr with 0 and the
-#             window closes (./terminal/ravnix-terminal.bash).
+#             (herdr-server, below), but starts with the graphical session
+#             and not at the login, so its panes have Sway's environment and
+#             the clipboard; they outlive the window and a switch, and the
+#             end of Sway does not stop the server. herdr connects the saved
+#             server by itself and keeps it connected; a lost connection
+#             greys its workspaces out until herdr is back, and Local stays
+#             usable. ravnix-terminal saves the server when no machine names
+#             its alias, in the background, waits for the laptop's server
+#             rather than let herdr start a second one, and attaches again
+#             whenever herdr ends with another status than 0, until a detach
+#             (prefix+d) ends herdr with 0 and the window closes
+#             (./terminal/ravnix-terminal.bash).
 #             What it costs, measured on huginn on 2026-12-02 (herdr 0.9.5):
 #             herdr retries a dropped machine at once only when its
 #             connection had stayed up for a minute, and otherwise after a
@@ -272,13 +276,22 @@ in
 
           # The laptop's own herdr server, Local in the main key's window,
           # built as the server's is (modules/workbench/herdr.nix, which
-          # says why): from login on, a switch keeps the running server
-          # (a restart would end every pane), herdr through the profile, and
-          # the panes' shell and PATH set here, since a user unit has
-          # neither.
+          # says why): a switch keeps the running server (a restart would end
+          # every pane), herdr through the profile, and the panes' shell and
+          # PATH set here, since a user unit has neither.
+          #
+          # Unlike the server's it starts with the graphical session: every
+          # pane inherits the server's environment, and the user manager has
+          # WAYLAND_DISPLAY, SWAYSOCK and DISPLAY only once Sway has imported
+          # them, which it does before it starts sway-session.target and with
+          # it graphical-session.target. Started at the login, from
+          # default.target, the server came first and no pane reached the
+          # clipboard. It is not PartOf the target: leaving Sway does not stop
+          # it, and it ends with the user manager, after the last session.
           systemd.user.services.herdr-server = {
             Unit = {
               Description = "herdr server: the laptop's terminal sessions and their agents";
+              After = [ "graphical-session.target" ];
               X-SwitchMethod = "keep-old";
             };
             Service = {
@@ -290,7 +303,7 @@ in
                 "PATH=${profile}:/run/current-system/sw/bin"
               ];
             };
-            Install.WantedBy = [ "default.target" ];
+            Install.WantedBy = [ "graphical-session.target" ];
           };
 
           systemd.user.services.ravnix-connection = {

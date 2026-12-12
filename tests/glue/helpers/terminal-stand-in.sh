@@ -16,12 +16,14 @@
 #                 called it (SIGTERM to the parent), since its loop never
 #                 ends by itself
 #
-# herdr's `machine` subcommands are counted as a program of their own,
-# herdr-machine, so that NAME herdr counts the attaches alone.
+# herdr's `machine` and `status` subcommands are counted as programs of their
+# own, herdr-machine and herdr-status, so that NAME herdr counts the attaches
+# alone. A `status` with no answer of its own says that the server runs.
 set -u
 name="$1"
 shift
 if [ "$name" = herdr ] && [ "${1:-}" = machine ]; then name=herdr-machine; fi
+if [ "$name" = herdr ] && [ "${1:-}" = status ]; then name=herdr-status; fi
 d="${FAKE_DIR:?}"
 printf '%s\n' "$*" >>"$d/$name.calls"
 k=$(wc -l <"$d/$name.calls")
@@ -30,7 +32,11 @@ k=$(wc -l <"$d/$name.calls")
 if [ "$#" -gt 0 ]; then printf '%s\0' "$@" >"$d/$name.$k.argv"; else : >"$d/$name.$k.argv"; fi
 
 if [ -f "$d/$name.$k.run" ]; then sleep "$(<"$d/$name.$k.run")"; fi
-if [ -f "$d/$name.$k.out" ]; then cat "$d/$name.$k.out"; fi
+if [ -f "$d/$name.$k.out" ]; then
+	cat "$d/$name.$k.out"
+elif [ "$name" = herdr-status ]; then
+	echo '{"status":"running","running":true}'
+fi
 if [ -f "$d/$name.$k.err" ]; then cat "$d/$name.$k.err" >&2; fi
 if [ "$name" = sleep ] && [ -f "$d/sleep.max" ] && [ "$k" -ge "$(<"$d/sleep.max")" ]; then
 	kill -TERM "$PPID"

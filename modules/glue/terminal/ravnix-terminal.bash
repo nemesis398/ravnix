@@ -7,6 +7,14 @@
 # another status when it loses the laptop's own server: then it attaches
 # again.
 #
+# Before each attach it waits for the laptop's herdr server to answer. The
+# unit (herdr-server) starts with the graphical session, at the moment the
+# login's own window opens, and a herdr that finds no server starts one of
+# its own: that one would hold the socket, and the unit would fail against
+# it for as long as it runs. So as long as herdr says that none runs, the
+# window waits, and after about 5 s says so and names the unit. When herdr
+# cannot tell, it attaches, and herdr's own error says why.
+#
 # The server is saved once, when no machine of the client names its ssh
 # alias: `herdr machine add`, in the background, so a window opens at once
 # whether the server answers or not. herdr saves nothing when the server
@@ -52,8 +60,26 @@ if ! saved; then
 		</dev/null >/dev/null 2>&1 &
 fi
 
+# Whether herdr says that no server runs; false when it cannot say.
+absent() {
+	"$herdr" status server --json 2>/dev/null |
+		"$jq" -e '.running == false' >/dev/null 2>&1
+}
+wait_for_server() {
+	local asked=0 pause=0.2
+	while absent; do
+		asked=$((asked + 1))
+		if ((asked == 25)); then
+			pause=1
+			printf "ravnix-terminal: waiting for the laptop's herdr server, which does not run: systemctl --user status herdr-server (Ctrl+C closes the window)\n" >&2
+		fi
+		"$sleep" "$pause"
+	done
+}
+
 delay=0
 while :; do
+	wait_for_server
 	started=$SECONDS
 	status=0
 	"$herdr" || status=$?

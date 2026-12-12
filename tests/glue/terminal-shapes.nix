@@ -6,7 +6,8 @@
 #   - the laptop's main key runs ravnix-terminal, the main connection is a
 #     unit of the graphical session that restarts forever and forwards both
 #     sockets, the laptop's herdr reads the server's settings, and the
-#     laptop runs a herdr server of its own (Local) from login on;
+#     laptop runs a herdr server of its own (Local), which the graphical
+#     session starts and does not end, while the server's runs from boot;
 #   - what ssh makes of the generated block (`ssh -G`, which connects
 #     nowhere): the NetBird address and the account, the key of its own and
 #     no agent, a host key that is checked, pinned or not, the keepalive, no
@@ -134,16 +135,36 @@ let
     ++ check (
       sets "label" "muninn" terminalText && sets "session" "default" terminalText
     ) "ravnix-terminal does not save the server as muninn, session default"
-    # Local in the main key's window: the laptop's own herdr server, from
-    # login on, kept across a switch, with the panes' shell.
+    # Local in the main key's window: the laptop's own herdr server, kept
+    # across a switch, with the panes' shell. It starts after the graphical
+    # session's target, when the user manager has Sway's WAYLAND_DISPLAY for
+    # the panes to inherit, and no stop of a target reaches it: leaving Sway
+    # does not stop it.
     ++ check (localHerdr != null) "the laptop has no herdr-server unit"
     ++ check (
       localHerdr != null
-      && localHerdr.Install.WantedBy == [ "default.target" ]
       && localHerdr.Service.Restart == "always"
       && localHerdr.Unit.X-SwitchMethod == "keep-old"
       && lib.hasSuffix "/herdr server" (execOf localHerdr)
-    ) "the laptop's herdr server does not run from login, or a switch ends it"
+    ) "the laptop's herdr server does not stay up, or a switch ends it"
+    ++ check (
+      localHerdr != null
+      && lib.toList localHerdr.Install.WantedBy == [ "graphical-session.target" ]
+      && lib.toList (localHerdr.Unit.After or [ ]) == [ "graphical-session.target" ]
+    ) "the laptop's herdr server starts before the graphical session, so its panes have no WAYLAND_DISPLAY"
+    ++ check (
+      localHerdr != null
+      && lib.all (key: !(localHerdr.Unit ? ${key})) [
+        "PartOf"
+        "BindsTo"
+        "Requires"
+        "Requisite"
+      ]
+    ) "the end of the graphical session ends the laptop's herdr server and its panes"
+    ++ check (
+      (units m).herdr-server.Install.WantedBy == [ "default.target" ]
+      && !((units m).herdr-server.Unit ? After)
+    ) "the server's herdr server does not run from boot"
     ++ check (
       localHerdr != null && lib.any (lib.hasPrefix "SHELL=/") localHerdr.Service.Environment
     ) "the laptop's herdr server has no shell for its panes"

@@ -5,7 +5,8 @@
 #
 #   - The main key ($mod+Return) opens herdr's client on huginn, with two
 #     machines in its sidebar: Local, huginn's own herdr server (a user
-#     unit), where what is typed runs on huginn; and muninn, which
+#     unit), where what is typed runs on huginn, with Sway's environment
+#     and clipboard; and muninn, which
 #     ravnix-terminal saved, where what is typed reaches a pane of the one
 #     session of muninn's herdr server.
 #   - A killed TCP connection, an IP change of huginn, and a suspend of
@@ -80,6 +81,17 @@ let
   # On huginn, run in the second key's window: where it runs, and in what.
   localmark = pkgs.writeShellScriptBin "localmark" ''
     printf '%s %s\n' "$(${pkgs.hostname}/bin/hostname)" "$(${pkgs.procps}/bin/ps -o comm= -p "$PPID")" >"$HOME/localmark"
+  '';
+  # On huginn, run in a pane of Local: what the pane inherited of Sway, and
+  # whether the clipboard answers there.
+  envmark = pkgs.writeShellScriptBin "envmark" ''
+    {
+      printf 'WAYLAND_DISPLAY=%s\n' "''${WAYLAND_DISPLAY-}"
+      printf 'SWAYSOCK=%s\n' "''${SWAYSOCK-}"
+      printf 'DISPLAY=%s\n' "''${DISPLAY-}"
+      printf 'clipboard=%s\n' "$(${pkgs.coreutils}/bin/timeout 5 ${pkgs.wl-clipboard}/bin/wl-paste --no-newline 2>&1 | ${pkgs.coreutils}/bin/tr '\n' ' ')"
+    } >"$HOME/envmark.new"
+    ${pkgs.coreutils}/bin/mv "$HOME/envmark.new" "$HOME/envmark"
   '';
   # The link daemon's xdg-open on huginn writes down what it was given.
   xdgOpen = pkgs.writeShellScript "xdg-open" ''
@@ -194,6 +206,7 @@ pkgs.testers.runNixOSTest {
       ];
       environment.systemPackages = [
         localmark
+        envmark
         pkgs.openssh
       ];
       virtualisation = {
@@ -531,7 +544,6 @@ pkgs.testers.runNixOSTest {
           )
 
       with subtest("the main key opens herdr, Local first, a shell on huginn"):
-          as_user(huginn, "systemctl --user is-active herdr-server.service")
           # The layout's own ghostty runs a ravnix-terminal too. Its window
           # can map after the layout's deadline, with the late watch, so the
           # windows and wrappers are counted only once it is placed and its
@@ -570,6 +582,32 @@ pkgs.testers.runNixOSTest {
           # herdr's CLI finds the laptop's own server, and its pane in it.
           local_panes = json.loads(as_user(huginn, "herdr pane list"))["result"]["panes"]
           assert len(local_panes) >= 1, local_panes
+
+      with subtest("a pane of Local has Sway's environment and clipboard"):
+          as_user(huginn, "printf %s local-clipboard | wl-copy")
+
+          def env_answers():
+              focus_main()
+              huginn.send_chars("envmark\n")
+              return as_user(huginn, "test -e ~/envmark", check=False)[0] == 0
+
+          until("envmark to run in the pane", env_answers)
+          pane = dict(line.split("=", 1) for line in as_user(huginn, "cat ~/envmark").splitlines())
+          print("the pane of Local has " + repr(pane))
+          sock = huginn.succeed("ls /run/user/" + uid(huginn) + "/sway-ipc.*.sock | head -n1").strip()
+          assert pane["WAYLAND_DISPLAY"] == "wayland-1", pane
+          assert pane["SWAYSOCK"] == sock, pane
+          assert pane["DISPLAY"].startswith(":"), pane
+          assert pane["clipboard"] == "local-clipboard", pane
+
+      with subtest("one herdr server on huginn, the unit's, although a window opened at the login"):
+          unit = dict(
+              line.split("=", 1)
+              for line in as_user(huginn, "systemctl --user show -p MainPID,ActiveState,NRestarts herdr-server.service").splitlines()
+          )
+          servers = pids("-f 'herdr server$'")
+          assert unit["ActiveState"] == "active" and unit["NRestarts"] == "0", unit
+          assert servers == {unit["MainPID"]}, repr((servers, unit))
 
       with subtest("ravnix-terminal saves muninn, and the window switches to it"):
           until(
