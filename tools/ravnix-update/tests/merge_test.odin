@@ -1,0 +1,356 @@
+// Step 5: the push, the pull request, the wait on the gate and the merge.
+package ravnix_update_tests
+
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:time"
+import ru ".."
+
+OLD_SHA :: "1111111111111111111111111111111111111111"
+NEW_SHA :: "abcdef0123456789abcdef0123456789abcdef01"
+GATE_UNIT :: "ravnix-gate-abcdef012345"
+PR_VIEW :: "gh pr view " + BUMP + " --json number,state,headRefOid --jq \"\\(.number) \\(.state) \\(.headRefOid)\""
+
+// Merge_World is the fake world with the gate's status in time: each look
+// at a commit's status takes the next answer of its list, and the last one
+// stays.
+Merge_World :: struct {
+	w:        ^Fake_World,
+	statuses: map[string][dynamic]string,
+	// status_fails makes every look at a status exit 1.
+	status_fails: bool,
+}
+
+merge_world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
+	m := (^Merge_World)(data)
+	res := world_run(m.w, cmd)
+	if len(cmd.argv) >= 3 && cmd.argv[0] == "gh" && cmd.argv[1] == "api" && strings.has_suffix(cmd.argv[2], "/status") {
+		if m.status_fails {
+			return answer(m.w, 1, "", "HTTP 502: Bad Gateway\n")
+		}
+		path := cmd.argv[2]
+		sha := path[strings.index(path, "/commits/") + len("/commits/"):len(path) - len("/status")]
+		list, ok := &m.statuses[sha]
+		if !ok || len(list) == 0 {
+			return answer(m.w, 0, "", "")
+		}
+		state := list[0]
+		if len(list) > 1 {
+			ordered_remove(list, 0)
+		}
+		return answer(m.w, 0, strings.concatenate({state, "\n"}, m.w.a) if state != "" else "", "")
+	}
+	return res
+}
+
+merge_world_now :: proc(data: rawptr) -> time.Time {return world_now((^Merge_World)(data).w)}
+merge_world_sleep :: proc(data: rawptr, d: time.Duration) {world_sleep((^Merge_World)(data).w, d)}
+merge_world_read_line :: proc(data: rawptr) -> (string, bool) {return world_read_line((^Merge_World)(data).w)}
+merge_world_write :: proc(data: rawptr, s: string) {world_write((^Merge_World)(data).w, s)}
+
+// gate_statuses sets what the gate's status of sha is at each look.
+gate_statuses :: proc(m: ^Merge_World, sha: string, states: ..string) {
+	list := make([dynamic]string, m.w.a)
+	append(&list, ..states)
+	m.statuses[sha] = list
+}
+
+// merge_env is a run on the bump branch whose tip is NEW_SHA, not pushed
+// yet, with no pull request, the remote over HTTPS (no key lines) and a
+// gate of 90 minutes.
+merge_env :: proc(t: ^testing.T) -> (^Env, ^Merge_World) {
+	e := env_make(t)
+	m := new(Merge_World, e.a)
+	m.w = e.w
+	m.statuses = make(map[string][dynamic]string, e.a)
+	e.r.hooks = {data = m, run = merge_world_run, now = merge_world_now, sleep = merge_world_sleep, read_line = merge_world_read_line, write = merge_world_write, is_terminal = world_terminal}
+	e.r.state.step = .Merge
+	e.r.cfg.gate_timeout_minutes = 90
+	answer_at(e.w, RAVNIX, "git rev-parse refs/heads/" + BUMP, 0, NEW_SHA + "\n")
+	answer_at(e.w, RAVNIX, "git remote get-url origin", 0, "https://github.com/o/ravnix.git\n")
+	answer_at(e.w, RAVNIX, PR_VIEW, 1, "", "no pull requests found\n")
+	answer_at(e.w, RAVNIX, "gh pr create --base main --head " + BUMP + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
+	return e, m
+}
+
+// count_with says how many calls hold the text anywhere.
+count_with :: proc(w: ^Fake_World, text: string) -> int {
+	n := 0
+	for c in w.calls {
+		if strings.contains(c, text) {
+			n += 1
+		}
+	}
+	return n
+}
+
+status_call :: proc(sha: string) -> string {
+	return strings.concatenate({"gh api repos/{owner}/{repo}/commits/", sha, "/status"})
+}
+
+minutes_since :: proc(w: ^Fake_World, start: time.Time) -> f64 {
+	return time.duration_minutes(time.diff(start, w.clock))
+}
+
+@(test)
+push_then_pr_then_merge :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, RAVNIX, "git remote get-url origin", 0, "git@github.com:o/ravnix.git\n")
+	e.w.answers["ssh"] = answer(e.w, 255, "", "Control socket connect: No such file or directory\n")
+	append(&e.w.lines, "", "")
+	gate_statuses(m, NEW_SHA, "pending", "success")
+	testing.expect(t, ru.merge(&e.r))
+	out := output(e.w)
+	testing.expect(t, strings.contains(out, "Next: push of the bump branch on github.com, touch the key when it blinks"))
+	testing.expect(t, strings.contains(out, "Next: fetch of the merged main on github.com, touch the key when it blinks"))
+	push := index_of(e.w, RAVNIX, "git push -u origin " + BUMP)
+	view := index_of(e.w, RAVNIX, "gh pr view " + BUMP)
+	create := index_of(e.w, RAVNIX, "gh pr create")
+	status := index_of(e.w, RAVNIX, status_call(NEW_SHA))
+	merge := index_of(e.w, RAVNIX, "gh pr merge 12 --merge --match-head-commit " + NEW_SHA)
+	checkout := index_of(e.w, RAVNIX, "git checkout main")
+	fetch := index_of(e.w, RAVNIX, "git fetch origin")
+	ff := index_of(e.w, RAVNIX, "git merge --ff-only origin/main")
+	local := index_of(e.w, RAVNIX, "git branch -d " + BUMP)
+	remote := index_of(e.w, RAVNIX, "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/" + BUMP)
+	testing.expect(t, push >= 0 && push < view && view < create && create < status && status < merge)
+	testing.expect(t, merge < checkout && checkout < fetch && fetch < ff && ff < local && local < remote)
+	testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+	testing.expect_value(t, count_with(e.w, "gate-run.sh"), 0)
+	testing.expect_value(t, e.r.state.step, ru.Step.Pin)
+	testing.expect_value(t, e.r.state.branch, "")
+	testing.expect_value(t, e.r.state.pr, 0)
+}
+
+@(test)
+reuses_open_pr :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	// A resume: the tip is pushed already and its pull request is open.
+	e.r.state.pushed_sha = NEW_SHA
+	e.r.state.pushed_at = time.to_unix_seconds(e.w.clock)
+	e.r.state.pr = 7
+	answer_at(e.w, RAVNIX, PR_VIEW, 0, "7 OPEN " + NEW_SHA + "\n")
+	gate_statuses(m, NEW_SHA, "success")
+	testing.expect(t, ru.merge(&e.r))
+	testing.expect_value(t, count(e.w, "git push"), 0)
+	testing.expect_value(t, count(e.w, "gh pr create"), 0)
+	testing.expect_value(t, count(e.w, "gh pr merge 7 --merge --match-head-commit " + NEW_SHA), 1)
+}
+
+@(test)
+waits_on_last_pushed_sha :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	// The last run pushed OLD_SHA, whose gate passed; a fix moved the tip.
+	e.r.state.pushed_sha = OLD_SHA
+	e.r.state.pushed_at = time.to_unix_seconds(e.w.clock) - 3600
+	gate_statuses(m, OLD_SHA, "success")
+	gate_statuses(m, NEW_SHA, "pending", "pending", "success")
+	start := e.w.clock
+	testing.expect(t, ru.merge(&e.r))
+	testing.expect_value(t, count(e.w, "git push -u origin " + BUMP), 1)
+	testing.expect_value(t, count(e.w, status_call(OLD_SHA)), 0)
+	testing.expect_value(t, count(e.w, status_call(NEW_SHA)), 3)
+	testing.expect_value(t, minutes_since(e.w, start), 2)
+	testing.expect_value(t, count(e.w, "gh pr merge 12 --merge --match-head-commit " + NEW_SHA), 1)
+	saved, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, saved.step, ru.Step.Pin)
+}
+
+@(test)
+gate_started_by_hand_after_grace :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	os.set_env("RAVNIX_CHECK_JOBS", "3")
+	defer os.unset_env("RAVNIX_CHECK_JOBS")
+	states := make([dynamic]string)
+	for _ in 0 ..< 20 {
+		append(&states, "")
+	}
+	append(&states, "pending", "success")
+	gate_statuses(m, NEW_SHA, ..states[:])
+	testing.expect(t, ru.merge(&e.r))
+	testing.expect_value(t, count_with(e.w, "scripts/gate-run.sh " + NEW_SHA), 1)
+	by_hand := -1
+	for c, i in e.w.calls {
+		if strings.contains(c, "scripts/gate-run.sh") {
+			by_hand = i
+			testing.expect(t, strings.has_prefix(c, "systemd-run --user "))
+			testing.expect(t, strings.contains(c, "--unit " + GATE_UNIT))
+			testing.expect(t, strings.contains(c, "--setenv=RAVNIX_CHECK_JOBS"))
+			testing.expect(t, strings.contains(c, "/src/ravnix/scripts/gate-run.sh " + NEW_SHA))
+		}
+	}
+	// Looks at minutes 0 to 10: the start comes at the eleventh.
+	looks := 0
+	for c, i in e.w.calls {
+		if i < by_hand && strings.has_prefix(c, status_call(NEW_SHA)) {
+			looks += 1
+		}
+	}
+	testing.expect_value(t, looks, 11)
+	testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+}
+
+@(test)
+gate_failure_is_a_stop_with_journal_tail :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	gate_statuses(m, NEW_SHA, "pending", "failure")
+	e.w.answers["journalctl"] = answer(e.w, 0, lines_of(1, 50), "")
+	append(&e.w.lines, "")
+	testing.expect(t, !ru.merge(&e.r))
+	out := output(e.w)
+	testing.expect(t, strings.contains(out, "line 21\n"))
+	testing.expect(t, strings.contains(out, "line 50\n"))
+	testing.expect(t, !strings.contains(out, "line 20\n"))
+	testing.expect(t, strings.contains(out, GATE_UNIT))
+	testing.expect(t, strings.contains(out, "scripts/gate-run.sh " + NEW_SHA))
+	testing.expect_value(t, count(e.w, "journalctl --user -u " + GATE_UNIT), 1)
+	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
+	testing.expect_value(t, count(e.w, "claude"), 1)
+	for c in e.w.calls {
+		if strings.has_prefix(c, "claude ") {
+			testing.expect(t, strings.contains(c, GATE_UNIT))
+		}
+	}
+	saved, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, saved.step, ru.Step.Merge)
+	testing.expect_value(t, saved.pushed_sha, NEW_SHA)
+	testing.expect_value(t, saved.pr, 12)
+}
+
+@(test)
+gate_timeout_is_a_stop :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	gate_statuses(m, NEW_SHA, "pending")
+	append(&e.w.lines, "n")
+	start := e.w.clock
+	testing.expect(t, !ru.merge(&e.r))
+	waited := minutes_since(e.w, start)
+	testing.expect(t, waited >= 90 && waited < 91)
+	testing.expect(t, strings.contains(output(e.w), "90 minutes"))
+	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
+	saved, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, saved.step, ru.Step.Merge)
+}
+
+@(test)
+progress_line_each_minute :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	gate_statuses(m, NEW_SHA, "pending", "pending", "pending", "pending", "pending", "success")
+	start := e.w.clock
+	testing.expect(t, ru.merge(&e.r))
+	testing.expect_value(t, minutes_since(e.w, start), 5)
+	testing.expect_value(t, strings.count(output(e.w), "waiting for ravnix/gate on abcdef012345"), 5)
+}
+
+@(test)
+status_query_failing_is_a_timeout :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	// The status cannot be read at all: that is no sign that no gate runs.
+	m.status_fails = true
+	append(&e.w.lines, "n")
+	start := e.w.clock
+	testing.expect(t, !ru.merge(&e.r))
+	waited := minutes_since(e.w, start)
+	testing.expect(t, waited >= 90 && waited < 91)
+	testing.expect(t, count(e.w, status_call(NEW_SHA)) > 11)
+	testing.expect_value(t, count_with(e.w, "gate-run.sh " + NEW_SHA), 0)
+	testing.expect_value(t, count(e.w, "systemd-run"), 0)
+	testing.expect(t, strings.contains(output(e.w), "90 minutes"))
+	testing.expect(t, strings.contains(output(e.w), "the status cannot be read"))
+	testing.expect(t, !strings.contains(output(e.w), "no status yet"))
+	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
+	saved, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, saved.step, ru.Step.Merge)
+}
+
+// expect_main_brought_up checks a run that only brought main up to a merge
+// GitHub took already: nothing pushed, opened, waited on or merged.
+expect_main_brought_up :: proc(t: ^testing.T, e: ^Env) {
+	testing.expect_value(t, count(e.w, "git push"), 0)
+	testing.expect_value(t, count(e.w, "gh pr create"), 0)
+	testing.expect_value(t, count(e.w, status_call(NEW_SHA)), 0)
+	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
+	testing.expect_value(t, count(e.w, "git checkout main"), 1)
+	testing.expect_value(t, count(e.w, "git fetch origin"), 1)
+	testing.expect_value(t, count(e.w, "git merge --ff-only origin/main"), 1)
+	testing.expect_value(t, count(e.w, "git branch -d " + BUMP), 1)
+	testing.expect_value(t, count(e.w, "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/" + BUMP), 1)
+	testing.expect_value(t, e.r.state.step, ru.Step.Pin)
+	testing.expect_value(t, e.r.state.merged, false)
+	saved, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, saved.step, ru.Step.Pin)
+	testing.expect_value(t, saved.merged, false)
+	testing.expect_value(t, saved.branch, "")
+}
+
+@(test)
+resume_after_merge_brings_main_up :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	gate_statuses(m, NEW_SHA, "success")
+	answer_at(e.w, RAVNIX, "git fetch origin", 1, "", "Connection reset by peer\n")
+	append(&e.w.lines, "n")
+	testing.expect(t, !ru.merge(&e.r))
+	testing.expect_value(t, count(e.w, "gh pr merge 12 --merge --match-head-commit " + NEW_SHA), 1)
+	saved, found, _ := ru.load_state(e.dir)
+	testing.expect(t, found)
+	testing.expect_value(t, saved.step, ru.Step.Merge)
+	testing.expect_value(t, saved.merged, true)
+	testing.expect_value(t, saved.pushed_sha, NEW_SHA)
+
+	// The rerun, from the saved state: GitHub has the merge, so it only
+	// brings main up.
+	answer_at(e.w, RAVNIX, "git fetch origin", 0, "")
+	answer_at(e.w, RAVNIX, PR_VIEW, 0, "12 MERGED " + NEW_SHA + "\n")
+	clear(&e.w.calls)
+	clear(&e.w.dirs)
+	e.r.state = saved
+	testing.expect(t, ru.merge(&e.r))
+	testing.expect_value(t, count(e.w, "gh pr view"), 0)
+	expect_main_brought_up(t, e)
+}
+
+@(test)
+merged_pr_of_the_pushed_tip_is_merged :: proc(t: ^testing.T) {
+	e, _ := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	// The last run merged but stopped before it could save that.
+	e.r.state.pushed_sha = NEW_SHA
+	e.r.state.pushed_at = time.to_unix_seconds(e.w.clock)
+	e.r.state.pr = 12
+	answer_at(e.w, RAVNIX, PR_VIEW, 0, "12 MERGED " + NEW_SHA + "\n")
+	testing.expect(t, ru.merge(&e.r))
+	expect_main_brought_up(t, e)
+}
+
+@(test)
+merged_pr_of_an_older_tip_is_not_this_merge :: proc(t: ^testing.T) {
+	e, m := merge_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	// An earlier bump on the same branch name was merged; this tip is new.
+	answer_at(e.w, RAVNIX, PR_VIEW, 0, "9 MERGED " + OLD_SHA + "\n")
+	gate_statuses(m, NEW_SHA, "success")
+	testing.expect(t, ru.merge(&e.r))
+	testing.expect_value(t, count(e.w, "gh pr create"), 1)
+	testing.expect_value(t, count(e.w, "gh pr merge 12 --merge --match-head-commit " + NEW_SHA), 1)
+}

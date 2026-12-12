@@ -1,0 +1,166 @@
+// How a step runs a program and what a stop does: the command and its whole
+// output go to the log, a failure ends the run with the step named, its
+// last lines and the log's path, and offers to hand the problem to Claude
+// Code.
+package ravnix_update
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+
+ERROR_TAIL :: 30
+
+Runner :: struct {
+	cfg:   Config,
+	hooks: Hooks,
+	state: State,
+	// The state directory, and the log of this run (also in state.log's file).
+	dir:   string,
+	log:   ^strings.Builder,
+}
+
+// log_line adds text to the run's log, in memory and in its file.
+log_line :: proc(r: ^Runner, text: string) {
+	if r.log != nil {
+		strings.write_string(r.log, text)
+	}
+	if r.state.log == "" {
+		return
+	}
+	f, err := os.open(r.state.log, {.Write, .Create, .Append}, {.Read_User, .Write_User})
+	if err != nil {
+		return
+	}
+	_, _ = os.write_string(f, text)
+	_ = os.close(f)
+}
+
+// output_of is what a program printed: its standard output, then its
+// standard error, and why it did not run or finish.
+output_of :: proc(res: Run_Result) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, string(res.stdout))
+	if len(res.stdout) > 0 && res.stdout[len(res.stdout) - 1] != '\n' {
+		strings.write_byte(&b, '\n')
+	}
+	strings.write_string(&b, string(res.stderr))
+	if len(res.stderr) > 0 && res.stderr[len(res.stderr) - 1] != '\n' {
+		strings.write_byte(&b, '\n')
+	}
+	switch {
+	case res.start_error != "":
+		fmt.sbprintfln(&b, "cannot start: %s", res.start_error)
+	case res.timed_out:
+		strings.write_string(&b, "timed out\n")
+	case res.too_much:
+		strings.write_string(&b, "printed too much\n")
+	}
+	return strings.to_string(b)
+}
+
+// tail_lines is the last n lines of text.
+tail_lines :: proc(all: string, n: int) -> string {
+	text := strings.trim_right(all, "\n")
+	idx := len(text)
+	for _ in 0 ..< n {
+		i := strings.last_index_byte(text[:idx], '\n')
+		if i < 0 {
+			return text
+		}
+		idx = i
+	}
+	return text[idx + 1:]
+}
+
+// step_run runs cmd for the step, logging it and everything it printed. ok
+// is false when it failed: a non-zero exit, no start, a timeout.
+step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bool) {
+	log_line(r, fmt.tprintf("$ %s  (%s, in %s)\n", strings.join(cmd.argv, " ", context.temp_allocator), what, cmd.dir if cmd.dir != "" else "."))
+	res = hrun(r.hooks, cmd)
+	log_line(r, output_of(res))
+	log_line(r, fmt.tprintf("-> exit %d\n", res.exit_code))
+	ok = res.exit_code == 0 && res.start_error == "" && !res.timed_out && !res.too_much
+	return
+}
+
+// take_back restores files in dir to their last commit, in the index and
+// the worktree, so what the tool wrote there does not block the resume. It
+// is for files the tool itself wrote in this run, never for one found
+// changed, which may be somebody's work. One at a time: a file that has no
+// commit yet must not keep the others. It returns what to add to the stop's
+// text, "" when all went well.
+take_back :: proc(r: ^Runner, dir: string, files: ..string) -> string {
+	left := make([dynamic]string, context.temp_allocator)
+	for file in files {
+		if _, ok := step_run(r, "take back what was written", git(dir, "restore", "--staged", "--worktree", "--source=HEAD", "--", file)); !ok {
+			append(&left, file)
+		}
+	}
+	if len(left) == 0 {
+		return ""
+	}
+	return fmt.tprintf("; cannot take back %s in %s, restore it before the next run", and_list(left[:]), dir)
+}
+
+// stop_taking_back is stop for a step that has written files in dir and not
+// committed them: they are taken back first, before Claude is offered.
+stop_taking_back :: proc(r: ^Runner, step: Step, what: string, res: Run_Result, dir: string, files: ..string) -> int {
+	return stop(r, step, strings.concatenate({what, take_back(r, dir, ..files)}, context.temp_allocator), res)
+}
+
+// claude_prompt is the hand-off: what failed, where both checkouts are, and
+// where a fix goes. Until the merge a fix in ravnix belongs on the bump
+// branch; without one, or once it is merged, only the private flake can
+// still take a fix, since ravnix's main is reached through the gate alone.
+claude_prompt :: proc(r: ^Runner, step: Step, what: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	open := r.state.branch != "" && !r.state.merged
+	fmt.sbprintf(&b, "ravnix-update stopped at step %v (%s)%s. ", step, what, fmt.tprintf(" on branch %s", r.state.branch) if open else "")
+	fmt.sbprintf(&b, "Read the log %s, find the cause and fix it. ", r.state.log)
+	fmt.sbprintf(&b, "You are in the ravnix checkout %s; the private checkout %s is added. ", r.cfg.ravnix_checkout, r.cfg.private_checkout)
+	if open {
+		fmt.sbprintf(&b, "A fix in ravnix goes on the branch %s, a fix in the private flake goes on its main; commit it there. ", r.state.branch)
+	} else {
+		strings.write_string(&b, "There is no open bump branch: commit the fix on the main of the private flake; ravnix's main takes no commit. ")
+	}
+	strings.write_string(&b, "Then I run ravnix-update again to resume.")
+	return strings.to_string(b)
+}
+
+// stop ends the run at step: it says what failed, saves the state and
+// offers Claude Code. The status is 1. A refusal of preflight leaves the
+// state at the step it had: that is where a resume stands, and it must be
+// on disk before the question, at which the tool may be killed.
+stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
+	if step != .Preflight {
+		r.state.step = step
+	}
+	if !save_state(r.dir, r.state) {
+		hwrite(r.hooks, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
+	}
+	hwrite(r.hooks, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, what, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
+	hwrite(r.hooks, "Start Claude Code to fix this? [Y/n] ")
+	answer, got := hread_line(r.hooks)
+	if got {
+		a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
+		if a == "" || a == "y" || a == "yes" {
+			interactive(r.hooks, {argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, what)}, dir = r.cfg.ravnix_checkout})
+		}
+	}
+	return EXIT_STOP
+}
+
+// interactive runs cmd on the user's terminal. Under test it is the run
+// hook, as everything else.
+interactive :: proc(h: Hooks, cmd: Cmd) -> int {
+	if h.run != nil {
+		return h.run(h.data, cmd).exit_code
+	}
+	p, err := os.process_start({command = cmd.argv, working_dir = cmd.dir, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
+	if err != nil {
+		hwrite(h, fmt.tprintf("ravnix-update: cannot start %s: %s\n", cmd.argv[0], os.error_string(err)))
+		return 127
+	}
+	state, _ := os.process_wait(p)
+	return state.exit_code
+}

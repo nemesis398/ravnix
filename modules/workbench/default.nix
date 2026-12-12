@@ -32,6 +32,7 @@ in
     ./matrix.nix
     ./nextcloud-sync.nix
     ./remote-control.nix
+    ./update.nix
     ./ssh-agent.nix
   ];
 

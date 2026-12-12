@@ -70,6 +70,8 @@ in
     # The Claude Code update, whose laptop end follows the lock the server
     # pushes (the module says how).
     (import ../../modules/workbench/claude-update.nix { inherit self; })
+    # ravnix-update, the one-command update of the hosts, run from the laptop.
+    ../../modules/workbench/update.nix
   ];
 
   ravnix.shape = "laptop";
