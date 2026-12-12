@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import "core:sys/linux"
 import "core:time"
 
 // run is the whole run with the state in $XDG_STATE_HOME/ravnix/update.
@@ -28,7 +29,12 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		}
 		return status
 	}
-	defer os.close(lock)
+	// Unlocked by name: a program started meanwhile may still hold a copy of
+	// the file, and closing ours alone would leave the lock with it.
+	defer {
+		_ = linux.flock(linux.Fd(os.fd(lock)), {.UN})
+		_ = os.close(lock)
+	}
 	st, found, err := load_state(dir)
 	if err != "" {
 		hwrite(hooks, fmt.tprintf("ravnix-update: %s; move it away to start over\n", err))

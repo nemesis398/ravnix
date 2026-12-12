@@ -27,6 +27,9 @@ Fake_World :: struct {
 	lines:   [dynamic]string,
 	out:     [dynamic]string,
 	clock:   time.Time,
+	// Set: git is real, and the programs around it act on its repositories
+	// (git_world.odin).
+	git:     ^Git_World,
 }
 
 fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
@@ -54,6 +57,9 @@ world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
 	append(&w.calls, line)
 	append(&w.dirs, strings.clone(cmd.dir, w.a))
 	append(&w.trace, strings.concatenate({"$ ", line}, w.a))
+	if w.git != nil {
+		return git_world_run(w, cmd, line)
+	}
 	keys := [2]string{strings.concatenate({cmd.dir, ": ", line}, w.a), line}
 	for key in keys {
 		if list, ok := &w.seqs[key]; ok && len(list) > 0 {
