@@ -32,14 +32,11 @@
 #                              this entry; all of them do nothing while the
 #                              menu is off.
 #
-# The pinentry. bwm asks for the master password, the 2FA code and the client
-# secret through the program named by `pinentry`, which it starts without a
-# terminal. ravnix ships no pinentry for the desktop: ravnix.rbw.pinentry is the
-# curses one, on purpose (a terminal prompt, behind rbw's guard), and the guard
-# refuses everything else. So this is pinentry-qt, a Qt 6 program that runs on
-# Wayland and follows the qt6ct palette the theme module sets, not the GNOME
-# one (pinentry-gnome3, a GTK dialog behind gcr). Without a pinentry bwm would
-# ask in fuzzel, which shows what is typed.
+# The questions. bwm asks for the master password, the 2FA code and the client
+# secret in fuzzel, because config.ini names no `pinentry` (with one, bwm asks
+# there instead, in a window of its own). The package's patch of bwm gives each
+# question its prompt and hides the master password and the client secret as
+# they are typed; the 2FA code stays readable, as bwm asks for it.
 #
 # The clipboard. A copy carries `x-kde-passwordManagerHint=secret`
 # (`wl-copy --sensitive`, from the package's own `wl-copy`), which makes
@@ -53,8 +50,6 @@
 # wl-copy --sensitive.
 #
 # --- Style exceptions (docs/style.md, rule 9) ---------------------------------
-#   pinentry-qt       a Qt dialog in Fusion style with the qt6ct palette: it has
-#                     rounded buttons and a frame the palette does not square.
 #   fuzzel            no exception: the menu is the launcher's, in the theme. bwm
 #                     knows fuzzel only through the package's patch of menu.py
 #                     (packages/bitwarden-menu): it gives every question its prompt
@@ -65,7 +60,6 @@
 #     The `bw` CLI that bwm drives is the thing to try for them.
 #   - Nothing here ran against a server (no network login in the build); the
 #     first run on huginn is the test of the login with the 2FA type.
-#   - The popup of pinentry-qt was not seen on screen (Task 3.7).
 {
   config,
   lib,
@@ -122,7 +116,6 @@ in
                   {
                     dmenu = {
                       dmenu_command = fuzzelCommand;
-                      pinentry = lib.getExe' pkgs.pinentry-qt "pinentry-qt";
                     };
                     vault = {
                       server_1 = cfg.server;

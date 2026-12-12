@@ -8,8 +8,8 @@
 #     assertion, whatever the personal values are (the template sets them);
 #   - on with the three personal values: the wrapped `bwm` is installed, its
 #     config.ini is written with every key and parses (Python's configparser,
-#     which is what bwm reads it with), the pinentry is a graphical one that
-#     exists, and the launcher is a valid .desktop file that starts `bwm`;
+#     which is what bwm reads it with), it has no pinentry key (bwm then asks in
+#     fuzzel, hiding the master password), and the launcher is a valid .desktop file that starts `bwm`;
 #   - on without a value: one failed assertion per missing value, naming the
 #     option and saying what to do, and none for the values that are set;
 #   - the values are typed: one that would break the INI file or bwm's
@@ -224,11 +224,6 @@ let
     };
   };
   package = bwmOf on;
-  pinentryPath =
-    let
-      m = builtins.match ".*pinentry = ([^\n]*).*" (iniOf on).text;
-    in
-    if m == null then "" else builtins.head m;
 in
 pkgs.runCommand "desktop-bitwarden-menu"
   {
@@ -237,7 +232,7 @@ pkgs.runCommand "desktop-bitwarden-menu"
       pkgs.desktop-file-utils
       pkgs.gnugrep
     ];
-    inherit ini expected pinentryPath;
+    inherit ini expected;
     package = if package == null then "/nonexistent" else package;
     failures = lib.concatMapStrings (f: "${f}\n") failures;
     passAsFile = [ "failures" ];
@@ -266,10 +261,10 @@ pkgs.runCommand "desktop-bitwarden-menu"
             got = conf.get(section, key, fallback=None)
             if got != want:
                 problems.append("[%s] %s = %r, want %r" % (section, key, got, want))
-    # The pinentry is a program: one path, no arguments (bwm runs it without a shell).
-    pin = conf.get("dmenu", "pinentry", fallback="")
-    if not pin.startswith("/nix/store/") or " " in pin:
-        problems.append("[dmenu] pinentry = %r is not one store path" % pin)
+    # No pinentry: with one set bwm asks there, not in fuzzel, and the
+    # master password is not hidden by the launcher's prompt.
+    if conf.has_option("dmenu", "pinentry"):
+        problems.append("[dmenu] pinentry = %r is set" % conf.get("dmenu", "pinentry"))
     if conf.getint("vault", "session_timeout_min", fallback=0) != 360:
         problems.append("session_timeout_min is not an integer of 360")
     # No hide_folders: Bitwarden has no folder of deleted items to hide (they
@@ -280,13 +275,6 @@ pkgs.runCommand "desktop-bitwarden-menu"
         print("  " + p)
     sys.exit(1 if problems else 0)
     PY
-
-    # The pinentry exists and is a graphical one: bwm runs it with no terminal.
-    [ -x "$pinentryPath" ] || fail "the pinentry $pinentryPath is not an executable"
-    case "$pinentryPath" in
-      */pinentry-qt) ;;
-      *) fail "the pinentry is $pinentryPath, not pinentry-qt: a curses or tty one has no terminal to draw on when bwm starts it from the launcher" ;;
-    esac
 
     # The launcher: valid, and it starts the wrapped binary by name.
     d="$package/share/applications/bitwarden-menu.desktop"
