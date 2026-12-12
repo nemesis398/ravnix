@@ -101,10 +101,10 @@ push_ahead :: proc(r: ^Runner, remote: string) -> bool {
 		return false
 	}
 	if ahead == 0 {
-		hwrite(r.hooks, "ravnix-update: the private flake already pins this ravnix; nothing to push\n")
+		say(r, "ravnix-update: the private flake already pins this ravnix; nothing to push\n")
 		return true
 	}
-	hwrite(r.hooks, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, building and pushing them\n", ahead))
+	say(r, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, building and pushing them\n", ahead))
 	if failed, bres := build_private_hosts(r); failed != "" {
 		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres)
 		return false

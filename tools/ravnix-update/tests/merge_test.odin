@@ -48,6 +48,7 @@ merge_world_now :: proc(data: rawptr) -> time.Time {return world_now((^Merge_Wor
 merge_world_sleep :: proc(data: rawptr, d: time.Duration) {world_sleep((^Merge_World)(data).w, d)}
 merge_world_read_line :: proc(data: rawptr) -> (string, bool) {return world_read_line((^Merge_World)(data).w)}
 merge_world_write :: proc(data: rawptr, s: string) {world_write((^Merge_World)(data).w, s)}
+merge_world_columns :: proc(data: rawptr) -> int {return world_columns((^Merge_World)(data).w)}
 
 // gate_statuses sets what the gate's status of sha is at each look.
 gate_statuses :: proc(m: ^Merge_World, sha: string, states: ..string) {
@@ -64,7 +65,7 @@ merge_env :: proc(t: ^testing.T) -> (^Env, ^Merge_World) {
 	m := new(Merge_World, e.a)
 	m.w = e.w
 	m.statuses = make(map[string][dynamic]string, e.a)
-	e.r.hooks = {data = m, run = merge_world_run, now = merge_world_now, sleep = merge_world_sleep, read_line = merge_world_read_line, write = merge_world_write, is_terminal = world_terminal}
+	e.r.hooks = {data = m, run = merge_world_run, now = merge_world_now, sleep = merge_world_sleep, read_line = merge_world_read_line, write = merge_world_write, is_terminal = world_terminal, columns = merge_world_columns}
 	e.r.state.step = .Merge
 	e.r.cfg.gate_timeout_minutes = 90
 	answer_at(e.w, RAVNIX, "git rev-parse refs/heads/" + BUMP, 0, NEW_SHA + "\n")
@@ -270,7 +271,8 @@ status_query_failing_is_a_timeout :: proc(t: ^testing.T) {
 	waited := minutes_since(e.w, start)
 	testing.expect(t, waited >= 90 && waited < 91)
 	testing.expect(t, count(e.w, status_call(NEW_SHA)) > 11)
-	testing.expect_value(t, count_with(e.w, "gate-run.sh " + NEW_SHA), 0)
+	// The stop's notification names the script; nothing runs it.
+	testing.expect_value(t, count_with(e.w, RAVNIX + "/scripts/gate-run.sh " + NEW_SHA), 0)
 	testing.expect_value(t, count(e.w, "systemd-run"), 0)
 	testing.expect(t, strings.contains(output(e.w), "90 minutes"))
 	testing.expect(t, strings.contains(output(e.w), "the status cannot be read"))

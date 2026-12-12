@@ -65,7 +65,7 @@ bump :: proc(r: ^Runner) -> bool {
 		return false
 	}
 	if string(main_res.stdout) == string(new_res.stdout) && own == 0 {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: nothing new in %s; the private flake is pinned next\n", strings.join(r.cfg.inputs, " ", context.temp_allocator)))
+		say(r, fmt.tprintf("ravnix-update: nothing new in %s; the private flake is pinned next\n", strings.join(r.cfg.inputs, " ", context.temp_allocator)))
 		if res, cok := step_run(r, "back to main", git(dir, "checkout", "main")); !cok {
 			stop(r, .Bump, "cannot go back to main", res)
 			return false
@@ -74,12 +74,12 @@ bump :: proc(r: ^Runner) -> bool {
 		r.state.step = .Pin
 		// An empty branch left behind is untidy, not wrong.
 		if _, dok := step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !dok {
-			hwrite(r.hooks, fmt.tprintf("ravnix-update: the empty branch %s stays in %s; delete it by hand\n", branch, dir))
+			say(r, fmt.tprintf("ravnix-update: the empty branch %s stays in %s; delete it by hand\n", branch, dir))
 		}
 		return true
 	}
 	if string(old_res.stdout) == string(new_res.stdout) {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: no newer lock to commit; going on with the commits of %s\n", branch))
+		say(r, fmt.tprintf("ravnix-update: no newer lock to commit; going on with the commits of %s\n", branch))
 		return true
 	}
 	changes, derr := lock_diff(old_res.stdout, new_res.stdout)

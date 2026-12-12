@@ -49,10 +49,12 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		state = st,
 		dir   = dir,
 		log   = &log,
+		// The start counts as an answer: whoever started it still looks.
+		progress = {last_answer = hnow(hooks)},
 	}
 	if fresh && found {
-		if !ask_yes(hooks, fresh_question(st)) {
-			hwrite(hooks, "ravnix-update: nothing changed; run it without --fresh to resume\n")
+		if !ask_yes(&r, fresh_question(st), "answer whether to start over") {
+			say(&r, "ravnix-update: nothing changed; run it without --fresh to resume\n")
 			return EXIT_OK
 		}
 		r.state.log = log_path(&r)
@@ -67,7 +69,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	}
 	r.state.log = log_path(&r)
 	if resuming {
-		hwrite(hooks, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
+		say(&r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
 	}
 	if !preflight(&r, resuming) {
 		return EXIT_STOP
@@ -95,7 +97,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 			if ok {
 				text := summary_text(s)
 				r.state.summary = strings.clone(text)
-				hwrite(hooks, text)
+				say(&r, text)
 			}
 		case .Merge:
 			ok = merge(&r)
@@ -106,7 +108,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 				return EXIT_STOP
 			}
 			if !clear_state(dir) {
-				hwrite(hooks, fmt.tprintf("ravnix-update: done, but cannot remove the state in %s; remove it before the next run\n", dir))
+				say(&r, fmt.tprintf("ravnix-update: done, but cannot remove the state in %s; remove it before the next run\n", dir))
 			}
 			return EXIT_OK
 		}
@@ -139,10 +141,10 @@ fresh_question :: proc(st: State) -> string {
 	return fmt.tprintf("Throw away the state of the last run (at %v), and start over? [y/N] ", st.step)
 }
 
-// ask_yes asks question; only y or yes is a yes.
-ask_yes :: proc(h: Hooks, question: string) -> bool {
-	hwrite(h, question)
-	answer, got := hread_line(h)
+// ask_yes asks question, with note in its notification; only y or yes is a
+// yes.
+ask_yes :: proc(r: ^Runner, question, note: string) -> bool {
+	answer, got := prompt(r, question, note)
 	a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
 	return got && (a == "y" || a == "yes")
 }
@@ -165,12 +167,12 @@ drop_last_run :: proc(r: ^Runner) -> bool {
 		if r.state.pushed_sha != "" {
 			ref := strings.concatenate({"repos/{owner}/{repo}/git/refs/heads/", branch}, context.temp_allocator)
 			if _, ok := step_run(r, "drop the old remote bump branch", gh(dir, "api", "-X", "DELETE", ref)); !ok {
-				hwrite(r.hooks, fmt.tprintf("ravnix-update: the branch %s stays on GitHub; delete it by hand\n", branch))
+				say(r, fmt.tprintf("ravnix-update: the branch %s stays on GitHub; delete it by hand\n", branch))
 			}
 		}
 	}
 	if !clear_state(r.dir) {
-		hwrite(r.hooks, fmt.tprintf("ravnix-update: cannot remove the state in %s\n", r.dir))
+		say(r, fmt.tprintf("ravnix-update: cannot remove the state in %s\n", r.dir))
 		return false
 	}
 	return true
@@ -182,14 +184,14 @@ drop_last_run :: proc(r: ^Runner) -> bool {
 // resume asks again. The status is the exit status.
 ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
 	if summary != "" {
-		hwrite(r.hooks, summary)
+		say(r, summary)
 	}
-	if !ask_yes(r.hooks, "Update the systems now? [y/N] ") {
-		hwrite(r.hooks, "ravnix-update: the systems stay as they are\n")
+	if !ask_yes(r, "Update the systems now? [y/N] ", "the update is ready, answer whether to switch the systems now") {
+		say(r, "ravnix-update: the systems stay as they are\n")
 		return EXIT_OK
 	}
 	if len(r.cfg.apply_commands) == 0 {
-		hwrite(r.hooks, "ravnix-update: no apply commands are configured (ravnix.update.applyCommands)\n")
+		say(r, "ravnix-update: no apply commands are configured (ravnix.update.applyCommands)\n")
 		return EXIT_OK
 	}
 	for command, i in r.cfg.apply_commands {
@@ -199,8 +201,7 @@ ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
 		}
 		// The command asks on the terminal (sudo, a passphrase, a PIN) and
 		// may need a touch; the line comes before each of them.
-		hwrite(r.hooks, fmt.tprintf("Next: %s (it may ask for a password or a PIN first) on this machine, touch the key when it blinks ", command))
-		_, _ = hread_line(r.hooks)
+		_, _ = prompt(r, fmt.tprintf("Next: %s (it may ask for a password or a PIN first) on this machine, touch the key when it blinks ", command), key_note(command))
 		log_line(r, fmt.tprintf("$ %s  (apply, on the terminal)\n", command))
 		code := interactive(r.hooks, {argv = argv})
 		log_line(r, fmt.tprintf("-> exit %d\n", code))

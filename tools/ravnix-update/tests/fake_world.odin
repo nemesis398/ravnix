@@ -13,6 +13,8 @@ Fake_World :: struct {
 	a:       runtime.Allocator,
 	calls:   [dynamic]string,
 	dirs:    [dynamic]string,
+	// The timeout of each call, beside calls.
+	timeouts: [dynamic]time.Duration,
 	// What each program answers, by argv[0]; no entry is success with no output.
 	answers: map[string]ru.Run_Result,
 	// What one command answers, by "<dir>: <argv>" or by "<argv>" alone;
@@ -27,6 +29,12 @@ Fake_World :: struct {
 	lines:   [dynamic]string,
 	out:     [dynamic]string,
 	clock:   time.Time,
+	// The terminal's width; 0 is no terminal.
+	columns: int,
+	// How often each command that has a tick ticks, a second apart.
+	ticks:   int,
+	// How long each command takes besides.
+	run_time: time.Duration,
 	// Set: git is real, and the programs around it act on its repositories
 	// (git_world.odin).
 	git:     ^Git_World,
@@ -37,6 +45,7 @@ fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
 	w.a = a
 	w.calls = make([dynamic]string, a)
 	w.dirs = make([dynamic]string, a)
+	w.timeouts = make([dynamic]time.Duration, a)
 	w.answers = make(map[string]ru.Run_Result, a)
 	w.exact = make(map[string]ru.Run_Result, a)
 	w.seqs = make(map[string][dynamic]ru.Run_Result, a)
@@ -48,7 +57,7 @@ fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
 }
 
 world_hooks :: proc(w: ^Fake_World) -> ru.Hooks {
-	return {data = w, run = world_run, now = world_now, sleep = world_sleep, read_line = world_read_line, write = world_write, is_terminal = world_terminal}
+	return {data = w, run = world_run, now = world_now, sleep = world_sleep, read_line = world_read_line, write = world_write, is_terminal = world_terminal, columns = world_columns}
 }
 
 world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
@@ -56,7 +65,15 @@ world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
 	line := strings.join(cmd.argv, " ", w.a)
 	append(&w.calls, line)
 	append(&w.dirs, strings.clone(cmd.dir, w.a))
+	append(&w.timeouts, cmd.timeout)
 	append(&w.trace, strings.concatenate({"$ ", line}, w.a))
+	w.clock = time.time_add(w.clock, w.run_time)
+	if cmd.tick != nil {
+		for _ in 0 ..< w.ticks {
+			w.clock = time.time_add(w.clock, time.Second)
+			cmd.tick(cmd.tick_data)
+		}
+	}
 	if w.git != nil {
 		return git_world_run(w, cmd, line)
 	}
@@ -143,6 +160,10 @@ world_write :: proc(data: rawptr, s: string) {
 
 world_terminal :: proc(data: rawptr) -> bool {
 	return true
+}
+
+world_columns :: proc(data: rawptr) -> int {
+	return (^Fake_World)(data).columns
 }
 
 // output is everything written so far.

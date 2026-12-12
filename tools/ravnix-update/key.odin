@@ -78,6 +78,10 @@ key_line :: proc(r: ^Runner, what, remote_url: string) {
 	if _, held := step_run(r, "check the SSH master", {argv = argv[:]}); held {
 		return
 	}
-	hwrite(r.hooks, fmt.tprintf("Next: %s on %s, touch the key when it blinks ", what, host))
-	_, _ = hread_line(r.hooks)
+	_, _ = prompt(r, fmt.tprintf("Next: %s on %s, touch the key when it blinks ", what, host), key_note(what))
+}
+
+// key_note is the notification of a key line.
+key_note :: proc(what: string) -> string {
+	return fmt.tprintf("%s, press Enter, then touch the key", what)
 }

@@ -39,6 +39,7 @@ env_make :: proc(t: ^testing.T) -> ^Env {
 		state = {step = .Bump, branch = "chore/bump-inputs-2026-12-11", log = filepath.join({e.dir, "run.log"}, e.a) or_else ""},
 		dir   = e.dir,
 		log   = &e.log,
+		progress = {last_answer = e.w.clock},
 	}
 	return e
 }

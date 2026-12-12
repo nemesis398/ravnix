@@ -20,13 +20,16 @@ DEFAULT_TIMEOUT :: 3 * time.Hour
 Run_Result :: Child_Result
 
 // One command: its words, where it runs, what it adds to the environment
-// (NAME=VALUE), what it reads on standard input.
+// (NAME=VALUE), what it reads on standard input, and what is called about
+// once a second while it runs (nil: nothing).
 Cmd :: struct {
-	argv:    []string,
-	dir:     string,
-	env:     []string,
-	input:   []byte,
-	timeout: time.Duration,
+	argv:      []string,
+	dir:       string,
+	env:       []string,
+	input:     []byte,
+	timeout:   time.Duration,
+	tick:      proc(data: rawptr),
+	tick_data: rawptr,
 }
 
 // The seams of the tests. A nil field is the real thing.
@@ -38,6 +41,8 @@ Hooks :: struct {
 	read_line:   proc(data: rawptr) -> (string, bool),
 	write:       proc(data: rawptr, s: string),
 	is_terminal: proc(data: rawptr) -> bool,
+	// The width of the terminal on standard output, 0 for none (hcolumns).
+	columns:     proc(data: rawptr) -> int,
 }
 
 hrun :: proc(h: Hooks, cmd: Cmd) -> Run_Result {
@@ -61,7 +66,7 @@ hrun :: proc(h: Hooks, cmd: Cmd) -> Run_Result {
 		env = merged[:]
 	}
 	timeout := cmd.timeout if cmd.timeout > 0 else DEFAULT_TIMEOUT
-	res := run_child(cmd.argv, cmd.input, timeout, MAX_OUTPUT, context.allocator, cmd.dir, env)
+	res := run_child(cmd.argv, cmd.input, timeout, MAX_OUTPUT, context.allocator, cmd.dir, env, cmd.tick, cmd.tick_data)
 	if res.start_error != "" {
 		res.start_error = fmt.aprintf("%s: %s", cmd.argv[0], res.start_error)
 	}
