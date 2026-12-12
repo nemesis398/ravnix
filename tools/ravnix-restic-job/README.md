@@ -31,8 +31,12 @@ copies, forgets, writes and reports nothing.
 | `internxt_remote` | the rclone remote of the Internxt repository, as `REMOTE:PATH` |
 | `retention` | the path of `ravnix-retention`, or its name on the `PATH` |
 | `stale_hours` | how old a host's newest snapshot may be, 1 to 8760; 48 when left out |
+| `min_free_gib` | the free space in GiB Internxt must keep, 0 to 1048576; below it no host runs. Left out or 0: no limit |
+| `warn_free_gib` | the free space in GiB below which the run reports a warning, 0 to 1048576. Left out or 0: none. Below `min_free_gib` and not 0 is refused |
 
-Every key but `stale_hours` is required, and the strings must not be empty.
+Every key but `stale_hours`, `min_free_gib` and `warn_free_gib` is required,
+and the strings must not be empty. The two limits are whole numbers (a
+string, a fraction or a negative number is refused, naming the key).
 A host name is letters, digits, `.`, `-` and `_`, not starting with `.` or
 `-`, at most 253 bytes: it names a file and a directory and goes into
 restic's arguments. The name `internxt` is refused, since its password file
@@ -57,8 +61,8 @@ The environment:
 | Exit | Means |
 | --- | --- |
 | 0 | every host is fine, or the config names no host |
-| 1 | a host failed or is stale, or Internxt could not be reached |
-| 2 | bad usage, a config that cannot be read or is wrong, or a check before any host: the host name `internxt`, a name twice in `hosts`, a host that is one of `estate_names`, another run holding the lock, a missing `state_dir`, `restic`, `rclone`, `retention` or `internxt.pass` |
+| 1 | a host failed or is stale, Internxt could not be reached, or its free space is below `min_free_gib` or cannot be read (a free space below `warn_free_gib` alone does not change the exit) |
+| 2 | bad usage, a config that cannot be read or is wrong (also a limit that is not a whole number from 0 to 1048576, and a `warn_free_gib` below `min_free_gib`), or a check before any host: the host name `internxt`, a name twice in `hosts`, a host that is one of `estate_names`, another run holding the lock, a missing `state_dir`, `restic`, `rclone`, `retention` or `internxt.pass` |
 
 ## The order of a run
 
@@ -67,6 +71,10 @@ host named twice, a host
 that is one of the estate's names, or a lock another run holds (`flock` on
 `state_dir/lock`, held until the job ends). A config with no hosts ends
 there with exit 0, starting nothing.
+
+Then, when `min_free_gib` or `warn_free_gib` is set (see "The free space"),
+the free-space guard runs `rclone about REMOTE: --json` and waits for it to
+end, before rclone serve starts, since both may write `rclone.conf`.
 
 Then it starts `rclone serve restic --addr unix://SOCK` for
 `internxt_remote`, with the socket and rclone's log in a private directory
@@ -125,6 +133,33 @@ s later.
 `check` runs steps 1 to 3 and 6 and the staleness, and nothing else: it
 removes no lock either.
 
+## The free space
+
+Internxt must keep room, and a job that writes there asks first. With
+`min_free_gib` or `warn_free_gib` set, `run` and `check` run `rclone about
+REMOTE: --json` before rclone serve, with `REMOTE` the part of
+`internxt_remote` before the first colon, under the short timeout (30
+minutes), and no retry. It must have ended before `rclone serve restic`
+starts. Without the keys, or with both 0, rclone is not asked. The compare is
+in bytes, on `free`, with a GiB of 2^30 bytes:
+
+- **Below `min_free_gib`**, or no answer: no restic and no rclone serve runs.
+  Every host is reported as `internxt below N GiB free` (N is the minimum),
+  the exit is 1 and the push is `down`. The log says how much was free.
+- **`about` fails**, prints no JSON, prints JSON without a whole number
+  `free` of 0 or more, prints more than 1 MiB, or takes longer than the
+  timeout (it is interrupted): the same, with `internxt free space
+  unreadable` and rclone's own words in the log.
+- **A stop signal** during `about`: nothing runs, the hosts are `not run
+  (stopped)`, as for any stop.
+- **Below `warn_free_gib`** (and not below the minimum): the hosts run as
+  usual, the log has a warning, and the report gets one more item, last,
+  `internxt low: N GiB free` (N rounded down), pushed as `down`. The exit is
+  what the hosts make it.
+- Exactly on a limit is not below it.
+
+`check` reports the same items on standard output and pushes nothing.
+
 ## Stopping
 
 SIGTERM or SIGINT (a `docker stop`, which the image's entrypoint passes on
@@ -180,7 +215,8 @@ leaves the old ledger or the new one, never half of one.
 After a `run`, when `secrets_dir/kuma-push-url` exists, the job calls the
 URL with `status=up` (every host fine) or `status=down`, and `msg`, one
 item per host joined by `, `: `huginn ok`, `muninn stale 52h`, `alpha copy
-failed`, `bravo no snapshot`. The message is URL-encoded. The URL reaches
+failed`, `bravo no snapshot`, then `internxt low: 212 GiB free` when the free
+space is below `warn_free_gib`, which makes the push `down` with every host ok. The message is URL-encoded. The URL reaches
 `curl` on its standard input (`--config -`), never in an argument, since
 its path is the monitor's secret. A push that fails, a URL with a query or
 a blank, and a missing `curl` are warnings; the exit stays what the hosts
@@ -190,7 +226,7 @@ error, one per failure.
 
 ## Tests
 
-`nix build .#checks.x86_64-linux.ravnix-restic-job-tests` runs 43 tests
+`nix build .#checks.x86_64-linux.ravnix-restic-job-tests` runs 55 tests
 against fake `restic`, `rclone`, `curl` and `ravnix-retention` programs on the `PATH` that
 record their arguments and answer from fixtures (`tests/fakes.odin`). The
 fake `restic` refuses a password file other than the repository's own, and

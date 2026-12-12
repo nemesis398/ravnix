@@ -138,6 +138,7 @@ let
       launcherNames full != [
         "webapp-apple-music.desktop"
         "webapp-claude.desktop"
+        "webapp-element.desktop"
         "webapp-mealie.desktop"
         "webapp-nextcloud.desktop"
         "webapp-openwebui.desktop"
@@ -149,9 +150,10 @@ let
           launcherNames bare != [
             "webapp-apple-music.desktop"
             "webapp-claude.desktop"
+            "webapp-element.desktop"
           ]
         )
-        "a host that names none has the launchers ${toString (launcherNames bare)}; only Claude and Apple Music have public addresses";
+        "a host that names none has the launchers ${toString (launcherNames bare)}; only Claude, Element and Apple Music have public addresses";
 
   # An address that would need an escape in the Exec line is refused when the
   # option is read, and so is one that is no http(s) URL.
@@ -180,6 +182,11 @@ let
       url = "https://claude.ai/new";
       name = "Claude";
       keywords = "claude;anthropic;ai;ki;chat;assistant";
+    };
+    webapp-element = {
+      url = "https://app.element.io/";
+      name = "Element";
+      keywords = "element;matrix;chat;nachrichten";
     };
     webapp-apple-music = {
       url = "https://music.apple.com/";

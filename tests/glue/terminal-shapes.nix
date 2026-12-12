@@ -95,6 +95,7 @@ let
   localHerdr = (units h).herdr-server or null;
   connectionText = lib.concatMapStrings text (homeNamed "ravnix-connection" h);
   terminalText = lib.concatMapStrings text (homeNamed "ravnix-terminal" h);
+  mailText = lib.concatMapStrings text (homeNamed "ravnix-mail" h);
   ghostty = (hm h).programs.ghostty.settings;
   herdrLaptop = (hm h).programs.herdr.settings;
   herdrServer = (hm m).programs.herdr.settings;
@@ -110,6 +111,18 @@ let
       infix "/bin/ravnix-terminal" h.ravnix.desktop.terminal.main
       && lib.hasPrefix "ghostty -e " h.ravnix.desktop.terminal.main
     ) "the main key does not run ravnix-terminal in ghostty: ${h.ravnix.desktop.terminal.main}"
+    # The mail key: aerc on the server, in a ghostty of its own, built the
+    # way the main key is (a store path of the command, after `ghostty -e `).
+    ++ check (
+      infix "/bin/ravnix-mail" (toString h.ravnix.desktop.terminal.mail)
+      && lib.hasPrefix "ghostty -e " (toString h.ravnix.desktop.terminal.mail)
+    ) "the mail key does not run ravnix-mail in ghostty: ${toString h.ravnix.desktop.terminal.mail}"
+    ++ check (
+      sets "alias" "ravnix-server" mailText && sets "ssh" "/nix/store/[a-z0-9]{32}-openssh-[^/]*/bin/ssh" mailText
+    ) "ravnix-mail does not run ssh for ravnix-server"
+    ++ check (
+      m.ravnix.desktop.terminal.mail == null
+    ) "the server has a mail key: ${toString m.ravnix.desktop.terminal.mail}"
     ++ check (
       h.ravnix.desktop.terminal.plain == "env NO_MUX=1 ghostty"
     ) "the second key is not the desktop's local shell: ${h.ravnix.desktop.terminal.plain}"

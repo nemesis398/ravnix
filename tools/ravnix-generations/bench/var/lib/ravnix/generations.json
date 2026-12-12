@@ -1,0 +1,40 @@
+{
+  "systems": {
+    "/nix/store/system-40": {
+      "note": "sound after sleep",
+      "hours": 0
+    },
+    "/nix/store/system-41": {
+      "note": "NAS folders in Thunar",
+      "hours": 95
+    },
+    "/nix/store/system-42": {
+      "note": "pin the kernel until the suspend fix for the touchpad is in",
+      "hours": 0
+    },
+    "/nix/store/system-43": {
+      "note": "",
+      "hours": 23
+    },
+    "/nix/store/system-44": {
+      "note": "Töne für Geräte",
+      "hours": 24
+    },
+    "/nix/store/system-45": {
+      "note": "Allow window asks again",
+      "hours": 0
+    },
+    "/nix/store/system-46": {
+      "note": "ravnix-update live line",
+      "hours": 0
+    },
+    "/nix/store/system-47": {
+      "note": "Bluetooth fix",
+      "hours": 0
+    },
+    "/nix/store/system-48": {
+      "note": "",
+      "hours": 0
+    }
+  }
+}

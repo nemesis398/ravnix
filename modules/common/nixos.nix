@@ -108,6 +108,11 @@ in
     # The backup from the root-only file (ravnix.backup.nas.secrets =
     # "file"), a system unit; the one from rbw is home-manager's.
     ./backup-system.nix
+    # Weekly garbage collection, a low-disk floor and an empty /tmp at boot.
+    ./store-cleanup.nix
+    # What the boot menu says and which systems stay in it, where systemd-boot
+    # starts the host.
+    ./generations.nix
     # The host's way to the builder and the cache; each does nothing until
     # ravnix.services.nix-builder or nix-cache places it on a host.
     ../services/nix-builder.nix

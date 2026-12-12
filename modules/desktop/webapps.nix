@@ -1,8 +1,8 @@
 # The web apps: sites that open in a Helium window of their own, without the
 # browser's address bar and tabs, and are found by the launcher and bound to
-# keys like any other application. Claude and Apple Music are public sites;
-# Mealie, Nextcloud and Open WebUI are the user's own services, and each gets a
-# launcher only when its address is set (ravnix.apps.webapps.NAME.url in
+# keys like any other application. Claude, Element and Apple Music are public
+# sites; Mealie, Nextcloud and Open WebUI are the user's own services, and each
+# gets a launcher only when its address is set (ravnix.apps.webapps.NAME.url in
 # me.nix), so no address of a user is in this repository. The password vault has
 # no web app: the spec drops it, and the browser extension and bitwarden-menu
 # are its clients (tests/desktop/apps.nix checks that none exists).
@@ -53,6 +53,19 @@ let
         "ki"
         "chat"
         "assistant"
+      ];
+    };
+    element = {
+      url = "https://app.element.io/";
+      name = "Element";
+      genericName = "Chat";
+      comment = "Matrix in a window of its own";
+      icon = "element";
+      keywords = [
+        "element"
+        "matrix"
+        "chat"
+        "nachrichten"
       ];
     };
     apple-music = {

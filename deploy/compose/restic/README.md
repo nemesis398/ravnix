@@ -167,12 +167,14 @@ ravnix.packages.${system}.ravnix-restic-job-image.override {
 }
 ```
 
-`jobConfig` takes the keys of the tool's config (`stale_hours` too) but not
-`data_dir`, `state_dir`, `secrets_dir` or `retention`: the image renders
-those with the container's paths, `/data`, `/state` and `/secrets`. A change
-of the hosts or of the retention file is a new image, and so a new tag in
-`RESTIC_JOB_IMAGE`. The deploy loads it with `docker load < result`, as the
-muninn image is loaded; compose never pulls it. A plain `nix build
+`jobConfig` takes the keys of the tool's config (`stale_hours` too, and
+`min_free_gib` and `warn_free_gib`, the free space on Internxt below which
+no host runs and below which the report says so; neither is set by itself)
+but not `data_dir`, `state_dir`, `secrets_dir` or `retention`: the image
+renders those with the container's paths, `/data`, `/state` and `/secrets`.
+A change of the hosts or of the retention file is a new image, and so a new
+tag in `RESTIC_JOB_IMAGE`. The deploy loads it with `docker load < result`,
+as the muninn image is loaded; compose never pulls it. A plain `nix build
 .#ravnix-restic-job-image` builds one with a sample retention file and no
 hosts, which the check `deploy-restic-image` runs `ravnix-restic-job check`
 in.

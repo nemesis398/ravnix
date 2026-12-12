@@ -22,7 +22,7 @@
 #   Games          Steam, Prism Launcher, MangoHud, gamemode
 #   Media          mpv, Blanket
 #   Transfer       LocalSend, wl-mirror (presenting)
-#   Study          Packet Tracer
+#   Study          Packet Tracer, Anki (cards sync through AnkiWeb)
 #   Peripherals    Bazecor
 #   Files          Thunar, with gvfs (the trash, smb:// and sftp:// locations,
 #                  removable media through udisks) and tumbler (thumbnails);
@@ -346,6 +346,7 @@ in
     # The wtype of nixpkgs is 0.5, which has the fix for characters dropped in
     # long takes (tests/desktop/wtype.nix); handy-launch puts it first on PATH.
     pkgs.wtype
+    pkgs.anki
     pkgs.obsidian
     # gio, for Electron's trash: Obsidian (and every Electron app) moves a
     # deleted file to the trash with `gio trash`, and without it refuses with
@@ -432,11 +433,10 @@ in
   # The file manager (the header, "Files"). nixpkgs' module turns xfconf on,
   # where Thunar keeps its settings. gvfs gives it the trash, network
   # locations and the mounting of removable media; tumbler draws thumbnails
-  # of images, video, PDF, EPUB and RAW photos, and the WebP loader adds
-  # WebP. The plugins: compress and extract in the context menu (through
-  # xarchiver, below), removable media mounted and opened when plugged in
-  # (through the daemon and the xfconf settings in the home part), and git's
-  # state and actions.
+  # of images (WebP among them), video, PDF, EPUB and RAW photos. The plugins:
+  # compress and extract in the context menu (through xarchiver, below),
+  # removable media mounted and opened when plugged in (through the daemon and
+  # the xfconf settings in the home part), and git's state and actions.
   programs.thunar = {
     enable = true;
     plugins = [
@@ -447,7 +447,6 @@ in
   };
   services.gvfs.enable = true;
   services.tumbler.enable = true;
-  programs.gdk-pixbuf.modulePackages = [ pkgs.webp-pixbuf-loader ];
   programs.localsend = {
     enable = true;
     # LocalSend finds the other devices by multicast on 53317, and receives on

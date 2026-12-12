@@ -296,6 +296,7 @@ let
   seam = hostOf [
     {
       ravnix.desktop.terminal.main = "ghostty -e herdr --remote alice@198.51.100.20";
+      ravnix.desktop.terminal.mail = "ghostty -e '/nix/store/x y/bin/ravnix-mail'";
       home-manager.sharedModules = [
         {
           xdg.configFile."sway/config.d/60-seam.conf".text = ''
@@ -656,6 +657,8 @@ let
     pkgs.testers.testBuildFailure
       (homeOf badFragment).xdg.configFile."sway/config".source;
   seamConfig = (files seam)."sway/config".source;
+  # The same with no mail command, the default.
+  plainConfig = (files mauve)."sway/config".source;
 
   # ── udev accepts the rule that links the GPU ────────────────────────────────
   udevRules = pkgs.runCommand "desktop-sway-udev" { nativeBuildInputs = [ pkgs.systemd ]; } ''
@@ -864,6 +867,33 @@ let
 
   seamCheck = pkgs.runCommand "desktop-sway-seam" { } ''
     grep -qxF 'set $work ghostty -e herdr --remote alice@198.51.100.20' ${seamConfig}
+    # The mail key: bound when the glue sets a command (quoted as it was given),
+    # and free, said in the comment, when none is set.
+    grep -qxF "set \$mail ghostty -e '/nix/store/x y/bin/ravnix-mail'" ${seamConfig}
+    grep -qxF 'bindsym $mod+Shift+e exec $mail' ${seamConfig}
+    if grep -q 'bindsym $mod+Shift+e ' ${plainConfig}; then
+      echo "mail has a key while ravnix.desktop.terminal.mail is null" >&2; exit 1
+    fi
+    grep -qxF '# $mod+Shift+e is free: ravnix.desktop.terminal.mail is not set, so there is no mail window.' ${plainConfig}
+    # Element is a web app window on $mod+Shift+g, whatever the host.
+    for c in ${seamConfig} ${plainConfig}; do
+      grep -qE '^set \$matrix +gtk-launch webapp-element$' $c
+      grep -qxF 'bindsym $mod+Shift+g exec $matrix' $c
+    done
+    # The comment's list of free letters is true: none of them is bound.
+    for c in ${seamConfig} ${plainConfig}; do
+      free=$(sed -n 's/^# FREE on purpose: \([a-z, ]*\)\. .*/\1/p' $c | tr -d ' ' | tr ',' ' ')
+      [ -n "$free" ] || { echo "no list of free letters in the Sway config" >&2; exit 1; }
+      for l in $free; do
+        if grep -q "^bindsym \$mod+Shift+$l " $c; then
+          echo "the comment lists $l as free, but \$mod+Shift+$l is bound" >&2; exit 1
+        fi
+      done
+      # and every letter that is bound on \$mod+Shift+ alone is not listed
+      for l in $(sed -n 's/^bindsym \$mod+Shift+\([a-z]\) .*/\1/p' $c); do
+        case " $free " in *" $l "*) echo "$l is bound and listed as free" >&2; exit 1 ;; esac
+      done
+    done
     echo "the seam reaches the Sway config" > $out
   '';
 

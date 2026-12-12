@@ -91,6 +91,12 @@
 #             Not mosh: herdr's client is what bridges the laptop's clipboard
 #             and notifications, and mosh would run the UI on the server, and
 #             needs UDP ports open there.
+#   the mail key ($mod+Shift+e; ravnix.desktop.terminal.mail) opens ghostty
+#             running ravnix-mail: aerc on the server, through the same alias
+#             and with a terminal of its own (`ssh -t`), as a window of its own
+#             beside the main one. If ssh or aerc ends with an error, the
+#             window stays until a key is pressed, so the reason can be read
+#             (./terminal/ravnix-mail.bash).
 #   the second key ($mod+Alt+Return; ravnix.desktop.terminal.plain) stays
 #             the desktop's: a ghostty with a bash on the laptop.
 #   herdr     The laptop's herdr reads the server's settings
@@ -216,6 +222,7 @@ let
       openssh = os.programs.ssh.package;
     })
     terminal
+    mail
     connection
     ;
 in
@@ -223,6 +230,7 @@ in
   config = lib.mkMerge [
     (lib.mkIf (os.ravnix.shape == "laptop") {
       ravnix.desktop.terminal.main = "ghostty -e ${lib.getExe terminal}";
+      ravnix.desktop.terminal.mail = "ghostty -e ${lib.getExe mail}";
 
       warnings = lib.optional (cfg.hostKey == null) (
         "ravnix.serverAccess.hostKey is null, so the laptop reaches the server only once "
@@ -238,6 +246,7 @@ in
         {
           home.packages = [
             terminal
+            mail
             connection
           ];
 

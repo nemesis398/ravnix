@@ -34,8 +34,7 @@ for prompt in ("Password", "Verify password", "Enter Password", "client_secret")
     check("--prompt=%s " % prompt in cmd, "%s: no question: %r" % (prompt, cmd))
     check(cmd[:2] == ["fuzzel", "--dmenu"], "%s: the command was changed: %r" % (prompt, cmd))
 
-# A caller that says so, whatever the text: bwm passes obscure=True for the
-# 2FA code and the master password.
+# A caller that says so, whatever the text.
 cmd = dmenu_cmd(0, "Enter 2FA Code", obscure=True)
 check("--password" in cmd, "obscure=True is not hidden: %r" % (cmd,))
 check("--lines=0" in cmd, "no line count for 0: %r" % (cmd,))
@@ -51,6 +50,39 @@ check(
     "--password" not in dmenu_cmd(1, "Password", obscure=False),
     "obscure=False still hides",
 )
+
+# What the login asks, through bwm's own get_passphrase with no pinentry in the
+# config (the module sets none): the master password is read hidden, the 2FA
+# code is not (bwm 0.6.0 calls get_passphrase("2FA Code", obscure=False)). A
+# stand-in `fuzzel` first on bwm's PATH records the arguments it was started with.
+stub_dir = os.path.join(scratch, "stub")
+os.makedirs(stub_dir, exist_ok=True)
+stub = os.path.join(stub_dir, "fuzzel")
+with open(stub, "w", encoding="utf-8") as f:
+    f.write('#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\nprintf "typed\\n"\n')
+os.chmod(stub, 0o755)
+conf(FUZZEL)
+bwm.ENV["PATH"] = stub_dir + os.pathsep + bwm.ENV.get("PATH", "")
+bwm.CLI = False
+from bwm.bwm import get_passphrase  # noqa: E402
+
+
+def asked(*args, **kwargs):
+    if os.path.exists(stub + ".args"):
+        os.remove(stub + ".args")
+    got = get_passphrase(*args, **kwargs)
+    with open(stub + ".args", encoding="utf-8") as f:
+        return got, f.read().split("\n")
+
+
+got, argv = asked()
+check(got == "typed", "the master password was not read from fuzzel: %r" % (got,))
+check("--password" in argv, "the master password is shown: %r" % (argv,))
+check("--prompt=Enter Password " in argv, "no question for the master password: %r" % (argv,))
+got, argv = asked("2FA Code", obscure=False)
+check(got == "typed", "the 2FA code was not read from fuzzel: %r" % (got,))
+check("--password" not in argv, "the 2FA code is hidden: %r" % (argv,))
+check("--prompt=Enter 2FA Code " in argv, "no question for the 2FA code: %r" % (argv,))
 
 # A question is one argument, whatever it holds, and cannot be read as a flag.
 for prompt in ("-evil", "two words", "--password", "a=b"):
