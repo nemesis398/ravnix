@@ -83,6 +83,12 @@
 # The browser's frame needs no step: Helium loads its theme at every start
 # (packages/helium-theme, `themeExtension`).
 #
+# --- Helium's language and dates ----------------------------------------------
+# Chromium takes its date format from its interface language, never from
+# LC_TIME. ravnix.apps.heliumLanguage sets that language for Helium alone, and
+# ravnix.apps.heliumIsoDates makes web pages write 2026-12-13
+# (packages/helium-iso-dates, whose README.md has what it cannot reach).
+#
 # --- GTK and Qt: the switch is here ------------------------------------------
 # The theme module (modules/theme/gtk-qt.nix) styles GTK and Qt where
 # home-manager's gtk.enable and qt.enable are on. This module installs the
@@ -337,6 +343,8 @@ in
     (pkgs.ravnix.helium.override {
       widevineCdm = if apps.widevine then pkgs.widevine-cdm else null;
       inherit devtoolsFrontend themeExtension;
+      language = apps.heliumLanguage;
+      isoDatesExtension = if apps.heliumIsoDates then pkgs.ravnix.helium-iso-dates else null;
     })
     pkgs.ravnix.ghostty-float
     # Handy in the theme: its CSS is made from the host's roles and accent
