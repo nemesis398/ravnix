@@ -85,8 +85,8 @@ set $cloud         gtk-launch webapp-nextcloud
 set $recipes       gtk-launch webapp-mealie
 set $ai-local      gtk-launch webapp-openwebui
 set $ai-web        gtk-launch webapp-claude
-#   Mail and Matrix are not here: aerc and iamb run on the server, in the main
-#   terminal, and Thunderbird and Element are not installed.
+#   Mail is not here: aerc runs on the server, in a terminal window of its own
+#   ($mail below, set by the glue). Matrix is not here.
 
 # The file manager is Thunar, the graphical one: drag and drop, the mouse.
 set $files         thunar
@@ -299,6 +299,7 @@ bindsym $mod+Shift+m exec $music
 bindsym $mod+Shift+d exec $cloud
 bindsym $mod+Shift+r exec $recipes
 bindsym $mod+Shift+c exec $calc
+@mailBinding@
 
 # Two families where a second modifier picks the variant, so there is only one
 # letter to remember per topic:
@@ -320,10 +321,10 @@ bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
 # as the workspace-7 bind. Same reason to avoid $mod+Shift+y and +z for anything
 # new: y and z are swapped between the de laptop keyboard and the us Dygma.
 #
-# FREE on purpose: e, g, h, i, j, k, l, q, s, t, u, v, w, x, y. The point of this
+# FREE on purpose: g, h, i, j, k, l, q, s, t, u, v, w, x, y. The point of this
 # layer is a keymap you never have to think about, and every bound key is one
-# more to remember. $mod+Shift+e and +g were mail and Matrix; those run in the
-# main terminal now.
+# more to remember. $mod+Shift+e (mail, when the glue sets a mail window) is
+# bound; without a mail window e is free too.
 
 # Universal copy/paste/cut. Sway has no sendshortcut, so synthesize the legacy
 # clipboard chords with wtype (Wayland-native, no daemon): copy = Ctrl+Insert,
