@@ -62,7 +62,7 @@ key_line_waits_for_enter :: proc(t: ^testing.T) {
 	e.w.answers["ssh"] = answer(e.w, 255, "", "Control socket connect: No such file or directory\n")
 	append(&e.w.lines, "")
 	ru.key_line(&e.r, "fetch of the ravnix checkout", "git@github.com:o/r.git")
-	testing.expect(t, strings.contains(output(e.w), "Next: fetch of the ravnix checkout on github.com, touch the key when it blinks"))
+	testing.expect(t, strings.contains(output(e.w), "Next: fetch of the ravnix checkout on github.com. Press Enter, then touch the key when it blinks: "))
 	testing.expect_value(t, len(e.w.lines), 0)
 }
 

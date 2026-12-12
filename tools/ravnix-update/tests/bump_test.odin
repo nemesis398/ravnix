@@ -238,7 +238,7 @@ build_announces_private_host_key :: proc(t: ^testing.T) {
 	append(&e.w.lines, "")
 	_, ok := ru.build_hosts(&e.r)
 	testing.expect(t, ok)
-	testing.expect(t, strings.contains(output(e.w), "Next: build of the hosts in the private flake on forge.example, touch the key when it blinks"))
+	testing.expect(t, strings.contains(output(e.w), "Next: build of the hosts in the private flake on forge.example. Press Enter, then touch the key when it blinks: "))
 	testing.expect_value(t, len(e.w.lines), 0)
 	// Only the first eval of the private flake may fetch an input over SSH.
 	expect_asks(t, e.w, "nix eval --raw /src/private#nixosConfigurations.huginn.config.system.build.toplevel", true)

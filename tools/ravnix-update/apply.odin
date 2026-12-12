@@ -222,7 +222,7 @@ ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
 		}
 		// The command asks on the terminal (sudo, a passphrase, a PIN) and
 		// may need a touch; the line comes before each of them.
-		_, _ = prompt(r, fmt.tprintf("Next: %s (it may ask for a password or a PIN first) on this machine, touch the key when it blinks ", command), key_note(command))
+		_, _ = prompt(r, fmt.tprintf("Next: %s. Press Enter to start it. It may ask for a password or a PIN, then touch the key when it blinks: ", command), key_note(command))
 		log_line(r, fmt.tprintf("$ %s  (apply, on the terminal)\n", command))
 		code := interactive(r.hooks, {argv = argv})
 		log_line(r, fmt.tprintf("-> exit %d\n", code))
