@@ -547,6 +547,9 @@
       # Plain text below your mails, in several lines if you like. It has to
       # be here: one typed in Thunderbird is gone at its next start.
       signature = "";
+      # Or a designed one, from an .html, .htm or .txt file of this flake
+      # (git add it), with `signature` left empty: ./signature.html
+      signatureFile = null;
       imap = {
         host = "imap.example.org";
         port = 993;

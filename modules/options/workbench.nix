@@ -61,7 +61,28 @@ let
       as many lines as you like, without tabs: Thunderbird's preferences
       file cannot hold one. Thunderbird sets the line `-- ` above it itself.
       Empty is no signature. One typed in Thunderbird's settings does not
-      stay; this is the place for it.
+      stay; this is the place for it. A designed one is a file, in
+      `signatureFile`.
+    '';
+  };
+  signatureFile = mkOption {
+    type = types.nullOr types.path;
+    default = null;
+    example = lib.literalExpression "./signature.html";
+    description = ''
+      A file with the signature instead of `signature`, for this address
+      alone: `.html` or `.htm` for a designed one, or `.txt`. It is a path of
+      your flake (`./signature.html`; git has to track it) or a store path
+      that comes from a derivation. What your home directory holds is not
+      read: a flake cannot see it.
+
+      Of an HTML file a new message takes what is in the head and the body, a
+      `<style>` with `@media (prefers-color-scheme: dark)` included, but not
+      the attributes of `<html>` and `<body>`: put a style on the table
+      instead. Leave out `<title>`: its text gets into the plain text version
+      of the mail. Save the file as UTF-8. It is copied alone, so a picture
+      beside it is not found. Thunderbird sets the line `-- ` above it, and
+      turns it into text in a message that is written as plain text.
     '';
   };
 
@@ -73,16 +94,41 @@ let
     )
   );
 
-  # Every SMTP server of ravnix.mail, by the option that holds it.
-  smtpServers = lib.concatLists (
+  # Every account and sender of ravnix.mail, by the option that holds it.
+  mailWriters = lib.concatLists (
     lib.mapAttrsToList (
       name: account:
-      [ (lib.nameValuePair "ravnix.mail.${name}.smtp" account.smtp) ]
+      [ (lib.nameValuePair "ravnix.mail.${name}" account) ]
       ++ lib.mapAttrsToList (
-        sender: s: lib.nameValuePair "ravnix.mail.${name}.senders.${sender}.smtp" s.smtp
+        sender: lib.nameValuePair "ravnix.mail.${name}.senders.${sender}"
       ) account.senders
     ) config.ravnix.mail
   );
+
+  # What is wrong with a signature file, or null. A path value, and a string
+  # that is a place in a source (`self + "/signature.html"`), are looked up
+  # here: a pure evaluation answers "not there" for a path it may not read. A
+  # string that comes from a derivation is taken as it is, because looking
+  # would build it, and one without string context is refused, because
+  # home-manager could not copy it. Without this, the build stops with an error
+  # that names no option, or Thunderbird writes without a signature and says
+  # nothing (modules/desktop/sway-radial.nix has more on the two).
+  signatureFileProblem =
+    file:
+    let
+      context = lib.attrValues (builtins.getContext "${file}");
+      readable =
+        if builtins.isPath file || (context != [ ] && lib.all (c: c.path or false) context) then
+          lib.pathIsRegularFile file
+        else
+          context != [ ];
+    in
+    if builtins.match ".*[.](html?|txt)" (lib.toLower (baseNameOf (toString file))) == null then
+      "${baseNameOf (toString file)}, which is neither .html, .htm nor .txt"
+    else if !readable then
+      "${toString file}, which the configuration cannot read. It takes a file of your flake as a path without quotes (./signature.html), which has to be there and tracked by git (`git add` a new one), or a store path that comes from a derivation. A file elsewhere, such as in your home directory, has to be copied into the flake"
+    else
+      null;
 
   # A directory of the Nextcloud account: `/`, or a path that starts with `/`,
   # has no trailing `/`, and no `.` or `..` component.
@@ -355,7 +401,7 @@ in
               };
             };
 
-            inherit signature smtp;
+            inherit signature signatureFile smtp;
 
             senders = mkOption {
               default = { };
@@ -389,7 +435,7 @@ in
                       description = "The login name of the SMTP server; null is the address.";
                     };
 
-                    inherit signature;
+                    inherit signature signatureFile;
 
                     smtp = smtp // {
                       oauth2 = mkOption {
@@ -531,10 +577,23 @@ in
       assertion = false;
       message = "ravnix.mail has the address ${address} more than once. An account and a sender need an address of their own, because the address decides which server sends the mail.";
     }) (lib.unique (lib.filter (a: lib.count (b: b == a) mailAddresses > 1) mailAddresses))
-    ++ map (server: {
-      assertion = !(server.value.starttls && server.value.port == 465);
-      message = "${server.name} has starttls = true on port 465, where a server speaks TLS from the start, so they would not connect. Set port = 587, or leave starttls out.";
-    }) smtpServers
+    ++ lib.concatMap (
+      { name, value }:
+      [
+        {
+          assertion = !(value.smtp.starttls && value.smtp.port == 465);
+          message = "${name}.smtp has starttls = true on port 465, where a server speaks TLS from the start, so they would not connect. Set port = 587, or leave starttls out.";
+        }
+        {
+          assertion = value.signature == "" || value.signatureFile == null;
+          message = "${name} has both signature and signatureFile, and a mail has one signature. Keep the text in signature or the file in signatureFile, and delete the other line.";
+        }
+      ]
+      ++ lib.optional (value.signatureFile != null) {
+        assertion = signatureFileProblem value.signatureFile == null;
+        message = "${name}.signatureFile is ${signatureFileProblem value.signatureFile}.";
+      }
+    ) mailWriters
     ++ lib.optionals (config.ravnix.calendar != null) (
       map (name: {
         assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" name != null;

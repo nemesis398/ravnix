@@ -53,6 +53,7 @@ let
         smtp.host = "smtp.example.com";
       } attrs;
     };
+  signatures = ./fixtures/signature;
   calendar = attrs: { ravnix.calendar = attrs; };
   retention = name: {
     ravnix.backup.retentionFile = ./fixtures/retention + "/${name}.toml";
@@ -212,6 +213,14 @@ let
     "an empty mail login" = mail { login = ""; };
     "a mail signature with a tab, which Thunderbird cannot read" = mail { signature = "Alice\t1"; };
     "a sender's signature with a carriage return" = sender { signature = "Alice\r\n1"; };
+    "a signature file that is not there" = mail { signatureFile = signatures + "/missing.html"; };
+    "a signature file that is not there, as self + a string" = mail {
+      signatureFile = self + "/tests/options/fixtures/signature/missing.html";
+    };
+    "a signature file that is a directory" = mail { signatureFile = signatures + "/folder.html"; };
+    "a signature file named by a relative string" = mail { signatureFile = "signature.html"; };
+    "a signature file given as the signature itself" = mail { signatureFile = "<b>Alice</b>"; };
+    "an empty signature file name" = mail { signatureFile = ""; };
     "a sender without an address" = mail {
       senders.web = lib.mkForce { smtp.host = "smtp.example.com"; };
     };
@@ -429,6 +438,24 @@ let
     "a mail signature of several lines, with an umlaut" = mail {
       signature = "Zoë <alice@example.org>\n\n\"Tea\" & more\n";
     };
+    "a signature file of HTML" = mail { signatureFile = signatures + "/alice.html"; };
+    "a signature file of HTML, as self + a string" = mail {
+      signatureFile = self + "/tests/options/fixtures/signature/alice.html";
+    };
+    "a signature file of plain text" = sender { signatureFile = signatures + "/alice.txt"; };
+    "a signature file that a derivation makes, with its type in capitals" = mail {
+      signatureFile = "${pkgs.writeText "alice.HTM" "<b>Alice</b>"}";
+    };
+    "a signature file beside a sender's signature text" = {
+      ravnix.mail.main = {
+        signatureFile = signatures + "/alice.html";
+        senders.web = {
+          address = "alice@example.com";
+          smtp.host = "smtp.example.com";
+          signature = "Alice";
+        };
+      };
+    };
     "STARTTLS on port 587" = mail {
       smtp.port = 587;
       smtp.starttls = true;
@@ -496,6 +523,32 @@ let
     "STARTTLS on port 465 of a sender" = {
       module = sender { smtp.starttls = true; };
       message = "ravnix.mail.main.senders.web.smtp has starttls = true on port 465";
+    };
+    "a signature and a signature file of a mail account" = {
+      module = mail {
+        signature = "Alice";
+        signatureFile = signatures + "/alice.html";
+      };
+      message = "ravnix.mail.main has both signature and signatureFile";
+    };
+    "a signature and a signature file of a sender" = {
+      module = sender {
+        signature = "Alice";
+        signatureFile = signatures + "/alice.html";
+      };
+      message = "ravnix.mail.main.senders.web has both signature and signatureFile";
+    };
+    "a signature file of another type" = {
+      module = mail { signatureFile = signatures + "/alice.pdf"; };
+      message = "ravnix.mail.main.signatureFile is alice.pdf, which is neither";
+    };
+    "a signature file that is not there, of a sender" = {
+      module = sender { signatureFile = signatures + "/missing.html"; };
+      message = "ravnix.mail.main.senders.web.signatureFile is ${toString signatures}/missing.html, which";
+    };
+    "a signature file outside the store" = {
+      module = mail { signatureFile = "/home/alice/signature.html"; };
+      message = "ravnix.mail.main.signatureFile is /home/alice/signature.html, which";
     };
   };
   untold = lib.filterAttrs (

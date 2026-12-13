@@ -21,8 +21,9 @@
 # you set them in Thunderbird's settings:
 #   - a name, an address, a signature, a login, a server or a port of a
 #     declared account or sender, and a preference below: the declared value
-#     is back at the next start. A signature belongs in `signature`, and
-#     one that is not declared is written as empty;
+#     is back at the next start. A signature belongs in `signature` or
+#     `signatureFile`: without them the text is written as empty, and a file
+#     that was chosen in the window is no longer attached;
 #   - an account, a feed, an identity of a declared account or an SMTP server
 #     added there: the lists of them are written whole, so the next start
 #     drops it. Which account is the default is written too.
@@ -34,6 +35,13 @@
 # it changes none of them, and the folders and local settings stay with it.
 # Renaming an account in ravnix.mail makes a new one, which fetches its mail
 # again.
+#
+# A SIGNATURE FILE is a link in the profile, signatures/ID.html or .txt, to
+# the copy in the store, so its path stays the same when the file changes or
+# the store is cleaned, also for a Thunderbird that is running. Two
+# preferences name it. Thunderbird 162 goes by sig_file-rel, which it stores
+# itself when it first reads sig_file, and from then on it ignores sig_file,
+# without a fallback when the older file is gone. So both are written.
 #
 # THE LOOK (docs/style.md) is ./mail/style.nix, from the roles.
 #
@@ -58,6 +66,29 @@ let
     text = sender.signature;
     showSignature = "append";
   };
+  # Text by its name, and HTML otherwise (the options allow nothing else).
+  signatureLink =
+    id: sender:
+    "signatures/${id}.${
+      if lib.hasSuffix ".txt" (lib.toLower (toString sender.signatureFile)) then "txt" else "html"
+    }";
+  # The senders of an account, and itself, by the id home-manager gives their
+  # identity (getId in its thunderbird.nix, which no option of it tells). An
+  # id that is computed another way one day is missing here, and the build
+  # stops instead of signing with the signature of another sender.
+  identitiesOf =
+    name: account:
+    {
+      ${builtins.hashString "sha256" name} = account;
+    }
+    // lib.mapAttrs' (
+      _: sender: lib.nameValuePair (builtins.hashString "sha256" (sender.address + user.name)) sender
+    ) account.senders;
+  signatureFiles = lib.concatMapAttrs (
+    name: account: lib.filterAttrs (_: sender: sender.signatureFile != null) (identitiesOf name account)
+  ) mail;
+  profileDir = ".thunderbird/${profile}";
+
   smtpOf = server: {
     inherit (server) host port;
     tls = {
@@ -116,7 +147,12 @@ in
         };
       };
 
-      accounts.email.accounts = lib.mapAttrs (_: account: {
+      home.file = lib.mapAttrs' (
+        id: sender:
+        lib.nameValuePair "${profileDir}/${signatureLink id sender}" { source = sender.signatureFile; }
+      ) signatureFiles;
+
+      accounts.email.accounts = lib.mapAttrs (name: account: {
         primary = account.primary || lib.length (lib.attrNames mail) == 1;
         inherit (account) address;
         realName = user.name;
@@ -138,11 +174,25 @@ in
         }) (lib.attrValues account.senders);
         thunderbird = {
           enable = true;
-          # A signature is plain text, also where HTML was once ticked for it
-          # in the window: home-manager writes this only when it is true.
-          perIdentitySettings = id: {
-            "mail.identity.id_${id}.htmlSigFormat" = false;
-          };
+          perIdentitySettings =
+            id:
+            let
+              sender = (identitiesOf name account).${id};
+            in
+            {
+              # `signature` is plain text, also where HTML was once ticked for
+              # it in the window: home-manager writes this only when it is
+              # true.
+              "mail.identity.id_${id}.htmlSigFormat" = false;
+              # An attached file wins over the text, so false has to be said.
+              "mail.identity.id_${id}.attach_signature" = sender.signatureFile != null;
+            }
+            // lib.optionalAttrs (sender.signatureFile != null) {
+              "mail.identity.id_${id}.sig_file" = "${
+                os.home-manager.users.${user.username}.home.homeDirectory
+              }/${profileDir}/${signatureLink id sender}";
+              "mail.identity.id_${id}.sig_file-rel" = "[ProfD]${signatureLink id sender}";
+            };
         };
       }) mail;
 
