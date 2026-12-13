@@ -175,24 +175,15 @@ input "13807:18:DYGMA_DEFY_Keyboard" {
 
 # Built-in keyboard: Caps Lock is Escape, Escape is Compose. custom:swap_esc_compose
 # is in the xkb files and replaces compose:caps here, since both write <CAPS>.
-# Two blocks, because the Copilot filter grabs the raw keyboard and re-emits every
-# key from its own virtual device. That device is what sway normally sees, and the
-# raw one takes over only while the filter is down. Settings are repeated in full
-# for the same no-inheritance reason as the Dygma block.
+# Settings are repeated in full for the same no-inheritance reason as the Dygma
+# block.
 #
-# The third block is for ravnix.laptop.keyboardLayout = "colemak-dh": kanata holds
-# the raw keyboard then instead of the Copilot filter, and types US keys from its
-# own device, so that one gets EurKEY like the Defy. No xkb_options: kanata itself
-# sends Esc for Caps Lock, and Esc stays Esc, so this device has no Compose key.
-# When kanata stops, the raw keyboard's German block takes over. Without that
-# layout the device does not exist and the block does nothing.
-input "1:1:copilot-key-super" {
-    xkb_layout   "de,us"
-    xkb_options  "custom:swap_esc_compose"
-    repeat_delay 250
-    repeat_rate  40
-    xkb_numlock  enabled
-}
+# The laptop-layout block is for ravnix.laptop.keyboardLayout = "colemak-dh": kanata holds
+# the raw keyboard then, and types US keys from its own device, so that one gets
+# EurKEY like the Defy. No xkb_options: kanata itself sends Esc for Caps Lock, and
+# Esc stays Esc, so this device has no Compose key. When kanata stops, the raw
+# keyboard's German block takes over. Without that layout the device does not
+# exist and the block does nothing.
 input "1:1:AT_Translated_Set_2_keyboard" {
     xkb_layout   "de,us"
     xkb_options  "custom:swap_esc_compose"
