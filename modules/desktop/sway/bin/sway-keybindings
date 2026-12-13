@@ -57,7 +57,7 @@ text="$(
     }
     function strip_flags(line) {
       gsub(/--input-device=[^[:space:]]+[[:space:]]+/, "", line)
-      gsub(/--(locked|whole-window|to-code|no-warn|release|inhibited|border|exact)[[:space:]]+/, "", line)
+      gsub(/--(locked|no-repeat|whole-window|to-code|no-warn|release|inhibited|border|exact)[[:space:]]+/, "", line)
       return line
     }
 
@@ -93,8 +93,9 @@ text="$(
   ' "${files[@]}" | sort -u
 )"
 
-if command -v fuzzel >/dev/null 2>&1; then
-  printf '%s\n' "$text" | fuzzel --dmenu --prompt='keys  ' --width=96 --lines=30 >/dev/null || true
+fuzzel=${FUZZEL:-fuzzel} # a stand-in in the tests
+if command -v "$fuzzel" >/dev/null 2>&1; then
+  printf '%s\n' "$text" | "$fuzzel" --dmenu --prompt='keys  ' --width=96 --lines=30 >/dev/null || true
 else
   tmp="$(mktemp)"; printf '%s\n' "$text" >"$tmp"
   ghostty-float -e sh -c "less -R '$tmp'; rm -f '$tmp'" || rm -f "$tmp"
