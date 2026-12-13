@@ -262,6 +262,12 @@
       # other internal disk from udisks by the serial.
       diskModel = "Example SSD 1TB";
       diskSerial = "EXAMPLE0SERIAL";
+      # A second internal NVMe disk for the rescue system and the local
+      # backup, named the same way, or null without one:
+      #   secondDisk = { model = "Example SSD 2TB"; serial = "EXAMPLE1SERIAL"; };
+      # It gives the laptop `ravnix-second-disk format`, which erases that
+      # disk after asking, and changes nothing else.
+      secondDisk = null;
       # The built-in keyboard's layout: "german", as printed, or
       # "colemak-dh", a Dygma Defy's layout with the symbols under the
       # Copilot key, on the IdeaPad Pro 5 16AHP9. The login screen gets it
