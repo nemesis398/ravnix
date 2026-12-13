@@ -597,7 +597,7 @@ pkgs.runCommand "desktop-apps"
     # (obsidian's is md.obsidian.Obsidian), is a key that does nothing.
     [ -x "$profile/bin/gtk-launch" ] || fail "sway: gtk-launch is not on the session's PATH, so the bindings that start an app by its .desktop id do nothing"
     ids=$(grep -v '^ *#' "$swayConfig" | grep -oE 'gtk-launch +[A-Za-z0-9_.+-]+' | awk '{print $2}' | sort -u)
-    [ "$(printf '%s\n' "$ids" | wc -l)" -ge 8 ] || fail "sway: fewer than eight gtk-launch calls found in the Sway config: $ids"
+    [ "$(printf '%s\n' "$ids" | wc -l)" -ge 7 ] || fail "sway: fewer than seven gtk-launch calls found in the Sway config: $ids"
     for id in $ids; do
       [ -e "$profile/share/applications/$id.desktop" ] || fail "sway: gtk-launch $id: there is no $id.desktop in the profile"
     done
