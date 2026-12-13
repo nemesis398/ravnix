@@ -72,6 +72,10 @@ text="$(
       sub(/^[[:space:]]*(bindsym|bindcode)[[:space:]]+/, "", line)
       i = index(line, " "); k = nkey(substr(line, 1, i - 1)); cmd = substr(line, i + 1)
       sub(/^[[:space:]]+/, "", cmd); sub(/^exec[[:space:]]+/, "", cmd)
+      # A key bound for its press and its release shows what the press does.
+      up = ($0 ~ /[[:space:]]--release[[:space:]]/)
+      if (up && (k in out) && !(k in released)) next
+      if (up) released[k] = 1; else delete released[k]
       out[k] = cmd; next
     }
     /^[[:space:]]*(unbindsym|unbindcode)[[:space:]]/ {
@@ -79,7 +83,7 @@ text="$(
       sub(/^[[:space:]]*(unbindsym|unbindcode)[[:space:]]+/, "", line)
       sub(/[[:space:]]+$/, "", line)
       i = index(line, " "); if (i > 0) line = substr(line, 1, i - 1)
-      delete out[nkey(line)]; next
+      delete out[nkey(line)]; delete released[nkey(line)]; next
     }
     /^[[:space:]]*bindgesture[[:space:]]/ {
       line = strip_flags($0)
