@@ -38,7 +38,7 @@ restore :: proc(c: Config, env: Env, o: Options) -> int {
 
 	found, readable := in_backup(c, env, repo, o.path)
 	if !readable {
-		return refuse(env, 1, "restic cannot read the repository. Is its password right?")
+		return refuse(env, 1, "restic cannot read the repository; a wrong password is the usual reason")
 	}
 	if !found {
 		return refuse(env, 1, "%s is not in the newest backup", o.path)
