@@ -30,6 +30,10 @@
 # The last two are left out while their options are unset: skrá refuses an
 # empty scan_folders, and without the key it has a default of its own.
 #
+# The presets for scans and prints are the user's: skrá writes
+# ~/.config/skra/presets.json itself at its first start and on every change on
+# its Settings tab, and NixOS leaves that file alone.
+#
 # listen, cups_socket, user, state_dir and idle_exit stay at skrá's defaults:
 # the socket unit decides the address, CUPS is at /run/cups/cups.sock, and the
 # user and the state directory come from the user manager's environment.

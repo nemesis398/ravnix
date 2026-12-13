@@ -360,6 +360,12 @@ let
         printers = as_user("curl -fsS http://127.0.0.1:7631/printers")
         assert "desk" in printers and "declared in ravnix" in printers, printers
 
+      with subtest("the presets lie beside the config, as a file that skra may write"):
+        # config.json is a link into the store; presets.json must not be.
+        tree = as_user("curl -fsS 'http://127.0.0.1:7631/settings/presets?t=scan'")
+        assert "Paperwork" in tree, tree[:600]
+        as_user("test -f ~/.config/skra/presets.json && test ! -L ~/.config/skra/presets.json && test -w ~/.config/skra/presets.json")
+
       with subtest("the user holds the CUPS admin rights that skra uses"):
         groups = machine.succeed("id -nG " + USER).split()
         assert "wheel" in groups, groups

@@ -38,8 +38,8 @@ buildGoModule {
   src = fetchFromGitHub {
     owner = "nemesis398";
     repo = "skra";
-    rev = "d5c755ae2cc2d631f69c50484e2f25923482c09c";
-    hash = "sha256-scRQwTzmC/6vlvIC3aXIzCEoi49/dZRxl3MGtrTw82g=";
+    rev = "edd572a8df66cc978fa2a53e22965306e0a341ef";
+    hash = "sha256-SCwQK8Jqqo/CFFSLNhWs1HbFNuko0nhuk+IXs75IuoU=";
   };
 
   vendorHash = "sha256-VmhKOkE1pcpkFkZ2VH43DOsZ7MBUFcacG5Kanzf8+eE=";
