@@ -42,7 +42,7 @@ let
   teal = mkHost [ { ravnix.theme.accent = lib.mkForce "teal"; } ];
 
   templates =
-    folder: mkHost [ { ravnix.apps.onlyofficeTemplates = folder; } ];
+    folder: mkHost [ { ravnix.apps.onlyofficeTemplates = lib.mkForce folder; } ];
   officeOf =
     h: lib.findFirst (p: lib.getName p == "onlyoffice-desktopeditors") null h.config.environment.systemPackages;
   withFont = mkHost [ { ravnix.apps.onlyofficeFonts = [ pkgs.libre-baskerville ]; } ];
@@ -146,6 +146,8 @@ assert
     "/etc"
     "../x"
     "a/../../b"
+    "a//b"
+    "."
     "a/"
     "~/x"
     ""
