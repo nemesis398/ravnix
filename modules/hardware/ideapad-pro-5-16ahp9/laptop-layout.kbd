@@ -43,10 +43,15 @@
   ;; 2026-12-13; by hand it was 550 ms). So the place of P or L is the letter
   ;; printed there when the last key before it was the left Super, at most 8 ms
   ;; ago (lt counts the 8 too), and the layout's = or i otherwise. It is decided
-  ;; when the key goes down, and Super itself goes out at once. A kanata that
-  ;; runs late sees the two closer together rather than further apart, so F10
-  ;; locks under load as well. defchordsv2 would do it too, but it holds back every
-  ;; Super, = and i until its time is over.
+  ;; when the key goes down, and Super itself goes out at once. defchordsv2
+  ;; would do it too, but it holds back every Super, = and i until its time is
+  ;; over.
+  ;;
+  ;; Three cases it gets wrong. A kanata whose reading thread wakes more than
+  ;; about 5 ms late misses an F7 or F10 (the unit's Nice is there for that). One
+  ;; that stands still for longer than the pause of a hand takes a typed pair
+  ;; for the key. And with a Super already held the firmware's Super is no new
+  ;; press, so F7 and F10 are = and i then.
   f7  (switch ((and (key-history lmet 1) (key-timing 1 lt 8))) p break () = break)
   f10 (switch ((and (key-history lmet 1) (key-timing 1 lt 8))) l break () i break)
 )
