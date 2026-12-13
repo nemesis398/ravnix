@@ -315,6 +315,15 @@ in
               description = "The login name of the mail servers; null is the address.";
             };
 
+            # Until ravnix read mail in Thunderbird, this named the password's
+            # item in Bitwarden. Still an option, so that an assertion can say
+            # what became of it.
+            passwordItem = mkOption {
+              type = types.raw;
+              default = null;
+              internal = true;
+            };
+
             imap = {
               host = mkOption {
                 type = ravnix.address;
@@ -495,6 +504,10 @@ in
           lib.length primaries == 1;
       message = "ravnix.mail has several accounts, so exactly one needs primary = true (it is the account Thunderbird opens first and writes from).";
     }
+    ++ lib.mapAttrsToList (name: account: {
+      assertion = account.passwordItem == null;
+      message = "ravnix.mail.${name}.passwordItem is no longer used: mail is now read in Thunderbird on the laptop, which asks for the password itself. Delete the line.";
+    }) config.ravnix.mail
     ++ map (address: {
       assertion = false;
       message = "ravnix.mail has the address ${address} more than once. An account and a sender need an address of their own, because the address decides which server sends the mail.";

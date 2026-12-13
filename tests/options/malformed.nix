@@ -476,8 +476,31 @@ let
     )
   ) notTable;
 
+  # What an older ravnix had is refused with a message that says what to do.
+  told = {
+    "the password item of a mail account" = {
+      module = mail { passwordItem = "Mail - app password"; };
+      message = "ravnix.mail.main.passwordItem is no longer used";
+    };
+  };
+  untold = lib.filterAttrs (
+    _: case:
+    let
+      said =
+        builtins.tryEval
+          (lib.any (lib.hasInfix case.message)
+            (eval [
+              template
+              (force case.module)
+            ]).failed
+          );
+    in
+    !(said.success && said.value)
+  ) told;
+
   failures =
-    lib.mapAttrsToList (
+    lib.mapAttrsToList (what: case: "${what}: no message says \"${case.message}\"") untold
+    ++ lib.mapAttrsToList (
       name: message: "retention fixture ${name}: no message says \"${message}\""
     ) unnamed
     ++ lib.mapAttrsToList (what: _: "accepted ${what}") (lib.filterAttrs (_: accepted) refused)
