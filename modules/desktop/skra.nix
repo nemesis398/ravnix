@@ -7,7 +7,7 @@
 # Nothing runs while the page is closed: only the socket is wanted, and the
 # service has no [Install] section. The service exits after skrá's idle_exit
 # (five minutes by default, and only when systemd started it) and the socket
-# starts it again. MemoryMax=100M, Restart=on-failure and NoNewPrivileges are
+# starts it again. MemoryMax=256M, Restart=on-failure and NoNewPrivileges are
 # the units' own. Under socket activation skrá refuses a socket that is not
 # TCP on 127.0.0.1, and the module never names another address.
 #
@@ -19,6 +19,16 @@
 #                       and refuses to remove or re-address them
 #   cupsd_conf_managed  NixOS writes /etc/cups/cupsd.conf, so skrá's switch for
 #                       debug logging, which edits that file, is off
+#
+#   paperless           the address and the token file of
+#                       ravnix.printing.skra.paperless. The token itself is in
+#                       that file only, which the user makes: skrá exits at
+#                       its start while the file is missing, empty or open to
+#                       others, and says so in its journal
+#   scan_folders        ravnix.printing.skra.scanFolders
+#
+# The last two are left out while their options are unset: skrá refuses an
+# empty scan_folders, and without the key it has a default of its own.
 #
 # listen, cups_socket, user, state_dir and idle_exit stay at skrá's defaults:
 # the socket unit decides the address, CUPS is at /run/cups/cups.sock, and the
@@ -89,10 +99,21 @@ in
 
     home-manager.sharedModules = [
       {
-        xdg.configFile."skra/config.json".text = builtins.toJSON {
-          declared_queues = lib.attrNames cfg.printers;
-          cupsd_conf_managed = true;
-        };
+        xdg.configFile."skra/config.json".text = builtins.toJSON (
+          {
+            declared_queues = lib.attrNames cfg.printers;
+            cupsd_conf_managed = true;
+          }
+          // lib.optionalAttrs (cfg.skra.paperless != null) {
+            paperless = {
+              inherit (cfg.skra.paperless) url;
+              token_file = cfg.skra.paperless.tokenFile;
+            };
+          }
+          // lib.optionalAttrs (cfg.skra.scanFolders != [ ]) {
+            scan_folders = map (folder: { inherit (folder) name path; }) cfg.skra.scanFolders;
+          }
+        );
 
         systemd.user.sockets.skra = {
           Unit.Description = "skrá print service socket";
@@ -110,9 +131,10 @@ in
           Service = {
             Type = "simple";
             ExecStart = lib.getExe package;
-            # Idle it stays under 50 MB; saving a page as PNG or JPEG holds the
-            # decoded page and a copy. Both are the limits of dist/ as pushed.
-            MemoryMax = "100M";
+            # Idle it stays under 50 MB; saving a page as PNG, or turned as
+            # JPEG, holds the decoded page and a copy: about 110 MB at 600 dpi
+            # on A4, twice that on A3. The limit is the one of dist/.
+            MemoryMax = "256M";
             Restart = "on-failure";
             NoNewPrivileges = true;
           };

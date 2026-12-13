@@ -3,7 +3,7 @@
 #
 #   1. What the module sets, read from an evaluated host: the socket on
 #      127.0.0.1:7631 and nowhere else, the service that it starts (with
-#      MemoryMax=100M, Restart=on-failure and NoNewPrivileges, as dist/ of
+#      MemoryMax=256M, Restart=on-failure and NoNewPrivileges, as dist/ of
 #      skrá has them), the config.json with the queues of
 #      ravnix.printing.printers, the launcher, and what the switch turns off.
 #   2. The program, built by the package, run in the sandbox with the very
@@ -62,6 +62,24 @@ let
     }
   ];
 
+  withPaperless = host [
+    {
+      ravnix.printing.skra = {
+        paperless = lib.mkForce { url = "https://paperless.example.org"; };
+        scanFolders = lib.mkForce [
+          {
+            name = "Scans";
+            path = "~/Documents/Scans";
+          }
+          {
+            name = "Household";
+            path = "/mnt/nas/household/Inbox";
+          }
+        ];
+      };
+    }
+  ];
+
   list = x: if builtins.isList x then x else [ x ];
   expect = ok: message: lib.optional (!ok) message;
   failures =
@@ -92,7 +110,7 @@ let
     ++ expect (
       !lib.hasInfix ".local/bin" (builtins.toJSON (serviceOf plain))
     ) "the service names ~/.local/bin"
-    ++ expect ((serviceOf plain).Service.MemoryMax or null == "100M") "MemoryMax is not 100M"
+    ++ expect ((serviceOf plain).Service.MemoryMax or null == "256M") "MemoryMax is not 256M"
     ++ expect ((serviceOf plain).Service.Restart or null == "on-failure") "Restart is not on-failure"
     ++ expect ((serviceOf plain).Service.NoNewPrivileges or null == true) "NoNewPrivileges is not set"
     ++ expect ((serviceOf plain).Service.Type or null == "simple") "the service is not Type=simple"
@@ -120,6 +138,26 @@ let
     ++ expect (
       (configOf noPrinters).declared_queues == [ ]
     ) "declared_queues is not empty for a host with no printers"
+    # Paperless and the scan folders, in skrá's own spelling; the first config
+    # above shows that neither key is there while its option is unset.
+    ++ expect (
+      (configOf withPaperless).paperless or null == {
+        url = "https://paperless.example.org";
+        token_file = "~/.config/skra/paperless-token";
+      }
+    ) "paperless is not the option's address and the default token file"
+    ++ expect (
+      (configOf withPaperless).scan_folders or null == [
+        {
+          name = "Scans";
+          path = "~/Documents/Scans";
+        }
+        {
+          name = "Household";
+          path = "/mnt/nas/household/Inbox";
+        }
+      ]
+    ) "scan_folders is not the option's list, in its order"
     # idle_exit, listen and the CUPS socket are skrá's own defaults.
     ++ expect (
       !(lib.any (k: configOf plain ? ${k}) [
@@ -154,6 +192,7 @@ let
           pkgs.go
         ];
         config = configFileOf plain;
+        withPaperless = configFileOf withPaperless;
         launcher = lib.findFirst (p: lib.getName p == "skra.desktop") null plain.config.environment.systemPackages;
       }
       ''
@@ -201,6 +240,38 @@ let
         # A wrong Host is refused (DNS rebinding).
         code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example:7631' http://127.0.0.1:7631/)
         [ "$code" = 403 ] || { echo "a foreign Host got $code, not 403" >&2; exit 1; }
+        kill $pid; wait $pid || true
+        trap - EXIT
+
+        # With Paperless it starts only once the token file is there and
+        # private, and then offers both folders. Paperless itself is asked
+        # only by the Scan tab's own request, so it need not answer here.
+        install -m 0644 "$withPaperless" "$HOME/.config/skra/config.json"
+        token="$HOME/.config/skra/paperless-token"
+        refused() {
+          rc=0
+          timeout 20 skra >"$TMPDIR/refused" 2>&1 || rc=$?
+          # 124 is timeout's own: skra was up and serving.
+          if [ "$rc" = 0 ] || [ "$rc" = 124 ]; then
+            echo "skra started with its Paperless token file $1" >&2; exit 1
+          fi
+          grep -q 'Paperless token file' "$TMPDIR/refused" || { cat "$TMPDIR/refused" >&2; exit 1; }
+        }
+        refused missing
+        install -m 0644 /dev/null "$token"
+        echo not-a-token >"$token"
+        refused 'open to others'
+        chmod 0600 "$token"
+        skra >"$TMPDIR/log" 2>&1 &
+        pid=$!
+        trap 'kill $pid 2>/dev/null || true' EXIT
+        for _ in $(seq 100); do
+          curl -fs -o "$TMPDIR/scan" http://127.0.0.1:7631/scan && break
+          kill -0 $pid 2>/dev/null || { cat "$TMPDIR/log" >&2; echo "skra exited" >&2; exit 1; }
+          sleep 0.1
+        done
+        grep -q 'Paperless' "$TMPDIR/scan" || { echo "the Scan tab does not offer Paperless" >&2; exit 1; }
+        grep -q 'Household' "$TMPDIR/scan" || { echo "the Scan tab lacks the second folder" >&2; exit 1; }
         kill $pid; wait $pid || true
         trap - EXIT
 
@@ -279,7 +350,7 @@ let
         page = as_user("curl -fsS http://127.0.0.1:7631/")
         assert "skr" in page, page[:300]
         as_user("systemctl --user is-active skra.service")
-        assert as_user("systemctl --user show -p MemoryMax --value skra.service").strip() == str(100 * 1024 * 1024)
+        assert as_user("systemctl --user show -p MemoryMax --value skra.service").strip() == str(256 * 1024 * 1024)
         assert as_user("systemctl --user show -p NoNewPrivileges --value skra.service").strip() == "yes"
         assert as_user("systemctl --user show -p Restart --value skra.service").strip() == "on-failure"
 

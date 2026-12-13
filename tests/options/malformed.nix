@@ -14,7 +14,12 @@ let
   template = ../../templates/default/me.nix;
   # Each case replaces the template's value instead of adding a second,
   # conflicting one, which would be refused for the wrong reason.
-  force = lib.mapAttrsRecursive (_: lib.mkForce);
+  # An attribute set that is forced already is left whole: the way to replace
+  # a null of the template, which a value forced inside the set would meet as
+  # a conflict.
+  force = lib.mapAttrsRecursiveCond (v: !(v ? _type)) (
+    _: v: if v ? _type then v else lib.mkForce v
+  );
   accepted =
     module:
     let
@@ -43,6 +48,22 @@ let
     };
   };
   server = attrs: { ravnix.server = attrs; };
+  paperless = attrs: {
+    ravnix.printing.skra.paperless = lib.mkForce (
+      {
+        url = "https://paperless.example.org";
+      }
+      // attrs
+    );
+  };
+  scanFolder = path: {
+    ravnix.printing.skra.scanFolders = [
+      {
+        name = "Scans";
+        inherit path;
+      }
+    ];
+  };
   nextcloud = attrs: { ravnix.nextcloud = attrs; };
   mail = attrs: { ravnix.mail.main = attrs; };
   sender =
@@ -75,6 +96,30 @@ let
   };
 
   refused = {
+    "a Paperless over plain http, where its token would travel" = paperless {
+      url = "http://paperless.example.org";
+    };
+    "a Paperless address with a path" = paperless { url = "https://example.org/paperless"; };
+    "a Paperless address with a user name" = paperless { url = "https://alice@example.org"; };
+    "a Paperless token file relative to nothing" = paperless { tokenFile = "paperless-token"; };
+    "a Paperless token file in the store" = paperless {
+      tokenFile = "${builtins.storeDir}/00000000000000000000000000000000-token";
+    };
+    "a Paperless token file as a Nix path" = paperless { tokenFile = ./malformed.nix; };
+    "a scan folder relative to nothing" = scanFolder "Documents/Scans";
+    "a scan folder in the store" = scanFolder "${builtins.storeDir}/scans";
+    "two scan folders of one name" = {
+      ravnix.printing.skra.scanFolders = [
+        {
+          name = "Scans";
+          path = "~/a";
+        }
+        {
+          name = "Scans";
+          path = "~/b";
+        }
+      ];
+    };
     "an empty name" = {
       ravnix.user.name = "";
     };
@@ -337,6 +382,11 @@ let
   };
 
   allowed = {
+    "a Paperless with a port and the default token file" = paperless {
+      url = "https://paperless.example.org:8443";
+    };
+    "a scan folder under the home with a space in it" = scanFolder "~/My Documents/Scans";
+    "a scan folder on a mounted share" = scanFolder "/mnt/nas/Inbox";
     "the template as it is" = { };
     "a name with umlauts" = {
       ravnix.user.name = "Zoë Ångström-Ünal";
