@@ -15,6 +15,11 @@
 #     editors' Dark and Night blocks and the start page's dark block in the
 #     installed ONLYOFFICE, and every key of the window's dark theme, is set.
 #     An ONLYOFFICE update that adds a color fails here and names it.
+#   - ravnix.apps.onlyofficeTemplates links the directory of templates to the
+#     user's folder itself, not to a copy; without it there is no link, and a
+#     path that leaves the home directory is refused.
+#   - ravnix.apps.onlyofficeFonts changes the wrapper, which holds the fonts,
+#     and not the program in it, which would be a rebuild of 1.3 GB.
 #   - The activation step runs onlyoffice-select-theme on the user's
 #     DesktopEditors.conf with ravnix.json.
 {
@@ -35,6 +40,17 @@ let
     };
   mauve = mkHost [ ];
   teal = mkHost [ { ravnix.theme.accent = lib.mkForce "teal"; } ];
+
+  templates =
+    folder: mkHost [ { ravnix.apps.onlyofficeTemplates = folder; } ];
+  officeOf =
+    h: lib.findFirst (p: lib.getName p == "onlyoffice-desktopeditors") null h.config.environment.systemPackages;
+  withFont = mkHost [ { ravnix.apps.onlyofficeFonts = [ pkgs.libre-baskerville ]; } ];
+  linkOf = h: (hmOf h).xdg.dataFile."onlyoffice/desktopeditors/templates".source or null;
+  linked = templates "Files/My templates";
+  refused =
+    folder:
+    !(builtins.tryEval (templates folder).config.ravnix.apps.onlyofficeTemplates).success;
 
   hmOf = h: h.config.home-manager.users.${h.config.ravnix.user.username};
   themeOf =
@@ -118,6 +134,23 @@ let
   );
   installed = "${pkgs.onlyoffice-desktopeditors.passthru.derivation}/share/desktopeditors";
 in
+assert
+  (officeOf withFont).drvPath != (officeOf mauve).drvPath
+  || throw "ravnix.apps.onlyofficeFonts does not reach ONLYOFFICE";
+assert
+  (officeOf withFont).passthru.derivation.drvPath == (officeOf mauve).passthru.derivation.drvPath
+  || throw "ravnix.apps.onlyofficeFonts builds the whole program again";
+assert linkOf mauve == null || throw "a link to templates without ravnix.apps.onlyofficeTemplates";
+assert
+  lib.all refused [
+    "/etc"
+    "../x"
+    "a/../../b"
+    "a/"
+    "~/x"
+    ""
+  ]
+  || throw "ravnix.apps.onlyofficeTemplates takes a folder that is not below the home directory";
 pkgs.runCommand "desktop-onlyoffice-theme"
   {
     nativeBuildInputs = [
@@ -187,6 +220,9 @@ pkgs.runCommand "desktop-onlyoffice-theme"
     [ "$(sort -u stock | wc -l)" -gt 150 ] || fail "found only $(sort -u stock | wc -l) stock keys: the dark blocks were not read"
     missing=$(sort -u stock | while read -r k; do jq -e --arg k "$k" '.colors | has($k)' "$m" >/dev/null || echo "$k"; done)
     [ -z "$missing" ] || fail "colors left to the stock theme:" $missing
+
+    target=$(readlink ${linkOf linked})
+    [ "$target" = '${(hmOf linked).home.homeDirectory}/Files/My templates' ] || fail "the templates link leads to $target"
 
     act=${pkgs.writeText "activation" activation}
     rg -q 'bin/onlyoffice-select-theme \\$' "$act" && rg -q '^\s+"[^"]*/onlyoffice/DesktopEditors\.conf" ravnix\.json$' "$act" \
