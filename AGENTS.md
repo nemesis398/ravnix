@@ -21,7 +21,7 @@ its starting point.
 | `modules/hardware/` | one directory per supported laptop model |
 | `modules/glue/` | the pieces that make two hosts one system |
 | `modules/theme/` | the only place that defines colors, line widths, fonts and sizes |
-| `hosts/` | the two shapes, `laptop` and `server` |
+| `hosts/` | the two shapes, `laptop` and `server`, and the rescue system |
 | `packages/` | derivations for what nixpkgs lacks |
 | `tools/` | the tools ravnix writes itself, in Odin |
 | `bench/` | the bench harnesses, starting with the callgrind gate |
