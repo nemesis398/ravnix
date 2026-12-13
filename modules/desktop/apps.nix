@@ -129,7 +129,10 @@
 #                     are alphas; the icons compiled into the binary (the tab
 #                     bar's); colored content on the dark page keeps its hue
 #                     with ONLYOFFICE's lightness; presentations have no dark
-#                     mode, so a slide is drawn as designed.
+#                     mode, so a slide is drawn as designed; the templates on
+#                     the start page are a page from ONLYOFFICE's web server,
+#                     and the pictures in the AI tools' window are drawn in
+#                     its own colors.
 #   Steam             draws its own skin; Big Picture and the store follow Valve.
 #   Packet Tracer     a Qt application with its own look (and its own Qt).
 #   Bazecor           Electron, light/dark/system only. The keyboard's LEDs are

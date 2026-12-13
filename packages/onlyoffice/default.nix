@@ -46,8 +46,14 @@
 # and a scrollbar's grey level is the neutral it came from. The patterns
 # match the code's shape, not its minified names.
 #
-# The start page (index.html) takes steps 2 and 3, and the text of its
-# tiles' labels is Crust. recolor.py moves the
+# The start page (index.html) takes steps 2 and 3. Text on a fill is Crust:
+# the tiles' labels, the accent button ("Open file", "Apply") and the "Beta"
+# badge. The labels of its left bar are 12 px, not 10 px. 10.0.0
+# keeps a list of the stock themes there and takes one that is not in it for a
+# light one: ravnix joins the list. The window of the AI tools (addon.html, new
+# in 10.0.0) has the same list and does not read local themes at all, so it
+# gets steps 2 and 5 as well. The templates stay as they are, in ONLYOFFICE's
+# dark grey: they are a page from its web server. recolor.py moves the
 # icons that carry colors of their own onto the theme: the PNG sprites of the
 # v2 set (glyph Text, highlight the accent), and the file-type icons and the
 # start page's tiles (each document kind in its Catppuccin hue on a dark
@@ -87,6 +93,7 @@ let
   block = ":root .ravnix.theme-type-dark{${
     lib.concatStringsSep ";" (lib.mapAttrsToList (k: v: "--${k}:${v}") uiTheme.colors)
   }}";
+  focusRing = ":focus-visible{outline-color:var(--border-control-focus)}";
   colors = builtins.toFile "onlyoffice-icon-colors.json" (
     builtins.toJSON {
       inherit (roles)
@@ -186,8 +193,36 @@ let
       # Crust.
       label='s/(\.format-label span\{color:)var\(--text-contrast-background\)/$n++; "$1${roles.deepest}"/ge'
       count index.html "$label" label
+      for html in index.html addon.html; do
+        types='s/("theme-night":\{type:"dark"\})\}/$n++; "$1,\"${uiTheme.id}\":{type:\"${uiTheme.type}\"}}"/ge'
+        count $html "$types" types
+        beta='s/(beta-?badge\{)color:#[0-9a-f]{6};background:#[0-9a-f]{6}/$n++; "$1color:${roles.deepest};background:${roles.accent}"/gie'
+        count $html "$beta" beta
+      done
+      accent='s/(\{color:)var\(--text-contrast-background\)(;background-color:var\(--background-accent-button\))/$n++; "$1${roles.deepest}$2"/ge'
+      count index.html "$accent" accent
+      accent='s/(\{background:var\(--background-accent-button,#[0-9a-f]{6}\);color:)#f{3}/$n++; "$1${roles.deepest}"/gie'
+      count addon.html "$accent" accent
+      # The left bar: 10 px is too small to read, and the items are 62 px wide,
+      # which 12 px needs more of ("Templates").
+      bar='s/(\.tool-menu>\.menu-item:not\(\.separator\):not\(\.devider\) (?:a|\.menu-btn) span\{text-align:center;)font-size:10px;/$n++; "$1font-size:12px;"/ge'
+      count index.html "$bar" bar
+      width='s/(\.tool-menu>\.menu-item:not\(\.separator\):not\(\.devider\) (?:a|\.menu-btn)\{)width:62px;/$n++; "$1width:74px;"/ge'
+      count index.html "$width" width
+      # The bar's column, alone and beside the AI chat, is 8 px more.
+      column='s/(\.shell(?:\.shell--chat-panel-side)?\{grid-template-columns:)(?:70px|calc\(62px \+ 8px\))/$n++; "''${1}82px"/ge'
+      count index.html "$column" column
+      # The browser's own focus ring, where a control has none, is orange. A
+      # button does not inherit the page's font by itself. The styles come in
+      # through the environment: the font's name is quoted.
+      style='s/(<\/style>)/$n++; $ENV{pageStyle} . $1/ge'
+      export pageStyle=${lib.escapeShellArg focusRing}
+      count index.html "$style" style
+      export pageStyle=${lib.escapeShellArg "${block}button{font-family:inherit}${focusRing}"}
+      count addon.html "$style" style
       count index.html "$radius" radius
       count index.html "$shadow" shadow
+      count addon.html "$radius" radius
       # Dark documents by default: only a profile that switched them off
       # ("light") opens light.
       dark='s/(getItem\("content-theme"\))=="dark"/$n++; "$1!=\"light\""/ge'

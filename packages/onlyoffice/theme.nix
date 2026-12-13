@@ -10,7 +10,7 @@
 #     win-linux/res/styles/theme-dark.json) and the start page (index.html,
 #     which writes the keys out as CSS variables) take it from there.
 #   - ./default.nix writes `colors` out as CSS variables at the end of each
-#     editor's app.css. The editors would take them from the JSON as well,
+#     editor's app.css, and of the AI tools' window (addon.html). The editors would take them from the JSON as well,
 #     but ONLYOFFICE (9.4.0, 10.0.0) never applies a local theme selected at
 #     start, and when it does, its rule loses to app.css (default.nix says
 #     why). So `colors` holds more than colors: the radius variables, the
@@ -264,6 +264,7 @@ in
         "highlight-primary-dialog-button-hover"
         "highlight-primary-dialog-button-pressed"
         "highlight-text-select"
+        "icon-blue"
         "icon-blue-primary"
         "rb-border-checked-focus"
         "rb-border-normal-focus"
@@ -296,6 +297,7 @@ in
       "canvas-anim-pane-effect-bar-exit-fill"
       "canvas-anim-pane-effect-bar-exit-outline"
       "icon-red"
+      "text-negative"
     ]
     // all palette.green [
       "canvas-anim-pane-effect-bar-entrance-fill"
