@@ -429,15 +429,6 @@
         email = "alice@example.org";
         twoFactor = 0;
       };
-
-      # Your self-hosted services as web apps, a Helium window each, found by
-      # the launcher as webapp-NAME. Claude and Apple Music are web apps too,
-      # and need no address. Null installs no launcher for that service.
-      webapps = {
-        mealie.url = "https://recipes.example.org/";
-        nextcloud.url = "https://cloud.example.org/";
-        openwebui.url = "https://ai.example.org/";
-      };
     };
 
     # The desktop.

@@ -233,16 +233,13 @@ let
       ++ map (d: "desktop:${d}") (a.desktops or [ ])
     );
 
-  # The six web apps, by the file name of their launcher. The Vaultwarden web
+  # The three web apps, by the file name of their launcher. The Vaultwarden web
   # app is on the spec's list of dropped apps: the browser extension and
   # bitwarden-menu take its place, so no launcher and no option for it may exist.
   webapps = [
     "webapp-claude"
     "webapp-element"
     "webapp-apple-music"
-    "webapp-mealie"
-    "webapp-nextcloud"
-    "webapp-openwebui"
   ];
   droppedWebapps = [ "webapp-vaultwarden" ];
 
@@ -340,9 +337,6 @@ let
     ++ lib.optional (
       !config.programs.dconf.enable
     ) "programs.dconf is off: the dconf settings of the theme never apply"
-    ++ lib.optional (
-      host.options.ravnix.apps.webapps ? vaultwarden
-    ) "ravnix.apps.webapps.vaultwarden exists, but the Vaultwarden web app is dropped"
     ++ lib.optional (lib.any (
       p: lib.hasPrefix "webapp-vaultwarden" (lib.getName p)
     ) config.environment.systemPackages) "a webapp-vaultwarden launcher is installed"

@@ -1,8 +1,7 @@
 # The Helium web apps (modules/desktop/webapps.nix): the app_id a window of
 # `helium --app=URL` gets, which the .desktop file's StartupWMClass and sway's
-# rules must match, derived from the URL (lib/webapp-app-id.nix); the six
-# launchers and what is in each; and that a service the user did not name gets
-# no launcher.
+# rules must match, derived from the URL (lib/webapp-app-id.nix); and the
+# three launchers and what is in each.
 #
 # Chromium builds the app_id of an --app window from the URL: "chrome-", the
 # host, "_", the path with every "/" turned into "_", "-" and the profile's
@@ -104,27 +103,13 @@ let
       lib.optional (builtins.tryEval (appId u)).success "${builtins.toJSON u} is accepted, it is no http(s) URL with a host"
     ) refused;
 
-  urls = {
-    # a query with &, and a percent sign: quoted, and written %%
-    mealie = "https://recipes.example.org/?a=1&b=100%25";
-    nextcloud = "https://cloud.example.org/";
-    openwebui = "https://ai.example.org/";
-  };
   mkHost =
     extra:
     inputs.nixpkgs.lib.nixosSystem {
       inherit system;
       modules = hostModules ++ [ self.nixosModules.desktop ] ++ extra;
     };
-  full = mkHost [
-    { ravnix.apps.webapps = lib.mapAttrs (_: url: { url = lib.mkForce url; }) urls; }
-  ];
-  # A user who runs none of the self-hosted services.
-  bare = mkHost [
-    {
-      ravnix.apps.webapps = lib.mapAttrs (_: _: { url = lib.mkForce null; }) urls;
-    }
-  ];
+  host = mkHost [ ];
 
   launcherNames =
     h:
@@ -133,48 +118,11 @@ let
         lib.filter (p: lib.hasPrefix "webapp-" (lib.getName p)) h.config.environment.systemPackages
       )
     );
-  setFailures =
-    lib.optional (
-      launcherNames full != [
-        "webapp-apple-music.desktop"
-        "webapp-claude.desktop"
-        "webapp-element.desktop"
-        "webapp-mealie.desktop"
-        "webapp-nextcloud.desktop"
-        "webapp-openwebui.desktop"
-      ]
-    ) "a host that names all three services has the launchers ${toString (launcherNames full)}"
-    ++
-      lib.optional
-        (
-          launcherNames bare != [
-            "webapp-apple-music.desktop"
-            "webapp-claude.desktop"
-            "webapp-element.desktop"
-          ]
-        )
-        "a host that names none has the launchers ${toString (launcherNames bare)}; only Claude, Element and Apple Music have public addresses";
-
-  # An address that would need an escape in the Exec line is refused when the
-  # option is read, and so is one that is no http(s) URL.
-  refusedUrls = [
-    "https://x.example.org/\"; rm"
-    "https://x.example.org/$HOME"
-    "https://x.example.org/`id`"
-    "https://x.example.org/a\\b"
-    "https://x.example.org/a b"
-    "x.example.org"
-    "ftp://x.example.org/"
-  ];
-  urlFailures = lib.concatMap (
-    u:
-    lib.optional
-      (builtins.tryEval (
-        (mkHost [ { ravnix.apps.webapps.mealie.url = lib.mkForce u; } ])
-        .config.ravnix.apps.webapps.mealie.url
-      )).success
-      "${builtins.toJSON u} is accepted as the address of a web app"
-  ) refusedUrls;
+  setFailures = lib.optional (launcherNames host != [
+    "webapp-apple-music.desktop"
+    "webapp-claude.desktop"
+    "webapp-element.desktop"
+  ]) "the host has the launchers ${toString (launcherNames host)}, not Claude, Element and Apple Music";
 
   # What each launcher holds: file, address, name and the words fuzzel finds it by.
   expected = {
@@ -193,22 +141,6 @@ let
       name = "Apple Music";
       keywords = "apple;music;musik;player;itunes;sidra";
     };
-    webapp-mealie = {
-      url = urls.mealie;
-      exec = ''helium "--app=https://recipes.example.org/?a=1&b=100%%25"'';
-      name = "Mealie";
-      keywords = "mealie;recipe;recipes;rezept;rezepte;kochen;cooking;meal";
-    };
-    webapp-nextcloud = {
-      url = urls.nextcloud;
-      name = "Nextcloud";
-      keywords = "nextcloud;cloud;dateien;files;kalender;calendar;deck;talk";
-    };
-    webapp-openwebui = {
-      url = urls.openwebui;
-      name = "Open WebUI";
-      keywords = "open webui;ai;ki;chat;assistant";
-    };
   };
   checks = lib.concatStrings (
     lib.mapAttrsToList (file: e: ''
@@ -225,10 +157,10 @@ pkgs.runCommand "desktop-webapps"
       name = "webapps";
       paths = lib.filter (
         p: lib.hasPrefix "webapp-" (lib.getName p)
-      ) full.config.environment.systemPackages;
+      ) host.config.environment.systemPackages;
       pathsToLink = [ "/share/applications" ];
     };
-    failures = lib.concatMapStrings (f: "${f}\n") (idFailures ++ setFailures ++ urlFailures);
+    failures = lib.concatMapStrings (f: "${f}\n") (idFailures ++ setFailures);
     passAsFile = [ "failures" ];
   }
   ''

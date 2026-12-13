@@ -1,19 +1,10 @@
-# The graphical applications of the laptop (modules/desktop/apps.nix and
-# webapps.nix): the values in them that are the user's own. A self-hosted
-# service is a web app only when the user says where it runs, and the
-# userstyles repository is the user's own, so neither has a default that
-# could pass for a real one.
+# The graphical applications of the laptop (modules/desktop/apps.nix): the
+# values in them that are the user's own. The userstyles repository is the
+# user's own, so it has no default that could pass for a real one.
 { lib, ... }:
 let
   inherit (lib) mkOption types;
   ravnix = import ./types.nix { inherit lib; };
-
-  # The address of a web app goes into the Exec line of a launcher, where a
-  # double quote, a backslash, a dollar sign and a backtick would need escapes
-  # inside quotes. An address that holds one writes it percent-encoded.
-  webappUrl = types.strMatching "https?://[^[:space:]\"\\`$]+" // {
-    description = "http or https URL without a quote, backslash, dollar sign or backtick";
-  };
 
   # The values of bitwarden-menu's config.ini (modules/desktop/bitwarden-menu.nix)
   # go through Python's configparser, which reads a line break as a new key, a
@@ -31,14 +22,6 @@ let
       description = "folder below the home directory, `name/name` without a leading `~`, a leading or trailing slash or a `.` or `..` component";
     };
 
-  # The web apps whose address is the user's. Claude and Apple Music are on
-  # the public internet and need no option. There is none for the password
-  # vault: the browser extension and bitwarden-menu are its clients.
-  selfHosted = {
-    mealie = "recipes";
-    nextcloud = "cloud";
-    openwebui = "ai";
-  };
 in
 {
   options.ravnix.apps = {
@@ -241,24 +224,5 @@ in
         };
       };
     };
-
-    webapps = lib.mapAttrs (
-      name: subdomain:
-      mkOption {
-        description = "The ${name} web app, a Helium window without browser chrome.";
-        default = { };
-        type = types.submodule {
-          options.url = mkOption {
-            type = types.nullOr webappUrl;
-            default = null;
-            example = "https://${subdomain}.example.org/";
-            description = ''
-              Where your ${name} runs, with the path the window opens on.
-              Null installs no ${name} web app.
-            '';
-          };
-        };
-      }
-    ) selfHosted;
   };
 }

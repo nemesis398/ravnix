@@ -49,7 +49,7 @@ set $right l
 # their own lines.)
 #
 # Hyphenated names are safe. Sway sorts variables longest-name-first, so
-# $ai-local can never be mangled into $ai plus a literal "-local".
+# $ai-web can never be mangled into $ai plus a literal "-web".
 
 # The terminal is the deliberate exception to the gtk-launch rule: $work and
 # $plain are whole command lines, and a .desktop entry cannot take arguments.
@@ -81,9 +81,6 @@ set $office        gtk-launch onlyoffice-desktopeditors
 #   -platform wayland flags expecting the browser fix to transfer.
 set $music         gtk-launch webapp-apple-music
 set $passwords-app bwm
-set $cloud         gtk-launch webapp-nextcloud
-set $recipes       gtk-launch webapp-mealie
-set $ai-local      gtk-launch webapp-openwebui
 set $ai-web        gtk-launch webapp-claude
 #   Mail ($mail, Thunderbird) is set beside its key below, because it is there
 #   only when ravnix.mail has an account. Matrix is Element, a web app window.
@@ -300,17 +297,14 @@ bindsym $mod+Shift+f exec $files
 bindsym $mod+Shift+n exec $notes
 bindsym $mod+Shift+o exec $office
 bindsym $mod+Shift+m exec $music
-bindsym $mod+Shift+d exec $cloud
-bindsym $mod+Shift+r exec $recipes
 bindsym $mod+Shift+c exec $calc
 bindsym $mod+Shift+g exec $matrix
 @mailBinding@
 
 # Two families where a second modifier picks the variant, so there is only one
 # letter to remember per topic:
-#   Alt+A    the self-hosted chat        P        the vault menu (bwm), typing
-#   Ctrl+A   claude.ai, hosted           Ctrl+P   the vault menu, copying (bwm -C)
-bindsym $mod+Shift+Alt+a  exec $ai-local
+#   Ctrl+A   claude.ai, hosted           P        the vault menu (bwm), typing
+#                                        Ctrl+P   the vault menu, copying (bwm -C)
 bindsym $mod+Shift+Ctrl+a exec $ai-web
 bindsym $mod+Shift+p      exec $passwords-app
 bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
@@ -507,7 +501,7 @@ bindsym $mod+Ctrl+l       exec $lock
 # because it is a key and not a click target.
 bindsym $mod+Ctrl+space   exec waybar-mode
 # $mod+Ctrl is where the rest of the system keys live, so reload belongs here.
-# Do NOT move it onto $mod+Shift+c (the calculator) or $mod+Shift+r (recipes).
+# Do NOT move it onto $mod+Shift+c (the calculator).
 bindsym $mod+Ctrl+r       reload
 bindsym $mod+comma        exec dunstctl close
 bindsym $mod+Shift+comma  exec dunstctl close-all
