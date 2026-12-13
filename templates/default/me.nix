@@ -377,6 +377,15 @@
       # tracks only with it. Unfree, so it is off unless you say so.
       widevine = false;
 
+      # The language of Helium's interface, which is also where Chromium takes
+      # its date format from (it ignores LC_TIME): "en_GB" for 13/12/2026 and a
+      # 24-hour clock. Null leaves the session's.
+      heliumLanguage = null;
+
+      # Web pages in Helium write 2026-12-13 where they use the browser's own
+      # format. Needs an English interface; date fields keep dd/mm/yyyy.
+      heliumIsoDates = false;
+
       # The web address of your own Catppuccin userstyles repository, the
       # styles for sites the official collection does not cover. Helium gets a
       # bookmark to it; Stylus takes the styles by a step modules/desktop/apps.nix

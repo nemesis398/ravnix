@@ -253,7 +253,7 @@ out=$("$clock")
 jq -r .text <<<"$out" | grep -Eq '^[A-Z][a-z]{2} [0-9]{2}:[0-9]{2}$' || bad "the time view is not 'Mon 14:32': $out"
 "$clock" toggle
 [ "$(cat "$XDG_RUNTIME_DIR/waybar-clock-mode")" = date ] || bad "toggle did not switch to the date"
-jq -r .text <<<"$("$clock")" | grep -Eq '^W[0-9]{2} [0-9]{2}\. [A-Za-z]+ [0-9]{4}$' || bad "the date view is not 'W36 30. September 2026'"
+jq -r .text <<<"$("$clock")" | grep -Eq '^W[0-9]{2} [0-9]{4}-[0-9]{2}-[0-9]{2}$' || bad "the date view is not 'W36 2026-09-03'"
 "$clock" toggle
 [ "$(cat "$XDG_RUNTIME_DIR/waybar-clock-mode")" = time ] || bad "a second toggle did not switch back"
 stubs=$work/stubs
