@@ -223,7 +223,19 @@ date_text :: proc(seconds: i64) -> string {
 	if posix.localtime_r(&t, &tm) == nil {
 		return "                "
 	}
-	return fmt.aprintf("%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+	digits :: proc(b: []u8, n: i32) {
+		b[0], b[1] = '0' + u8(n / 10), '0' + u8(n % 10)
+	}
+	year := i32(tm.tm_year) + 1900
+	b := make([]u8, 16)
+	copy(b, "0000-00-00 00:00")
+	digits(b[0:], year / 100)
+	digits(b[2:], year % 100)
+	digits(b[5:], i32(tm.tm_mon) + 1)
+	digits(b[8:], i32(tm.tm_mday))
+	digits(b[11:], i32(tm.tm_hour))
+	digits(b[14:], i32(tm.tm_min))
+	return string(b)
 }
 
 // change_text is a note as a title shows it, at most CHANGE_WIDTH characters.
