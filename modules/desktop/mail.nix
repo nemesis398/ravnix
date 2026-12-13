@@ -177,7 +177,9 @@ in
           perIdentitySettings =
             id:
             let
-              sender = (identitiesOf name account).${id};
+              sender =
+                (identitiesOf name account).${id}
+                  or (throw "ravnix.mail.${name}: Thunderbird has an identity (${id}) that is none of the account's senders. Either accounts.email.accounts.${name}.aliases holds an address of its own, which belongs into ravnix.mail.${name}.senders, or home-manager changed how it numbers identities, and identitiesOf in modules/desktop/mail.nix has to follow");
             in
             {
               # `signature` is plain text, also where HTML was once ticked for

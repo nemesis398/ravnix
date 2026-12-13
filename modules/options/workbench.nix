@@ -126,7 +126,7 @@ let
     if builtins.match ".*[.](html?|txt)" (lib.toLower (baseNameOf (toString file))) == null then
       "${baseNameOf (toString file)}, which is neither .html, .htm nor .txt"
     else if !readable then
-      "${toString file}, which the configuration cannot read. It takes a file of your flake as a path without quotes (./signature.html), which has to be there and tracked by git (`git add` a new one), or a store path that comes from a derivation. A file elsewhere, such as in your home directory, has to be copied into the flake"
+      "${toString file}, which the configuration cannot read. It takes a file of your flake as a path without quotes (./signature.html), which has to be a regular file (no link, no directory) and tracked by git (`git add` a new one), or a store path that comes from a derivation. A file elsewhere, such as in your home directory, has to be copied into the flake"
     else
       null;
 
