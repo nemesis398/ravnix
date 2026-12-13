@@ -318,6 +318,13 @@
       # skrá, the web interface for CUPS at http://127.0.0.1:7631/, with a
       # launcher. On by default; false leaves `lpadmin` and nothing else.
       skra.enable = true;
+      # Your Paperless-ngx, for sending a scan there from skrá's Scan tab: its
+      # address, and the file with your API token, which you make yourself
+      # with mode 0600 before the first rebuild. null leaves it out.
+      skra.paperless = null;
+      # The folders a scan can be saved to, each as { name = …; path = …; };
+      # empty for skrá's default, ~/Nextcloud/Documents/Scans.
+      skra.scanFolders = [ ];
     };
 
     # The VPNs. Secrets stay in Bitwarden: only item names or ids go here,

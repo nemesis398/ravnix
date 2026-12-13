@@ -8,7 +8,7 @@
 # A Bitwarden item is only ever named here, by its name or its id; rbw reads
 # the secret at the moment a command needs it, and no value reaches a file or
 # the Nix store.
-{ lib, ... }:
+{ lib, config, ... }:
 let
   inherit (lib) mkOption types;
   ravnix = import ./types.nix { inherit lib; };
@@ -65,6 +65,65 @@ let
           the printer itself (IPP Everywhere, also called driverless), which
           every printer from the last decade answers and needs no package;
           `lpinfo -m` lists the others.
+        '';
+      };
+    };
+  };
+
+  # A path skrá reads or writes as the user: absolute, or under the home with a
+  # leading ~/, which skrá expands itself. Never in the Nix store, which every
+  # user of the machine reads: that is what a Nix path literal, or a secret
+  # made with writeText, would turn into.
+  skraPath = types.addCheck (types.strMatching "(~/|/)[^[:space:]]([^\n]*[^[:space:]])?") (
+    path: !lib.hasPrefix builtins.storeDir path
+  ) // {
+    description = "absolute path or one that starts with ~/, as a string, outside the Nix store";
+  };
+
+  skraPaperless = types.submodule {
+    options = {
+      url = mkOption {
+        # The rule skrá has for it (internal/config): a host and an optional
+        # port, over https because the API token travels to it.
+        type = types.strMatching "https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?/?" // {
+          description = "https URL of a host, with an optional port and no path";
+        };
+        example = "https://paperless.example.org";
+        description = "The address of your Paperless-ngx, with no path behind the host.";
+      };
+
+      tokenFile = mkOption {
+        type = skraPath;
+        default = "~/.config/skra/paperless-token";
+        example = "~/.config/skra/paperless-token";
+        description = ''
+          The file that holds the API token of your Paperless account (its
+          profile page, *API Auth Token*). You make it once, before the first
+          rebuild with this option, with mode 0600, for example from
+          Bitwarden: `install -m 0600 /dev/null FILE && rbw get ITEM > FILE`.
+          skrá does not start while the file is missing, empty or open to
+          others.
+        '';
+      };
+    };
+  };
+
+  skraScanFolder = types.submodule {
+    options = {
+      name = mkOption {
+        type = types.strMatching "[^[:space:]]([^\n]*[^[:space:]])?" // {
+          description = "one line of text without white space at its ends";
+        };
+        example = "Scans";
+        description = "The name the Scan tab shows for the folder.";
+      };
+
+      path = mkOption {
+        type = skraPath;
+        example = "~/Documents/Scans";
+        description = ''
+          The folder: an absolute path, or one that starts with `~/`. skrá
+          makes it on the first save. It needs a file system with hard links.
         '';
       };
     };
@@ -167,6 +226,33 @@ in
         you want `lpadmin` and nothing else.
       '';
     };
+
+    skra.paperless = mkOption {
+      type = types.nullOr skraPaperless;
+      default = null;
+      example = lib.literalExpression ''{ url = "https://paperless.example.org"; }'';
+      description = ''
+        The Paperless-ngx that skrá's Scan tab can send a scan to, with a
+        title, a document type and a correspondent; null leaves the choice out
+        and scans go into a folder.
+      '';
+    };
+
+    skra.scanFolders = mkOption {
+      type = types.listOf skraScanFolder;
+      default = [ ];
+      example = lib.literalExpression ''
+        [
+          { name = "Scans"; path = "~/Documents/Scans"; }
+          { name = "Household"; path = "/mnt/nas/household/Inbox"; }
+        ]
+      '';
+      description = ''
+        The folders a scan can be saved to, each under a name of its own; the
+        first is the default. An empty list leaves skrá's own default, one
+        folder `~/Nextcloud/Documents/Scans`.
+      '';
+    };
   };
 
   options.ravnix.vpn = {
@@ -192,4 +278,16 @@ in
       description = "The VPN gateway at home, for the `vpn-home` command; null leaves the command out.";
     };
   };
+
+  # A scan names its folder to skrá, which does not start on a name twice.
+  config.assertions =
+    let
+      names = map (folder: folder.name) config.ravnix.printing.skra.scanFolders;
+    in
+    [
+      {
+        assertion = lib.allUnique names;
+        message = "ravnix.printing.skra.scanFolders has a name twice: ${lib.concatStringsSep ", " names}. Give each folder a name of its own.";
+      }
+    ];
 }
