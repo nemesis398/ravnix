@@ -505,6 +505,15 @@ in
     };
   };
 
+  # A file opened from Thunar with a terminal program (nvim) needs a terminal
+  # around it. GLib asks xdg-terminal-exec for one and otherwise knows only
+  # GNOME's, so without this it stops with "Unable to find terminal required
+  # for application". fuzzel names its terminal itself (fuzzel.nix).
+  xdg.terminal-exec = {
+    enable = true;
+    settings.default = [ "com.mitchellh.ghostty.desktop" ];
+  };
+
   home-manager.sharedModules = [
     {
       # The theme module's GTK and Qt part applies where these are on.
