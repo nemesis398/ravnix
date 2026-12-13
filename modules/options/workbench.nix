@@ -42,6 +42,29 @@ let
     };
   };
 
+  # What an account and a sender write below a mail.
+  signature = mkOption {
+    type =
+      types.addCheck types.str (
+        s: builtins.match "[^[:cntrl:]]*" (lib.replaceStrings [ "\n" ] [ "" ] s) != null
+      )
+      // {
+        description = "plain text of one or more lines, without tabs or other control characters";
+      };
+    default = "";
+    example = ''
+      Alice Example
+      Example Street 1
+    '';
+    description = ''
+      The signature below what is written from this address: plain text, in
+      as many lines as you like, without tabs: Thunderbird's preferences
+      file cannot hold one. Thunderbird sets the line `-- ` above it itself.
+      Empty is no signature. One typed in Thunderbird's settings does not
+      stay; this is the place for it.
+    '';
+  };
+
   # Every address mail is sent from, an account's or a sender's, in small
   # letters: `A@example.org` and `a@example.org` are one address.
   mailAddresses = map lib.toLower (
@@ -305,7 +328,7 @@ in
               };
             };
 
-            inherit smtp;
+            inherit signature smtp;
 
             senders = mkOption {
               default = { };
@@ -338,6 +361,8 @@ in
                       example = "office";
                       description = "The login name of the SMTP server; null is the address.";
                     };
+
+                    inherit signature;
 
                     smtp = smtp // {
                       oauth2 = mkOption {

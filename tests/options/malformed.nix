@@ -208,6 +208,8 @@ let
     "a mail port of 65536" = mail { imap.port = 65536; };
     "STARTTLS given as a string" = mail { smtp.starttls = "yes"; };
     "an empty mail login" = mail { login = ""; };
+    "a mail signature with a tab, which Thunderbird cannot read" = mail { signature = "Alice\t1"; };
+    "a sender's signature with a carriage return" = sender { signature = "Alice\r\n1"; };
     "a sender without an address" = mail {
       senders.web = lib.mkForce { smtp.host = "smtp.example.com"; };
     };
@@ -422,6 +424,9 @@ let
     "a Nextcloud under a path" = nextcloud { url = "https://example.org/nextcloud"; };
     "a Nextcloud local root" = nextcloud { localRoot = "/srv/cloud"; };
     "a mail login that is not the address" = mail { login = "alice"; };
+    "a mail signature of several lines, with an umlaut" = mail {
+      signature = "Zoë <alice@example.org>\n\n\"Tea\" & more\n";
+    };
     "STARTTLS on port 587" = mail {
       smtp.port = 587;
       smtp.starttls = true;

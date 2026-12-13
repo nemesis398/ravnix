@@ -6,6 +6,8 @@
 #   - an account with two senders, one of them with OAuth2: three identities,
 #     each with its own SMTP server and login, and one IMAP server;
 #   - two senders on one SMTP host keep a login each, and so a password each;
+#   - the signature of an account and of each sender arrives as it was typed,
+#     as plain text, and one without a signature has none;
 #   - the ids of an account, its identities and its SMTP servers stay when an
 #     account or a sender is added beside it (Thunderbird keeps its folders,
 #     and what you set in its window, under them);
@@ -52,15 +54,25 @@ let
       ++ modules
     );
 
+  # Several lines, with what HTML, a string of the preferences file, Nix and a
+  # shell would each read as their own.
+  signature = ''
+    Alice Example <alice@example.org>
+    Tea & "coffee", isn't it? <b>5 > 4</b> &amp; C:\new $HOME ''${x} Ünal
+
+      -- indented, after an empty line'';
+
   main = {
     address = "alice@example.org";
     primary = true;
     login = "alice";
+    inherit signature;
     imap.host = "imap.example.org";
     smtp.host = "smtp.example.org";
     senders = {
       office = {
         address = "office@example.org";
+        signature = "The office\n";
         smtp = {
           host = "smtp.example.org";
           port = 587;
@@ -220,6 +232,11 @@ let
       authMethod = 10;
     };
   };
+  signatures = {
+    "alice@example.org" = signature;
+    "office@example.org" = "The office\n";
+    "alice@example.com" = "";
+  };
   quiet = {
     "datareporting.healthreport.uploadEnabled" = false;
     "datareporting.policy.dataSubmissionEnabled" = false;
@@ -259,6 +276,11 @@ let
       expect "the account of ${a}" (accountOf p a) (accountOf p "alice@example.org")
       ++ expect "the name of ${a}" (p."mail.identity.${identityOf p a}.fullName" or null
       ) template.user.name
+      ++ expect "the signature of ${a}" (p."mail.identity.${identityOf p a}.htmlSigText" or null
+      ) signatures.${a}
+      # Not set, it would be what was last ticked in the window.
+      ++ expect "the signature of ${a} as HTML" (p."mail.identity.${identityOf p a}.htmlSigFormat" or null
+      ) false
       ++ lib.concatLists (
         lib.mapAttrsToList (key: want: expect "${key} of ${a}" (smtp p a key) want) servers.${a}
       )

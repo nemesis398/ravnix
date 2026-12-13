@@ -42,6 +42,10 @@ let
   primaries = lib.attrNames (lib.filterAttrs (_: account: account.primary) mail);
 
   orAddress = sender: if sender.login != null then sender.login else sender.address;
+  signatureOf = sender: {
+    text = sender.signature;
+    showSignature = "append";
+  };
   smtpOf = server: {
     inherit (server) host port;
     tls = {
@@ -105,6 +109,7 @@ in
         inherit (account) address;
         realName = user.name;
         userName = orAddress account;
+        signature = signatureOf account;
         imap = {
           inherit (account.imap) host port;
           tls.enable = true;
@@ -114,11 +119,19 @@ in
           inherit (sender) address;
           realName = user.name;
           userName = orAddress sender;
+          signature = signatureOf sender;
           smtp = smtpOf sender.smtp // {
             authentication = if sender.smtp.oauth2 then "xoauth2" else "plain";
           };
         }) (lib.attrValues account.senders);
-        thunderbird.enable = true;
+        thunderbird = {
+          enable = true;
+          # A signature is plain text, also where HTML was once ticked for it
+          # in the window: home-manager writes this only when it is true.
+          perIdentitySettings = id: {
+            "mail.identity.id_${id}.htmlSigFormat" = false;
+          };
+        };
       }) mail;
 
       # A mailto: link in the browser writes a message.

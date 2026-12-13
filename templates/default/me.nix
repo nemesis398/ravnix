@@ -528,6 +528,9 @@
       primary = true;
       # The login of the servers, if it is not the address.
       login = null;
+      # Plain text below your mails, in several lines if you like. It has to
+      # be here: one typed in Thunderbird is gone at its next start.
+      signature = "";
       imap = {
         host = "imap.example.org";
         port = 993;
