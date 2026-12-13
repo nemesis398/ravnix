@@ -715,6 +715,11 @@ pkgs.runCommand "desktop-apps"
     for w in $droppedWebappFiles; do
       ! grep -q "^$w" closure-names.txt || fail "closure: $w is in the system's closure"
     done
+    # One rbw. An rbw of another version refuses the agent that runs and starts
+    # its own, with the vault locked, so a command that brings nixpkgs' rbw
+    # beside the user's breaks both.
+    rbws=$(grep -E '^rbw(-ng)?-[0-9][0-9.]*$' closure-names.txt || true)
+    [ "$(printf '%s\n' "$rbws" | grep -c .)" -eq 1 ] || fail "closure: not exactly one rbw: $(printf '%s' "$rbws" | tr '\n' ' ')"
     # Widevine is off by default (ravnix.apps.widevine): this host's closure is
     # the default one.
     ! grep -q '^widevine-cdm-' closure-names.txt || fail "closure: widevine-cdm is in the closure of a host that did not ask for it"
