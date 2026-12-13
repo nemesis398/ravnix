@@ -286,7 +286,7 @@ let
       # they stay, and in print. Which of the two it is says the graphics
       # object, in the flag its own dark colors look at: uitheme.iscontentdark
       # is the user's wish, and stays true under a light theme.
-      darkflag=$(perl -0777 -ne 'print "$3\n" while /\{function \w\((\w),\w\)\{return function\(\w,\w,\w,\w\)\{var (\w)=\1\.([\w\$]+);\2&&0!==this\./g' editors/sdkjs/word/sdk-all.js)
+      darkflag=$(${lib.getExe perl} -0777 -ne 'print "$3\n" while /\{function \w\((\w),\w\)\{return function\(\w,\w,\w,\w\)\{var (\w)=\1\.([\w\$]+);\2&&0!==this\./g' editors/sdkjs/word/sdk-all.js)
       case $darkflag in
         "" | *[!A-Za-z0-9_]*) echo "onlyoffice: no single flag of the dark graphics found: '$darkflag'" >&2; exit 1 ;;
       esac

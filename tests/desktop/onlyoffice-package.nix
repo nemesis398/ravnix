@@ -250,6 +250,7 @@ let
     const setter = min.match(/prototype\.asc_setContentDarkMode=\w\.prototype\.([\w$]+);/)[1];
     const flag = min.match(new RegExp("prototype\\." + setter.replace(/\$/g, "\\$") + "=function\\((\\w)\\)\\{this\\.(\\w+)!==\\1&&"))[2];
     const at = all.indexOf("var ravnixDark="), from = all.lastIndexOf("=function(", at) + 1;
+    if (at < 0) { console.error("page color: the patch is not in the file"); process.exit(1); }
     let to = all.indexOf("{", from), depth = 0;
     do { depth += { "{": 1, "}": -1 }[all[to++]] || 0; } while (depth);
     const source = all.slice(from, to);
@@ -292,7 +293,8 @@ pkgs.runCommand "desktop-onlyoffice-package"
 
     ${copy}
     stockIcons="$(cd ${stock} && find editors/web-apps/apps -path '*/resources/img/v2/icons*.png') $(cd ${stock} && find editors/web-apps/apps/common/main/resources/img/doc-formats -name '*.svg') index.html"
-    out=$PWD/out bash ${patchScript mauve} > log 2>&1 || { cat log; fail "the patch failed on the stock files"; }
+    # With the commands of a plain build only: the package's has no perl.
+    PATH=${lib.makeBinPath pkgs.stdenv.initialPath} out=$PWD/out bash ${patchScript mauve} > log 2>&1 || { cat log; fail "the patch failed on the stock files"; }
     root=out/share/desktopeditors
 
     for app in ${lib.concatStringsSep " " apps}; do
