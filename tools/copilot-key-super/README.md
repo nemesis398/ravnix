@@ -10,7 +10,9 @@ copilot-key-super --filter       # input_event records, stdin to stdout
 ```
 
 `modules/hardware/ideapad-pro-5-16ahp9/keys.nix` runs the daemon as a
-service.
+service. With `ravnix.laptop.keyboardLayout = "colemak-dh"` it is off:
+`layout.nix` beside it runs kanata on the same keyboard, and the Copilot key
+holds kanata's Symbols layer.
 
 ## Personal values
 

@@ -22,7 +22,9 @@
 # scancodes or one?) before changing this, since this entry would then eat
 # the last copy. tests/hardware/keys.nix checks the compiled hwdb.
 #
-# The Copilot key as a plain second Super.
+# The Copilot key as a plain second Super, unless ravnix.laptop.keyboardLayout
+# chooses another layout: kanata holds the keyboard then, and layout.nix masks
+# this service.
 #
 # The key is a firmware macro: Super+Shift+F23 on press (Meta, Shift, F23,
 # about 1 ms apart) and the reverse on release, held as long as the key is.

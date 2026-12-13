@@ -262,6 +262,11 @@
       # other internal disk from udisks by the serial.
       diskModel = "Example SSD 1TB";
       diskSerial = "EXAMPLE0SERIAL";
+      # The built-in keyboard's layout: "german", as printed, or
+      # "colemak-dh", a Dygma Defy's layout with the symbols under the
+      # Copilot key, on the IdeaPad Pro 5 16AHP9. The login screen gets it
+      # too. Left Ctrl, Space and Esc together give the German keys back.
+      keyboardLayout = "german";
       # Your monitor layouts, in order; kanshi applies the first whose
       # outputs are exactly the connected ones. criteria is a connector
       # name, a description as `swaymsg -t get_outputs` prints it, or "*".
