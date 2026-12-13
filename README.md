@@ -98,7 +98,7 @@ of those connections needs a touch from someone sitting there.
   list.
 - Secrets read from Bitwarden through `rbw` when they are needed, and stored
   in neither repository.
-- The server as a NixOS host, a Proxmox image or an OCI image.
+- The server as a NixOS host, or a Proxmox image.
 - A disk layout and install steps that touch only the disk your configuration
   names, by model and serial, checked by a guard before anything is written.
 

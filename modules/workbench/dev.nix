@@ -7,10 +7,9 @@
 # every host whose ravnix.editor.languages contain odin, laptop and server
 # alike, as odinDev of lib/odin.nix.
 #
-# Podman keeps its images and containers in the user's home directory, so on
-# the OCI form they live on the home volume. There is no `docker` command on
-# purpose; a tool that wants one is a reason to add dockerCompat, not a
-# default.
+# Podman keeps its images and containers in the user's home directory. There
+# is no `docker` command on purpose; a tool that wants one is a reason to add
+# dockerCompat, not a default.
 {
   config,
   pkgs,

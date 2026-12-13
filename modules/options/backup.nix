@@ -226,13 +226,6 @@ let
           600. A host without the file makes no backup, and its unit fails
           at each timer and says so.
 
-          On muninn's container shape (hosts/server/oci.nix) only /home
-          outlives an image swap, so the default under /var/lib is gone with
-          every new image. There, set a path in a directory of root's beside
-          the home, as sshd's host key is (/home/.muninn-ssh), for example
-          `/home/.ravnix/backup-secrets`, and not in the home, which the
-          user owns.
-
           This is a deliberate exception to "secrets come from the password
           manager at runtime through rbw", the same as the Nix builder's key
           (ravnix.nixBuilder.sshKey): the backup runs unattended, for
