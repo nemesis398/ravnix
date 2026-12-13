@@ -20,6 +20,11 @@
 #   - The tips' "New" badge is the accent, and the active sheet's and page's
 #     tab (spreadsheet, diagram) is the 2 px accent marker.
 #   - The start page keeps no blurred shadow either.
+#   - The start page and the AI tools' window know ravnix as a dark theme,
+#     have Crust on the accent (the button, the "Beta" badge), and the AI
+#     tools' window carries the theme's block. The labels of the start page's
+#     left bar are 12 px in items wide enough for them. The focus ring is the
+#     accent in both, and their scripts still parse.
 #   - Documents, spreadsheets and PDFs open in the dark document mode unless
 #     it was switched off: no editor's page asks for "dark" any more, and the
 #     start check no longer needs the theme in the editor's list.
@@ -70,7 +75,7 @@ let
   # of $out.
   copy = ''
     mkdir -p out/share/desktopeditors
-    cp ${stock}/index.html out/share/desktopeditors/
+    cp ${stock}/index.html ${stock}/addon.html out/share/desktopeditors/
     for app in ${lib.concatStringsSep " " apps}; do
       d=editors/web-apps/apps/$app/main/resources
       mkdir -p out/share/desktopeditors/$d/css out/share/desktopeditors/$d/img
@@ -197,11 +202,27 @@ pkgs.runCommand "desktop-onlyoffice-package"
       rg -q 'box-shadow:0 2px 0 ${theme.roles.accent} inset' $root/editors/web-apps/apps/$app/main/resources/css/app.css \
         || fail "$app: the active tab's marker is not the 2 px accent"
     done
-    blurred=$(rg -o 'box-shadow:[^;}]*' $root/index.html | rg '(^|,)\s*(inset\s+)?-?[\d.]+(px)?\s+-?[\d.]+(px)?\s+[1-9]' || true)
-    [ -z "$blurred" ] || fail "start page: shadows left: $(echo "$blurred" | sort -u | head -3)"
+    for html in index.html addon.html; do
+      perl -0777 -ne 'print $1 if /<script type="module">(.*?)<\/script>/s' $root/$html > check.mjs
+      [ -s check.mjs ] && node --check check.mjs || fail "$html: the script does not parse after the patch"
+    done
+    blurred=$(rg -oI 'box-shadow:[^;}]*' $root/index.html $root/addon.html | rg '(^|,)\s*(inset\s+)?-?[\d.]+(px)?\s+-?[\d.]+(px)?\s+[1-9]' || true)
+    [ -z "$blurred" ] || fail "start page or AI tools: shadows left: $(echo "$blurred" | sort -u | head -3)"
     rg -q '\.format-label span\{color:${theme.roles.deepest}' $root/index.html || fail "start page: the tiles' label text is not Crust"
-    radii=$(rg -o '(?:^|[;{\s])(?:-[a-z]+-)?border(?:-[a-z]+)*-radius:[^;}]+' $root/index.html | rg -v ':0$' || true)
-    [ -z "$radii" ] || fail "start page: radii left: $(echo "$radii" | sort -u | head -5)"
+    for html in index.html addon.html; do
+      radii=$(rg -o '(?:^|[;{\s])(?:-[a-z]+-)?border(?:-[a-z]+)*-radius:[^;}]+' $root/$html | rg -v ':0$' || true)
+      [ -z "$radii" ] || fail "$html: radii left: $(echo "$radii" | sort -u | head -5)"
+      rg -qF '"theme-night":{type:"dark"},"ravnix":{type:"dark"}}' $root/$html || fail "$html: ravnix is not in the list of themes"
+      rg -qi 'beta-?badge\{color:${theme.roles.deepest};background:${theme.roles.accent}' $root/$html || fail "$html: the Beta badge is not Crust on the accent"
+    done
+    rg -qF '{color:${theme.roles.deepest};background-color:var(--background-accent-button)}' $root/index.html || fail "start page: the accent button's text is not Crust"
+    [ "$(rg -oP 'var\(--background-accent-button,#[0-9a-f]{6}\);color:\K#\w+' $root/addon.html | sort -u)" = '${theme.roles.deepest}' ] || fail "addon.html: the accent button's text is not Crust"
+    bar=$(rg -oP '\.tool-menu>[^{}]* (a|\.menu-btn) span\{\K[^}]*' $root/index.html)
+    [ "$(echo "$bar" | rg -c 'font-size:12px')" = 2 ] || fail "start page: the left bar's labels are not 12 px: $bar"
+    [ "$(rg -oP '\.tool-menu>[^{}]*\{width:74px;' $root/index.html | wc -l)" = 2 ] || fail "start page: the left bar's items are not wider"
+    [ "$(rg -oP '\.shell[^{}]*\{grid-template-columns:\K[^ ;]*' $root/index.html | sort -u)" = 82px ] || fail "start page: the left bar's column does not hold its items"
+    [ "$(rg -oF ':focus-visible{outline-color:var(--border-control-focus)}</style>' $root/index.html | wc -l)" = 1 ] || fail "start page: the focus ring is the browser's"
+    [ "$(rg -oF ${lib.escapeShellArg "${mauve.passthru.block}button{font-family:inherit}:focus-visible{outline-color:var(--border-control-focus)}</style>"} $root/addon.html | wc -l)" = 1 ] || fail "addon.html: the theme's block does not end its style, once"
 
     # Dark documents by default, in the theme's colors.
     for app in documenteditor spreadsheeteditor pdfeditor; do
