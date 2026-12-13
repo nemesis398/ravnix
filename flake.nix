@@ -131,7 +131,7 @@
                 pkgs.jq
                 pkgs.ripgrep
                 pkgs.shellcheck
-                # flock, for scripts/tests/try-huginn.test.sh and the gate.
+                # flock, for the gate.
                 pkgs.util-linux
               ];
               # The style check that the gate's tests give the gate of their

@@ -68,8 +68,8 @@ prints no line.
 Task 3.5 runs disko only on the path the guard printed, and only when it
 exited 0, in the same shell, and that shell holds the disk lock first. The
 guard cannot see a QEMU passthrough VM (see the known gaps), so the lock is
-what keeps the installer and `scripts/try-huginn.sh` apart: the script takes
-the same lock and refuses while it is held. Every command that writes the
+what keeps the installer and any QEMU run on the raw disk apart: such a run
+takes the same lock and refuses while it is held. Every command that writes the
 disk runs under it: disko, `nixos-install`, `systemd-cryptenroll`, and any
 rerun of them.
 
