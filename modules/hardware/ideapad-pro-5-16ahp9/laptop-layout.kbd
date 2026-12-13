@@ -2,7 +2,8 @@
 ;; letter straight below its place, and the Defy's Symbols layer under the
 ;; Copilot key. It sends plain US keys; the host turns AltGr with a, o, u and s
 ;; into the umlauts (Sway gives the output device EurKEY).
-;; No key waits on a timer. layout.nix runs it.
+;; No key waits on a timer: the only time in here, F7's and F10's, is looked up
+;; when a key goes down. layout.nix runs it.
 (defcfg
   ;; Keys that are not below pass as they are: F-keys, arrows, number pad, Esc.
   process-unmapped-keys no
@@ -36,12 +37,24 @@
   ;; finger holds is let go too, and stays so until it is pressed again. The
   ;; right Shift stays.
   sym (multi (release-key lmet) (release-key lsft) (layer-while-held symbols))
+
+  ;; F7 and F10 have no code of their own: the firmware types Super+P and
+  ;; Super+L, and the letter comes 1.1 to 3.2 ms after the Super (measured on
+  ;; 2026-12-13; by hand it was 550 ms). So the place of P or L is the letter
+  ;; printed there when the last key before it was the left Super, at most 8 ms
+  ;; ago (lt counts the 8 too), and the layout's = or i otherwise. It is decided
+  ;; when the key goes down, and Super itself goes out at once. A kanata that
+  ;; runs late sees the two closer together rather than further apart, so F10
+  ;; locks under load as well. defchordsv2 would do it too, but it holds back every
+  ;; Super, = and i until its time is over.
+  f7  (switch ((and (key-history lmet 1) (key-timing 1 lt 8))) p break () = break)
+  f10 (switch ((and (key-history lmet 1) (key-timing 1 lt 8))) l break () i break)
 )
 
 (deflayer base
   grv  1    2    3    4    5    6    7    8    9    0    [    ]    bspc
-  tab  q    w    f    p    b    j    l    u    y    =    \    /
-  esc  a    r    s    t    g    m    n    e    i    o    '    lalt ret
+  tab  q    w    f    p    b    j    l    u    y    @f7  \    /
+  esc  a    r    s    t    g    m    n    e    @f10 o    '    lalt ret
   lsft -    z    x    c    d    v    k    h    ,    .    ;    rsft
   lctl lmet ralt           spc            bspc @sym
 )
