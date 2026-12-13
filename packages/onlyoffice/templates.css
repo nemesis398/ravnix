@@ -1,0 +1,9 @@
+.ravnix-templates{align-self:center;box-sizing:border-box;width:100%;max-width:864px;margin:8px auto 24px}
+.ravnix-templates>h2{margin:0 0 12px;color:var(--text-normal);font-size:16px;font-weight:700;line-height:24px}
+.ravnix-templates>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:4px}
+.ravnix-templates button{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;padding:8px;border:0;background:none;color:var(--text-normal);cursor:pointer}
+.ravnix-templates button:hover{background:var(--highlight-button-hover)}
+.ravnix-templates button:active{background:var(--highlight-button-pressed)}
+.ravnix-template-preview{display:flex;align-items:center;justify-content:center;width:100%;height:72px}
+.ravnix-template-preview img{max-width:100%;max-height:100%;border:1px solid var(--border-divider)}
+.ravnix-template-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-width:100%;overflow:hidden;overflow-wrap:anywhere;font-size:14px;line-height:20px;text-align:center}

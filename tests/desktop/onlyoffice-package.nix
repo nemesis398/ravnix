@@ -25,6 +25,12 @@
 #     tools' window carries the theme's block. The labels of the start page's
 #     left bar are 12 px in items wide enough for them. The focus ring is the
 #     accent in both, and their scripts still parse.
+#   - The row of the user's own templates (templates.js) stands at the end of
+#     the start page. On a stand-in page it shows the files by name without
+#     the ending, no lock file, no hidden file and no text file, and no row
+#     without files;
+#     a click opens the file; a name with # and % gives a whole address; and
+#     the row comes back after the page was left.
 #   - Documents, spreadsheets and PDFs open in the dark document mode unless
 #     it was switched off: no editor's page asks for "dark" any more, and the
 #     start check no longer needs the theme in the editor's list.
@@ -32,7 +38,8 @@
 #     renderer gets it in its own channel order, and a PDF page gets the
 #     outline its view does not draw; the style gallery's previews go
 #     through the dark colors pixel by pixel, and are drawn again when the
-#     document's mode changes; the spreadsheet's active-cell frame is the
+#     document's mode changes; a page with a color of its own goes through
+#     the dark colors too; the spreadsheet's active-cell frame is the
 #     accent, which the dark colors leave as it is.
 #   - Every SDK file carries the helper (dark.js) before its own code, wraps
 #     the dark mode's color functions with it, and has no scroll color built
@@ -166,6 +173,111 @@ let
     const bad = Object.keys(checks).filter((k) => !checks[k]);
     if (bad.length) { console.error("helper: " + bad.join("; ")); process.exit(1); }
   '';
+  # templates.js against a page of a few stand-in elements.
+  templatesCheck = pkgs.writeText "templates-check.js" ''
+    class El {
+      constructor(tag) { this.tag = tag; this.kids = []; this.on = {}; this.parentElement = null; this.className = ""; }
+      append(...k) { for (const e of k) { e.parentElement = this; this.kids.push(e); } }
+      after(e) { const k = this.parentElement.kids; e.parentElement = this.parentElement; k.splice(k.indexOf(this) + 1, 0, e); }
+      remove() { const k = this.parentElement.kids; k.splice(k.indexOf(this), 1); }
+      addEventListener(name, f) { this.on[name] = f; }
+      find(c) { return this.className === c ? this : this.kids.map((k) => k.find(c)).find(Boolean) || null; }
+      querySelector(s) { return this.kids.find((k) => "." + k.className === s.replace(":scope > ", "")) || null; }
+    }
+    const home = () => { const h = new El("div"); h.className = "home-page";
+      const c = new El("section"); c.className = "new-doc-section"; h.append(c); return h; };
+    let page = null, mutated = null;
+    const opened = [], asked = [];
+    globalThis.window = globalThis;
+    globalThis.location = { search: "?waitingloader=yes&lang=de-DE" };
+    globalThis.document = { body: {}, createElement: (t) => new El(t),
+      querySelector: (s) => s === ".home-page > .new-doc-section" && page ? page.kids[0] : null };
+    globalThis.MutationObserver = class { constructor(f) { mutated = f; } observe() {} };
+    window.AscDesktopEditor = { LocalFileTemplates: (l) => asked.push(l), openTemplate: (...a) => opened.push(a) };
+    require("${../../packages/onlyoffice/templates.js}");
+    const row = () => page && page.find("ravnix-templates");
+    const tiles = () => row().kids[1].kids;
+    const bad = [];
+    const is = (what, ok) => ok || bad.push(what);
+    is("does not ask before the page stands", asked.length === 0);
+    // The page's own code starts after the script and sets the same name.
+    let theirs = 0;
+    window.onaddtemplates = () => theirs++;
+    page = home(); mutated(); mutated();
+    is("asks once, in the program's language", asked.join() === "de-DE");
+    window.onaddtemplates([]);
+    is("no row without files", !row());
+    window.onaddtemplates(null);
+    is("no row for no list", !row());
+    const list = [
+      { path: "/t/b #1 50%.docx", name: "b #1 50%.docx", icon: "/c/b #1 50%.docx.jpg" },
+      { path: "/t/~$a.docx", name: "~$a.docx", icon: "" },
+      { path: "/t/.hidden.docx", name: ".hidden.docx", icon: "" },
+      { path: "/t/empty.md", name: "empty.md", icon: "" },
+      { path: "/t/a.v2.xltx", name: "a.v2.xltx", icon: "" },
+      // As the program writes them: the values are XML.
+      { path: "/t/Q&amp;A Alice&apos;s &amp;lt;.docx", name: "Q&amp;A Alice&apos;s &amp;lt;.docx", icon: "/c/Q&amp;A.jpg" },
+    ];
+    window.onaddtemplates(list);
+    window.onaddtemplates(list);
+    is("one row after two answers", page.kids.filter((k) => k.className === "ravnix-templates").length === 1);
+    is("the row stands below Create new", page.kids[1] === row());
+    is("the German heading", row().kids[0].textContent === "Meine Vorlagen");
+    is("names, sorted, only office files", tiles().map((t) => t.title).join("|") === "a.v2|b #1 50%|Q&A Alice's &lt;");
+    is("no picture without a preview", tiles()[0].kids[0].kids.length === 0);
+    is("a whole address", tiles()[1].kids[0].kids[0].src === "onlyoffice://plugin//c/b%20%231%2050%25.docx.jpg");
+    is("the page's own function is still called", theirs === 4);
+    tiles()[1].on.click();
+    is("a click opens the file", JSON.stringify(opened) === JSON.stringify([["/t/b #1 50%.docx", "b #1 50%"]]));
+    is("an address from XML", tiles()[2].kids[0].kids[0].src === "onlyoffice://plugin//c/Q%26A.jpg");
+    tiles()[2].on.click();
+    is("a path from XML", JSON.stringify(opened[1]) === JSON.stringify(["/t/Q&A Alice's &lt;.docx", "Q&A Alice's &lt;"]));
+    page = null; mutated(); page = home(); mutated();
+    is("the row comes back", tiles().length === 3);
+    const kept = row(); mutated();
+    is("and is left alone while it is there", row() === kept);
+    if (bad.length) { console.error("templates: " + bad.join("; ")); process.exit(1); }
+  '';
+
+  # The function that draws a page in the document's own color, taken out of
+  # the patched file and run against a graphics object that writes down its
+  # calls. The name of the dark mode's flag comes from the API's setter, not
+  # from where the package reads it.
+  pageColorCheck = pkgs.writeText "page-color.js" ''
+    const { readFileSync } = require("fs");
+    const all = readFileSync(process.argv[2] + "/sdk-all.js", "utf8");
+    const min = readFileSync(process.argv[2] + "/sdk-all-min.js", "utf8");
+    const setter = min.match(/prototype\.asc_setContentDarkMode=\w\.prototype\.([\w$]+);/)[1];
+    const flag = min.match(new RegExp("prototype\\." + setter.replace(/\$/g, "\\$") + "=function\\((\\w)\\)\\{this\\.(\\w+)!==\\1&&"))[2];
+    const at = all.indexOf("var ravnixDark="), from = all.lastIndexOf("=function(", at) + 1;
+    if (at < 0) { console.error("page color: the patch is not in the file"); process.exit(1); }
+    let to = all.indexOf("{", from), depth = 0;
+    do { depth += { "{": 1, "}": -1 }[all[to++]] || 0; } while (depth);
+    const source = all.slice(from, to);
+    // Anything asked of these is a function, and what it returns is a white
+    // color, whose channels are 255 whatever they are called.
+    const white = new Proxy({}, { get: () => 255 });
+    const any = () => new Proxy({}, { get: () => () => white });
+    globalThis.window = globalThis;
+    window.ravnixDarkColor = (r, g, b) => ({ x: r - 1, y: g - 2, z: b - 3 });
+    globalThis.AscCommon = new Proxy({}, { get: () => function () { return any(); } });
+    globalThis.AscFormat = AscCommon;
+    const draw = (dark) => {
+      const calls = [];
+      const graphics = new Proxy({}, { get: (_, k) => k === flag ? dark : (...a) => { calls.push(a.join()); } });
+      const self = new Proxy({}, { get: () => () => any() });
+      (0, eval)("(" + source + ")").call(self, graphics, any(), 1, 1);
+      return calls.join("|");
+    };
+    const bad = [];
+    const is = (what, got, want) => got === want || bad.push(what + ": " + got);
+    // The wish for a dark document, under a light theme.
+    window.uitheme = { iscontentdark: true, type: "light" };
+    is("light", draw(false), "|255,255,255|");
+    is("print", draw(undefined), "|255,255,255|");
+    is("dark", draw(true), "254,253,252");
+    if (bad.length) { console.error("page color: " + bad.join("; ")); process.exit(1); }
+  '';
 in
 pkgs.runCommand "desktop-onlyoffice-package"
   {
@@ -181,7 +293,8 @@ pkgs.runCommand "desktop-onlyoffice-package"
 
     ${copy}
     stockIcons="$(cd ${stock} && find editors/web-apps/apps -path '*/resources/img/v2/icons*.png') $(cd ${stock} && find editors/web-apps/apps/common/main/resources/img/doc-formats -name '*.svg') index.html"
-    out=$PWD/out bash ${patchScript mauve} > log 2>&1 || { cat log; fail "the patch failed on the stock files"; }
+    # With the commands of a plain build only: the package's has no perl.
+    PATH=${lib.makeBinPath pkgs.stdenv.initialPath} out=$PWD/out bash ${patchScript mauve} > log 2>&1 || { cat log; fail "the patch failed on the stock files"; }
     root=out/share/desktopeditors
 
     for app in ${lib.concatStringsSep " " apps}; do
@@ -221,7 +334,7 @@ pkgs.runCommand "desktop-onlyoffice-package"
     [ "$(echo "$bar" | rg -c 'font-size:12px')" = 2 ] || fail "start page: the left bar's labels are not 12 px: $bar"
     [ "$(rg -oP '\.tool-menu>[^{}]*\{width:74px;' $root/index.html | wc -l)" = 2 ] || fail "start page: the left bar's items are not wider"
     [ "$(rg -oP '\.shell[^{}]*\{grid-template-columns:\K[^ ;]*' $root/index.html | sort -u)" = 82px ] || fail "start page: the left bar's column does not hold its items"
-    [ "$(rg -oF ':focus-visible{outline-color:var(--border-control-focus)}</style>' $root/index.html | wc -l)" = 1 ] || fail "start page: the focus ring is the browser's"
+    [ "$(rg -oF ':focus-visible{outline-color:var(--border-control-focus)}.ravnix-templates{' $root/index.html | wc -l)" = 1 ] || fail "start page: the focus ring is the browser's"
     [ "$(rg -oF ${lib.escapeShellArg "${mauve.passthru.block}button{font-family:inherit}:focus-visible{outline-color:var(--border-control-focus)}</style>"} $root/addon.html | wc -l)" = 1 ] || fail "addon.html: the theme's block does not end its style, once"
 
     # Dark documents by default, in the theme's colors.
@@ -245,6 +358,7 @@ pkgs.runCommand "desktop-onlyoffice-package"
     [ -n "$pdfNow" ] && [ "$pdfNow" != "$pdfStock" ] || fail "word: the PDF page color is not swapped into the renderer's order"
     rg -qF ';window.ravnixPageOutline(' $root/editors/sdkjs/word/sdk-all.js || fail "word: the PDF pages get no outline"
     [ "$(rg -oF 'window.ravnixStyleImage(this.canvas)' $root/editors/sdkjs/word/sdk-all.js | wc -l)" = 2 ] || fail "word: the style gallery's previews do not go through the dark colors"
+    node ${pageColorCheck} $root/editors/sdkjs/word || fail "word: a page's own color is wrong in the dark or the light mode"
     for sdk in ${lib.concatStringsSep " " sdks}; do
       for js in $root/editors/sdkjs/$sdk/sdk-all.js $root/editors/sdkjs/$sdk/sdk-all-min.js; do
         head -c 200 "$js" | rg -q '^window\.ravnixColors=' || fail "$js: the helper is not at the top"
@@ -262,6 +376,8 @@ pkgs.runCommand "desktop-onlyoffice-package"
       rg -qF '=window.ravnixDarkInk(AscCommon.' $root/editors/sdkjs/$sdk/sdk-all.js || fail "$sdk: near-black does not become the ink"
     done
     node ${helperCheck} || fail "the helper's colors are wrong"
+    node ${templatesCheck} || fail "the row of templates is wrong"
+    tail -c 8000 $root/index.html | tr -d '\n' | rg -qF 'show(false);})();</script></body></html>' || fail "start page: the row of templates is not at its end"
 
     case ${lib.escapeShellArg mauve.passthru.block} in
       ':root .ravnix.theme-type-dark{'*'--border-control-focus:${theme.roles.accent};'*) ;;

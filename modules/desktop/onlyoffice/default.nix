@@ -15,6 +15,12 @@
 #     be a link: an activation step sets the one key at every switch and
 #     leaves every other line alone. Picking another theme in OnlyOffice's
 #     settings holds until the next switch.
+#   - The fonts of the user's documents (ravnix.apps.onlyofficeFonts) go into
+#     the package, because ONLYOFFICE sees neither the system's fonts nor a
+#     link in ~/.local/share/fonts.
+#   - The user's own templates (ravnix.apps.onlyofficeTemplates) are a link
+#     from the directory that ONLYOFFICE reads to the user's folder, not a
+#     copy in the store: the user adds and changes files there.
 {
   config,
   pkgs,
@@ -22,8 +28,12 @@
 }:
 let
   inherit (config.ravnix) theme;
+  templates = config.ravnix.apps.onlyofficeTemplates;
   # The file and the package's CSS come from one evaluation of the theme.
-  onlyoffice = pkgs.ravnix.onlyoffice.override { theme = { inherit (theme) palette roles font; }; };
+  onlyoffice = pkgs.ravnix.onlyoffice.override {
+    theme = { inherit (theme) palette roles font; };
+    extraFontPackages = config.ravnix.apps.onlyofficeFonts;
+  };
   inherit (onlyoffice.passthru) uiTheme;
 in
 {
@@ -34,6 +44,10 @@ in
       { config, lib, ... }:
       {
         xdg.dataFile."onlyoffice/desktopeditors/uithemes/ravnix.json".text = builtins.toJSON uiTheme;
+
+        xdg.dataFile."onlyoffice/desktopeditors/templates" = lib.mkIf (templates != null) {
+          source = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/${templates}";
+        };
 
         home.activation.ravnixOnlyofficeTheme = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           run ${lib.getExe pkgs.ravnix.onlyoffice-select-theme} \

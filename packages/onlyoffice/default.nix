@@ -53,7 +53,9 @@
 # light one: ravnix joins the list. The window of the AI tools (addon.html, new
 # in 10.0.0) has the same list and does not read local themes at all, so it
 # gets steps 2 and 5 as well. The templates stay as they are, in ONLYOFFICE's
-# dark grey: they are a page from its web server. recolor.py moves the
+# dark grey: they are a page from its web server. The user's own templates,
+# which 10.0.0 collects but shows nowhere, get a row below "Create new"
+# (templates.js and templates.css). recolor.py moves the
 # icons that carry colors of their own onto the theme: the PNG sprites of the
 # v2 set (glyph Text, highlight the accent), and the file-type icons and the
 # start page's tiles (each document kind in its Catppuccin hue on a dark
@@ -80,6 +82,9 @@
   # { palette, roles, font } of config.ravnix.theme; null is the theme
   # module's own default (Mocha, the Mauve accent).
   theme ? null,
+  # Packages with fonts for the documents (nixpkgs' own argument).
+  # ONLYOFFICE reads none of the system's.
+  extraFontPackages ? [ ],
 }:
 let
   inherit
@@ -216,8 +221,11 @@ let
       # button does not inherit the page's font by itself. The styles come in
       # through the environment: the font's name is quoted.
       style='s/(<\/style>)/$n++; $ENV{pageStyle} . $1/ge'
-      export pageStyle=${lib.escapeShellArg focusRing}
+      export pageStyle=${lib.escapeShellArg (focusRing + builtins.readFile ./templates.css)}
       count index.html "$style" style
+      export pageScript=${lib.escapeShellArg (builtins.readFile ./templates.js)}
+      script='s/(<\/body>)/$n++; "<script>\n" . $ENV{pageScript} . "<\/script>\n" . $1/ge'
+      count index.html "$script" script
       export pageStyle=${lib.escapeShellArg "${block}button{font-family:inherit}${focusRing}"}
       count addon.html "$style" style
       count index.html "$radius" radius
@@ -271,6 +279,24 @@ let
         count editors/sdkjs/$sdk/sdk-all.js "$shade" shade
       done
       count editors/sdkjs/word/sdk-all.js "$ink" ink
+      # A document can set a color for its pages. ONLYOFFICE draws it between
+      # the two calls that mark a shape, and the dark mode leaves shapes as
+      # they are: light text on a white page. Without the two calls the page
+      # goes through the dark colors like the text on it. In the light mode
+      # they stay, and in print. Which of the two it is says the graphics
+      # object, in the flag its own dark colors look at: uitheme.iscontentdark
+      # is the user's wish, and stays true under a light theme.
+      darkflag=$(${lib.getExe perl} -0777 -ne 'print "$3\n" while /\{function \w\((\w),\w\)\{return function\(\w,\w,\w,\w\)\{var (\w)=\1\.([\w\$]+);\2&&0!==this\./g' editors/sdkjs/word/sdk-all.js)
+      case $darkflag in
+        "" | *[!A-Za-z0-9_]*) echo "onlyoffice: no single flag of the dark graphics found: '$darkflag'" >&2; exit 1 ;;
+      esac
+      export darkflag
+      pagecolor='s/(\.prototype\.\w+=function\((\w),\w,\w,\w\)\{var (\w)=this\.\w+\(\);if\(\3&&\3\.isVisible\(\)\)\{var \w=\w\.\w+\(\),\w=\w\.\w+\(\);)(\2\.\w+\(\);)(\w=new AscCommon\.\w+;[^{}]{0,300}?\w\.\w+\(null\);)(\2\.\w+\(\))\}/$n++; "$1var ravnixDark=!0===$2.$ENV{darkflag};ravnixDark||$4$5ravnixDark||$6}"/ge'
+      count editors/sdkjs/word/sdk-all.js "$pagecolor" pagecolor
+      # The same function hands the color on for the veil over the header and
+      # the footer, which is drawn as it is: the dark one in the dark mode.
+      pageveil='s/(ravnixDark\|\|\w\.\w+\(\);\w=new AscCommon\.[^{}]{0,300}?\w\.\w+\()((\w)\.\w+,\3\.\w+,\3\.\w+)\)/$n++; "$1...(ravnixDark?Object.values(window.ravnixDarkColor($2)):[$2]))"/ge'
+      count editors/sdkjs/word/sdk-all.js "$pageveil" pageveil
       # The spreadsheet's active-cell frame and the selected header's
       # underline are ONLYOFFICE's green: the accent (which the dark mode
       # leaves as it is, dark.js).
@@ -299,6 +325,7 @@ let
   };
   themed = callPackage "${path}/pkgs/by-name/on/onlyoffice-desktopeditors/package.nix" {
     stdenv = themedStdenv;
+    inherit extraFontPackages;
   };
 in
 # Should nixpkgs build the inner package with anything but stdenv.mkDerivation,

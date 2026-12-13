@@ -21,6 +21,16 @@ let
   # neither, nor a space, may be in them.
   iniValue = re: description: types.strMatching re // { inherit description; };
 
+  # A folder below the home directory, without `.` and `..`. A `~` in front is
+  # refused, because nothing here would turn it into the home directory.
+  homeFolder =
+    types.addCheck (types.strMatching "[^/~[:cntrl:]][^/[:cntrl:]]*(/[^/[:cntrl:]]+)*") (
+      folder: !lib.any (part: part == "." || part == "..") (lib.splitString "/" folder)
+    )
+    // {
+      description = "folder below the home directory, `name/name` without a leading `~`, a leading or trailing slash or a `.` or `..` component";
+    };
+
   # The web apps whose address is the user's. Claude and Apple Music are on
   # the public internet and need no option. There is none for the password
   # vault: the browser extension and bitwarden-menu are its clients.
@@ -94,6 +104,35 @@ in
         names a language, even the browser's own, or writes its dates itself
         keeps its format, and so do the browser's own date fields: those stay
         dd/mm/yyyy (mm/dd/yyyy in `en_US`).
+      '';
+    };
+
+    onlyofficeTemplates = mkOption {
+      type = types.nullOr homeFolder;
+      default = null;
+      example = "Nextcloud/Templates";
+      description = ''
+        The folder of your home directory with your own templates for
+        ONLYOFFICE: documents, spreadsheets, presentations and PDF files. The
+        start page shows each one below "Create new", without hidden files
+        and files of other kinds, and opens it as a new document, so the
+        template itself stays as it is. The folder is yours: ravnix only
+        links to it (from `~/.local/share/onlyoffice/desktopeditors/templates`,
+        which must not be a folder of its own), and a file you put there shows
+        after the next start of ONLYOFFICE. Without the folder, or with null,
+        the start page shows no row.
+      '';
+    };
+
+    onlyofficeFonts = mkOption {
+      type = types.listOf types.package;
+      default = [ ];
+      example = lib.literalExpression "[ pkgs.libre-baskerville ]";
+      description = ''
+        Packages with fonts for your documents in ONLYOFFICE. It does not see
+        the fonts of the system, and a document whose font is missing is shown
+        in another one. A font that is not in nixpkgs can lie as a file in
+        `~/.local/share/fonts`; ONLYOFFICE reads files there, but no links.
       '';
     };
 
