@@ -387,6 +387,15 @@
       # interface; date fields keep dd/mm/yyyy.
       heliumIsoDates = false;
 
+      # The folder below your home with your own ONLYOFFICE templates, such as
+      # "Nextcloud/Templates": the start page shows them below "Create new".
+      # Null shows none.
+      onlyofficeTemplates = null;
+
+      # Packages with the fonts of your documents, such as
+      # [ pkgs.libre-baskerville ]: ONLYOFFICE sees none of the system's.
+      onlyofficeFonts = [ ];
+
       # The web address of your own Catppuccin userstyles repository, the
       # styles for sites the official collection does not cover. Helium gets a
       # bookmark to it; Stylus takes the styles by a step modules/desktop/apps.nix
