@@ -320,7 +320,8 @@
       skra.enable = true;
       # Your Paperless-ngx, for sending a scan there from skrá's Scan tab: its
       # address, and the file with your API token, which you make yourself
-      # with mode 0600 before the first rebuild. null leaves it out.
+      # with mode 0600 before the first rebuild (the option's description has
+      # the command). null leaves it out.
       skra.paperless = null;
       # The folders a scan can be saved to, each as { name = …; path = …; };
       # empty for skrá's default, ~/Nextcloud/Documents/Scans.

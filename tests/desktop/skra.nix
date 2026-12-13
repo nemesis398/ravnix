@@ -247,12 +247,21 @@ let
         # private, and then offers both folders. Paperless itself is asked
         # only by the Scan tab's own request, so it need not answer here.
         install -m 0644 "$withPaperless" "$HOME/.config/skra/config.json"
-        if skra >"$TMPDIR/tokenless" 2>&1; then
-          echo "skra started without its Paperless token file" >&2; exit 1
-        fi
-        grep -q 'Paperless token file' "$TMPDIR/tokenless"
-        install -m 0600 /dev/null "$HOME/.config/skra/paperless-token"
-        echo not-a-token >"$HOME/.config/skra/paperless-token"
+        token="$HOME/.config/skra/paperless-token"
+        refused() {
+          rc=0
+          timeout 20 skra >"$TMPDIR/refused" 2>&1 || rc=$?
+          # 124 is timeout's own: skra was up and serving.
+          if [ "$rc" = 0 ] || [ "$rc" = 124 ]; then
+            echo "skra started with its Paperless token file $1" >&2; exit 1
+          fi
+          grep -q 'Paperless token file' "$TMPDIR/refused" || { cat "$TMPDIR/refused" >&2; exit 1; }
+        }
+        refused missing
+        install -m 0644 /dev/null "$token"
+        echo not-a-token >"$token"
+        refused 'open to others'
+        chmod 0600 "$token"
         skra >"$TMPDIR/log" 2>&1 &
         pid=$!
         trap 'kill $pid 2>/dev/null || true' EXIT

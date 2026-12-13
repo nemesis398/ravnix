@@ -7,7 +7,9 @@
 #
 # A Bitwarden item is only ever named here, by its name or its id; rbw reads
 # the secret at the moment a command needs it, and no value reaches a file or
-# the Nix store.
+# the Nix store. The one exception is the Paperless token: skrá's service runs
+# with nobody there to unlock Bitwarden, so it reads a file that you make with
+# mode 0600, and only the path of that file is named here.
 { lib, config, ... }:
 let
   inherit (lib) mkOption types;
@@ -83,8 +85,9 @@ let
   skraPaperless = types.submodule {
     options = {
       url = mkOption {
-        # The rule skrá has for it (internal/config): a host and an optional
-        # port, over https because the API token travels to it.
+        # A host and an optional port, over https because the API token travels
+        # to it. skrá (internal/config) takes a little more, such as an IPv6
+        # address; whatever passes here, it takes too.
         type = types.strMatching "https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?/?" // {
           description = "https URL of a host, with an optional port and no path";
         };
@@ -100,7 +103,8 @@ let
           The file that holds the API token of your Paperless account (its
           profile page, *API Auth Token*). You make it once, before the first
           rebuild with this option, with mode 0600, for example from
-          Bitwarden: `install -m 0600 /dev/null FILE && rbw get ITEM > FILE`.
+          Bitwarden: `install -D -m 0600 /dev/null FILE && rbw get ITEM > FILE`
+          (`-D` makes the folder, which a new machine does not have yet).
           skrá does not start while the file is missing, empty or open to
           others.
         '';
