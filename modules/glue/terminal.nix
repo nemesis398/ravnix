@@ -279,6 +279,14 @@ in
           # default.target, the server came first and no pane reached the
           # clipboard. It is not PartOf the target: leaving Sway does not stop
           # it, and it ends with the user manager, after the last session.
+          #
+          # So after a logout and a new login while the user manager lives
+          # (an ssh session keeps it, or the login came within seconds), the
+          # server still has the SWAYSOCK of the Sway that is gone. A pane
+          # opened then inherits it, and only an interactive bash corrects it
+          # for itself (modules/common/bash.nix); a pane that was open keeps
+          # it. `systemctl --user restart herdr-server` gives the server the
+          # new one, and ends every pane.
           systemd.user.services.herdr-server = {
             Unit = {
               Description = "herdr server: the laptop's terminal sessions and their agents";
