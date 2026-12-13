@@ -8,6 +8,7 @@
 #   - two senders on one SMTP host keep a login each, and so a password each;
 #   - the signature of an account and of each sender arrives as it was typed,
 #     as plain text, and one without a signature has none;
+#   - the only account is the default one without saying so;
 #   - the ids of an account, its identities and its SMTP servers stay when an
 #     account or a sender is added beside it (Thunderbird keeps its folders,
 #     and what you set in its window, under them);
@@ -109,6 +110,8 @@ let
       };
     })
   ];
+  # The only account, which does not say that it is primary.
+  lone = laptop [ (withMail { inherit club; }) ];
   none = laptop [ (withMail { }) ];
   server = build [
     self.nixosModules.server
@@ -162,6 +165,7 @@ let
 
   p = prefsOf one;
   q = prefsOf more;
+  l = prefsOf lone;
 
   # The ids Thunderbird goes by, found from the mail address.
   split = s: lib.filter (x: x != "") (lib.splitString "," s);
@@ -293,6 +297,12 @@ let
     ++ expect "the default account" (p."mail.accountmanager.defaultaccount" or null) (
       accountOf p "alice@example.org"
     )
+
+    # A single account is the primary one.
+    ++ expect "the failed assertions with one account that is not primary" (failed lone) [ ]
+    ++ expect "the default account with one account that is not primary" (l."mail.accountmanager.defaultaccount"
+      or null
+    ) (accountOf l "club@example.net")
 
     # Another account and another sender move no id.
     ++ expect "the larger laptop's failed assertions" (failed more) [ ]
