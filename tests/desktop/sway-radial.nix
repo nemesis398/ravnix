@@ -15,7 +15,7 @@
 # Two lists come from here, because the sandbox has no machine to ask:
 #   the programs the default menu may run, which are the scripts of the Sway
 #   config and the bar that a host with the desktop module installs (and no
-#   optional one: sway-ask needs ravnix.desktop.ask), and the tools of the
+#   optional one), and the tools of the
 #   session. Each tool is matched below with the package that provides it on
 #   that host, so a program that is dropped from the desktop fails here and
 #   not in front of the user. The test looks past the first word of a command,
@@ -57,9 +57,9 @@ let
   themeFile = lib.removePrefix "SWAY_RADIAL_THEME=" themeLine;
 
   # The desktop module on a stubbed host, for the providers below. It is the host
-  # of a user who set nothing optional: sway-ask is then a stand-in, and the
-  # default menu is for everyone, so what only an option makes work is not in
-  # it. The NetBird client is the glue's (modules/glue/netbird.nix), which the
+  # of a user who set nothing optional, and the default menu is for
+  # everyone, so what only an option makes work is not in it. The NetBird
+  # client is the glue's (modules/glue/netbird.nix), which the
   # laptop shape brings beside the desktop, so that module is on this host too,
   # as the laptop and no other glue module.
   desktop = inputs.nixpkgs.lib.nixosSystem {
@@ -68,7 +68,6 @@ let
       self.nixosModules.desktop
       ../../modules/glue/netbird.nix
       { ravnix.shape = "laptop"; }
-      { ravnix.desktop.ask = lib.mkForce null; }
     ];
   };
   installed = map lib.getName (
@@ -133,13 +132,6 @@ let
     ];
   };
 in
-# sway-ask is always installed: the AI popup with ravnix.desktop.ask, and a
-# stand-in that says why it does nothing without (a menu of the user's may
-# offer a sector for it). The default menu is for everyone and holds no
-# sector for it; the list tests would not see one, so this does.
-assert lib.assertMsg (
-  !lib.hasInfix "sway-ask" (builtins.readFile ../../packages/sway-radial/menu.toml)
-) "tests/desktop/sway-radial.nix: the default menu offers sway-ask, which does nothing on a host without ravnix.desktop.ask";
 assert lib.assertMsg (missingProviders == [ ])
   "tests/desktop/sway-radial.nix: the desktop module and the glue's NetBird client no longer install the package behind: ${lib.concatStringsSep ", " missingProviders}";
 pkgs.runCommand "desktop-sway-radial"

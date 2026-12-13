@@ -97,11 +97,10 @@ set $audio         $float -e wiremix
 set $bluetooth     $float -e bluetui
 set $network       $float -e nmtui
 
-# The two fuzzel popups call their script DIRECTLY rather than through
-# gtk-launch: one hop fewer, and the .desktop files of this module exist only
-# so both are findable by name in the launcher as well as on their key.
+# The fuzzel popup calls its script DIRECTLY rather than through gtk-launch:
+# one hop fewer, and the .desktop file of this module exists only so it is
+# findable by name in the launcher as well as on its key.
 set $calc sway-calc
-set $ask  sway-ask
 
 ### ─── Colors ─────────────────────────────────────────────────────────────────
 # The Catppuccin Mocha palette by name, and $accent, generated from ravnix.theme.
@@ -318,17 +317,15 @@ bindsym $mod+Shift+g exec $matrix
 
 # Two families where a second modifier picks the variant, so there is only one
 # letter to remember per topic:
-#   A        quick AI popup (sway-ask)   P        the vault menu (bwm), typing
-#   Alt+A    the self-hosted chat        Ctrl+P   the vault menu, copying (bwm -C)
-#   Ctrl+A   claude.ai, hosted
-@askBinding@
+#   Alt+A    the self-hosted chat        P        the vault menu (bwm), typing
+#   Ctrl+A   claude.ai, hosted           Ctrl+P   the vault menu, copying (bwm -C)
 bindsym $mod+Shift+Alt+a  exec $ai-local
 bindsym $mod+Shift+Ctrl+a exec $ai-web
 bindsym $mod+Shift+p      exec $passwords-app
 bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
 #
-# $calc and $ask are ALSO listed in fuzzel as "Calculator" and "AI Chat", from
-# the two .desktop files of this module. That works because a fuzzel spawned BY
+# $calc is ALSO listed in fuzzel as "Calculator", from the .desktop file of
+# this module. That works because a fuzzel spawned BY
 # fuzzel does get keyboard focus.
 #
 # This laptop's keyboard is German by default (xkb_layout "de,us" above), where '/' is

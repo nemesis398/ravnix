@@ -462,19 +462,6 @@
         }
       ];
 
-      # The quick AI popup on Super+Shift+A: a question typed into fuzzel goes
-      # to a model of your Open WebUI, and the answer comes back with a
-      # prompt for the follow-up. Set it to null to leave the popup out.
-      ask = {
-        # The address of your Open WebUI, without a path.
-        url = "https://chat.example.org";
-        # The id of the model it asks, as Open WebUI lists it.
-        model = "quick";
-        # The Bitwarden item whose password is the API key; the popup reads
-        # it through rbw at the moment you ask.
-        rbwItem = "Open WebUI - API key";
-      };
-
       # Unlock the login keyring after a login that gives PAM no password,
       # such as a YubiKey tap at the greeter, with the keyring's password
       # kept as a systemd credential of your user. It needs a one-time setup

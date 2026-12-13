@@ -58,10 +58,10 @@ to prove it.
 * `waybar-gpu` and `waybar-gputemp` show `0%` and `0°C` on a machine without
   amdgpu instead of hiding. Carried over from the Fedora scripts. A host with
   only an NVIDIA or Intel GPU should drop the two modules from its bar.
-* `sway-ask` and `sway-calc` have no functional test. They are built with
-  flake8, `sway --validate` runs over the config that calls them and the VM
-  starts the session, but nothing drives a popup. They were ported unchanged
-  except for their tokens.
+* `sway-calc` has no functional test. It is built with
+  flake8, `sway --validate` runs over the config that calls it and the VM
+  starts the session, but nothing drives a popup. It was ported unchanged
+  except for its tokens.
 * The Waybar `min-width` floors are measured with GTK's own layout and
   Waybar's widget naming (`tests/desktop/helpers/measure-widths.py`), not with
   the Waybar binary on a screen. A screenshot-based check of the bar is the
@@ -85,10 +85,6 @@ to prove it.
   line but a split of the whole input section into hardware modules or an
   option, with the keyboard layout that the bindcodes depend on. That is a task
   of its own (the hardware directory), not this one.
-* **`ravnix.desktop.ask.url` and Task 3.3's Open WebUI address** describe one
-  service and are two options. `sway-ask` finds the Open WebUI window by
-  `chrome-<host>__`, so the popup's window key works only when the two hosts
-  match. The two are joined where 3.3 lands.
 * **`power-profiles-daemon` is turned on with `mkDefault`.** If Task 3.4 picks
   another power daemon, it overrides that line.
 * **`CLAUDE_CODE_DISABLE_ARTIFACT`** was set in this module's

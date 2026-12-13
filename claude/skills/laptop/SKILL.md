@@ -115,7 +115,7 @@ did before.
 
 **Building a desktop helper** (a calculator, a chat, any picker) → design the
 fuzzel-only version first. Propose a terminal window only when fuzzel cannot
-do the job, and say what blocks it. `sway-ask` shows how far `--mesg` goes.
+do the job, and say what blocks it.
 A new helper is a tool, and a new tool is Odin (`AGENTS.md`, rule 4).
 
 **Anything themed** → the theme module and `docs/style.md`: Catppuccin Mocha,
