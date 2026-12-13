@@ -33,12 +33,12 @@ let
     port = mkOption {
       type = types.ints.between 1 65535;
       default = 465;
-      description = "Its port.";
+      description = "Its port: 465, or 587 with `starttls`.";
     };
     starttls = mkOption {
       type = types.bool;
       default = false;
-      description = "Whether the connection starts in the clear and is upgraded with STARTTLS (port 587), instead of TLS from the start (port 465).";
+      description = "Whether the connection starts in the clear and is upgraded with STARTTLS (port 587), instead of TLS from the start (port 465). With it, set the port too.";
     };
   };
 
@@ -71,6 +71,17 @@ let
     lib.concatMap (account: [ account.address ] ++ map (s: s.address) (lib.attrValues account.senders)) (
       lib.attrValues config.ravnix.mail
     )
+  );
+
+  # Every SMTP server of ravnix.mail, by the option that holds it.
+  smtpServers = lib.concatLists (
+    lib.mapAttrsToList (
+      name: account:
+      [ (lib.nameValuePair "ravnix.mail.${name}.smtp" account.smtp) ]
+      ++ lib.mapAttrsToList (
+        sender: s: lib.nameValuePair "ravnix.mail.${name}.senders.${sender}.smtp" s.smtp
+      ) account.senders
+    ) config.ravnix.mail
   );
 
   # A directory of the Nextcloud account: `/`, or a path that starts with `/`,
@@ -512,6 +523,10 @@ in
       assertion = false;
       message = "ravnix.mail has the address ${address} more than once. An account and a sender need an address of their own, because the address decides which server sends the mail.";
     }) (lib.unique (lib.filter (a: lib.count (b: b == a) mailAddresses > 1) mailAddresses))
+    ++ map (server: {
+      assertion = !(server.value.starttls && server.value.port == 465);
+      message = "${server.name} has starttls = true on port 465, where a server speaks TLS from the start, so they would not connect. Set port = 587, or leave starttls out.";
+    }) smtpServers
     ++ lib.optionals (config.ravnix.calendar != null) (
       map (name: {
         assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" name != null;

@@ -207,6 +207,8 @@ let
     "a mail port of 0" = mail { smtp.port = 0; };
     "a mail port of 65536" = mail { imap.port = 65536; };
     "STARTTLS given as a string" = mail { smtp.starttls = "yes"; };
+    "STARTTLS on port 465, where TLS is from the start" = mail { smtp.starttls = true; };
+    "a sender with STARTTLS and no port" = sender { smtp.starttls = true; };
     "an empty mail login" = mail { login = ""; };
     "a mail signature with a tab, which Thunderbird cannot read" = mail { signature = "Alice\t1"; };
     "a sender's signature with a carriage return" = sender { signature = "Alice\r\n1"; };
@@ -431,6 +433,10 @@ let
       smtp.port = 587;
       smtp.starttls = true;
     };
+    "a sender with STARTTLS on port 587" = sender {
+      smtp.port = 587;
+      smtp.starttls = true;
+    };
     "a sender with an address and a server alone" = sender { };
     "a sender that signs in on the provider's page" = sender {
       login = "alice.example@example.com";
@@ -476,11 +482,20 @@ let
     )
   ) notTable;
 
-  # What an older ravnix had is refused with a message that says what to do.
+  # What an older ravnix had, and a pair that cannot connect, are refused with
+  # a message that says what to do.
   told = {
     "the password item of a mail account" = {
       module = mail { passwordItem = "Mail - app password"; };
       message = "ravnix.mail.main.passwordItem is no longer used";
+    };
+    "STARTTLS on port 465 of a mail account" = {
+      module = mail { smtp.starttls = true; };
+      message = "ravnix.mail.main.smtp has starttls = true on port 465";
+    };
+    "STARTTLS on port 465 of a sender" = {
+      module = sender { smtp.starttls = true; };
+      message = "ravnix.mail.main.senders.web.smtp has starttls = true on port 465";
     };
   };
   untold = lib.filterAttrs (
