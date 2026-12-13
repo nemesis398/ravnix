@@ -297,6 +297,9 @@ in
               ExecStart = "${profile}/herdr server";
               Restart = "always";
               RestartSec = 2;
+              # A process of a pane that runs out of memory dies alone; the
+              # default, stop, would end every pane with it.
+              OOMPolicy = "continue";
               Environment = [
                 "SHELL=${shell}"
                 "PATH=${profile}:/run/current-system/sw/bin"

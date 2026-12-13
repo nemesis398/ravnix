@@ -134,6 +134,12 @@ let
       && localHerdr.Unit.X-SwitchMethod == "keep-old"
       && lib.hasSuffix "/herdr server" (execOf localHerdr)
     ) "the laptop's herdr server does not stay up, or a switch ends it"
+    # A pane's process that eats the memory dies alone. systemd's default for
+    # a service is to stop all of it then, and with it every session.
+    ++ check (lib.all (s: (s.Service.OOMPolicy or null) == "continue") [
+      localHerdr
+      (units m).herdr-server
+    ]) "one pane out of memory ends every herdr session: herdr-server has no OOMPolicy continue"
     ++ check (
       localHerdr != null
       && lib.toList localHerdr.Install.WantedBy == [ "graphical-session.target" ]
