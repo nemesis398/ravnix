@@ -8,6 +8,10 @@
 #   - two senders on one SMTP host keep a login each, and so a password each;
 #   - the signature of an account and of each sender arrives as it was typed,
 #     as plain text, and one without a signature has none;
+#   - a signature from a file is attached for that identity alone, from a link
+#     in the profile whose name does not change with the file, and the path
+#     Thunderbird stored for an earlier one is written over; every other
+#     identity attaches none, whatever was chosen for it in the window;
 #   - the only account is the default one without saying so;
 #   - the ids of an account, its identities and its SMTP servers stay when an
 #     account or a sender is added beside it (Thunderbird keeps its folders,
@@ -63,6 +67,11 @@ let
 
       -- indented, after an empty line'';
 
+  # A path of the flake, as ./signature.html is in a me.nix, and a string that
+  # comes from a derivation.
+  designed = ../options/fixtures/signature/alice.html;
+  made = "${pkgs.writeText "club.TXT" "The club\n"}";
+
   main = {
     address = "alice@example.org";
     primary = true;
@@ -83,6 +92,7 @@ let
       web = {
         address = "alice@example.com";
         login = "alice.web@example.com";
+        signatureFile = designed;
         smtp = {
           host = "smtp.example.com";
           oauth2 = true;
@@ -111,7 +121,13 @@ let
     })
   ];
   # The only account, which does not say that it is primary.
-  lone = laptop [ (withMail { inherit club; }) ];
+  lone = laptop [
+    (withMail {
+      club = club // {
+        signatureFile = made;
+      };
+    })
+  ];
   none = laptop [ (withMail { }) ];
   server = build [
     self.nixosModules.server
@@ -236,6 +252,33 @@ let
       authMethod = 10;
     };
   };
+  # Whether an identity attaches a file, and which: the preferences name a link
+  # home-manager puts into the profile, by its path and, as Thunderbird stores
+  # it and believes it first, relative to the profile.
+  attached =
+    c: prefs: address: suffix:
+    let
+      identity = "mail.identity.${identityOf prefs address}";
+      name = "signatures/${lib.removePrefix "id_" (identityOf prefs address)}${suffix}";
+    in
+    {
+      attach = prefs."${identity}.attach_signature" or null;
+      file = prefs."${identity}.sig_file" or null;
+      rel = prefs."${identity}.sig_file-rel" or null;
+      source = toString ((files c)."${profile}/${name}".source or "no link");
+    };
+  attaches = c: prefs: address: suffix: source: {
+    attach = true;
+    file = "${(hm c).home.homeDirectory}/${profile}/signatures/${lib.removePrefix "id_" (identityOf prefs address)}${suffix}";
+    rel = "[ProfD]signatures/${lib.removePrefix "id_" (identityOf prefs address)}${suffix}";
+    source = toString source;
+  };
+  attachesNone = {
+    attach = false;
+    file = null;
+    rel = null;
+    source = "no link";
+  };
   signatures = {
     "alice@example.org" = signature;
     "office@example.org" = "The office\n";
@@ -289,6 +332,18 @@ let
         lib.mapAttrsToList (key: want: expect "${key} of ${a}" (smtp p a key) want) servers.${a}
       )
     ) addresses
+    ++ expect "the signature file of the sender that has one" (attached one p "alice@example.com"
+      ".html"
+    ) (attaches one p "alice@example.com" ".html" designed)
+    ++ expect "the signature file of the account without one" (attached one p "alice@example.org"
+      ".html"
+    ) attachesNone
+    ++ expect "the signature file of the sender without one" (attached one p "office@example.org"
+      ".html"
+    ) attachesNone
+    ++ expect "the signature file of an account, as text" (attached lone l "club@example.net" ".txt") (
+      attaches lone l "club@example.net" ".txt" made
+    )
     # A server of its own for each, so two logins on one host stay apart.
     ++ expect "the SMTP servers, in number" (lib.length (lib.unique (map (smtpOf p) addresses))) 3
     ++ expect "the listed SMTP servers" (lib.sort (a: b: a < b) (split (p."mail.smtpservers" or ""))) (

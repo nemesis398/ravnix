@@ -57,7 +57,7 @@ text="$(
     }
     function strip_flags(line) {
       gsub(/--input-device=[^[:space:]]+[[:space:]]+/, "", line)
-      gsub(/--(locked|whole-window|to-code|no-warn|release|inhibited|border|exact)[[:space:]]+/, "", line)
+      gsub(/--(locked|no-repeat|whole-window|to-code|no-warn|release|inhibited|border|exact)[[:space:]]+/, "", line)
       return line
     }
 
@@ -72,6 +72,10 @@ text="$(
       sub(/^[[:space:]]*(bindsym|bindcode)[[:space:]]+/, "", line)
       i = index(line, " "); k = nkey(substr(line, 1, i - 1)); cmd = substr(line, i + 1)
       sub(/^[[:space:]]+/, "", cmd); sub(/^exec[[:space:]]+/, "", cmd)
+      # A key bound for its press and its release shows what the press does.
+      up = ($0 ~ /[[:space:]]--release[[:space:]]/)
+      if (up && (k in out) && !(k in released)) next
+      if (up) released[k] = 1; else delete released[k]
       out[k] = cmd; next
     }
     /^[[:space:]]*(unbindsym|unbindcode)[[:space:]]/ {
@@ -79,7 +83,7 @@ text="$(
       sub(/^[[:space:]]*(unbindsym|unbindcode)[[:space:]]+/, "", line)
       sub(/[[:space:]]+$/, "", line)
       i = index(line, " "); if (i > 0) line = substr(line, 1, i - 1)
-      delete out[nkey(line)]; next
+      delete out[nkey(line)]; delete released[nkey(line)]; next
     }
     /^[[:space:]]*bindgesture[[:space:]]/ {
       line = strip_flags($0)
@@ -93,8 +97,9 @@ text="$(
   ' "${files[@]}" | sort -u
 )"
 
-if command -v fuzzel >/dev/null 2>&1; then
-  printf '%s\n' "$text" | fuzzel --dmenu --prompt='keys  ' --width=96 --lines=30 >/dev/null || true
+fuzzel=${FUZZEL:-fuzzel} # a stand-in in the tests
+if command -v "$fuzzel" >/dev/null 2>&1; then
+  printf '%s\n' "$text" | "$fuzzel" --dmenu --prompt='keys  ' --width=96 --lines=30 >/dev/null || true
 else
   tmp="$(mktemp)"; printf '%s\n' "$text" >"$tmp"
   ghostty-float -e sh -c "less -R '$tmp'; rm -f '$tmp'" || rm -f "$tmp"

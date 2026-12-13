@@ -98,6 +98,9 @@ in
         ExecStart = "${lib.getExe pkgs.kanata} --nodelay --no-wait --cfg ${layout}";
         Restart = "on-failure";
         RestartSec = 2;
+        # F7 and F10 are told from typed keys by a few milliseconds
+        # (laptop-layout.kbd), so kanata goes before a build that fills the CPU.
+        Nice = -10;
 
         DynamicUser = true;
         SupplementaryGroups = [

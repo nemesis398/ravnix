@@ -825,6 +825,35 @@ mirror_run '[{"name":"eDP-1","active":true}]' running
 [ -s "$mi/pkill.log" ] || bad "sway-mirror leaves a mirror running after the display was unplugged"
 ok "sway-mirror"
 
+# ── sway-keybindings ─────────────────────────────────────────────────────────
+# Every flag in front of a key is left out of the list, or the flag stands there
+# as the key, and all keys that have it overwrite each other. A key bound for
+# its press and its release (dictation) shows the press.
+keys=$(script sway-keybindings)
+kb=$work/kb
+mkdir -p "$kb/config/sway"
+cat >"$kb/fuzzel" <<STUB
+#!/bin/sh
+cat >"$kb/shown"
+STUB
+chmod +x "$kb/fuzzel"
+cat >"$kb/config/sway/config" <<'CONF'
+bindsym $mod+l exec plain
+bindsym --no-repeat $mod+p exec mirror
+bindsym --no-repeat --locked $mod+d exec dictate
+bindsym --release --no-repeat $mod+r exec released
+bindsym --no-repeat $mod+t exec talk
+bindsym --release $mod+t exec talk-end
+bindsym --release $mod+u exec up-end
+bindsym $mod+u exec up
+CONF
+FUZZEL=$kb/fuzzel XDG_CONFIG_HOME=$kb/config "$keys" >/dev/null 2>&1
+for line in 'Super+l plain' 'Super+p mirror' 'Super+d dictate' 'Super+r released' 'Super+t talk' 'Super+u up'; do
+  tr -s ' ' <"$kb/shown" | grep -qxF "${line%% *} → ${line#* }" || bad "sway-keybindings does not show $line: $(cat "$kb/shown" 2>/dev/null)"
+done
+! grep -q -- '--' "$kb/shown" || bad "sway-keybindings shows a flag as a key: $(cat "$kb/shown")"
+ok "sway-keybindings"
+
 # ── sway-airplane ────────────────────────────────────────────────────────────
 # The kernel (RFKILL_INPUT=y on NixOS) already toggles on the F8 key, so `key`
 # does not toggle: it waits for the kernel's change, makes every radio agree
