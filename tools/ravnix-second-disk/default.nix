@@ -30,6 +30,8 @@ buildOdinTool {
     "/bin/guard"
     "--format-program"
     "/bin/format"
+    "--install-program"
+    "/bin/install"
     "--partition"
     "disk-second-ESP=1G"
     "--partition"

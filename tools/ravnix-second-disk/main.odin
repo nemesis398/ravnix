@@ -1,5 +1,6 @@
-// The command: ravnix-second-disk format [--dry-run]. README.md has the exit
-// codes and what each refusal is for; format.odin does the work.
+// The command: ravnix-second-disk format [--dry-run] and install-rescue
+// SYSTEM. README.md has the exit codes and what each refusal is for;
+// format.odin and install.odin do the work.
 package ravnix_second_disk
 
 import "core:fmt"
@@ -17,17 +18,26 @@ LSBLK :: #config(LSBLK, "lsblk")
 // it: another path would protect nothing.
 LOCK :: "/run/lock/ravnix-huginn-disk.lock"
 
+// When install-rescue last succeeded, in seconds since 1970. ravnix-update
+// reads it and says when the rescue system is old.
+STAMP :: "/var/lib/ravnix/rescue-installed"
+
 BY_ID :: "/dev/disk/by-id/"
 
 USAGE :: `usage: ravnix-second-disk format [--dry-run]
+       ravnix-second-disk install-rescue SYSTEM
 
-Erases the laptop's second disk, the one ravnix.laptop.secondDisk names by
+format erases the laptop's second disk, the one ravnix.laptop.secondDisk names by
 model and serial, and partitions it for the rescue system and the local
 backup. It shows the disk and what lies on it, asks for the last four
 characters of the serial, and writes only then. It asks for the passphrase of
-the rescue system while it formats. It needs root.
+the rescue system while it formats.
 
-  --dry-run  show everything, ask nothing and write nothing
+install-rescue puts SYSTEM, the store path of a built rescue system
+(nixosModules.rescue), onto that disk's rescue partition, for which it asks
+the passphrase, and closes the partition again. Both need root.
+
+  --dry-run  with format: show everything, ask nothing and write nothing
 
 The disk cannot be given as an argument. These options are the laptop
 configuration's, built into the command (hosts/laptop/second-disk-command.nix):
@@ -40,10 +50,12 @@ configuration's, built into the command (hosts/laptop/second-disk-command.nix):
   --mapping NAME            the LUKS mapping that --format-program opens
   --guard PROGRAM           ravnix-disk-guard
   --format-program PROGRAM  erases the disk and writes the layout
-  --partition LABEL=SIZE    a partition of the layout, in order
+  --partition LABEL=SIZE    a partition of the layout, in order; the size
+                            100% is the rest of the disk
+  --install-program PROGRAM puts the system it is given onto the partition
 
 Exit status: 0 done; 1 refused; 2 refused, the disk is in use; 3 bad usage;
-4 the formatting failed and the disk is half written. Nothing was written to
+4 the formatting or the installation failed and is half done. Nothing was written to
 any disk after 1, 2 and 3.`
 
 // Everything of the machine that the command reads besides its arguments, so
@@ -51,6 +63,7 @@ any disk after 1, 2 and 3.`
 Env :: struct {
 	uid:    int,
 	lock:   string,
+	stamp:  string,
 	lsblk:  string,
 	// The directory of the device mapper's names.
 	mapper: string,
@@ -63,7 +76,8 @@ Env :: struct {
 
 Partition :: struct {
 	label: string,
-	// As the layout has it, 40G.
+	// As the layout has it, 40G, or 100% for the rest of the disk, which counts
+	// no bytes.
 	size:  string,
 	bytes: i64,
 }
@@ -72,6 +86,9 @@ Config :: struct {
 	model, serial, system_serial: string,
 	device, mapping:              string,
 	guard, format_program:        string,
+	install_program:              string,
+	// The system to install; "" without install-rescue.
+	system:                       string,
 	partitions:                   [dynamic]Partition,
 	format, dry_run, help:        bool,
 }
@@ -96,7 +113,7 @@ run :: proc(args: []string, env: Env) -> int {
 		fmt.fprintln(env.out, USAGE)
 		return 0
 	}
-	return format(c, env)
+	return install_rescue(c, env) if c.system != "" else format(c, env)
 }
 
 // parse_args reads the whole command line; why says what is wrong with it, ""
@@ -121,6 +138,8 @@ parse_args :: proc(args: []string) -> (c: Config, why: string) {
 			}
 			c.format = true
 			continue
+		case "install-rescue":
+			value = &c.system
 		case "--model":
 			value = &c.model
 		case "--serial":
@@ -135,6 +154,8 @@ parse_args :: proc(args: []string) -> (c: Config, why: string) {
 			value = &c.guard
 		case "--format-program":
 			value = &c.format_program
+		case "--install-program":
+			value = &c.install_program
 		case "--partition":
 		case:
 			if strings.has_prefix(arg, "-") {
@@ -149,22 +170,31 @@ parse_args :: proc(args: []string) -> (c: Config, why: string) {
 		if value == nil {
 			p, ok := parse_partition(args[i])
 			if !ok {
-				return c, fmt.aprintf("--partition %q is not LABEL=SIZE with a size such as 40G", args[i])
+				return c, fmt.aprintf("--partition %q is not LABEL=SIZE with a size such as 40G or 100%%", args[i])
 			}
 			append(&c.partitions, p)
 			continue
 		}
 		// A second --serial, typed after the built-in one, must not win.
 		if value^ != "" {
-			return c, fmt.aprintf("%s given twice: it is built into the command", arg)
+			return c, fmt.aprintf("%s given twice%s", arg, ": it is built into the command" if arg[0] == '-' else "")
 		}
 		value^ = args[i]
 	}
 	if c.help {
 		return
 	}
-	if !c.format {
-		return c, "say what to do: format"
+	if c.format == (c.system != "") {
+		return c, "say what to do: format or install-rescue"
+	}
+	if c.system != "" && c.dry_run {
+		return c, "--dry-run is for format"
+	}
+	if c.system != "" && c.system[0] != '/' {
+		return c, fmt.aprintf("the system %q is no absolute path", c.system)
+	}
+	if c.system != "" && c.install_program == "" {
+		return c, "--install-program is missing"
 	}
 	needed := [?]struct {
 		name, value: string,
@@ -195,8 +225,8 @@ parse_args :: proc(args: []string) -> (c: Config, why: string) {
 	if c.mapping == "." || c.mapping == ".." || strings.contains_rune(c.mapping, '/') {
 		return c, fmt.aprintf("--mapping %q is no name", c.mapping)
 	}
-	if c.guard[0] != '/' || c.format_program[0] != '/' {
-		return c, "--guard and --format-program take an absolute path"
+	if c.guard[0] != '/' || c.format_program[0] != '/' || (c.install_program != "" && c.install_program[0] != '/') {
+		return c, "--guard, --format-program and --install-program take an absolute path"
 	}
 	return
 }
@@ -209,6 +239,9 @@ parse_partition :: proc(s: string) -> (p: Partition, ok: bool) {
 		return
 	}
 	p.label, p.size = s[:eq], s[eq + 1:]
+	if p.size == "100%" {
+		return p, true
+	}
 	unit: i64
 	switch p.size[len(p.size) - 1] {
 	case 'M':
@@ -238,6 +271,7 @@ main :: proc() {
 			Env {
 				uid = int(linux.geteuid()),
 				lock = LOCK,
+				stamp = STAMP,
 				lsblk = LSBLK,
 				mapper = "/dev/mapper",
 				claim = claim_device,
