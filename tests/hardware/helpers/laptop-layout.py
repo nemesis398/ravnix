@@ -373,7 +373,87 @@ with subtest("the Copilot key drops a left Shift or Super that a finger holds, n
 
 with subtest("nothing that was typed with the Copilot key is in the journal"):
     assert_quiet(since)
-machine.succeed("systemctl stop second other")
+
+# F7 and F10 as they were measured on the laptop: the firmware types Super+P and
+# Super+L, the letter 1 to 3 ms after the Super, and lets go in reverse. By hand
+# it was half a second.
+PLACE_P, PLACE_L = US["p"], US["l"]
+
+
+def with_super(place, gap, hold=40):
+    return [(SUPER, 1, gap), (place, 1, hold), (place, 0, 4), (SUPER, 0, 60)]
+
+
+def sent_gaps():
+    """The ms between the events of the last type_on_second, as they were sent."""
+    times = [float(t) for t in machine.succeed("tail -n 1 /tmp/second.log").split()[1:]]
+    return [round(b - a, 2) for a, b in zip(times, times[1:])]
+
+
+def assert_gap(place, gap, want):
+    """Super and the place, that many ms apart, come out as Super and the code.
+
+    The pause was as asked, or the try does not count. A VM that stops for some
+    ms between the two also changes what kanata sees of a short one, so that
+    needs three right ones of at most ten; laptop-layout-timing.nix has no such
+    doubt. One that is far from the limit of 8 ms is right every time."""
+    right, tries = 0, []
+    for _ in range(10):
+        events = type_on_second(with_super(place, gap))
+        was = sent_gaps()[0]
+        good = events == [(SUPER, 1), (want, 1), (want, 0), (SUPER, 0)]
+        tries.append((was, good))
+        if gap - 0.5 <= was <= (6 if gap < 8 else gap + 50):
+            assert good or gap < 20, f"{place} {was} ms after Super: {events}"
+            right += good
+        if right == 3:
+            break
+    print(f"{place}, {gap} ms after Super, gives {want}: (ms, right) {tries}")
+    assert right == 3, f"{place}, {gap} ms after Super, does not give {want}: {tries}"
+
+
+with subtest("F7 and F10 give Super+P and Super+L, and the same keys by hand the layout's"):
+    for place, hotkey, typed in ((PLACE_P, US["p"], US["="]), (PLACE_L, US["l"], US["i"])):
+        for gap in (1, 3, 5):
+            assert_gap(place, gap, hotkey)
+        for gap in (15, 50, 500):
+            assert_gap(place, gap, typed)
+
+with subtest("F10 held is one Super+L, and what is typed right after is the layout's"):
+    for place, hotkey in ((PLACE_P, US["p"]), (PLACE_L, US["l"])):
+        for _ in range(3):
+            # A try that the VM held up says nothing, as above.
+            events = type_on_second(
+                [(SUPER, 1, 1), (place, 1, 250)], [(place, 2, 20), (SUPER, 2, 13)] * 20,
+                [(place, 0, 4), (SUPER, 0, 1)], tap(PLACE_L, PLACE_P),
+            )
+            if sent_gaps()[0] <= 6 and (hotkey, 1) in events:
+                break
+        want = [(SUPER, 1), (hotkey, 1), (hotkey, 0), (SUPER, 0)]
+        want += [(c, v) for c in (US["i"], US["="]) for v in (1, 0)]
+        assert events == want, f"held, then both places typed: {events}, not {want}"
+
+with subtest("F7 and F10 right after each other"):
+    for _ in range(3):
+        got = chars(type_on_second(*[
+            [(SUPER, 1, 1), (place, 1, 20), (place, 0, 4), (SUPER, 0, 5)]
+            for place in (PLACE_P, PLACE_L, PLACE_L, PLACE_P)
+        ]))
+        if got == [(US[c], [SUPER]) for c in "pllp"]:
+            break
+    else:
+        raise AssertionError(f"F7, F10, F10, F7 give {got}")
+
+with subtest("every other key with Super is the layout's, typed fast"):
+    for place, want in BASE.items():
+        code = 86 if place == "<" else US[place]
+        if code not in (PLACE_P, PLACE_L):
+            types([(char(want)[0], [SUPER])], [(SUPER, 1, 15), (code, 1, 15), (code, 0, 15), (SUPER, 0, 5)])
+    events = type_on_second([(SUPER, 1, 300), (SUPER, 0, 20)])
+    assert events == [(SUPER, 1), (SUPER, 0)], f"Super alone: {events}"
+
+with subtest("no line about them in the journal either"):
+    assert_quiet(since)
 
 with subtest("Sway gives it EurKEY and types the umlauts"):
     machine.succeed(
@@ -395,7 +475,46 @@ with subtest("Sway gives it EurKEY and types the umlauts"):
             press(f"alt-{shift}{UMLAUTS[letter][0]}")
     press("ret")
     machine.wait_until_succeeds("grep -qx 'äöüßÄÖÜ§' /tmp/typed", timeout=20)
+
+with subtest("F10 locks and F7 mirrors in Sway, with our bindings, and nothing is stuck after"):
+    def fired():
+        return machine.succeed("touch /tmp/fired; cat /tmp/fired; rm /tmp/fired").split()
+
+    def until_fired(place, want):
+        """The hotkey of the place, until the binding ran: a VM that stops for
+        some ms between the two keys makes it a typed one."""
+        for _ in range(5):
+            type_on_second(with_super(place, 1))
+            time.sleep(0.5)
+            if want in (got := fired()):
+                return
+        raise AssertionError(f"{want} never ran: {got}")
+
+    until_fired(PLACE_P, "mirror")
+    type_on_second(with_super(PLACE_P, 500), with_super(PLACE_L, 500))
+    time.sleep(0.5)
+    assert (got := fired()) == ["wider"], f"Super+P and Super+L by hand run {got}"
+    # Super+I is bound to nothing, so the terminal got an i: end its line.
+    type_on_second(tap(28))
+    # A short F10, and one held until long after the lock screen has the keyboard.
+    for turn, hold in enumerate((40, 2000), 1):
+        for _ in range(5):
+            type_on_second(with_super(PLACE_L, 1, hold))
+            if machine.execute("timeout 10 sh -c 'until grep -qx locked /tmp/fired; do sleep 0.1; done'")[0] == 0:
+                break
+        got = fired()
+        print(f"F10 held for {hold} ms runs the binding {got.count('lock')} times")
+        assert got.count("locked") == 1, f"F10 held for {hold} ms: {got}"
+        # No -x: nixpkgs wraps swaylock, and the process has another name.
+        machine.succeed("pkill -USR1 swaylock")
+        machine.wait_until_fails("pgrep swaylock")
+        time.sleep(0.5)
+        # P, L and Enter reach the terminal as letters: no Super is down in Sway.
+        types([char("="), char("i"), (28, [])], tap(PLACE_P, PLACE_L, 28))
+        machine.wait_until_succeeds(f"[ $(grep -cx '=i' /tmp/typed) = {turn} ]", timeout=20)
+        assert fired() == []
     machine.succeed("systemctl stop sway")
+machine.succeed("systemctl stop second other")
 
 raw = node(KEYBOARD)
 port = machine.succeed(f"basename $(readlink -f /sys/class/input/{raw}/device/device)").strip()
