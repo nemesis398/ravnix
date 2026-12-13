@@ -316,8 +316,11 @@ let
     terminalMain = cfg.terminal.main;
     terminalPlain = cfg.terminal.plain;
     # The window by its title, because a message being written is a window of
-    # Thunderbird too. Starting Thunderbird again would not do: Sway marks the
-    # window of another workspace urgent and does not go there.
+    # Thunderbird too. A message opened in a window of its own is titled
+    # "SUBJECT - Mozilla Thunderbird", as the main window is with the folder,
+    # and has the same app_id, so with one open the key can land there.
+    # Starting Thunderbird again would not do: Sway marks the window of
+    # another workspace urgent and does not go there.
     mailBinding =
       if os.ravnix.mail != { } then
         ''
