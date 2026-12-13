@@ -67,7 +67,8 @@ let
   # finds a member of on the disk, by the name of the group or pool, and so
   # writes to other disks too where one spans them or shares its name. Nothing
   # on this disk is open, the tool has made sure of that, so its partition
-  # table is all that has to go; disko then writes a new one.
+  # table is all that has to go; disko then writes a new one. Without --force
+  # wipefs refuses a disk that came into use after the tool's last look.
   #
   # disko leaves the new LUKS volume open; it is closed again, also when the
   # formatting stops half-way, unless the new system is to stay mounted. The
@@ -87,7 +88,7 @@ let
       if [ -e /dev/mapper/${mapping} ]; then ${lib.getExe pkgs.cryptsetup} close ${mapping}; fi
     }
     trap close EXIT
-    ${lib.getExe' pkgs.util-linux "wipefs"} --all --force "${device}"
+    ${lib.getExe' pkgs.util-linux "wipefs"} --all "${device}"
     ${
       if mountPoint == null then
         "${disko._cliFormat writing pkgs}/bin/disko-format"

@@ -157,6 +157,11 @@ parse_args :: proc(args: []string) -> (c: Config, why: string) {
 		case "--install-program":
 			value = &c.install_program
 		case "--partition":
+			// Several are fine, but only the built-in ones, which come before
+			// --install-program, as everything typed comes after it.
+			if c.install_program != "" {
+				return c, "--partition is built into the command"
+			}
 		case:
 			if strings.has_prefix(arg, "-") {
 				return c, fmt.aprintf("unknown option %q", arg)

@@ -88,9 +88,9 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		{"--mapping", "rescue"},
 		{"--guard", at(dir, "guard")},
 		{"--format-program", at(dir, "writer")},
-		{"--install-program", at(dir, "installer")},
 		{"--partition", "disk-second-ESP=1G"},
 		{"--partition", "disk-second-rescue=40G"},
+		{"--install-program", at(dir, "installer")},
 	}
 	args := make([dynamic]string)
 	for o in options {
@@ -333,16 +333,18 @@ bad_usage :: proc(t: ^testing.T) {
 			{"format", "--device", "/dev/nvme1n1"},
 			{"format", "--system-serial", "X"},
 			{"format", "--model"},
-			{"format", "--partition", "x"},
-			{"format", "--partition", "x="},
-			{"format", "--partition", "x=G"},
-			{"format", "--partition", "x=0G"},
-			{"format", "--partition", "x=12"},
-			{"format", "--partition", "x=-1G"},
-			{"format", "--partition", "=1G"},
-			{"format", "--partition", "x=99999999999999999999G"},
 		}) {
 		expect_refusal(t, {input = "RIAL\n", extra = extra}, 3, "ravnix-second-disk: ")
+	}
+	for extra in ([][]string {
+			{"format", "--partition", "x=1G"},
+			{"--partition", "x=1G", "format"},
+			{"--partition", "x=100%", "format"},
+		}) {
+		expect_refusal(t, {input = "RIAL\n", extra = extra}, 3, "--partition is built into the command")
+	}
+	for partition in ([]string{"x", "x=G", "x=0G", "x=12", "x=-1G", "=1G", "x=99999999999999999999G", "x="}) {
+		expect_refusal(t, {input = "RIAL\n", set_name = "--partition", set_value = partition}, 3, "LABEL=SIZE")
 	}
 	for name in ([]string{"--model", "--serial", "--system-serial", "--device", "--mapping", "--guard", "--format-program", "--partition"}) {
 		expect_refusal(t, {input = "RIAL\n", set_name = name}, 3, "is missing")
@@ -358,11 +360,11 @@ bad_usage :: proc(t: ^testing.T) {
 @(test)
 a_partition_takes_the_rest_of_the_disk :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	r := run_case(t, {input = "RIAL\n", extra = {"--partition", "disk-second-all=100%", "format"}})
+	r := run_case(t, {input = "RIAL\n", set_name = "--partition", set_value = "disk-second-all=100%"})
 	testing.expect_value(t, r.code, 0)
 	testing.expect(t, strings.contains(r.out, "  disk-second-all 100%\n") && !strings.contains(r.out, "unallocated"))
 	for size in ([]string{"x=99%", "x=100", "x=%", "x=1100%", "=100%"}) {
-		expect_refusal(t, {input = "RIAL\n", extra = {"format", "--partition", size}}, 3, "LABEL=SIZE")
+		expect_refusal(t, {input = "RIAL\n", set_name = "--partition", set_value = size}, 3, "LABEL=SIZE")
 	}
 }
 

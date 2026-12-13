@@ -101,9 +101,11 @@ header that it finds there, and with it the old passphrase.
 - A process that has the disk open without claiming it, such as a QEMU VM
   that boots it, is not in use to the guard or the kernel. Only the lock
   covers that, and only for programs that take it.
-- What mounts or opens something on the second disk between the second check
-  and the first write is not seen. It is written over while it is in use.
-  Only that disk is affected.
+- Between the second check and the first write lies a moment, the start of the
+  format program. `wipefs` refuses a disk on which something was mounted or
+  opened by then. Between its write and the end of the formatting, about half
+  a minute, nothing looks again: what opens a partition in that time is
+  written over while it is in use. Only that disk is affected.
 - NVMe disks only: the by-id path is built as udev writes it for those.
 - Each `install-rescue` leaves the older rescue systems' store paths on the
   partition. `nix-collect-garbage -d` in the rescue system removes them.
