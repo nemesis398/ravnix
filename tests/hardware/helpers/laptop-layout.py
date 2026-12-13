@@ -503,8 +503,8 @@ with subtest("F10 locks and F7 mirrors in Sway, with our bindings, and nothing i
             if machine.execute("timeout 10 sh -c 'until grep -qx locked /tmp/fired; do sleep 0.1; done'")[0] == 0:
                 break
         got = fired()
-        print(f"F10 held for {hold} ms runs the binding {got.count('lock')} times")
-        assert got.count("locked") == 1, f"F10 held for {hold} ms: {got}"
+        # One lock each: --no-repeat keeps Sway from running it again while held.
+        assert got == ["lock", "locked"], f"F10 held for {hold} ms: {got}"
         # No -x: nixpkgs wraps swaylock, and the process has another name.
         machine.succeed("pkill -USR1 swaylock")
         machine.wait_until_fails("pgrep swaylock")

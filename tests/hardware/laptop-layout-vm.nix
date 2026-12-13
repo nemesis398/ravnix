@@ -34,7 +34,7 @@ let
   );
   # The bindings of F7 and F10, outside of the game mode.
   hotkeys = lib.filter (
-    line: lib.hasPrefix "bindsym $mod+l " line || lib.hasPrefix "bindsym $mod+p " line
+    line: lib.hasPrefix "bindsym --no-repeat $mod+l " line || lib.hasPrefix "bindsym --no-repeat $mod+p " line
   ) (lib.splitString "\n" (builtins.readFile ../../modules/desktop/sway/50-laptop.conf));
   # What they run only says so in /tmp/fired, and the lock is a bare swaylock.
   fire = name: pkgs.writeShellScriptBin name "echo \${1:-mirror} >> /tmp/fired";
