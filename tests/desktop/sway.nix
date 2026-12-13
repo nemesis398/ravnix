@@ -513,8 +513,8 @@ let
     {
       id = "custom-clock";
       texts = [
-        "Mon 9:05"
-        "W36 30. September 2026"
+        "Mon 09:05"
+        "W36 2026-09-30"
       ];
     }
     {

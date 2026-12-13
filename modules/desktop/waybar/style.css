@@ -59,7 +59,7 @@ tooltip label { color: @text; }
  *
  * Widest values: battery "100%"; peripherals "󰂃 15% (9)"; power draw on AC with the
  * dGPU active "123W+dGPU"; window the 28 characters of its max-length, in italic;
- * clock the date view "W36 30. September 2026" (the month is the long variable);
+ * clock the date view "W36 2026-09-30";
  * network "↑ 1023.9MB/s ↓ 1023.9MB/s"; volume, CPU, memory, GPU "100%"; the
  * temperatures "100°C".
  *

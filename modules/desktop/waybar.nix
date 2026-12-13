@@ -99,7 +99,7 @@ let
   #   peripherals  "󰂃 15% (9)"            9
   #   powerdraw    "󱐋 123W+dGPU"          11
   #   window       the 28 characters of its max-length
-  #   clock        "W36 30. September 2026"  22
+  #   clock        "W36 2026-09-30"       14
   #   network      "󰖩 ↑ 1023.9MB/s ↓ 1023.9MB/s"  27
   #   volume       "󰕾 100%"               6
   #   temperature  "󰔏 100°C"              7
@@ -110,7 +110,7 @@ let
     peripherals = characters 9;
     powerdraw = characters 11;
     window = characters 28;
-    clock = characters 22;
+    clock = characters 14;
     network = characters 27;
     volume = characters 6;
     temperature = characters 7;
