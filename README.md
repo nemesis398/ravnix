@@ -63,7 +63,7 @@ flowchart TB
   end
   subgraph muninn["muninn · the server"]
     herdr["herdr sessions"]
-    work["Claude Code, mail, chat, calendar"]
+    work["Claude Code, chat, calendar"]
     queue["ravnix-link queue"]
     git["git and ssh"]
   end
@@ -88,8 +88,9 @@ of those connections needs a touch from someone sitting there.
 
 - A Sway desktop on the laptop: Waybar, fuzzel, dunst, swaylock, kanshi and
   greetd, all in one Catppuccin Mocha theme with the accent you pick.
-- Terminal sessions on the server in herdr, with Claude Code, mail in aerc,
-  chat in iamb, a calendar in khal, the toolchains and Podman.
+- Mail in Thunderbird on the laptop, with every account and sender declared.
+- Terminal sessions on the server in herdr, with Claude Code, chat in iamb, a
+  calendar in khal, the toolchains and Podman.
 - Claude Code kept current on both hosts: each new release is checked against
   Anthropic's manifest, and the running sessions move onto it without losing
   their work.

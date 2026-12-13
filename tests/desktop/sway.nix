@@ -291,12 +291,13 @@ let
   # The template sets ravnix.desktop.ask; a user who leaves it out gets no popup.
   askOff = hostOf [ { ravnix.desktop.ask = lib.mkForce null; } ];
   askOffStub = "${lib.findFirst (p: p.name == "sway-ask") (throw "ravnix.desktop.ask is null and sway-ask is not installed: the radial menu's sector would run a command that is not found") askOff.config.environment.systemPackages}/bin/sway-ask";
+  noMail = hostOf [ { ravnix.mail = lib.mkForce { }; } ];
+
   # What another module does with the seams: a fragment of config.d, and the
   # main terminal of the glue.
   seam = hostOf [
     {
       ravnix.desktop.terminal.main = "ghostty -e herdr --remote alice@198.51.100.20";
-      ravnix.desktop.terminal.mail = "ghostty -e '/nix/store/x y/bin/ravnix-mail'";
       home-manager.sharedModules = [
         {
           xdg.configFile."sway/config.d/60-seam.conf".text = ''
@@ -512,8 +513,8 @@ let
     {
       id = "custom-clock";
       texts = [
-        "Mon 9:05"
-        "W36 30. September 2026"
+        "Mon 09:05"
+        "W36 2026-09-30"
       ];
     }
     {
@@ -657,8 +658,8 @@ let
     pkgs.testers.testBuildFailure
       (homeOf badFragment).xdg.configFile."sway/config".source;
   seamConfig = (files seam)."sway/config".source;
-  # The same with no mail command, the default.
-  plainConfig = (files mauve)."sway/config".source;
+  # A user with no mail account: no mail program and no key for one.
+  plainConfig = (files noMail)."sway/config".source;
 
   # ── udev accepts the rule that links the GPU ────────────────────────────────
   udevRules = pkgs.runCommand "desktop-sway-udev" { nativeBuildInputs = [ pkgs.systemd ]; } ''
@@ -867,14 +868,14 @@ let
 
   seamCheck = pkgs.runCommand "desktop-sway-seam" { } ''
     grep -qxF 'set $work ghostty -e herdr --remote alice@198.51.100.20' ${seamConfig}
-    # The mail key: bound when the glue sets a command (quoted as it was given),
-    # and free, said in the comment, when none is set.
-    grep -qxF "set \$mail ghostty -e '/nix/store/x y/bin/ravnix-mail'" ${seamConfig}
+    # The mail key: Thunderbird when ravnix.mail has an account (the template
+    # sets one), and free, said in the comment, when it has none.
+    grep -qE "^set [$]mail swaymsg -q '.* focus' [|][|] gtk-launch thunderbird$" ${seamConfig}
     grep -qxF 'bindsym $mod+Shift+e exec $mail' ${seamConfig}
     if grep -q 'bindsym $mod+Shift+e ' ${plainConfig}; then
-      echo "mail has a key while ravnix.desktop.terminal.mail is null" >&2; exit 1
+      echo "mail has a key while ravnix.mail has no account" >&2; exit 1
     fi
-    grep -qxF '# $mod+Shift+e is free: ravnix.desktop.terminal.mail is not set, so there is no mail window.' ${plainConfig}
+    grep -qxF '# $mod+Shift+e is free: ravnix.mail has no account, so there is no mail program.' ${plainConfig}
     # Element is a web app window on $mod+Shift+g, whatever the host.
     for c in ${seamConfig} ${plainConfig}; do
       grep -qE '^set \$matrix +gtk-launch webapp-element$' $c

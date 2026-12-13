@@ -6,7 +6,8 @@
 #   - the laptop's main key runs ravnix-terminal, the main connection is a
 #     unit of the graphical session that restarts forever and forwards both
 #     sockets, the laptop's herdr reads the server's settings, and the
-#     laptop runs a herdr server of its own (Local) from login on;
+#     laptop runs a herdr server of its own (Local), which the graphical
+#     session starts and does not end, while the server's runs from boot;
 #   - what ssh makes of the generated block (`ssh -G`, which connects
 #     nowhere): the NetBird address and the account, the key of its own and
 #     no agent, a host key that is checked, pinned or not, the keepalive, no
@@ -95,7 +96,6 @@ let
   localHerdr = (units h).herdr-server or null;
   connectionText = lib.concatMapStrings text (homeNamed "ravnix-connection" h);
   terminalText = lib.concatMapStrings text (homeNamed "ravnix-terminal" h);
-  mailText = lib.concatMapStrings text (homeNamed "ravnix-mail" h);
   ghostty = (hm h).programs.ghostty.settings;
   herdrLaptop = (hm h).programs.herdr.settings;
   herdrServer = (hm m).programs.herdr.settings;
@@ -111,18 +111,6 @@ let
       infix "/bin/ravnix-terminal" h.ravnix.desktop.terminal.main
       && lib.hasPrefix "ghostty -e " h.ravnix.desktop.terminal.main
     ) "the main key does not run ravnix-terminal in ghostty: ${h.ravnix.desktop.terminal.main}"
-    # The mail key: aerc on the server, in a ghostty of its own, built the
-    # way the main key is (a store path of the command, after `ghostty -e `).
-    ++ check (
-      infix "/bin/ravnix-mail" (toString h.ravnix.desktop.terminal.mail)
-      && lib.hasPrefix "ghostty -e " (toString h.ravnix.desktop.terminal.mail)
-    ) "the mail key does not run ravnix-mail in ghostty: ${toString h.ravnix.desktop.terminal.mail}"
-    ++ check (
-      sets "alias" "ravnix-server" mailText && sets "ssh" "/nix/store/[a-z0-9]{32}-openssh-[^/]*/bin/ssh" mailText
-    ) "ravnix-mail does not run ssh for ravnix-server"
-    ++ check (
-      m.ravnix.desktop.terminal.mail == null
-    ) "the server has a mail key: ${toString m.ravnix.desktop.terminal.mail}"
     ++ check (
       h.ravnix.desktop.terminal.plain == "env NO_MUX=1 ghostty"
     ) "the second key is not the desktop's local shell: ${h.ravnix.desktop.terminal.plain}"
@@ -134,16 +122,36 @@ let
     ++ check (
       sets "label" "muninn" terminalText && sets "session" "default" terminalText
     ) "ravnix-terminal does not save the server as muninn, session default"
-    # Local in the main key's window: the laptop's own herdr server, from
-    # login on, kept across a switch, with the panes' shell.
+    # Local in the main key's window: the laptop's own herdr server, kept
+    # across a switch, with the panes' shell. It starts after the graphical
+    # session's target, when the user manager has Sway's WAYLAND_DISPLAY for
+    # the panes to inherit, and no stop of a target reaches it: leaving Sway
+    # does not stop it.
     ++ check (localHerdr != null) "the laptop has no herdr-server unit"
     ++ check (
       localHerdr != null
-      && localHerdr.Install.WantedBy == [ "default.target" ]
       && localHerdr.Service.Restart == "always"
       && localHerdr.Unit.X-SwitchMethod == "keep-old"
       && lib.hasSuffix "/herdr server" (execOf localHerdr)
-    ) "the laptop's herdr server does not run from login, or a switch ends it"
+    ) "the laptop's herdr server does not stay up, or a switch ends it"
+    ++ check (
+      localHerdr != null
+      && lib.toList localHerdr.Install.WantedBy == [ "graphical-session.target" ]
+      && lib.toList (localHerdr.Unit.After or [ ]) == [ "graphical-session.target" ]
+    ) "the laptop's herdr server starts before the graphical session, so its panes have no WAYLAND_DISPLAY"
+    ++ check (
+      localHerdr != null
+      && lib.all (key: !(localHerdr.Unit ? ${key})) [
+        "PartOf"
+        "BindsTo"
+        "Requires"
+        "Requisite"
+      ]
+    ) "the end of the graphical session ends the laptop's herdr server and its panes"
+    ++ check (
+      (units m).herdr-server.Install.WantedBy == [ "default.target" ]
+      && !((units m).herdr-server.Unit ? After)
+    ) "the server's herdr server does not run from boot"
     ++ check (
       localHerdr != null && lib.any (lib.hasPrefix "SHELL=/") localHerdr.Service.Environment
     ) "the laptop's herdr server has no shell for its panes"

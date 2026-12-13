@@ -151,7 +151,7 @@ for tool in lazygit rg claude odin; do
 done
 
 echo "== the terminal programs on the PATH"
-for command in "aerc -v" "iamb --version" "khal --version" "vdirsyncer --version" "podman --version" "uv --version" "node --version" "cargo --version" "rustc --version" "cc --version" "odin version" "lazygit --version" "herdr --version"; do
+for command in "iamb --version" "khal --version" "vdirsyncer --version" "podman --version" "uv --version" "node --version" "cargo --version" "rustc --version" "cc --version" "odin version" "lazygit --version" "herdr --version"; do
 	line=$(u "$command" 2>&1 | head -1)
 	if [ -n "$line" ]; then ok "$command: $line"; else bad "$command printed nothing"; fi
 done
@@ -221,7 +221,7 @@ done
 echo "== no program of the laptop"
 # The laptop's programs of workbench-oci, and Helium: the server carries one,
 # but only as the browser of the DevTools MCP wrapper, by its store path.
-laptop=$(r ls $sysbin | grep -E '^(sway|swaylock|swayidle|waybar|fuzzel|dunst|kanshi|greetd|tuigreet|obsidian|ghostty|onlyoffice-desktopeditors|steam|helium)$' | tr '\n' ' ')
+laptop=$(r ls $sysbin | grep -E '^(sway|swaylock|swayidle|waybar|fuzzel|dunst|kanshi|greetd|tuigreet|obsidian|ghostty|thunderbird|onlyoffice-desktopeditors|steam|helium)$' | tr '\n' ' ')
 if [ -z "$laptop" ]; then ok "none of the laptop's programs is in the system path"; else bad "laptop programs on the PATH: $laptop"; fi
 
 echo "== rootless Podman"

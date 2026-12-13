@@ -1,0 +1,176 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dates</title>
+<!-- What a page sees of its dates. tests/desktop/helium-iso-dates.nix serves
+     it and reads the JSON out of #out: `is` has the values the check knows,
+     `same` the ones that must equal a browser without the extension. -->
+<pre id="out"></pre>
+<script nonce="t">
+const d = new Date(2026, 11, 13, 15, 4, 5);
+const later = new Date(2026, 11, 14, 15, 4, 5);
+const is = {}, same = {};
+const put = (to) => (name, f) => {
+  try { to[name] = f(); } catch (e) { to[name] = "throws " + e; }
+};
+const t = put(is), s = put(same);
+const DTF = Intl.DateTimeFormat;
+const numeric = { year: "numeric", month: "2-digit", day: "2-digit" };
+const named = { weekday: "long", year: "numeric", month: "long", day: "numeric" };
+
+// The page leaves the locale to the browser.
+t("date", () => d.toLocaleDateString());
+t("time", () => d.toLocaleTimeString());
+t("both", () => d.toLocaleString());
+t("undefined", () => d.toLocaleDateString(undefined, numeric));
+t("[]", () => d.toLocaleDateString([]));
+t("options as locales", () => d.toLocaleDateString({ month: "long" }));
+t("languages", () => d.toLocaleDateString(navigator.languages));
+t("new", () => new DTF().format(d));
+t("new languages", () => new DTF(navigator.languages).format(d));
+t("new languages locale", () => new DTF(navigator.languages).resolvedOptions().locale === navigator.language);
+t("call", () => DTF().format(d));
+t("call options", () => DTF(undefined, { dateStyle: "short", timeStyle: "short" }).format(d));
+t("formatToParts", () => new DTF().formatToParts(d).map((p) => p.value).join(""));
+t("formatRange", () => new DTF().formatRange(d, later));
+t("formatRange with time", () => new DTF([], { dateStyle: "short", timeStyle: "short" }).formatRange(d, later));
+t("subclass", () => {
+  class Mine extends DTF { twice(x) { return this.format(x) + this.format(x); } }
+  const m = new Mine();
+  return [m.twice(d), m instanceof Mine, m instanceof DTF, m.constructor === Mine].join(" ");
+});
+t("old subclass", () => {
+  function Old() { return DTF.call(this); }
+  Old.prototype = Object.create(DTF.prototype);
+  const o = new Old();
+  return [o instanceof Old, DTF.prototype.formatToParts.call(new DTF(), d).length].join(" ");
+});
+t("instanceof", () => [new DTF() instanceof DTF, DTF() instanceof DTF, {} instanceof DTF].join(" "));
+t("constructor", () => new DTF().constructor === Intl.DateTimeFormat);
+t("Temporal", () => [
+  Temporal.PlainDate.from("2026-12-13").toLocaleString(),
+  Temporal.PlainDateTime.from("2026-12-13T15:04:05").toLocaleString(navigator.languages),
+  Temporal.PlainDate.from("2026-12-13").toLocaleString("de-DE"),
+].join(" "));
+
+// Words stay English.
+t("words", () => d.toLocaleDateString(undefined, named));
+t("words parts", () => new DTF(undefined, { month: "short" }).format(d));
+
+// A page that names a locale for its fixed layout and reads it back, also in a
+// browser of that very locale.
+t("split en-GB", () => d.toLocaleDateString("en-GB").split("/"));
+t("split en-US", () => d.toLocaleDateString("en-US").split("/"));
+
+// Everything below is as without the extension. First the browser's own locale
+// by its name, which the script cannot tell from a fixed one.
+for (const [name, l] of Object.entries({
+  language: navigator.language,
+  "[language]": [navigator.language],
+  "copy of languages": [...navigator.languages],
+  Locale: new Intl.Locale(navigator.language),
+  "lower case": navigator.language.toLowerCase(),
+  "reported locale": new DTF().resolvedOptions().locale,
+})) {
+  s("own " + name, () => [d.toLocaleString(l), d.toLocaleDateString(l), d.toLocaleTimeString(l),
+    new DTF(l).format(d), DTF(l).format(d), new DTF(l).resolvedOptions().locale,
+    Temporal.PlainDate.from("2026-12-13").toLocaleString(l)]);
+}
+for (const l of ["de-DE", "en-GB", "en-US", "fr", "ja-JP", "sv-SE", "en-GB-u-ca-buddhist", ["de-DE", "en-GB"]]) {
+  s("explicit " + l, () => [d.toLocaleString(l), new DTF(l, named).format(d), DTF(l).resolvedOptions().locale]);
+}
+for (const [name, l] of Object.entries({ null: null, bad: "not_a_locale", "[null]": [null] })) {
+  s("wrong locale " + name, () => d.toLocaleDateString(l));
+  s("wrong locale new " + name, () => new DTF(l));
+}
+s("wrong option", () => d.toLocaleDateString(undefined, { month: "nonsense" }));
+s("locale", () => new DTF().resolvedOptions().locale);
+s("time zone", () => new DTF(undefined, { timeZone: "Asia/Tokyo" }).resolvedOptions().timeZone);
+s("wrong resolvedOptions", () => DTF.prototype.resolvedOptions.call({}));
+s("supportedLocalesOf", () => DTF.supportedLocalesOf(["en-GB", "xx", "de"]));
+s("invalid date", () => new Date(NaN).toLocaleDateString());
+s("navigator", () => [navigator.language, ...navigator.languages]);
+s("numbers", () => [
+  (1234567.891).toLocaleString(), new Intl.NumberFormat().format(1234567.891),
+  new Intl.NumberFormat(new DTF().resolvedOptions().locale).format(1234567.891),
+  12345678901234567890n.toLocaleString(), [1234.5].toLocaleString(),
+]);
+s("default of the others", () => [new Intl.Collator(), new Intl.PluralRules(), new Intl.RelativeTimeFormat()]
+  .map((x) => x.resolvedOptions().locale));
+s("globals", () => Object.getOwnPropertyNames(window).sort());
+const shape = (f) => [typeof f, f.name, f.length, "prototype" in f, Object.getPrototypeOf(f) === Function.prototype,
+  /\[native code\]/.test(Function.prototype.toString.call(f)), Reflect.ownKeys(f).map(String)];
+const flags = (o, k) => { const p = Object.getOwnPropertyDescriptor(o, k); return [p.writable, p.enumerable, p.configurable]; };
+for (const k of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
+  s("shape " + k, () => [shape(Date.prototype[k]), flags(Date.prototype, k)]);
+  s("new " + k, () => new Date.prototype[k]());
+  for (const [name, self] of Object.entries({ undefined: undefined, object: {}, number: 5, string: "2026-12-13" })) {
+    s(k + " of " + name, () => Date.prototype[k].call(self));
+  }
+}
+s("shape DateTimeFormat", () => [shape(DTF), flags(Intl, "DateTimeFormat"), flags(DTF, "prototype"), Reflect.ownKeys(Intl).map(String)]);
+s("shape prototype", () => Reflect.ownKeys(DTF.prototype).map((k) => [String(k), Object.prototype.toString.call(DTF.prototype)]));
+s("shape resolvedOptions", () => [shape(DTF.prototype.resolvedOptions), flags(DTF.prototype, "resolvedOptions"), flags(DTF.prototype, "constructor")]);
+s("option reads", () => {
+  let reads = 0;
+  d.toLocaleDateString(undefined, { get year() { reads++; return "numeric"; } });
+  return reads;
+});
+
+// The frames. Each answers with the date it writes, or with what `body` says.
+const waiting = [];
+const frame = (name, set, body = "answer(new Date(2026, 11, 13).toLocaleDateString())") => {
+  waiting.push(new Promise((done) => addEventListener("message", (e) => {
+    if (e.data[0] === name) { is["frame " + name] = e.data[1]; done(); }
+  })));
+  const f = document.createElement("iframe");
+  set(f, `<!doctype html><script nonce="t">const answer = (x) => parent.postMessage([${JSON.stringify(name)}, x], "*");
+    ${body}<\/script>`);
+  document.body.append(f);
+};
+const srcdoc = (f, html) => { f.srcdoc = html; };
+frame("srcdoc", srcdoc);
+frame("sandboxed", (f, html) => { f.sandbox = "allow-scripts"; f.srcdoc = html; });
+frame("blob", (f, html) => { f.src = URL.createObjectURL(new Blob([html], { type: "text/html" })); });
+frame("data", (f, html) => { f.src = "data:text/html," + encodeURIComponent(html); });
+frame("other origin", (f) => { f.src = `http://localhost:${location.port}/frame.html`; });
+
+// A page that freezes or replaces what the script uses.
+frame("frozen", srcdoc, `
+  for (const o of [Intl, Intl.DateTimeFormat, Intl.DateTimeFormat.prototype, Date, Date.prototype, Object.prototype]) Object.freeze(o);
+  answer([new Date(2026, 11, 13).toLocaleDateString(), new Intl.DateTimeFormat().format(new Date(2026, 11, 13)),
+    new Intl.DateTimeFormat().resolvedOptions().locale].join(" "));`);
+frame("replaced", srcdoc, `
+  const no = () => { throw new Error("the page's own"); };
+  Reflect.apply = Reflect.construct = Intl.getCanonicalLocales = no;
+  WeakMap.prototype.get = WeakMap.prototype.set = WeakMap.prototype.has = no;
+  Function.prototype.call = Function.prototype.apply = no;
+  const iterator = Array.prototype[Symbol.iterator];
+  Array.prototype[Symbol.iterator] = Array.prototype.includes = no;
+  Object.prototype.get = Object.prototype.has = Object.prototype.getPrototypeOf = no;
+  let r;
+  try {
+    const f = new Intl.DateTimeFormat();
+    r = new Date(2026, 11, 13).toLocaleDateString() + " " + f.format(new Date(2026, 11, 13)) + " " + f.resolvedOptions().locale;
+  } catch (e) { r = String(e); }
+  delete Object.prototype.get; delete Object.prototype.has; delete Object.prototype.getPrototypeOf;
+  Array.prototype[Symbol.iterator] = iterator;
+  answer(r);`);
+frame("own formatter", srcdoc, `
+  Date.prototype.toLocaleDateString = function () { return "own " + this.getDate(); };
+  Intl.DateTimeFormat = function () { return { format: () => "own" }; };
+  answer(new Date(2026, 11, 13).toLocaleDateString() + " " + new Intl.DateTimeFormat().format());`);
+
+waiting.push(new Promise((done) => {
+  const f = document.createElement("iframe");
+  f.src = "about:blank";
+  f.onload = () => setTimeout(() => {
+    is["frame about:blank"] = new f.contentWindow.Date(2026, 11, 13).toLocaleDateString();
+    done();
+  }, 100);
+  document.body.append(f);
+}));
+
+Promise.all(waiting).then(() => {
+  document.getElementById("out").textContent = JSON.stringify({ is, same });
+});
+</script>

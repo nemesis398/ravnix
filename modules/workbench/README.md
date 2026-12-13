@@ -1,12 +1,13 @@
 # The workbench
 
-What the server runs for you: herdr's server, aerc, iamb, khal and vdirsyncer,
-Podman and the toolchains, a copy of your Nextcloud, and Claude Code's Remote
-Control. `hosts/server` is the server shape that brings it along with the common
-module. Everything personal is a typed option (`ravnix.nextcloud`,
-`ravnix.mail`, `ravnix.calendar`, `ravnix.matrix.userId`,
-`ravnix.server.remoteControlFolders`), and no option holds a password: where one is
-needed, the option names the Bitwarden item and rbw reads it when the unit runs.
+What the server runs for you: herdr's server, iamb, khal and vdirsyncer, Podman
+and the toolchains, a copy of your Nextcloud, and Claude Code's Remote Control.
+`hosts/server` is the server shape that brings it along with the common module.
+Everything personal is a typed option (`ravnix.nextcloud`, `ravnix.calendar`,
+`ravnix.matrix.userId`, `ravnix.server.remoteControlFolders`), and no option
+holds a password: where one is needed, the option names the Bitwarden item and
+rbw reads it when the unit runs. Mail is read on the laptop, in Thunderbird
+(`modules/desktop/mail.nix`).
 
 The tests are in `tests/workbench/server.nix` (the check `workbench-server`) and
 `tests/workbench/rbw.nix` (the check `workbench-rbw`: the vault, the SSH agent,

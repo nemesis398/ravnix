@@ -61,6 +61,42 @@ in
       '';
     };
 
+    heliumLanguage = mkOption {
+      type = types.nullOr (
+        types.strMatching "[a-z]{2,3}(_([A-Z]{2}|[0-9]{3}))?"
+        // {
+          description = "language with an optional region, such as en_GB";
+        }
+      );
+      default = null;
+      example = "en_GB";
+      description = ''
+        The language of Helium's interface, for Helium alone. Chromium takes
+        its date and time format from this language and never from `LC_TIME`:
+        `en_GB` gives 13/12/2026 and a 24-hour clock, `en_US` 12/13/2026 and
+        AM and PM. It knows no other English, and none of the two writes
+        2026-12-13 (`heliumIsoDates` does). ravnix sets the variable
+        `LANGUAGE` in Helium's wrapper, so every way to start the browser gets
+        it, and so does a program that Helium itself starts. Null leaves the
+        language of the session.
+      '';
+    };
+
+    heliumIsoDates = mkOption {
+      type = types.bool;
+      default = false;
+      example = true;
+      description = ''
+        Let web pages in Helium write 2026-12-13 and 15:04 where they leave the
+        format to the browser, through a small extension that Helium loads at
+        every start (`packages/helium-iso-dates`). It needs an English
+        interface (`heliumLanguage`) and leaves any other alone. A page that
+        names a language, even the browser's own, or writes its dates itself
+        keeps its format, and so do the browser's own date fields: those stay
+        dd/mm/yyyy (mm/dd/yyyy in `en_US`).
+      '';
+    };
+
     userstylesUrl = mkOption {
       type = types.nullOr ravnix.url;
       default = null;

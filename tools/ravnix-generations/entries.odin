@@ -215,28 +215,26 @@ status_text :: proc(host: string, current: bool, hours: i64) -> string {
 	return host if current else strings.concatenate({host, ", before"})
 }
 
-// date_text is a time as " 3 Dec 21:49", in local time, always 12 long.
+// date_text is a time as "2026-12-03 21:49", in local time, always 16 long
+// (blank when there is none).
 date_text :: proc(seconds: i64) -> string {
-	MONTHS := "JanFebMarAprMayJunJulAugSepOctNovDec"
 	t := posix.time_t(seconds)
 	tm: posix.tm
 	if posix.localtime_r(&t, &tm) == nil {
-		return "            "
+		return "                "
 	}
 	digits :: proc(b: []u8, n: i32) {
 		b[0], b[1] = '0' + u8(n / 10), '0' + u8(n % 10)
 	}
-	b := make([]u8, 12)
-	digits(b[0:], i32(tm.tm_mday))
-	if b[0] == '0' {
-		b[0] = ' '
-	}
-	b[2] = ' '
-	copy(b[3:6], MONTHS[tm.tm_mon * 3:][:3])
-	b[6] = ' '
-	digits(b[7:], i32(tm.tm_hour))
-	b[9] = ':'
-	digits(b[10:], i32(tm.tm_min))
+	year := i32(tm.tm_year) + 1900
+	b := make([]u8, 16)
+	copy(b, "0000-00-00 00:00")
+	digits(b[0:], year / 100)
+	digits(b[2:], year % 100)
+	digits(b[5:], i32(tm.tm_mon) + 1)
+	digits(b[8:], i32(tm.tm_mday))
+	digits(b[11:], i32(tm.tm_hour))
+	digits(b[14:], i32(tm.tm_min))
 	return string(b)
 }
 

@@ -32,6 +32,16 @@ window of every web app (`modules/desktop/webapps.nix`).
   theme becomes the profile's theme (`extensions.theme` in `Preferences`).
   Chromium keeps only the last `--load-extension`, so one you add on the
   command line replaces ours. Left unset, the wrapper is the same derivation.
+- `isoDatesExtension`: with `packages/helium-iso-dates` passed in, web pages
+  write 2026-12-13 where they leave the locale to the browser; a locale that a
+  page names keeps its format. It stands in the
+  same `--load-extension` list as the theme, separated by a comma. The desktop
+  module passes it when `ravnix.apps.heliumIsoDates` is set.
+- `language`: the interface language, such as `en_GB`, which the wrapper sets
+  as `LANGUAGE`. On Linux, Chromium takes its language from the environment
+  and ignores `--lang`, and its date format follows that language, never
+  `LC_TIME`. The desktop module passes `ravnix.apps.heliumLanguage`. Left
+  unset, as `isoDatesExtension`, the wrapper is the same derivation.
 - Writes `helium.desktop` (English only), with the MIME types for web pages,
   PDFs and images, and the icon.
 - `widevineCdm`: with the unfree `widevine-cdm` of nixpkgs passed in, Helium
@@ -81,5 +91,8 @@ window of every web app (`modules/desktop/webapps.nix`).
 - The profile directory is the browser's default. A launcher that passes
   `--user-data-dir` hides the Widevine hint the wrapper writes; web apps and the
   menu entry pass none.
+- A program that Helium starts (through `xdg-open`, or a native-messaging
+  host) inherits the `LANGUAGE` of `language`. Chromium hands its environment
+  on, so each way out would need a wrapper that restores the session's value.
 - The tarball is not rebuilt from source: it is imputnet's binary build,
   trusted as the signing key says. `sourceProvenance` says so.

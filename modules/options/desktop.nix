@@ -87,19 +87,6 @@ in
           the escape hatch of the shell's terminal auto-attach.
         '';
       };
-
-      mail = mkOption {
-        type = types.nullOr types.nonEmptyStr;
-        default = null;
-        internal = true;
-        example = "ghostty -e ravnix-mail";
-        description = ''
-          The command of the mail key (`$mod+Shift+e`), as Sway's `exec` takes
-          it: a window that runs the mail program, which lives on the server.
-          The glue sets it on the laptop. Null binds no key, and the Sway
-          config says the letter is free.
-        '';
-      };
     };
 
     gpu.primary = mkOption {

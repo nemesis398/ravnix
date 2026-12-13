@@ -4,10 +4,10 @@
 #
 #   - no Nextcloud, no calendar, no Remote Control directory: the unit that
 #     needs the value is not there, and the other units still are;
-#   - no mail accounts, no Matrix account: the program is installed without
-#     an account and nothing breaks;
-#   - several mail accounts: exactly one is primary, and each has its own
-#     password item;
+#   - no Matrix account: the program is installed without an account and
+#     nothing breaks;
+#   - several mail accounts: exactly one is primary. What Thunderbird makes of
+#     them on the laptop is tests/desktop/mail.nix's;
 #   - what the units are made of: herdr and Remote Control run through the
 #     user's profile and are kept by a switch, the sync units hold the name of
 #     a vault item and never a password, and the Nextcloud password goes to
@@ -53,14 +53,12 @@ let
     address = "${account}@example.org";
     imap.host = "imap.example.org";
     smtp.host = "smtp.example.org";
-    passwordItem = "Mail - ${account}";
   };
 
   everything = host { };
   noNextcloud = host { ravnix.nextcloud = lib.mkForce null; };
   noCalendar = host { ravnix.calendar = lib.mkForce null; };
   noRemoteControl = host { ravnix.server.remoteControlFolders = lib.mkForce [ ]; };
-  noMail = host { ravnix.mail = lib.mkForce { }; };
   noMatrix = host { ravnix.matrix.userId = lib.mkForce null; };
   nothing = host {
     ravnix = {
@@ -121,17 +119,8 @@ let
   };
   alone = host { ravnix.mail = lib.mkForce { only = mail "only"; }; };
   badName = host { ravnix.mail = lib.mkForce { "two words" = mail "x"; }; };
-  starttls = host {
-    ravnix.mail = lib.mkForce {
-      main = lib.recursiveUpdate (mail "main") {
-        smtp.port = 587;
-        smtp.starttls = true;
-      };
-    };
-  };
 
   has = h: unit: lib.elem unit (unitsOf h);
-  aercAccounts = h: (hmOf h).home.file."${(hmOf h).xdg.configHome}/aerc/accounts.conf".text;
   vdirsyncerConfig = h: (hmOf h).xdg.configFile."vdirsyncer/config".text;
   service = h: name: (hmOf h).systemd.user.services.${name};
   timer = h: name: (hmOf h).systemd.user.timers.${name};
@@ -154,6 +143,7 @@ let
     "helium"
     "obsidian"
     "ghostty"
+    "thunderbird"
   ];
 
   failures = lib.flatten [
@@ -182,10 +172,6 @@ let
     (lib.optional (
       !has noRemoteControl "herdr-server"
     ) "herdr is gone without a Remote Control directory")
-    (lib.optional (
-      (hmOf noMail).accounts.email.accounts != { }
-    ) "aerc has an account without ravnix.mail")
-    (lib.optional (!(hmOf noMail).programs.aerc.enable) "aerc is not installed without ravnix.mail")
     (lib.optional (
       (hmOf noMatrix).programs.iamb.settings != { }
     ) "iamb has a profile without ravnix.matrix.userId")
@@ -228,31 +214,8 @@ let
     ) "one primary of two is refused: ${toString (failed oneOfTwo)}")
     (lib.optional (failed alone != [ ]) "a single account is refused: ${toString (failed alone)}")
     (lib.optional (
-      !(hmOf alone).accounts.email.accounts.only.primary
-    ) "the only account is not primary, which home-manager demands of one")
-    (lib.optional (
       !lib.any (lib.hasInfix "two words") (failed badName)
     ) "an account name with a space is accepted")
-    (lib.optional (
-      !lib.all (lib.hasInfix "Mail - ") [ (aercAccounts oneOfTwo) ]
-    ) "aerc does not read the passwords of the accounts from the vault")
-    (lib.optional (
-      !(
-        lib.hasInfix "Mail - a" (aercAccounts oneOfTwo) && lib.hasInfix "Mail - b" (aercAccounts oneOfTwo)
-      )
-    ) "the accounts do not each name their own vault item")
-    (lib.optional (
-      !(
-        lib.hasInfix "outgoing = smtp+plain://" (aercAccounts starttls)
-        && lib.hasInfix ":587" (aercAccounts starttls)
-      )
-    ) "STARTTLS on 587 is not smtp://...:587 in aerc: ${aercAccounts starttls}")
-    (lib.optional (
-      !(lib.hasInfix "outgoing = smtps+plain://" (aercAccounts everything))
-    ) "TLS from the start is not smtps:// in aerc: ${aercAccounts everything}")
-    (lib.optional (
-      !(lib.hasInfix "source = imaps://" (aercAccounts everything))
-    ) "IMAP is not over TLS from the start in aerc")
 
     # The units.
     (lib.optional (

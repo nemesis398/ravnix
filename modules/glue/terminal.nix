@@ -61,14 +61,18 @@
 #             the one session of the server's herdr-server unit (`default`).
 #             One window, so a shell on the laptop needs no second terminal.
 #             The laptop's server is a user unit like the server's
-#             (herdr-server, below): its panes outlive the window and a
-#             switch. herdr connects the saved server by itself and keeps
-#             it connected; a lost connection greys its workspaces out until
-#             herdr is back, and Local stays usable. ravnix-terminal saves
-#             the server when no machine names its alias, in the background,
-#             and attaches again whenever herdr ends with another status
-#             than 0, until a detach (prefix+d) ends herdr with 0 and the
-#             window closes (./terminal/ravnix-terminal.bash).
+#             (herdr-server, below), but starts with the graphical session
+#             and not at the login, so its panes have Sway's environment and
+#             the clipboard; they outlive the window and a switch, and the
+#             end of Sway does not stop the server. herdr connects the saved
+#             server by itself and keeps it connected; a lost connection
+#             greys its workspaces out until herdr is back, and Local stays
+#             usable. ravnix-terminal saves the server when no machine names
+#             its alias, in the background, waits for the laptop's server
+#             rather than let herdr start a second one, and attaches again
+#             whenever herdr ends with another status than 0, until a detach
+#             (prefix+d) ends herdr with 0 and the window closes
+#             (./terminal/ravnix-terminal.bash).
 #             What it costs, measured on huginn on 2026-12-02 (herdr 0.9.5):
 #             herdr retries a dropped machine at once only when its
 #             connection had stayed up for a minute, and otherwise after a
@@ -91,12 +95,6 @@
 #             Not mosh: herdr's client is what bridges the laptop's clipboard
 #             and notifications, and mosh would run the UI on the server, and
 #             needs UDP ports open there.
-#   the mail key ($mod+Shift+e; ravnix.desktop.terminal.mail) opens ghostty
-#             running ravnix-mail: aerc on the server, through the same alias
-#             and with a terminal of its own (`ssh -t`), as a window of its own
-#             beside the main one. If ssh or aerc ends with an error, the
-#             window stays until a key is pressed, so the reason can be read
-#             (./terminal/ravnix-mail.bash).
 #   the second key ($mod+Alt+Return; ravnix.desktop.terminal.plain) stays
 #             the desktop's: a ghostty with a bash on the laptop.
 #   herdr     The laptop's herdr reads the server's settings
@@ -222,7 +220,6 @@ let
       openssh = os.programs.ssh.package;
     })
     terminal
-    mail
     connection
     ;
 in
@@ -230,7 +227,6 @@ in
   config = lib.mkMerge [
     (lib.mkIf (os.ravnix.shape == "laptop") {
       ravnix.desktop.terminal.main = "ghostty -e ${lib.getExe terminal}";
-      ravnix.desktop.terminal.mail = "ghostty -e ${lib.getExe mail}";
 
       warnings = lib.optional (cfg.hostKey == null) (
         "ravnix.serverAccess.hostKey is null, so the laptop reaches the server only once "
@@ -246,7 +242,6 @@ in
         {
           home.packages = [
             terminal
-            mail
             connection
           ];
 
@@ -272,13 +267,30 @@ in
 
           # The laptop's own herdr server, Local in the main key's window,
           # built as the server's is (modules/workbench/herdr.nix, which
-          # says why): from login on, a switch keeps the running server
-          # (a restart would end every pane), herdr through the profile, and
-          # the panes' shell and PATH set here, since a user unit has
-          # neither.
+          # says why): a switch keeps the running server (a restart would end
+          # every pane), herdr through the profile, and the panes' shell and
+          # PATH set here, since a user unit has neither.
+          #
+          # Unlike the server's it starts with the graphical session: every
+          # pane inherits the server's environment, and the user manager has
+          # WAYLAND_DISPLAY, SWAYSOCK and DISPLAY only once Sway has imported
+          # them, which it does before it starts sway-session.target and with
+          # it graphical-session.target. Started at the login, from
+          # default.target, the server came first and no pane reached the
+          # clipboard. It is not PartOf the target: leaving Sway does not stop
+          # it, and it ends with the user manager, after the last session.
+          #
+          # So after a logout and a new login while the user manager lives
+          # (an ssh session keeps it, or the login came within seconds), the
+          # server still has the SWAYSOCK of the Sway that is gone. A pane
+          # opened then inherits it, and only an interactive bash corrects it
+          # for itself (modules/common/bash.nix); a pane that was open keeps
+          # it. `systemctl --user restart herdr-server` gives the server the
+          # new one, and ends every pane.
           systemd.user.services.herdr-server = {
             Unit = {
               Description = "herdr server: the laptop's terminal sessions and their agents";
+              After = [ "graphical-session.target" ];
               X-SwitchMethod = "keep-old";
             };
             Service = {
@@ -290,7 +302,7 @@ in
                 "PATH=${profile}:/run/current-system/sw/bin"
               ];
             };
-            Install.WantedBy = [ "default.target" ];
+            Install.WantedBy = [ "graphical-session.target" ];
           };
 
           systemd.user.services.ravnix-connection = {

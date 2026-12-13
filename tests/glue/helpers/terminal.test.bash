@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Tests for the terminal glue's three commands (modules/glue/terminal/):
-# ravnix-terminal, which the main key runs, ravnix-connection, the main
-# connection, and ravnix-mail, the mail key's window. They run against
-# stand-ins for herdr, ssh and sleep (terminal-stand-in.sh), which record each
-# call and answer from files in FAKE_DIR, so a wait is recorded instead of
-# waited for. The commands come from modules/glue/terminal/scripts.nix, built
+# Tests for the terminal glue's two commands (modules/glue/terminal/):
+# ravnix-terminal, which the main key runs, and ravnix-connection, the main
+# connection. They run against stand-ins for herdr, ssh and sleep
+# (terminal-stand-in.sh), which record each call and answer from files in
+# FAKE_DIR, so a wait is recorded instead of waited for. The commands come from modules/glue/terminal/scripts.nix, built
 # with the stand-ins; the environment names the builds:
 #
 #   TERMINAL           ravnix-terminal, with the stand-ins for herdr and sleep
@@ -13,7 +12,6 @@
 #                      sleep, forwarding ravnix-link.sock and sk-agent.sock
 #   CONNECTION_NOSSH   the same with an ssh that does not exist
 #   CONNECTION_ODD     the same forwarding `odd name.sock` and `it's.sock`
-#   MAIL               ravnix-mail, with the stand-in for ssh
 #
 #   bash tests/glue/helpers/terminal.test.bash
 #
@@ -25,7 +23,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/tests/lib.sh
 . "$here/../../../scripts/tests/lib.sh"
 
-: "${TERMINAL:?}" "${TERMINAL_NOHERDR:?}" "${CONNECTION:?}" "${CONNECTION_NOSSH:?}" "${CONNECTION_ODD:?}" "${MAIL:?}"
+: "${TERMINAL:?}" "${TERMINAL_NOHERDR:?}" "${CONNECTION:?}" "${CONNECTION_NOSSH:?}" "${CONNECTION_ODD:?}"
 
 # The clear-screen sequence ravnix-terminal writes before an attempt that
 # follows a wait.
@@ -210,6 +208,74 @@ test_terminal_two_windows_at_once_are_two_attaches() {
 		echo "  herdr calls: $(wc -l <"$a/herdr.calls") and $(wc -l <"$b/herdr.calls")"
 		return 1
 	}
+}
+
+# not_running FROM TO: herdr's status calls FROM to TO say that no server runs.
+not_running() {
+	local k
+	for ((k = $1; k <= $2; k++)); do
+		answer herdr-status "$k" out '{"status":"not_running","running":false}'
+	done
+}
+
+# A herdr that finds no server starts one of its own, which then holds the
+# socket of the herdr-server unit: so no herdr before the unit's server is up.
+test_terminal_waits_for_the_laptops_server() {
+	fresh
+	not_running 1 3
+	capture timeout 60 "$TERMINAL"
+	expect_status 0
+	expect_calls herdr-status 4
+	argv herdr-status 1
+	has_args status server --json || return 1
+	expect_calls herdr 1
+	expect_sleeps "0.2 0.2 0.2"
+	# A short wait, as at a login, is not worth a word.
+	[[ -z $err ]] || {
+		echo "  it said: $err"
+		return 1
+	}
+}
+
+test_terminal_never_starts_herdr_without_a_server_and_says_why_once() {
+	fresh
+	not_running 1 60
+	echo 40 >"$FAKE_DIR/sleep.max"
+	capture timeout 60 "$TERMINAL"
+	# Ended by the stand-in for sleep: the window stays open until then.
+	expect_status 143
+	expect_calls herdr 0
+	expect_err_times 1 "systemctl --user status herdr-server"
+	# Asked less often once it takes long.
+	[[ "$(sleeps)" == "0.2 "*" 1 1" ]] || {
+		echo "  the waits: $(sleeps)"
+		return 1
+	}
+}
+
+test_terminal_waits_for_a_server_that_restarts() {
+	fresh
+	# Lost after a while, as when the server restarts: the unit brings it
+	# back after 2 s, and the window does not start another meanwhile.
+	answer herdr 1 run 11
+	answer herdr 1 status 1
+	not_running 2 4
+	capture timeout 60 "$TERMINAL"
+	expect_status 0
+	expect_calls herdr 2
+	expect_sleeps "0.2 0.2 0.2"
+}
+
+test_terminal_attaches_when_the_status_is_unclear() {
+	fresh
+	# A status that fails or is no JSON is no "not running": herdr itself
+	# says what is wrong.
+	answer herdr-status 1 status 1
+	answer herdr-status 1 out 'not json'
+	capture timeout 60 "$TERMINAL"
+	expect_status 0
+	expect_calls herdr 1
+	expect_sleeps ""
 }
 
 # until_calls NAME N: wait up to 10 s for N calls of NAME, made by a job in
@@ -489,52 +555,7 @@ test_connection_two_at_once_keep_apart() {
 	}
 }
 
-# --- ravnix-mail -------------------------------------------------------------
-
-test_mail_runs_aerc_on_the_server_with_a_terminal_of_its_own() {
-	fresh
-	capture timeout 60 "$MAIL" <<<""
-	expect_status 0
-	expect_calls ssh 1
-	argv ssh 1
-	# ssh -t, so aerc has a terminal on the server; the alias, then the command.
-	has_args -t ravnix-server aerc
-	[[ ${ARGV[0]} == -t && ${#ARGV[@]} == 3 ]] || {
-		echo "  ssh got: ${ARGV[*]}"
-		return 1
-	}
-	# A clean end closes the window with no question.
-	expect_no_out "Press any key"
-	[[ $err != *"Press any key"* ]] || {
-		echo "  asked for a key after a clean end: $err"
-		return 1
-	}
-}
-
-test_mail_stays_until_a_key_when_ssh_or_aerc_fails() {
-	fresh
-	answer ssh 1 status 255
-	answer ssh 1 err "ssh: connect to host failed"
-	# One key press ends the wait; the status is ssh's.
-	capture timeout 60 "$MAIL" <<<"x"
-	expect_status 255
-	expect_err "ssh: connect to host failed"
-	expect_err "ended with 255"
-	expect_err "Press any key"
-	# Without a key it keeps the window open: the command is still waiting.
-	fresh
-	answer ssh 1 status 1
-	status=0
-	(sleep 3 | timeout 2 "$MAIL" >/dev/null 2>&1) || status=$?
-	[[ $status == 124 ]] || {
-		echo "  the command ended (status $status) before a key was pressed"
-		return 1
-	}
-}
-
 tests=(
-	test_mail_runs_aerc_on_the_server_with_a_terminal_of_its_own
-	test_mail_stays_until_a_key_when_ssh_or_aerc_fails
 	test_terminal_detach_closes_the_window
 	test_terminal_shows_what_herdr_says
 	test_terminal_fast_failures_back_off_to_a_cap
@@ -547,6 +568,10 @@ tests=(
 	test_terminal_leaves_a_saved_server_as_it_is
 	test_terminal_saves_the_server_when_the_list_fails
 	test_terminal_does_not_wait_for_the_server_to_be_saved
+	test_terminal_waits_for_the_laptops_server
+	test_terminal_never_starts_herdr_without_a_server_and_says_why_once
+	test_terminal_waits_for_a_server_that_restarts
+	test_terminal_attaches_when_the_status_is_unclear
 	test_connection_forwards_both_sockets_on_a_connection_of_its_own
 	test_connection_checks_the_host_key_whatever_the_configuration_says
 	test_connection_refuses_what_is_no_uid

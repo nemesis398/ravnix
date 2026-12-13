@@ -377,6 +377,16 @@
       # tracks only with it. Unfree, so it is off unless you say so.
       widevine = false;
 
+      # The language of Helium's interface, which is also where Chromium takes
+      # its date format from (it ignores LC_TIME): "en_GB" for 13/12/2026 and a
+      # 24-hour clock. Null leaves the session's.
+      heliumLanguage = null;
+
+      # Web pages in Helium write 2026-12-13 where they leave the format to the
+      # browser; a page that names a language keeps that one's. Needs an English
+      # interface; date fields keep dd/mm/yyyy.
+      heliumIsoDates = false;
+
       # The web address of your own Catppuccin userstyles repository, the
       # styles for sites the official collection does not cover. Helium gets a
       # bookmark to it; Stylus takes the styles by a step modules/desktop/apps.nix
@@ -523,15 +533,20 @@
       };
     };
 
-    # Your mail accounts in aerc, each by a name of your choice: IMAP with TLS
-    # from the start, SMTP with TLS from the start (465) or STARTTLS (587,
-    # with starttls = true). With several accounts, exactly one has
-    # primary = true. Leave it empty for aerc without an account.
+    # Your mail accounts in Thunderbird on the laptop, each by a name of your
+    # choice: IMAP with TLS from the start, SMTP with TLS from the start (465)
+    # or STARTTLS (port = 587 and starttls = true). With several accounts,
+    # exactly one has primary = true. Thunderbird asks for each password once
+    # to receive and once to send; tick the box in its question to keep it.
+    # Leave it empty and Thunderbird is not installed.
     mail.main = {
       address = "alice@example.org";
       primary = true;
       # The login of the servers, if it is not the address.
       login = null;
+      # Plain text below your mails, in several lines if you like. It has to
+      # be here: one typed in Thunderbird is gone at its next start.
+      signature = "";
       imap = {
         host = "imap.example.org";
         port = 993;
@@ -541,7 +556,17 @@
         port = 465;
         starttls = false;
       };
-      passwordItem = "Mail - alice@example.org";
+      # Further addresses you write from, whose mail arrives in this account:
+      # entries of the From menu, each with its own SMTP server, signature and
+      # login (the address, unless `login` says otherwise). smtp.oauth2 = true
+      # logs in on the provider's page, in a window or in the browser, which
+      # Gmail wants.
+      senders = {
+        office = {
+          address = "office@example.org";
+          smtp.host = "smtp.example.org";
+        };
+      };
     };
 
     # Your calendar and contacts, copied by vdirsyncer and read in khal. For

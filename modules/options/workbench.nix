@@ -1,10 +1,11 @@
-# What the server's terminal programs need to know about you: your Nextcloud,
-# your mail accounts and your calendar. Each is unset (null, or no account)
-# until you set it, and the program that needs it is then installed without
-# an account. Where a
+# What your Nextcloud, your calendar and your mail accounts are. The server's
+# terminal programs read the first two, the laptop's Thunderbird the third.
+# Each is unset (null, or no account) until you set it; a terminal program is
+# then installed without an account, and Thunderbird is not installed. Where a
 # value is a password, the option holds only the name of the Bitwarden item
 # that has it; rbw reads the password at the moment it is needed, and it is
-# in neither flake nor store.
+# in neither flake nor store. Mail has no such option: Thunderbird asks for a
+# password itself.
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
@@ -21,6 +22,67 @@ let
         unit that needs it fails, and says so, while the vault is locked.
       '';
     };
+
+  # The SMTP server of a mail account, and of a further sender of it.
+  smtp = {
+    host = mkOption {
+      type = ravnix.address;
+      example = "smtp.example.org";
+      description = "The SMTP server.";
+    };
+    port = mkOption {
+      type = types.ints.between 1 65535;
+      default = 465;
+      description = "Its port: 465, or 587 with `starttls`.";
+    };
+    starttls = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Whether the connection starts in the clear and is upgraded with STARTTLS (port 587), instead of TLS from the start (port 465). With it, set the port too.";
+    };
+  };
+
+  # What an account and a sender write below a mail.
+  signature = mkOption {
+    type =
+      types.addCheck types.str (
+        s: builtins.match "[^[:cntrl:]]*" (lib.replaceStrings [ "\n" ] [ "" ] s) != null
+      )
+      // {
+        description = "plain text of one or more lines, without tabs or other control characters";
+      };
+    default = "";
+    example = ''
+      Alice Example
+      Example Street 1
+    '';
+    description = ''
+      The signature below what is written from this address: plain text, in
+      as many lines as you like, without tabs: Thunderbird's preferences
+      file cannot hold one. Thunderbird sets the line `-- ` above it itself.
+      Empty is no signature. One typed in Thunderbird's settings does not
+      stay; this is the place for it.
+    '';
+  };
+
+  # Every address mail is sent from, an account's or a sender's, in small
+  # letters: `A@example.org` and `a@example.org` are one address.
+  mailAddresses = map lib.toLower (
+    lib.concatMap (account: [ account.address ] ++ map (s: s.address) (lib.attrValues account.senders)) (
+      lib.attrValues config.ravnix.mail
+    )
+  );
+
+  # Every SMTP server of ravnix.mail, by the option that holds it.
+  smtpServers = lib.concatLists (
+    lib.mapAttrsToList (
+      name: account:
+      [ (lib.nameValuePair "ravnix.mail.${name}.smtp" account.smtp) ]
+      ++ lib.mapAttrsToList (
+        sender: s: lib.nameValuePair "ravnix.mail.${name}.senders.${sender}.smtp" s.smtp
+      ) account.senders
+    ) config.ravnix.mail
+  );
 
   # A directory of the Nextcloud account: `/`, or a path that starts with `/`,
   # has no trailing `/`, and no `.` or `..` component.
@@ -231,12 +293,23 @@ in
     mail = mkOption {
       default = { };
       description = ''
-        Your mail accounts, read and written in aerc, by a name of your choice
-        (letters, digits, `_` and `-`). Each server must speak IMAP with TLS
-        from the start (port 993 unless you say otherwise) and SMTP either with
-        TLS from the start (465) or with STARTTLS (587). Several accounts that
-        share a server are several entries. With none, aerc is installed
-        without an account.
+        Your mail accounts, read and written in Thunderbird on the laptop, by
+        a name of your choice (letters, digits, `_` and `-`), which is also
+        what Thunderbird calls the account. Each server must speak IMAP with
+        TLS from the start (port 993 unless you say otherwise) and SMTP either
+        with TLS from the start (465) or with STARTTLS (587). Several accounts
+        that share a server are several entries. With none, Thunderbird is not
+        installed, and the mail key is free.
+
+        No password is declared: Thunderbird asks for it, once to receive and
+        once to send, and keeps it in its profile if you tick the box for
+        that in its question, which starts unticked.
+
+        What is declared here wins over Thunderbird's settings at every start
+        of it: a change to the name, the address, the signature or a server
+        of an account is undone, and an account, a feed, an identity or an
+        SMTP server that was added in the window is gone from it. Add an
+        account or a sender here instead; for a feed there is no option.
       '';
       type = types.attrsOf (
         types.submodule {
@@ -250,7 +323,7 @@ in
             primary = mkOption {
               type = types.bool;
               default = false;
-              description = "Whether this is the account aerc opens first. One account is primary; with a single account it is that one.";
+              description = "Whether this is the account Thunderbird opens first and writes from. One account is primary; with a single account it is that one.";
             };
 
             login = mkOption {
@@ -258,6 +331,15 @@ in
               default = null;
               example = "alice";
               description = "The login name of the mail servers; null is the address.";
+            };
+
+            # Until ravnix read mail in Thunderbird, this named the password's
+            # item in Bitwarden. Still an option, so that an assertion can say
+            # what became of it.
+            passwordItem = mkOption {
+              type = types.raw;
+              default = null;
+              internal = true;
             };
 
             imap = {
@@ -273,25 +355,59 @@ in
               };
             };
 
-            smtp = {
-              host = mkOption {
-                type = ravnix.address;
-                example = "smtp.example.org";
-                description = "The SMTP server.";
-              };
-              port = mkOption {
-                type = types.ints.between 1 65535;
-                default = 465;
-                description = "Its port.";
-              };
-              starttls = mkOption {
-                type = types.bool;
-                default = false;
-                description = "Whether the connection starts in the clear and is upgraded with STARTTLS (port 587), instead of TLS from the start (port 465).";
-              };
-            };
+            inherit signature smtp;
 
-            passwordItem = item "the password (or app password) of the mail account";
+            senders = mkOption {
+              default = { };
+              description = ''
+                Further addresses you write from, by a name of your choice
+                (only this configuration uses it). Each is an entry of the
+                From menu and sends through an SMTP server of its own, with a
+                login of its own. A sender is not read: its mail has to arrive
+                in this account, and what it sends is kept in this account's
+                folder for sent mail.
+              '';
+              example = {
+                office = {
+                  address = "office@example.org";
+                  smtp.host = "smtp.example.org";
+                };
+              };
+              type = types.attrsOf (
+                types.submodule {
+                  options = {
+                    address = mkOption {
+                      type = ravnix.mail;
+                      example = "office@example.org";
+                      description = "The address mail is sent from. No other account or sender may have it.";
+                    };
+
+                    login = mkOption {
+                      type = types.nullOr types.nonEmptyStr;
+                      default = null;
+                      example = "office";
+                      description = "The login name of the SMTP server; null is the address.";
+                    };
+
+                    inherit signature;
+
+                    smtp = smtp // {
+                      oauth2 = mkOption {
+                        type = types.bool;
+                        default = false;
+                        description = ''
+                          Whether the login is OAuth2, on a page of the
+                          provider (in a window of Thunderbird or in the
+                          browser), instead of a password. Thunderbird can do
+                          this only for the providers it knows, such as Gmail
+                          (`smtp.gmail.com`).
+                        '';
+                      };
+                    };
+                  };
+                }
+              );
+            };
           };
         }
       );
@@ -405,8 +521,20 @@ in
           lib.length primaries <= 1
         else
           lib.length primaries == 1;
-      message = "ravnix.mail has several accounts, so exactly one needs primary = true (it is the account aerc opens first).";
+      message = "ravnix.mail has several accounts, so exactly one needs primary = true (it is the account Thunderbird opens first and writes from).";
     }
+    ++ lib.mapAttrsToList (name: account: {
+      assertion = account.passwordItem == null;
+      message = "ravnix.mail.${name}.passwordItem is no longer used: mail is now read in Thunderbird on the laptop, which asks for the password itself. Delete the line.";
+    }) config.ravnix.mail
+    ++ map (address: {
+      assertion = false;
+      message = "ravnix.mail has the address ${address} more than once. An account and a sender need an address of their own, because the address decides which server sends the mail.";
+    }) (lib.unique (lib.filter (a: lib.count (b: b == a) mailAddresses > 1) mailAddresses))
+    ++ map (server: {
+      assertion = !(server.value.starttls && server.value.port == 465);
+      message = "${server.name} has starttls = true on port 465, where a server speaks TLS from the start, so they would not connect. Set port = 587, or leave starttls out.";
+    }) smtpServers
     ++ lib.optionals (config.ravnix.calendar != null) (
       map (name: {
         assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" name != null;

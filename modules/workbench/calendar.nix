@@ -273,8 +273,8 @@ in
           dateformat = lib.mkDefault "%Y-%m-%d";
           timeformat = lib.mkDefault "%H:%M";
           datetimeformat = lib.mkDefault "%Y-%m-%d %H:%M";
-          longdateformat = lib.mkDefault "%d %B %Y";
-          longdatetimeformat = lib.mkDefault "%d %B %Y %H:%M";
+          longdateformat = lib.mkDefault "%Y-%m-%d";
+          longdatetimeformat = lib.mkDefault "%Y-%m-%d %H:%M";
           firstweekday = lib.mkDefault 0;
           weeknumbers = lib.mkDefault "right";
         };

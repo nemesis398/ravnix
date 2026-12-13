@@ -200,7 +200,7 @@ passed, 1 failed.
   module's configuration, and `herdr-server.service` is an active user unit.
 - A pane made with `herdr workspace create` and `herdr pane run` runs bash from
   the store with `lazygit`, `rg`, `claude` and `odin` on its PATH.
-- `aerc`, `iamb`, `khal`, `vdirsyncer`, `podman`, `uv`, `node`, `cargo`,
+- `iamb`, `khal`, `vdirsyncer`, `podman`, `uv`, `node`, `cargo`,
   `rustc`, `cc`, `odin`, `lazygit` and `herdr` print their versions, and the
   `odin` a pane resolves to is the one the tools are built with.
 - `sshd` is active; `sshd -T` says passwords, keyboard-interactive and root login

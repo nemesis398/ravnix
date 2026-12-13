@@ -45,6 +45,14 @@ let
   server = attrs: { ravnix.server = attrs; };
   nextcloud = attrs: { ravnix.nextcloud = attrs; };
   mail = attrs: { ravnix.mail.main = attrs; };
+  sender =
+    attrs:
+    mail {
+      senders.web = lib.recursiveUpdate {
+        address = "alice@example.com";
+        smtp.host = "smtp.example.com";
+      } attrs;
+    };
   calendar = attrs: { ravnix.calendar = attrs; };
   retention = name: {
     ravnix.backup.retentionFile = ./fixtures/retention + "/${name}.toml";
@@ -199,8 +207,20 @@ let
     "a mail port of 0" = mail { smtp.port = 0; };
     "a mail port of 65536" = mail { imap.port = 65536; };
     "STARTTLS given as a string" = mail { smtp.starttls = "yes"; };
-    "an empty mail password item" = mail { passwordItem = ""; };
+    "STARTTLS on port 465, where TLS is from the start" = mail { smtp.starttls = true; };
+    "a sender with STARTTLS and no port" = sender { smtp.starttls = true; };
     "an empty mail login" = mail { login = ""; };
+    "a mail signature with a tab, which Thunderbird cannot read" = mail { signature = "Alice\t1"; };
+    "a sender's signature with a carriage return" = sender { signature = "Alice\r\n1"; };
+    "a sender without an address" = mail {
+      senders.web = lib.mkForce { smtp.host = "smtp.example.com"; };
+    };
+    "a sender without a server" = mail { senders.web.address = "alice@example.com"; };
+    "a sender address without @" = sender { address = "alice.example.com"; };
+    "a sender with a port in its server" = sender { smtp.host = "smtp.example.com:465"; };
+    "a sender port of 0" = sender { smtp.port = 0; };
+    "a sender with an empty login" = sender { login = ""; };
+    "a sender that names its sign-in by a string" = sender { smtp.oauth2 = "yes"; };
     "a calendar URL without a scheme" = calendar { caldavUrl = "cloud.example.org/dav"; };
     "a contacts URL with a space" = calendar { carddavUrl = "https://cloud.example.org/a b"; };
     "an empty calendar password item" = calendar { passwordItem = ""; };
@@ -406,9 +426,21 @@ let
     "a Nextcloud under a path" = nextcloud { url = "https://example.org/nextcloud"; };
     "a Nextcloud local root" = nextcloud { localRoot = "/srv/cloud"; };
     "a mail login that is not the address" = mail { login = "alice"; };
+    "a mail signature of several lines, with an umlaut" = mail {
+      signature = "Zoë <alice@example.org>\n\n\"Tea\" & more\n";
+    };
     "STARTTLS on port 587" = mail {
       smtp.port = 587;
       smtp.starttls = true;
+    };
+    "a sender with STARTTLS on port 587" = sender {
+      smtp.port = 587;
+      smtp.starttls = true;
+    };
+    "a sender with an address and a server alone" = sender { };
+    "a sender that signs in on the provider's page" = sender {
+      login = "alice.example@example.com";
+      smtp.oauth2 = true;
     };
     "contacts left out" = calendar { carddavUrl = null; };
     "a calendar without a default and without feeds" = calendar {
@@ -450,8 +482,40 @@ let
     )
   ) notTable;
 
+  # What an older ravnix had, and a pair that cannot connect, are refused with
+  # a message that says what to do.
+  told = {
+    "the password item of a mail account" = {
+      module = mail { passwordItem = "Mail - app password"; };
+      message = "ravnix.mail.main.passwordItem is no longer used";
+    };
+    "STARTTLS on port 465 of a mail account" = {
+      module = mail { smtp.starttls = true; };
+      message = "ravnix.mail.main.smtp has starttls = true on port 465";
+    };
+    "STARTTLS on port 465 of a sender" = {
+      module = sender { smtp.starttls = true; };
+      message = "ravnix.mail.main.senders.web.smtp has starttls = true on port 465";
+    };
+  };
+  untold = lib.filterAttrs (
+    _: case:
+    let
+      said =
+        builtins.tryEval
+          (lib.any (lib.hasInfix case.message)
+            (eval [
+              template
+              (force case.module)
+            ]).failed
+          );
+    in
+    !(said.success && said.value)
+  ) told;
+
   failures =
-    lib.mapAttrsToList (
+    lib.mapAttrsToList (what: case: "${what}: no message says \"${case.message}\"") untold
+    ++ lib.mapAttrsToList (
       name: message: "retention fixture ${name}: no message says \"${message}\""
     ) unnamed
     ++ lib.mapAttrsToList (what: _: "accepted ${what}") (lib.filterAttrs (_: accepted) refused)

@@ -55,7 +55,7 @@ prune_keeps_exactly_what_the_rule_says :: proc(t: ^testing.T) {
 	testing.expect_value(t, read(&w, STATE_FILE), before)
 	testing.expect(t, strings.has_suffix(dry.out, "9 would stay, 45 would go; nothing was deleted\n"))
 	testing.expect_value(t, strings.count(dry.out, "goes "), 45)
-	testing.expect(t, strings.contains(dry.out, "stays    54  12 Dec 09:52  current, running, one of the newest\n"))
+	testing.expect(t, strings.contains(dry.out, "stays    54  2026-12-12 09:52  current, running, one of the newest\n"))
 	testing.expect(t, strings.contains(dry.out, "  booted\n"))
 	testing.expect(t, strings.contains(dry.out, "  140 h, the most of week 2\n"))
 
