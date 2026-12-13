@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ISO dates",
-  "description": "Pages that use the browser's own date format write 2026-12-13",
+  "description": "Pages that leave the date format to the browser write 2026-12-13",
   "version": "1.0.0",
   "content_scripts": [
     {

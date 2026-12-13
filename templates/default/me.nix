@@ -382,8 +382,9 @@
       # 24-hour clock. Null leaves the session's.
       heliumLanguage = null;
 
-      # Web pages in Helium write 2026-12-13 where they use the browser's own
-      # format. Needs an English interface; date fields keep dd/mm/yyyy.
+      # Web pages in Helium write 2026-12-13 where they leave the format to the
+      # browser; a page that names a language keeps that one's. Needs an English
+      # interface; date fields keep dd/mm/yyyy.
       heliumIsoDates = false;
 
       # The web address of your own Catppuccin userstyles repository, the

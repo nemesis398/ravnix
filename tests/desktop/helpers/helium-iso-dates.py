@@ -32,17 +32,12 @@ WANT = {
     "undefined": "2026-12-13",
     "[]": "2026-12-13",
     "options as locales": "2026-12-13",
-    "language": "2026-12-13",
-    "[language]": "2026-12-13",
     "languages": "2026-12-13",
-    "copy of languages": "2026-12-13",
-    "Locale": "2026-12-13",
-    "lower case": "2026-12-13",
     "new": "2026-12-13",
-    "new language": "2026-12-13",
+    "new languages": "2026-12-13",
+    "new languages locale": True,
     "call": "2026-12-13",
     "call options": "2026-12-13, 15:04",
-    "reported locale": "2026-12-13",
     "formatToParts": "2026-12-13",
     # Chromium's en-SE has no ISO pattern for a range of days: a known gap.
     "formatRange": "13/12/2026 – 14/12/2026",
@@ -54,6 +49,8 @@ WANT = {
     "Temporal": "2026-12-13 2026-12-13, 15:04:05 13.12.2026",
     "words": "Sunday, 13 December 2026",
     "words parts": "Dec",
+    "split en-GB": ["13", "12", "2026"],
+    "split en-US": ["12", "13", "2026"],
     "frame srcdoc": "2026-12-13",
     "frame sandboxed": "2026-12-13",
     "frame blob": "2026-12-13",
@@ -112,9 +109,13 @@ for name in sorted(bare["same"].keys() | iso["same"].keys()):
 check("the date without the extension", bare["is"]["date"], "13/12/2026")
 check("the language", bare["same"]["navigator"][0], language)
 check("the locale", bare["same"]["locale"], language)
-# The dates alone: en-US is English too, and a German browser stays German.
+# The dates alone: en-US is English too, and a German browser stays German. In
+# each, a page that names a locale gets that one.
 for session, date in {"en_US": "2026-12-13", "de_DE": "13.12.2026"}.items():
-    check("the date in " + session, see(alone, server.server_port, session)["is"]["date"], date)
+    seen = see(alone, server.server_port, session)["is"]
+    check("the date in " + session, seen["date"], date)
+    for name in ("split en-GB", "split en-US"):
+        check(name + " in " + session, seen[name], WANT[name])
 for line in failed:
     print("FAIL:", line)
 sys.exit(bool(failed))

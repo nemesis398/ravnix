@@ -1,9 +1,11 @@
-// Where a page formats a date in the browser's own locale, use en-SE, which
-// writes 2026-12-13 and 15:04. README.md has the reasons and the known gaps.
+// Where a page formats a date and leaves the locale to the browser, use en-SE,
+// which writes 2026-12-13 and 15:04. A locale that the page names keeps its
+// format. README.md has the reasons and the known gaps.
 //
 // This runs in every page, before the page's scripts and among them, so:
-//   - The functions are proxies of the originals. Name, length, errors and
-//     "[native code]" are the originals', with nothing copied.
+//   - The functions are proxies of the originals. Name, length, "[native
+//     code]" and the type and message of an error are the originals', with
+//     nothing copied.
 //   - What it calls later is taken now: a page may replace Reflect.apply or
 //     WeakMap.prototype.get. The handlers have no prototype, or a page's
 //     Object.prototype.get would become a trap.
@@ -16,24 +18,33 @@
   const DateTimeFormat = Intl.DateTimeFormat;
   const proto = DateTimeFormat.prototype;
 
-  // The locales that are the browser's own. Only English ones are replaced:
-  // en-SE would put English words into the dates of a German browser.
-  const english = (locale) => (/^en\b/.test(locale) ? locale : undefined);
-  const byDefault = english(new DateTimeFormat().resolvedOptions().locale);
-  const preferred = english(navigator.language);
-
-  // The own locale that `locales` asks for, or undefined for another one. The
-  // first locale decides, as in the browser, which has every English one.
-  const ownLocale = (locales) => {
-    let first;
+  // The locale the browser picks for `locales`, if it is an English one. No
+  // other is replaced: en-SE would put English words into the dates of a German
+  // browser.
+  const english = (locales) => {
     try {
-      const list = canonical(locales);
-      if (list.length === 0) return byDefault;
-      first = list[0];
+      const { locale } = new DateTimeFormat(locales).resolvedOptions();
+      return /^en\b/.test(locale) ? locale : undefined;
+    } catch {
+      return undefined; // The user's list of languages can hold anything.
+    }
+  };
+  const languages = navigator.languages;
+  const byDefault = english();
+  const byLanguages = english(languages);
+
+  // The browser's own locale where the page leaves the choice to the browser,
+  // or undefined: with no locale, an empty list, or navigator.languages itself,
+  // the very object. A name never counts, not even navigator.language: a page
+  // that names "en-GB" to split the date at "/" looks the same, and a wrong
+  // date is worse than one in another order.
+  const ownLocale = (locales) => {
+    if (locales === languages) return byLanguages;
+    try {
+      return canonical(locales).length === 0 ? byDefault : undefined;
     } catch {
       return undefined; // The original throws the same, at its own time.
     }
-    return first === byDefault || first === preferred ? first : undefined;
   };
 
   // The formats made in en-SE, with the own locale each stands for. The

@@ -33,7 +33,8 @@ window of every web app (`modules/desktop/webapps.nix`).
   Chromium keeps only the last `--load-extension`, so one you add on the
   command line replaces ours. Left unset, the wrapper is the same derivation.
 - `isoDatesExtension`: with `packages/helium-iso-dates` passed in, web pages
-  write 2026-12-13 where they use the browser's own format. It stands in the
+  write 2026-12-13 where they leave the locale to the browser; a locale that a
+  page names keeps its format. It stands in the
   same `--load-extension` list as the theme, separated by a comma. The desktop
   module passes it when `ravnix.apps.heliumIsoDates` is set.
 - `language`: the interface language, such as `en_GB`, which the wrapper sets

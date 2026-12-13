@@ -10,31 +10,26 @@ const d = new Date(2026, 11, 13, 15, 4, 5);
 const later = new Date(2026, 11, 14, 15, 4, 5);
 const is = {}, same = {};
 const put = (to) => (name, f) => {
-  try { to[name] = f(); } catch (e) { to[name] = "throws " + e.name; }
+  try { to[name] = f(); } catch (e) { to[name] = "throws " + e; }
 };
 const t = put(is), s = put(same);
 const DTF = Intl.DateTimeFormat;
 const numeric = { year: "numeric", month: "2-digit", day: "2-digit" };
 const named = { weekday: "long", year: "numeric", month: "long", day: "numeric" };
 
-// The browser's own locale: not given, or given as the page reads it.
+// The page leaves the locale to the browser.
 t("date", () => d.toLocaleDateString());
 t("time", () => d.toLocaleTimeString());
 t("both", () => d.toLocaleString());
 t("undefined", () => d.toLocaleDateString(undefined, numeric));
 t("[]", () => d.toLocaleDateString([]));
 t("options as locales", () => d.toLocaleDateString({ month: "long" }));
-t("language", () => d.toLocaleDateString(navigator.language));
-t("[language]", () => d.toLocaleDateString([navigator.language]));
 t("languages", () => d.toLocaleDateString(navigator.languages));
-t("copy of languages", () => d.toLocaleDateString([...navigator.languages]));
-t("Locale", () => d.toLocaleDateString(new Intl.Locale(navigator.language)));
-t("lower case", () => d.toLocaleDateString(navigator.language.toLowerCase()));
 t("new", () => new DTF().format(d));
-t("new language", () => new DTF(navigator.language).format(d));
+t("new languages", () => new DTF(navigator.languages).format(d));
+t("new languages locale", () => new DTF(navigator.languages).resolvedOptions().locale === navigator.language);
 t("call", () => DTF().format(d));
 t("call options", () => DTF(undefined, { dateStyle: "short", timeStyle: "short" }).format(d));
-t("reported locale", () => new DTF(new DTF().resolvedOptions().locale).format(d));
 t("formatToParts", () => new DTF().formatToParts(d).map((p) => p.value).join(""));
 t("formatRange", () => new DTF().formatRange(d, later));
 t("formatRange with time", () => new DTF([], { dateStyle: "short", timeStyle: "short" }).formatRange(d, later));
@@ -53,7 +48,7 @@ t("instanceof", () => [new DTF() instanceof DTF, DTF() instanceof DTF, {} instan
 t("constructor", () => new DTF().constructor === Intl.DateTimeFormat);
 t("Temporal", () => [
   Temporal.PlainDate.from("2026-12-13").toLocaleString(),
-  Temporal.PlainDateTime.from("2026-12-13T15:04:05").toLocaleString(navigator.language),
+  Temporal.PlainDateTime.from("2026-12-13T15:04:05").toLocaleString(navigator.languages),
   Temporal.PlainDate.from("2026-12-13").toLocaleString("de-DE"),
 ].join(" "));
 
@@ -61,8 +56,26 @@ t("Temporal", () => [
 t("words", () => d.toLocaleDateString(undefined, named));
 t("words parts", () => new DTF(undefined, { month: "short" }).format(d));
 
-// Everything below is as without the extension.
-for (const l of ["de-DE", "en-US", "fr", "ja-JP", "sv-SE", "en-GB-u-ca-buddhist", ["de-DE", "en-GB"]]) {
+// A page that names a locale for its fixed layout and reads it back, also in a
+// browser of that very locale.
+t("split en-GB", () => d.toLocaleDateString("en-GB").split("/"));
+t("split en-US", () => d.toLocaleDateString("en-US").split("/"));
+
+// Everything below is as without the extension. First the browser's own locale
+// by its name, which the script cannot tell from a fixed one.
+for (const [name, l] of Object.entries({
+  language: navigator.language,
+  "[language]": [navigator.language],
+  "copy of languages": [...navigator.languages],
+  Locale: new Intl.Locale(navigator.language),
+  "lower case": navigator.language.toLowerCase(),
+  "reported locale": new DTF().resolvedOptions().locale,
+})) {
+  s("own " + name, () => [d.toLocaleString(l), d.toLocaleDateString(l), d.toLocaleTimeString(l),
+    new DTF(l).format(d), DTF(l).format(d), new DTF(l).resolvedOptions().locale,
+    Temporal.PlainDate.from("2026-12-13").toLocaleString(l)]);
+}
+for (const l of ["de-DE", "en-GB", "en-US", "fr", "ja-JP", "sv-SE", "en-GB-u-ca-buddhist", ["de-DE", "en-GB"]]) {
   s("explicit " + l, () => [d.toLocaleString(l), new DTF(l, named).format(d), DTF(l).resolvedOptions().locale]);
 }
 for (const [name, l] of Object.entries({ null: null, bad: "not_a_locale", "[null]": [null] })) {

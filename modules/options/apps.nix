@@ -87,12 +87,12 @@ in
       default = false;
       example = true;
       description = ''
-        Let web pages in Helium write 2026-12-13 and 15:04 where they would use
-        the browser's own format, through a small extension that Helium loads at
+        Let web pages in Helium write 2026-12-13 and 15:04 where they leave the
+        format to the browser, through a small extension that Helium loads at
         every start (`packages/helium-iso-dates`). It needs an English
         interface (`heliumLanguage`) and leaves any other alone. A page that
-        asks for another language, or writes its dates itself, keeps its
-        format, and so do the browser's own date fields: those stay
+        names a language, even the browser's own, or writes its dates itself
+        keeps its format, and so do the browser's own date fields: those stay
         dd/mm/yyyy (mm/dd/yyyy in `en_US`).
       '';
     };

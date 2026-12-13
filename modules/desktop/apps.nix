@@ -87,8 +87,9 @@
 # --- Helium's language and dates ----------------------------------------------
 # Chromium takes its date format from its interface language, never from
 # LC_TIME. ravnix.apps.heliumLanguage sets that language for Helium alone, and
-# ravnix.apps.heliumIsoDates makes web pages write 2026-12-13
-# (packages/helium-iso-dates, whose README.md has what it cannot reach).
+# ravnix.apps.heliumIsoDates makes web pages write 2026-12-13 where they leave
+# the locale to the browser (packages/helium-iso-dates, whose README.md has what
+# it cannot reach).
 #
 # --- GTK and Qt: the switch is here ------------------------------------------
 # The theme module (modules/theme/gtk-qt.nix) styles GTK and Qt where

@@ -5,10 +5,11 @@
 #     them: no LANGUAGE, and the theme alone in --load-extension.
 #   - With both on, the wrapper sets LANGUAGE and passes one --load-extension
 #     that names the theme and the dates; each option also works alone.
-#   - Run for real, headless: a page that gives no locale, or gives the
-#     browser's own, gets 2026-12-13; every other locale, the words, the
-#     numbers and the look of the functions are as in the same browser without
-#     the extension (helpers/helium-iso-dates.py has the values,
+#   - Run for real, headless: a page that leaves the locale to the browser
+#     (none, an empty list, navigator.languages itself) gets 2026-12-13; every
+#     locale it names, the browser's own included, the words, the numbers and
+#     the look of the functions are as in the same browser without the extension
+#     (helpers/helium-iso-dates.py has the values,
 #     fixtures/helium-iso-dates/page.html the cases); a browser in a language
 #     other than English is left alone; the theme still loads.
 {
