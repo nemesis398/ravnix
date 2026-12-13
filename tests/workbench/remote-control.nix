@@ -13,6 +13,7 @@
 #     in the VM, a folder that is the vault through a symlink (as
 #     ~/Documents is one to ~/Nextcloud/Documents on muninn) with worktree on
 #     is skipped at its start and says why;
+#   - no unit starts a session in advance (--no-create-session-in-dir);
 #   - the update's roll restarts every unit, not the first alone;
 #   - each unit's start condition checks the trust of its own folder;
 #   - two folders with the same last name, or one whose name cannot name a
@@ -197,6 +198,9 @@ let
         (lib.optional (
           want.worktree != lib.hasInfix " --spawn worktree" (exec listed unit)
         ) "${unit} has --spawn worktree ${if want.worktree then "missing" else "although it is the vault"}")
+        (lib.optional (
+          !lib.elem "--no-create-session-in-dir" argv
+        ) "${unit} starts a session before anyone asks for one: ${exec listed unit}")
         (lib.optional (
           !want.worktree && lib.elem "--spawn" argv
         ) "the vault's unit ${unit} spawns at all: ${exec listed unit}")
