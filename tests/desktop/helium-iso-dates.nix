@@ -41,7 +41,9 @@ let
     heliumLanguage = null;
     heliumIsoDates = false;
   };
-  # The Helium of the desktop as it was before the two options.
+  # The package called without `language` and `isoDatesExtension`. Equal to
+  # `off`, it shows that the options at their defaults pass nothing that changes
+  # the derivation.
   before = self.packages.${system}.helium.override {
     inherit (off) devtoolsFrontend themeExtension;
   };
