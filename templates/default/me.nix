@@ -690,6 +690,25 @@
       content = null;
     };
 
+    # The laptop's backup of its whole home to the second disk, with neither
+    # the vault nor the network, or null for none. Like backup.nas, set it in
+    # the host's own module, beside this null, which is a default:
+    #   backup.local = {
+    #     # The partition ravnix-second-disk makes for it.
+    #     partitionLabel = "disk-second-backup";
+    #     # Build output and other things that can be made again.
+    #     exclude = [ "~/Git/**/node_modules" ];
+    #   };
+    # The repository's password is a root-only file that you write once;
+    # the option passwordFile has the command. The rest has defaults: every
+    # four hours on AC power, and a message after two days of use without a
+    # new snapshot.
+    backup.local = {
+      _type = "override";
+      priority = 1000;
+      content = null;
+    };
+
     # The host in your monitoring: its metrics to a Beszel hub, a heartbeat
     # to an Uptime Kuma push monitor, and the age of its newest backup on the
     # NAS to another one, each a user unit; null for none. Per host, like

@@ -47,6 +47,7 @@ in
     ./backdrop.nix
     ./radial.nix
     ./backup.nix
+    ./backup-local.nix
     ./monitoring.nix
     ./dictionary.nix
     ./editor.nix
