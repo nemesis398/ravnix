@@ -301,8 +301,15 @@ in
         that share a server are several entries. With none, Thunderbird is not
         installed, and the mail key is free.
 
-        No password is declared: Thunderbird asks for each login once and
-        keeps the answer in its profile.
+        No password is declared: Thunderbird asks for it, once to receive and
+        once to send, and keeps it in its profile if you tick the box for
+        that in its question, which starts unticked.
+
+        What is declared here wins over Thunderbird's settings at every start
+        of it: a change to the name, the address, the signature or a server
+        of an account is undone, and an account, a feed, an identity or an
+        SMTP server that was added in the window is gone from it. Add an
+        account or a sender here instead; for a feed there is no option.
       '';
       type = types.attrsOf (
         types.submodule {
@@ -389,8 +396,9 @@ in
                         type = types.bool;
                         default = false;
                         description = ''
-                          Whether the login is OAuth2, in a window of the
-                          provider, instead of a password. Thunderbird can do
+                          Whether the login is OAuth2, on a page of the
+                          provider (in a window of Thunderbird or in the
+                          browser), instead of a password. Thunderbird can do
                           this only for the providers it knows, such as Gmail
                           (`smtp.gmail.com`).
                         '';

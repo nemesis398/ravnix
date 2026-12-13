@@ -8,20 +8,32 @@
 # with an SMTP server and a login of its own: it is in the From menu of a new
 # message, and has no folders.
 #
-# PASSWORDS are not here. Thunderbird asks once for each login, when it first
-# connects or sends, and keeps the answer in its profile (~/.thunderbird/ravnix,
-# logins.json), by the server's name and the login, so two senders on one
-# server keep a password each. A sender with smtp.oauth2 logs in through a
-# window of the provider instead.
+# PASSWORDS are not here. Thunderbird asks for each one, once when it first
+# receives and once when it first sends. The box in its question that keeps
+# the answer starts unticked: tick it, or it asks again after every start. It
+# is kept in the profile (~/.thunderbird/ravnix, logins.json), by the server's
+# name and the login, so two senders on one server keep a password each. A
+# sender with smtp.oauth2 logs in on a page of the provider instead, which
+# opens in a window of Thunderbird or in the browser.
 #
 # WHAT IS DECLARED WINS. home-manager writes the accounts to the profile's
-# user.js, which Thunderbird reads at every start: an account, a sender or a
-# preference below that you change in Thunderbird's settings is back at the
-# next start. Everything else you set there stays. The ids of an account and
-# its identities come from the account's name and the sender's address
-# (home-manager hashes them), so another account beside it changes none of
-# them, and the folders and local settings stay with it. Renaming an account
-# in ravnix.mail makes a new one, which fetches its mail again.
+# user.js, which Thunderbird reads at every start. So these do not stay when
+# you set them in Thunderbird's settings:
+#   - a name, an address, a signature, a login, a server or a port of a
+#     declared account or sender, and a preference below: the declared value
+#     is back at the next start. A signature belongs in `signature`, and
+#     one that is not declared is written as empty;
+#   - an account, a feed, an identity of a declared account or an SMTP server
+#     added there: the lists of them are written whole, so the next start
+#     drops it. Which account is the default is written too.
+# What home-manager does not write stays: how the folders and columns look,
+# the calendars, the address books, the filters.
+#
+# The ids of an account and its identities come from the account's name and
+# the sender's address (home-manager hashes them), so another account beside
+# it changes none of them, and the folders and local settings stay with it.
+# Renaming an account in ravnix.mail makes a new one, which fetches its mail
+# again.
 #
 # THE LOOK (docs/style.md) is ./mail/style.nix, from the roles.
 #

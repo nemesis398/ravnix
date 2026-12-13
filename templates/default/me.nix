@@ -520,9 +520,10 @@
 
     # Your mail accounts in Thunderbird on the laptop, each by a name of your
     # choice: IMAP with TLS from the start, SMTP with TLS from the start (465)
-    # or STARTTLS (587, with starttls = true). With several accounts, exactly
-    # one has primary = true. Thunderbird asks for the password of each login
-    # once and keeps it. Leave it empty and Thunderbird is not installed.
+    # or STARTTLS (port = 587 and starttls = true). With several accounts,
+    # exactly one has primary = true. Thunderbird asks for each password once
+    # to receive and once to send; tick the box in its question to keep it.
+    # Leave it empty and Thunderbird is not installed.
     mail.main = {
       address = "alice@example.org";
       primary = true;
@@ -541,9 +542,10 @@
         starttls = false;
       };
       # Further addresses you write from, whose mail arrives in this account:
-      # entries of the From menu, each with its own SMTP server and login (the
-      # address, unless `login` says otherwise). smtp.oauth2 = true logs in
-      # through the provider's window, which Gmail wants.
+      # entries of the From menu, each with its own SMTP server, signature and
+      # login (the address, unless `login` says otherwise). smtp.oauth2 = true
+      # logs in on the provider's page, in a window or in the browser, which
+      # Gmail wants.
       senders = {
         office = {
           address = "office@example.org";
