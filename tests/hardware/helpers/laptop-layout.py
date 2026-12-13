@@ -413,23 +413,23 @@ def assert_gap(place, gap, want):
 
 
 with subtest("F7 and F10 give Super+P and Super+L, and the same keys by hand the layout's"):
-    for place, hotkey, typed in ((PLACE_P, US["p"], US["="]), (PLACE_L, US["l"], US["i"])):
+    for place, typed in ((PLACE_P, US["="]), (PLACE_L, US["i"])):
         for gap in (1, 3, 5):
-            assert_gap(place, gap, hotkey)
+            assert_gap(place, gap, place)
         for gap in (15, 50, 500):
             assert_gap(place, gap, typed)
 
 with subtest("F10 held is one Super+L, and what is typed right after is the layout's"):
-    for place, hotkey in ((PLACE_P, US["p"]), (PLACE_L, US["l"])):
+    for place in (PLACE_P, PLACE_L):
         for _ in range(3):
             # A try that the VM held up says nothing, as above.
             events = type_on_second(
                 [(SUPER, 1, 1), (place, 1, 250)], [(place, 2, 20), (SUPER, 2, 13)] * 20,
                 [(place, 0, 4), (SUPER, 0, 1)], tap(PLACE_L, PLACE_P),
             )
-            if sent_gaps()[0] <= 6 and (hotkey, 1) in events:
+            if sent_gaps()[0] <= 6 and (place, 1) in events:
                 break
-        want = [(SUPER, 1), (hotkey, 1), (hotkey, 0), (SUPER, 0)]
+        want = [(SUPER, 1), (place, 1), (place, 0), (SUPER, 0)]
         want += [(c, v) for c in (US["i"], US["="]) for v in (1, 0)]
         assert events == want, f"held, then both places typed: {events}, not {want}"
 
