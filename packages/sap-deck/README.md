@@ -75,7 +75,7 @@ and each variable missing.
   unescape it.
 
 - The vault resolver (`--vault`, then `VAULT_DIR`, then the skill value
-  `vault.root`) is a copy of the one in `vault-check`, `agent-doctor`,
+  `vault.root`) is a copy of the one in `vault-check`,
   `claude-telemetry` and the other deck builder (`searx` reads the same file), and the media copy
   (`stage_media`) is a copy of the other deck's. They are kept as they were
   carried over; one library for them is for the port, when the language is

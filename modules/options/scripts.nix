@@ -66,19 +66,6 @@ in
       '';
     };
 
-    agentDoctor.normsFile = mkOption {
-      type = types.nullOr absolutePath;
-      default = null;
-      example = "/home/alice/src/config/docs/working-norms.md";
-      description = ''
-        The document that holds your machine-wide working norms, as an absolute
-        path in a string. `agent-doctor` treats it as the home of the rules it
-        watches that are stated there, and reads it as part of the corpus. It is
-        exported as `AGENT_DOCTOR_NORMS`. Null leaves it unset, and the rules
-        homed in that document are then not watched.
-      '';
-    };
-
     ccnaDeck = {
       notesDir = mkOption {
         type = types.nullOr vaultFolder;

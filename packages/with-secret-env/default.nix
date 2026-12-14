@@ -1,9 +1,9 @@
 # with-secret-env: runs a command with the secrets of ravnix.shell.secretEnv
 # in its environment and in nobody else's. It is the one loader of the
-# launchers (claude-artifacts, claude-bg), written for ravnix; README.md has
-# what it keeps out of reach. rbw is the user's profile's and is looked up on
-# the PATH, so a missing one is a message and not an error. Not installed for
-# the user: the launchers that use it carry it.
+# launchers, written for ravnix; README.md has what it keeps out of reach. rbw
+# is the user's profile's and is looked up on the PATH, so a missing one is a
+# message and not an error. Not installed for the user: a launcher that uses it
+# carries it.
 {
   lib,
   writeShellApplication,

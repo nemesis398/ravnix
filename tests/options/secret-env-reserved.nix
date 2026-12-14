@@ -1,7 +1,6 @@
 # ravnix.shell.secretEnv refuses the names that ravnix's own tools use for
 # themselves. A secret exported under such a name would not stay a secret:
-# claude-bg takes its reason from CLAUDE_BG_WHY and prints it, with-secret-env
-# hands over WITH_SECRET_ENV_*, and the others change where a tool looks for
+# with-secret-env hands over WITH_SECRET_ENV_*, and the others change where a tool looks for
 # its table, its vault or its notes. So every name a tool of packages/ reads
 # from its environment for its own use must be refused, and this check finds
 # those names by reading the sources, so that a tool that starts to read one
@@ -121,7 +120,6 @@ let
     "RAVNIX_SKILL_VALUES"
     "CCNA_DECK_NAME"
     "SAP_DECK_OUT"
-    "AGENT_DOCTOR_NORMS"
     "CLAUDE_TELEMETRY_DIR"
     "VAULT_CHECK_BASELINE"
     "CHROME_DEVTOOLS_HELIUM"
@@ -150,7 +148,6 @@ let
   failures =
     lib.optional (
       !(lib.all (n: lib.elem n readNames) [
-        "CLAUDE_BG_WHY"
         "WITH_SECRET_ENV_WHY"
         "RAVNIX_SKILL_VALUES"
         "VAULT_DIR"

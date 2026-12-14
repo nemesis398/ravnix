@@ -113,53 +113,6 @@ in
       '';
     };
 
-    ask = mkOption {
-      type = types.nullOr (
-        types.submodule {
-          options = {
-            url = mkOption {
-              type = ravnix.url;
-              example = "https://chat.example.org";
-              description = ''
-                The address of your Open WebUI, without a path. The popup talks
-                to its API, and its Helium window is named after this host.
-              '';
-            };
-
-            model = mkOption {
-              type = types.strMatching "[A-Za-z0-9._:/-]+";
-              example = "quick";
-              description = "The id of the model the popup asks, as Open WebUI lists it.";
-            };
-
-            rbwItem = mkOption {
-              type = types.strMatching "[^\"\\\n]+";
-              example = "Open WebUI - API key";
-              description = ''
-                The Bitwarden item whose password is the API key. The popup
-                reads it through rbw when you ask; the key is never written
-                down.
-              '';
-            };
-          };
-        }
-      );
-      default = null;
-      example = {
-        url = "https://chat.example.org";
-        model = "quick";
-        rbwItem = "Open WebUI - API key";
-      };
-      description = ''
-        The quick AI popup (`sway-ask`, `$mod+Shift+a`), a fuzzel window that
-        sends your question to a model of your Open WebUI and shows the answer
-        with a prompt for the follow-up. Null leaves it out: no launcher entry,
-        and the key stays free. The command `sway-ask` stays, as a stand-in that
-        says the popup is not set up and exits 1, so that a sector of your
-        radial menu for it does not run a command that is not found.
-      '';
-    };
-
     keyring.autoUnlock.enable = mkOption {
       type = types.bool;
       default = false;

@@ -84,10 +84,9 @@
 # any missing value does; a client that enrolls with no server to enroll with
 # would be worse than no client.
 #
-# The container form of the server (hosts/server/oci.nix) cannot run a
-# tunnel: it has no /dev/net/tun and no NET_ADMIN, and the unit would fail
-# for ever. It turns the client off; the settings below follow
-# services.netbird.enable.
+# A container cannot run a tunnel: it has no /dev/net/tun and no NET_ADMIN,
+# and the unit would fail for ever. A host turns the client off there; the
+# settings below follow services.netbird.enable.
 {
   config,
   lib,
@@ -119,7 +118,7 @@ let
 in
 {
   config = lib.mkMerge [
-    # The client is on unless a host turns it off (the container form), and
+    # The client is on unless a host turns it off (a container), and
     # only where there is a management server to name.
     (lib.mkIf options.ravnix.vpn.netbird.managementUrl.isDefined {
       services.netbird.enable = lib.mkDefault true;

@@ -429,15 +429,6 @@
         email = "alice@example.org";
         twoFactor = 0;
       };
-
-      # Your self-hosted services as web apps, a Helium window each, found by
-      # the launcher as webapp-NAME. Claude and Apple Music are web apps too,
-      # and need no address. Null installs no launcher for that service.
-      webapps = {
-        mealie.url = "https://recipes.example.org/";
-        nextcloud.url = "https://cloud.example.org/";
-        openwebui.url = "https://ai.example.org/";
-      };
     };
 
     # The desktop.
@@ -461,19 +452,6 @@
           ];
         }
       ];
-
-      # The quick AI popup on Super+Shift+A: a question typed into fuzzel goes
-      # to a model of your Open WebUI, and the answer comes back with a
-      # prompt for the follow-up. Set it to null to leave the popup out.
-      ask = {
-        # The address of your Open WebUI, without a path.
-        url = "https://chat.example.org";
-        # The id of the model it asks, as Open WebUI lists it.
-        model = "quick";
-        # The Bitwarden item whose password is the API key; the popup reads
-        # it through rbw at the moment you ask.
-        rbwItem = "Open WebUI - API key";
-      };
 
       # Unlock the login keyring after a login that gives PAM no password,
       # such as a YubiKey tap at the greeter, with the keyring's password
@@ -614,9 +592,6 @@
     matrix = {
       # Your homeserver's client API.
       homeserver = "https://matrix.example.org";
-      # Your own account there, which iamb logs in as (null: iamb has no
-      # profile). Not one of the bots below.
-      userId = "@alice:example.org";
       # roomId is null until the room exists, then its id ("!..."). A topic
       # without one is warned about at build time, and ravnix-notify exits
       # with status 78 for it. botUser is only for the record.
@@ -920,7 +895,7 @@
 
     # What the small scripts (packages/NAME) need of you, besides what they
     # read from claude.skillValues above (web.searxngUrl for searx, vault.root
-    # for vault-check, agent-doctor and the Anki deck builders, nextcloud.root
+    # for vault-check and the Anki deck builders, nextcloud.root
     # for claude-telemetry). None of them has a default that could pass for a
     # real value; a script whose value is not set says which one it wants.
     scripts = {
@@ -935,10 +910,6 @@
       # `<!-- machine-facts:begin -->` and `<!-- machine-facts:end -->`.
       # For example "/home/alice/Notes/Laptop.md".
       machineFacts.note = null;
-      # The document with your machine-wide working norms, which agent-doctor
-      # takes as the home of the rules stated there. An absolute path.
-      # For example "/home/alice/src/config/docs/working-norms.md".
-      agentDoctor.normsFile = null;
       claudeTelemetry = {
         # Whether this host writes the weekly report (Monday 07:00). The
         # daily rows run on every host that has a telemetry folder

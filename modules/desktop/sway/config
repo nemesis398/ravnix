@@ -49,7 +49,7 @@ set $right l
 # their own lines.)
 #
 # Hyphenated names are safe. Sway sorts variables longest-name-first, so
-# $ai-local can never be mangled into $ai plus a literal "-local".
+# $ai-web can never be mangled into $ai plus a literal "-web".
 
 # The terminal is the deliberate exception to the gtk-launch rule: $work and
 # $plain are whole command lines, and a .desktop entry cannot take arguments.
@@ -81,9 +81,6 @@ set $office        gtk-launch onlyoffice-desktopeditors
 #   -platform wayland flags expecting the browser fix to transfer.
 set $music         gtk-launch webapp-apple-music
 set $passwords-app bwm
-set $cloud         gtk-launch webapp-nextcloud
-set $recipes       gtk-launch webapp-mealie
-set $ai-local      gtk-launch webapp-openwebui
 set $ai-web        gtk-launch webapp-claude
 #   Mail ($mail, Thunderbird) is set beside its key below, because it is there
 #   only when ravnix.mail has an account. Matrix is Element, a web app window.
@@ -97,11 +94,10 @@ set $audio         $float -e wiremix
 set $bluetooth     $float -e bluetui
 set $network       $float -e nmtui
 
-# The two fuzzel popups call their script DIRECTLY rather than through
-# gtk-launch: one hop fewer, and the .desktop files of this module exist only
-# so both are findable by name in the launcher as well as on their key.
+# The fuzzel popup calls its script DIRECTLY rather than through gtk-launch:
+# one hop fewer, and the .desktop file of this module exists only so it is
+# findable by name in the launcher as well as on its key.
 set $calc sway-calc
-set $ask  sway-ask
 
 ### ─── Colors ─────────────────────────────────────────────────────────────────
 # The Catppuccin Mocha palette by name, and $accent, generated from ravnix.theme.
@@ -176,24 +172,15 @@ input "13807:18:DYGMA_DEFY_Keyboard" {
 
 # Built-in keyboard: Caps Lock is Escape, Escape is Compose. custom:swap_esc_compose
 # is in the xkb files and replaces compose:caps here, since both write <CAPS>.
-# Two blocks, because the Copilot filter grabs the raw keyboard and re-emits every
-# key from its own virtual device. That device is what sway normally sees, and the
-# raw one takes over only while the filter is down. Settings are repeated in full
-# for the same no-inheritance reason as the Dygma block.
+# Settings are repeated in full for the same no-inheritance reason as the Dygma
+# block.
 #
-# The third block is for ravnix.laptop.keyboardLayout = "colemak-dh": kanata holds
-# the raw keyboard then instead of the Copilot filter, and types US keys from its
-# own device, so that one gets EurKEY like the Defy. No xkb_options: kanata itself
-# sends Esc for Caps Lock, and Esc stays Esc, so this device has no Compose key.
-# When kanata stops, the raw keyboard's German block takes over. Without that
-# layout the device does not exist and the block does nothing.
-input "1:1:copilot-key-super" {
-    xkb_layout   "de,us"
-    xkb_options  "custom:swap_esc_compose"
-    repeat_delay 250
-    repeat_rate  40
-    xkb_numlock  enabled
-}
+# The laptop-layout block is for ravnix.laptop.keyboardLayout = "colemak-dh": kanata holds
+# the raw keyboard then, and types US keys from its own device, so that one gets
+# EurKEY like the Defy. No xkb_options: kanata itself sends Esc for Caps Lock, and
+# Esc stays Esc, so this device has no Compose key. When kanata stops, the raw
+# keyboard's German block takes over. Without that layout the device does not
+# exist and the block does nothing.
 input "1:1:AT_Translated_Set_2_keyboard" {
     xkb_layout   "de,us"
     xkb_options  "custom:swap_esc_compose"
@@ -310,25 +297,20 @@ bindsym $mod+Shift+f exec $files
 bindsym $mod+Shift+n exec $notes
 bindsym $mod+Shift+o exec $office
 bindsym $mod+Shift+m exec $music
-bindsym $mod+Shift+d exec $cloud
-bindsym $mod+Shift+r exec $recipes
 bindsym $mod+Shift+c exec $calc
 bindsym $mod+Shift+g exec $matrix
 @mailBinding@
 
 # Two families where a second modifier picks the variant, so there is only one
 # letter to remember per topic:
-#   A        quick AI popup (sway-ask)   P        the vault menu (bwm), typing
-#   Alt+A    the self-hosted chat        Ctrl+P   the vault menu, copying (bwm -C)
-#   Ctrl+A   claude.ai, hosted
-@askBinding@
-bindsym $mod+Shift+Alt+a  exec $ai-local
+#   Ctrl+A   claude.ai, hosted           P        the vault menu (bwm), typing
+#                                        Ctrl+P   the vault menu, copying (bwm -C)
 bindsym $mod+Shift+Ctrl+a exec $ai-web
 bindsym $mod+Shift+p      exec $passwords-app
 bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
 #
-# $calc and $ask are ALSO listed in fuzzel as "Calculator" and "AI Chat", from
-# the two .desktop files of this module. That works because a fuzzel spawned BY
+# $calc is ALSO listed in fuzzel as "Calculator", from the .desktop file of
+# this module. That works because a fuzzel spawned BY
 # fuzzel does get keyboard focus.
 #
 # This laptop's keyboard is German by default (xkb_layout "de,us" above), where '/' is
@@ -519,7 +501,7 @@ bindsym $mod+Ctrl+l       exec $lock
 # because it is a key and not a click target.
 bindsym $mod+Ctrl+space   exec waybar-mode
 # $mod+Ctrl is where the rest of the system keys live, so reload belongs here.
-# Do NOT move it onto $mod+Shift+c (the calculator) or $mod+Shift+r (recipes).
+# Do NOT move it onto $mod+Shift+c (the calculator).
 bindsym $mod+Ctrl+r       reload
 bindsym $mod+comma        exec dunstctl close
 bindsym $mod+Shift+comma  exec dunstctl close-all

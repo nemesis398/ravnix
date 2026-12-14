@@ -216,9 +216,6 @@ with subtest("kanata alone holds the keyboard, as a dynamic user"):
     uid = machine.succeed(f"awk '/^Uid:/ {{print $2}}' /proc/{prop('MainPID')}/status").strip()
     assert uid != "0", "kanata runs as root"
     print(machine.succeed(f"systemd-analyze security {UNIT}.service --no-pager | tail -3"))
-    assert prop("LoadState", "copilot-key-super") == "masked"
-    assert prop("ActiveState", "copilot-key-super") == "inactive"
-    assert nodes("copilot-key-super") == []
     watch("watch-raw", node(KEYBOARD), "/tmp/raw.log")
     machine.succeed("grep -q 'grabbed by another process' /tmp/raw.log")
     machine.succeed("systemctl stop watch-raw")

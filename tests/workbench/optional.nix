@@ -59,14 +59,12 @@ let
   noNextcloud = host { ravnix.nextcloud = lib.mkForce null; };
   noCalendar = host { ravnix.calendar = lib.mkForce null; };
   noRemoteControl = host { ravnix.server.remoteControlFolders = lib.mkForce [ ]; };
-  noMatrix = host { ravnix.matrix.userId = lib.mkForce null; };
   nothing = host {
     ravnix = {
       nextcloud = lib.mkForce null;
       calendar = lib.mkForce null;
       server.remoteControlFolders = lib.mkForce [ ];
       mail = lib.mkForce { };
-      matrix.userId = lib.mkForce null;
       # No dictionary, so no sync of it (modules/common/dictionary-watch.nix).
       dictionary.file = lib.mkForce null;
     };
@@ -172,12 +170,6 @@ let
     (lib.optional (
       !has noRemoteControl "herdr-server"
     ) "herdr is gone without a Remote Control directory")
-    (lib.optional (
-      (hmOf noMatrix).programs.iamb.settings != { }
-    ) "iamb has a profile without ravnix.matrix.userId")
-    (lib.optional (
-      !(hmOf noMatrix).programs.iamb.enable
-    ) "iamb is not installed without ravnix.matrix.userId")
     (lib.optional (
       failed nothing != [ ]
     ) "a host with none of the optional values fails: ${toString (failed nothing)}")

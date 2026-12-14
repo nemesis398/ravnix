@@ -2,8 +2,8 @@
 
 Runs a command with the secrets of `ravnix.shell.secretEnv` in its environment
 and in nobody else's. Bash, written for ravnix. It is the one loader of the
-launchers: `claude-artifacts` and `claude-bg` carry it. It is not installed for
-the user.
+launchers: a launcher that uses it carries it. It is not installed for the
+user.
 
 ```
 with-secret-env [--table FILE] [--report] [--] COMMAND [ARGS...]
@@ -52,8 +52,7 @@ If the two should agree, the function is the one to change.
 
 Puts two variables into the command's environment, names only:
 `WITH_SECRET_ENV_LOADED`, the names that were set, or `WITH_SECRET_ENV_WHY`,
-why none was. `claude-bg` uses them to compare the tokens with a running
-service.
+why none was.
 
 ## Tests
 
@@ -73,7 +72,7 @@ exit status, and the usage errors.
 
 - A name in the table is not checked against the names the shell, the loader
   and ravnix's own tools read (`PATH`, `LD_*`, `BASH*`, and the families of the
-  tools such as `CLAUDE_BG_*` and `WITH_SECRET_ENV_*`).
+  tools such as the retired `CLAUDE_BG_*` and `WITH_SECRET_ENV_*`).
   `ravnix.shell.secretEnv` refuses them, and the table is the user's own file;
   the helper trusts it.
 - The newlines at the end of a value are dropped: `rbw get` ends its output

@@ -111,9 +111,6 @@ let
   vaultNameOk = builtins.match "[^\"\\\\$`\n]+" vaultName != null;
   layoutTab = lib.optionalString (vault != "" && vaultNameOk) ''--tab 3 "${vaultName}" '';
 
-  askEnabled = cfg.ask != null;
-  askHost = lib.head (lib.splitString "/" (lib.removePrefix "https://" (lib.removePrefix "http://" cfg.ask.url)));
-
   scripts =
     with pkgs;
     {
@@ -236,33 +233,6 @@ let
         src = bin + "/sway-session-layout";
         flakeIgnore = pyIgnore;
       };
-    }
-    // lib.optionalAttrs (!askEnabled) {
-      # The command stays when the option is null: a radial menu of the user's
-      # may offer a sector for it, and a command that is not found does
-      # nothing without a word. The key and the launcher entry stay away.
-      sway-ask = helpers.bash {
-        name = "sway-ask";
-        src = bin + "/sway-ask-off";
-        runtimeInputs = [ pkgs.libnotify ];
-      };
-    }
-    // lib.optionalAttrs askEnabled {
-      sway-ask = helpers.python {
-        name = "sway-ask";
-        src = bin + "/sway-ask";
-        tokens = {
-          # Python string literals (helpers.pyString): the address takes a
-          # quote and a backslash, which must stay inside them.
-          askUrl = helpers.pyString (lib.removeSuffix "/" cfg.ask.url);
-          askModel = helpers.pyString cfg.ask.model;
-          askRbwItem = helpers.pyString cfg.ask.rbwItem;
-          askWebappPrefix = helpers.pyString "chrome-${askHost}__";
-          baseOpaque = opaque roles.canvas;
-          textOpaque = opaque roles.text;
-        };
-        flakeIgnore = pyIgnore;
-      };
     };
 
   # ── the config ──────────────────────────────────────────────────────────────
@@ -331,11 +301,6 @@ let
     workspaceOutputs = workspaceBlock;
     polkitAgent = "${pkgs.lxqt.lxqt-policykit}/bin/lxqt-policykit-agent";
     inherit layoutAfter layoutTab;
-    askBinding =
-      if askEnabled then
-        "bindsym $mod+Shift+a      exec $ask"
-      else
-        "# $mod+Shift+a is free: ravnix.desktop.ask is not set, so there is no AI popup.";
   } (builtins.readFile ./sway/config);
 
   laptopFragment = fill { } (builtins.readFile ./sway/50-laptop.conf);
@@ -681,18 +646,6 @@ in
                 terminal = false;
                 categories = [ "Utility" ];
                 settings.Keywords = "calc;calculator;math;percent;";
-              };
-            }
-            // lib.optionalAttrs askEnabled {
-              sway-ask = {
-                name = "AI Chat";
-                genericName = "AI Assistant";
-                comment = "Quick AI question as a fuzzel popup; the key comes from Bitwarden at runtime";
-                exec = "${scripts.sway-ask}/bin/sway-ask";
-                icon = "internet-chat";
-                terminal = false;
-                categories = [ "Utility" ];
-                settings.Keywords = "ai;chat;ask;assistant;llm;";
               };
             };
         }

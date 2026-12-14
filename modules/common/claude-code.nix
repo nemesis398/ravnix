@@ -105,13 +105,10 @@ let
     DISABLE_AUTOUPDATER = "1";
     DISABLE_ERROR_REPORTING = "1";
   };
-  # What the login shell and the user manager get: the switches, the
-  # telemetry and the Artifact tool off, both of which stay out of the
-  # settings' env (the header says why for the telemetry, the comment on
-  # config.home.sessionVariables below for the Artifact tool).
+  # What the login shell and the user manager get: the switches and the
+  # telemetry off, which stays out of the settings' env (the header says why).
   sessionEnv = switches // {
     DISABLE_TELEMETRY = "1";
-    CLAUDE_CODE_DISABLE_ARTIFACT = "1";
   };
   # Takes ravnix's former DISABLE_TELEMETRY=1 out of the settings' env (the
   # header), as claude-leaf-config.nix takes out the old status line.
@@ -204,19 +201,16 @@ in
     settings.env = switches;
   };
 
-  # Why the Artifact tool is off: its definition is about 15k tokens, a quarter
-  # of every session's fixed baseline, and it rides along into every subagent.
-  # It was used once in 30 days, so Claude Code starts without it, and
-  # claude-artifacts (packages/claude-artifacts) drops the variable for one
-  # session. It is a session variable (the login shell) and an environment.d
-  # variable (the user manager, and so what the graphical session starts), and
-  # deliberately NOT in the settings' env above: Claude Code applies that block
-  # to itself, and a launcher can undo neither a value it sets on itself from
-  # user settings nor `enableArtifact: false`, which wins over every other
-  # source. That is how the launcher was found out on Fedora, where this was
-  # environment.d/80-claude-code.conf. The switches above (no autoupdater, no
-  # error reporting) go to the same two places as well as to the settings' env;
-  # the telemetry's goes to these two alone (the header).
+  # The Artifact tool is on, and no variable switches it off. It was off for a
+  # while because its definition was thought to cost about 15k tokens in every
+  # session. Measured on 2026-12-14, the first turn of an interactive session
+  # grows from 45,685 to 53,573 tokens with it, so by 7,900 and not by 15,000,
+  # and a headless run does not change. That is cheap enough to have artifacts
+  # always, without a launcher and without the three artifact skills being
+  # switched on by hand. The switches above (no autoupdater, no error
+  # reporting) go to the login shell and the user manager (session variables
+  # and environment.d, so what the graphical session starts) as well as to the
+  # settings' env; the telemetry's goes to those two alone (the header).
   config.home.sessionVariables = sessionEnv;
   config.systemd.user.sessionVariables = sessionEnv;
 

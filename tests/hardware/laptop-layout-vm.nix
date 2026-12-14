@@ -1,7 +1,7 @@
 # The colemak-dh layout on a running machine (modules/hardware/
 # ideapad-pro-5-16ahp9/layout.nix), under the unit huginn gets, hardening and
 # all, beside keys.nix as on huginn. QEMU's PS/2 keyboard is an "AT Translated
-# Set 2 keyboard", as the laptop's is (copilot-key-vm.nix), and sendkey's names
+# Set 2 keyboard", as the laptop's is, and sendkey's names
 # are the US ones of the places: `bracket_left` is the printed Ü, `less` the
 # printed <, `backslash` the printed #. evtest watches kanata's output.
 #

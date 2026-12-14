@@ -89,7 +89,7 @@ of those connections needs a touch from someone sitting there.
 - A Sway desktop on the laptop: Waybar, fuzzel, dunst, swaylock, kanshi and
   greetd, all in one Catppuccin Mocha theme with the accent you pick.
 - Mail in Thunderbird on the laptop, with every account and sender declared.
-- Terminal sessions on the server in herdr, with Claude Code, chat in iamb, a
+- Terminal sessions on the server in herdr, with Claude Code, a
   calendar in khal, the toolchains and Podman.
 - Claude Code kept current on both hosts: each new release is checked against
   Anthropic's manifest, and the running sessions move onto it without losing
@@ -98,7 +98,7 @@ of those connections needs a touch from someone sitting there.
   list.
 - Secrets read from Bitwarden through `rbw` when they are needed, and stored
   in neither repository.
-- The server as a NixOS host, a Proxmox image or an OCI image.
+- The server as a NixOS host, or a Proxmox image.
 - A disk layout and install steps that touch only the disk your configuration
   names, by model and serial, checked by a guard before anything is written.
 

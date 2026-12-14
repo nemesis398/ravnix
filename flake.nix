@@ -131,7 +131,7 @@
                 pkgs.jq
                 pkgs.ripgrep
                 pkgs.shellcheck
-                # flock, for scripts/tests/try-huginn.test.sh and the gate.
+                # flock, for the gate.
                 pkgs.util-linux
               ];
               # The style check that the gate's tests give the gate of their
@@ -302,7 +302,7 @@
         key = "ravnix/nixosModules.hardware-ideapad-pro-5-16ahp9";
         imports = [ ./modules/hardware/ideapad-pro-5-16ahp9 ];
       };
-      # The server's side: herdr's server, iamb, khal and vdirsyncer,
+      # The server's side: herdr's server, khal and vdirsyncer,
       # Podman and the toolchains, a copy of Nextcloud, Claude Code's Remote
       # Control (modules/workbench). It brings nixosModules.common along.
       nixosModules.workbench = {
@@ -323,14 +323,6 @@
       nixosModules.server-vm = {
         key = "ravnix/nixosModules.server-vm";
         imports = [ ./hosts/server/images.nix ];
-      };
-
-      # The server shape as an OCI image: systemd as PID 1, the home on a
-      # volume (hosts/server/oci.nix). It goes beside nixosModules.server, and
-      # a private flake builds config.system.build.ociImage from the two.
-      nixosModules.server-oci = {
-        key = "ravnix/nixosModules.server-oci";
-        imports = [ ./hosts/server/oci.nix ];
       };
 
       packages.${system} =

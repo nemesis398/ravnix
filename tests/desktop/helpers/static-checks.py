@@ -152,7 +152,6 @@ def main():
         expect(re.search(r"^set \$work ghostty$", sway, re.M), label("the main terminal key is not the local terminal by default"))
         expect(re.search(r"^bindsym \$mod\+Return\s+exec \$work$", sway, re.M), label("$mod+Return does not use the seam variable $work"))
         expect(re.search(r"^bindsym \$mod\+Alt\+Return\s+exec \$plain$", sway, re.M), label("$mod+Alt+Return does not use $plain"))
-        expect(re.search(r"^bindsym \$mod\+Shift\+a\s+exec \$ask$", sway, re.M), label("$mod+Shift+a does not run the AI popup"))
         expect(re.search(r"^include /etc/sway/config\.d/\*$", sway, re.M), label("sway/config does not include the NixOS session integration"))
         expect(re.search(r"^include ~/\.config/sway/config\.d/\*\.conf$", sway, re.M), label("sway/config does not include config.d"))
         expect(re.search(r"^exec_always waybar-launch$", sway, re.M), label("sway/config does not start Waybar"))
@@ -344,27 +343,6 @@ def main():
         expect(pairs.get("border") == "13" and pairs.get("prompt") == "13", "tuigreet's frame and prompt are not the accent (index 13)")
         expect(pairs.get("container") == "0", "tuigreet's screen is not Base (index 0)")
 
-    # The address of the Open WebUI reaches sway-ask as Python literals. A value
-    # with quotes and a backslash (the option's type takes them) must stay
-    # inside them: the script parses, the constants are the values, and
-    # nothing calls os.system.
-    inj = args["askInjection"]
-    try:
-        tree = ast.parse(read(inj["script"]))
-    except SyntaxError as e:
-        fail(f"sway-ask does not parse with a quote and a backslash in ask.url: {e}")
-    else:
-        constants = {}
-        for node in tree.body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id in ("BASE_URL", "MODEL", "RBW_ITEM", "WEBAPP_PREFIX"):
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                    constants[node.targets[0].id] = node.value.value
-                else:
-                    fail(f"sway-ask: {node.targets[0].id} is not one plain string literal")
-        expect(constants.get("BASE_URL") == inj["url"], f"sway-ask: BASE_URL is {constants.get('BASE_URL')!r}, not the address {inj['url']!r}")
-        expect(constants.get("WEBAPP_PREFIX") == f"chrome-{inj['host']}__", f"sway-ask: WEBAPP_PREFIX is {constants.get('WEBAPP_PREFIX')!r}")
-        expect(not any(isinstance(n, ast.Attribute) and n.attr == "system" for n in ast.walk(tree)), "sway-ask runs os.system: the address ended its string and added a statement")
-
     # A user who changes the cursor in home-manager gets it in Sway's seat too.
     big = args["bigCursor"]
     expect(
@@ -404,20 +382,6 @@ def main():
     # waybar-launch, the keys run the rest) are in the system profile.
     for command in ("keep-awake", "waybar-launch", "waybar-mode", "ghostty-float", "sway-volume", "sway-wait-sni", "output-wake"):
         expect(command in args["installed"], f"{command} is not installed in the system profile, so not on the session's PATH")
-
-    # Without ravnix.desktop.ask there is no popup, no launcher entry, and the key is free.
-    ask = args["ask"]
-    expect("sway-ask" in ask["entriesOn"], "ravnix.desktop.ask is set and the launcher has no AI Chat entry")
-    expect("sway-ask" not in ask["entriesOff"], "ravnix.desktop.ask is null and the launcher still lists AI Chat")
-    # The command stays: the radial menu of a user may offer a sector for it,
-    # and a sector whose command is not found does nothing without a word. What
-    # is installed then is a stand-in that says why (script-tests.sh runs it).
-    expect("sway-ask" in ask["installedOff"], "ravnix.desktop.ask is null and sway-ask is not installed, so a radial menu sector for it runs a command that is not found")
-    off = read(ask["swayOff"])
-    expect(not re.search(r"^\s*bindsym\s+\$mod\+Shift\+a\b", off, re.M), "ravnix.desktop.ask is null and $mod+Shift+a is still bound")
-    expect("# $mod+Shift+a is free" in off, "ravnix.desktop.ask is null and the config does not say the key is free")
-    expect(not re.search(r"exec\s+\$ask\b", off), "ravnix.desktop.ask is null and something still runs $ask")
-    expect(not re.search(r"@[a-z][A-Za-z0-9.]*@", off), "ravnix.desktop.ask is null and a token is left in the config")
 
     if failures:
         for f in failures:

@@ -5,9 +5,8 @@
 # "colemak-dh" runs kanata on the built-in keyboard and on no other, with
 # laptop-layout.kbd. kanata grabs the raw keyboard and types US keys on its
 # own virtual keyboard, 1:1:laptop-layout, which Sway's config sets up with
-# EurKEY for the umlauts. Only one program can hold the keyboard, so
-# copilot-key-super is masked then, and the Copilot key is kanata's: it holds
-# the Symbols layer and is no second Super any more.
+# EurKEY for the umlauts. The Copilot key is kanata's: it holds the Symbols
+# layer and is no second Super.
 #
 # THE WAY BACK. Whenever kanata is not running, the kernel hands the raw
 # keyboard back, and Sway's block for it types German, as printed:
@@ -49,9 +48,9 @@
 # message to systemd that it is ready comes before it takes the keyboard, so
 # the unit does not wait for it: Type=exec, and no socket is needed.
 #
-# The hardening is copilot-key-super's (keys.nix has the reasons), with two
-# differences: kanata opens /dev/uinput to read and write, and it runs in a user
-# namespace of its own. It has no address family, so it reaches neither the
+# The hardening: no capability, no network, a read-only system, and of the
+# devices only the input nodes and /dev/uinput (kanata opens it to read and
+# write). It runs in a user namespace of its own. It has no address family, so it reaches neither the
 # D-Bus nor the journal's socket, only its own output.
 #
 # WHAT THE JOURNAL GETS. kanata reads every password, so nothing about a key may
@@ -80,8 +79,6 @@ in
 {
   config = lib.mkIf (config.ravnix.laptop.keyboardLayout == "colemak-dh") {
     hardware.uinput.enable = true;
-
-    systemd.services.copilot-key-super.enable = false;
 
     systemd.services.laptop-layout = {
       description = "Colemak-DH on the built-in keyboard (kanata)";
