@@ -11,6 +11,7 @@
 # everyone may read and only root writes:
 #
 #   newest   the time of the newest snapshot, in seconds; 0: there is none
+#            from before now
 #   checked  the time of the last `restic check` without a finding
 #   status   the last run: result= (ok, failed, stopped or busy), finished=,
 #            newest= and message=, one sentence, empty for ok. Only failed is
@@ -64,12 +65,16 @@ let
   #   run NOW ac|battery NEWEST    is a run due? On AC always, on battery
   #                                when the newest snapshot is a day old
   #   check NOW CHECKED            is a check of the data due? Once a week
+  #   newest NOW                   prints the newest of the snapshots on
+  #                                stdin, lines of TIME ID FILES BYTES, with
+  #                                the time in seconds; 0 - 0 0 for none
   #   stale NOW NEWEST DAYS FILE   are there DAYS days of use without a new
   #                                snapshot? It notes today in FILE, which
   #                                holds the days used since NEWEST
   #
   # A time after NOW is a clock that was wrong once; waiting for it could
-  # take years, so it counts as long ago.
+  # take years, so it counts as long ago, and such a snapshot is never the
+  # newest one.
   decide = pkgs.writeShellApplication {
     name = "ravnix-backup-local-decide";
     runtimeInputs = [ pkgs.coreutils ];
@@ -83,8 +88,8 @@ let
         (($1 == 0 || $1 > now || now - $1 >= $2))
       }
       ${put}
-      if ! [[ $# -ge 3 && $2 =~ ^[1-9][0-9]{0,11}$ ]]; then
-        echo "usage: ravnix-backup-local-decide run NOW ac|battery NEWEST | check NOW CHECKED | stale NOW NEWEST DAYS FILE" >&2
+      if ! [[ $# -ge 2 && $2 =~ ^[1-9][0-9]{0,11}$ ]]; then
+        echo "usage: ravnix-backup-local-decide run NOW ac|battery NEWEST | check NOW CHECKED | newest NOW | stale NOW NEWEST DAYS FILE" >&2
         exit 2
       fi
       now=$2
@@ -94,6 +99,19 @@ let
           ;;
         "check 3")
           older "$(seconds "$3")" "$((7 * day))" || exit 1
+          ;;
+        "newest 2")
+          newest=0
+          rest="- 0 0"
+          while read -r stamp others; do
+            if [[ -z $stamp ]]; then continue; fi
+            stamp=$(date -d "$stamp" +%s)
+            if ((stamp <= now && stamp >= newest)); then
+              newest=$stamp
+              rest=$others
+            fi
+          done
+          echo "$newest $rest"
           ;;
         "stale 5")
           newest=$(seconds "$3")
@@ -156,6 +174,7 @@ let
       restic
       pkgs.coreutils
       pkgs.findutils
+      pkgs.gnugrep
       pkgs.jq
       pkgs.util-linux
     ];
@@ -211,7 +230,16 @@ let
         '[.blockdevices[] | select(.partlabel == $p or .label == $l)] | unique_by(.path)[] |
          "\(.path) \(.kname) \(.partlabel == $p and .label == $l and .fstype == "btrfs")"' <<<"$disks")
       case ''${#found[@]} in
-        0) fail "the backup partition $label is not there: no partition of any disk has that label" ;;
+        0)
+          # With the remains of a second file system on a partition, udev and
+          # lsblk say nothing about it, not even its label. The kernel does.
+          for entry in /sys/class/block/*; do
+            if grep -qxF -- "PARTNAME=$label" "$entry/uevent"; then
+              fail "the file system on the backup partition $label, /dev/''${entry##*/}, is not recognized: remains of another file system beside the btrfs can be the cause, and sudo wipefs /dev/''${entry##*/} lists them"
+            fi
+          done
+          fail "the backup partition $label is not there: no partition of any disk has that label"
+          ;;
         1) read -r dev kname both <<<"''${found[0]}" ;;
         *) fail "''${#found[@]} partitions have the label $label or hold a file system labelled ${fsLabel}, so which one is the backup is unclear: ''${found[*]%% *}" ;;
       esac
@@ -243,7 +271,7 @@ let
         rm -rf -- "''${mnt:?}"/{config,data,index,keys,locks,snapshots}
       fi
       if [[ ! -e $mnt/config ]]; then
-        other=$(find "$mnt" -mindepth 1 -maxdepth 1 ! -name .ravnix-init -printf '%f\n' | head -n 1)
+        other=$(find "$mnt" -mindepth 1 -maxdepth 1 ! -name .ravnix-init -printf '%f\n' -quit)
         if [[ -n $other ]]; then
           fail "the backup partition $dev holds something other than a restic repository ($other), so it was not touched"
         fi
@@ -265,15 +293,17 @@ let
       # Removes only the locks of runs that are gone.
       restic unlock || fail "restic could not remove old locks (status $?)"
 
+      # Sets id, files and bytes to the newest snapshot's, and notes its time.
       note_newest() {
-        local times newest=0
-        times=$(restic snapshots --json | jq -r '.[].time') || return 1
-        if [[ -n $times ]]; then
-          newest=$(date -f - +%s <<<"$times" | sort -n | tail -n 1) || return 1
-        fi
+        local list newest
+        list=$(restic snapshots --json | jq -r '.[] |
+          "\(.time) \(.id) \(.summary.total_files_processed // 0) \(.summary.total_bytes_processed // 0)"') || return 1
+        newest=$(ravnix-backup-local-decide newest "$(${clock})" <<<"$list") || return 1
+        read -r newest id files bytes <<<"$newest"
         put "$state/newest" "$newest"
       }
       note_newest || fail "restic could not list the snapshots on $dev"
+      old_id=$id old_files=$files old_bytes=$bytes
 
       # 6. The backup. An empty home is one that is not mounted.
       if [[ -z $(ls -A "$home" 2>/dev/null) ]]; then
@@ -290,13 +320,31 @@ let
       # 3: the snapshot is saved, but some files could not be read.
       if ((saved != 0 && saved != 3)); then
         free=$(df --output=avail -BM "$mnt" | tail -n 1)
-        fail "the backup stopped (restic's status $saved, ''${free// /} free on the partition); the older snapshots are kept"
+        # The data it had written belongs to no snapshot, and on a full
+        # partition every later run would fail for it. Without repacking,
+        # the prune needs next to no room itself.
+        left=""
+        restic prune --max-repack-size 0 ||
+          left=", but what this run had written could not be removed (restic's status $?)"
+        fail "the backup stopped (restic's status $saved, ''${free// /} free on the partition); the older snapshots are kept$left"
       fi
       note_newest || fail "restic could not list the snapshots on $dev"
 
-      # 7. What stays. ravnix.backup.retentionFile is the NAS's.
-      restic forget --prune --keep-last 12 --keep-daily 7 --keep-weekly 4 --keep-monthly 12 ||
-        fail "the snapshot is saved, but the old ones could not be pruned (restic's status $?)"
+      # A home that lost most of its data: the older snapshots may be needed,
+      # so nothing is pruned. The next run compares with this snapshot, so a
+      # deletion that was meant is told once.
+      if [[ $id != "$old_id" ]] && ((files * 2 < old_files || bytes * 2 < old_bytes)); then
+        unread=""
+        if ((saved == 3)); then unread=" (some files could not be read)"; fi
+        fail "the home shrank: the new snapshot has $files files and $(numfmt --to=iec "$bytes") where the one before it has $old_files and $(numfmt --to=iec "$old_bytes")$unread; no old snapshot was pruned this time"
+      fi
+
+      # 7. What stays; after a snapshot with gaps, everything.
+      # ravnix.backup.retentionFile is the NAS's.
+      if ((saved == 0)); then
+        restic forget --prune --keep-last 12 --keep-daily 7 --keep-weekly 4 --keep-monthly 12 ||
+          fail "the snapshot is saved, but the old ones could not be pruned (restic's status $?)"
+      fi
 
       checked=$(cat -- "$state/checked" 2>/dev/null) || checked=0
       rc=0
@@ -311,7 +359,7 @@ let
 
       said=$(umount -- "$mnt" 2>&1) || fail "the backup partition $dev could not be unmounted: ''${said//$'\n'/ }"
       if ((saved == 3)); then
-        fail "the snapshot is saved, but some files could not be read and are not in it; the journal of ravnix-backup-local names them" 3
+        fail "the snapshot is saved, but some files could not be read and are not in it, so no old snapshot was pruned; the journal of ravnix-backup-local names them" 3
       fi
     '';
   };

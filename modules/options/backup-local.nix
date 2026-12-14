@@ -39,7 +39,7 @@ let
           rbw unlock && sudo -v && (
             set -euo pipefail
             f=/var/lib/ravnix/local-backup-password
-            sudo mkdir -p -- "$(dirname -- "$f")"
+            sudo install -d -m 755 /var/lib/ravnix
             trap 'sudo rm -f -- "''${f:?}.new"' EXIT
             rbw get -- "<the item>" | sudo install -m 600 /dev/stdin "$f.new"
             sudo awk 'NF { n++ } END { exit !(NR == 1 && n == 1) }' "$f.new"
@@ -109,6 +109,9 @@ in
       The home's backup to a partition of the laptop's second disk: restic,
       as a system unit that needs neither the vault nor the network. It
       keeps the last 12 snapshots, 7 daily, 4 weekly and 12 monthly ones.
+      A snapshot with less than half of the files or bytes of the one before
+      it, or without files that could not be read, is kept, but its run
+      prunes nothing and counts as failed.
       A failed run is shown on the desktop and posted to the `backups` room
       (ravnix.matrix.rooms). null: none. Set it in the laptop's own module.
     '';

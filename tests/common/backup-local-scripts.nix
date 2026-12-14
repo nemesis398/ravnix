@@ -1,8 +1,9 @@
 # The local backup (modules/common/backup-local.nix) without a VM:
 #
 #   - ravnix-backup-local-decide with a fixed clock: whether a run and a check
-#     are due, and the days of use without a new snapshot, with a laptop that
-#     was off, a clock that was wrong and an empty state file;
+#     are due, which snapshot is the newest, and the days of use without a
+#     new one, with a laptop that was off, a clock that was wrong and an empty
+#     state file;
 #   - ravnix-backup-local-record: what becomes of each way a run can end;
 #   - ravnix-backup-local-watch with a clock and stand-ins for notify-send and
 #     ravnix-notify: a failure is told once, at once on the desktop, and in
@@ -19,8 +20,9 @@
   ...
 }:
 let
-  # The sandbox's build directory (sandbox-build-dir).
-  build = "/build";
+  # The build directory, for the shell to expand: a builder without a sandbox
+  # has another one than /build.
+  build = "$NIX_BUILD_TOP";
   base = {
     partitionLabel = "disk-second-backup";
   };
@@ -32,7 +34,7 @@ let
     };
     home = "/home/me";
     host = "huginn";
-    clock = "cat ${build}/clock";
+    clock = "cat \"${build}/clock\"";
     notifySend = "${pkgs.writeShellScript "notify-send" ''
       [ ! -e ${build}/no-desktop ] || exit 1
       printf '%s\n' "$*" >>${build}/desktop
@@ -144,6 +146,18 @@ pkgs.runCommand "common-backup-local-scripts"
     want 0 check "$now" $((now - 7 * day))
     want 0 check "$now" ""
     want 0 check "$now" $((now + hour))
+
+    # The newest snapshot: one from this second counts, a later one does not.
+    newest() {
+      local found
+      found=$(ravnix-backup-local-decide newest "$now") || die "decide newest: $?"
+      [ "$found" = "$1" ] || die "the newest snapshot: $found, not $1"
+    }
+    printf '%s\n' "2026-03-10T13:00:00.123456789+01:00 b 20 200" "2026-03-10T09:00:00Z a 10 100" \
+      "2026-03-10T12:00:01Z c 30 300" "2027-03-10T12:00:00Z d 40 400" | newest "$now b 20 200"
+    printf '%s\n' "2027-03-10T12:00:00Z d 40 400" | newest "0 - 0 0"
+    echo | newest "0 - 0 0"
+    if echo "garbage a 1 1" | ravnix-backup-local-decide newest "$now"; then die "a time that is none was taken"; fi
 
     # The days of use. The snapshot is from the 10th, 12:00.
     want 1 stale "$now" "$now" 2 days

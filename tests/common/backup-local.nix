@@ -4,9 +4,9 @@
 # room's programs are stand-ins that log what reaches them.
 #
 #   - an absent partition, a missing or readable password file, an empty home,
-#     a partition that holds something else, a clone on USB alone and a clone
-#     beside the real one are each refused with one sentence, and neither disk
-#     is written;
+#     a partition that holds something else (many names too) or remains of
+#     another file system, a clone on USB alone and a clone beside the real
+#     one are each refused with one sentence, and neither disk is written;
 #   - the first run creates the repository, also after an init that was cut
 #     short. While it runs, the host has nothing mounted, and the login user
 #     reads neither the repository nor the password, its cache or its
@@ -16,7 +16,11 @@
 #   - a killed run leaves nothing mounted, and the next one works;
 #   - what is left out is not in the snapshot, ~/Git and ~/Nextcloud are;
 #   - old snapshots are pruned, the last 12 stay;
-#   - a full partition fails the run and keeps the old snapshots;
+#   - a full partition fails the run and keeps the old snapshots, and the
+#     next run has the room again that the failed one took;
+#   - a home that lost more than half of its files or bytes fails one run,
+#     which like one that could not read every file prunes nothing;
+#   - a snapshot from a clock that ran ahead is not the newest one;
 #   - on battery nothing runs until the newest snapshot is a day old, and a
 #     week later the repository is checked again;
 #   - a failed run reaches the desktop at once and the room when the vault is
@@ -168,13 +172,19 @@ pkgs.testers.runNixOSTest {
         found = status()
         assert found["result"] == "ok" and found["message"] == "", found
 
+    # By the unit's name: for a run that ends at once, journald is too late to
+    # learn the invocation's ID.
+    def journal():
+        return machine.succeed(f"journalctl --sync; journalctl _SYSTEMD_UNIT={UNIT}.service -o cat --no-pager")
+
     # The run fails, and what it says is one sentence, in the journal too.
     def fails(says):
+        before = journal()
         assert start() != 0, f"the run did not fail: {says}"
         found = status()
         assert found["result"] == "failed" and says in found["message"], found
-        log = machine.succeed(f"journalctl --sync; journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID {UNIT}) -o cat --no-pager")
-        assert log.count(found["message"]) == 1, log
+        log = journal()
+        assert log.count(found["message"]) == before.count(found["message"]) + 1, log
 
     # Reads the repository as root, past the unit.
     def inspect(command):
@@ -201,12 +211,16 @@ pkgs.testers.runNixOSTest {
         " && echo source > Git/repo/results.go && echo module > Git/repo/node_modules/m"
         " && echo note > Nextcloud/note && echo cached > .cache/c && echo private > private && chmod 200 private"
         " && echo game > .local/share/Steam/steamapps/game && echo image > .local/share/containers/image"
+        " && head -c 1M /dev/urandom > bulk"
         " && echo 'Signature: 8a477f597d28d172789f06886806bc55' > tagged/CACHEDIR.TAG && echo t > tagged/t"
     ))
 
     with subtest("the password file, as the option's description writes it"):
         fails(f"the local backup's password file {PASSWORD} is not there")
-        machine.succeed("bash /etc/setup-password")
+        # The state of the user's units lies beside it, so the directory is
+        # for everyone to read, whatever the umask.
+        machine.succeed("umask 077; bash /etc/setup-password")
+        assert machine.succeed("stat -c '%u %a' /var/lib/ravnix") == "0 755\n"
         assert machine.succeed(f"stat -c '%u %a' {PASSWORD}; cat {PASSWORD}") == "0 600\nlocal-secret\n"
         machine.succeed(f"chmod 644 {PASSWORD}")
         fails("not root's with mode 600")
@@ -231,7 +245,6 @@ pkgs.testers.runNixOSTest {
         before = writes(SECOND)
         fails("is not the backup partition")
         assert writes(SECOND) == before
-        # With a rest of the ext4 beside the btrfs, libblkid names neither.
         machine.succeed(f"wipefs -q -a {PART}", f"mkfs.btrfs -q -f -L other {PART}", "udevadm settle")
         fails("is not the backup partition")
         machine.succeed(
@@ -240,6 +253,27 @@ pkgs.testers.runNixOSTest {
         )
         fails("holds something other than a restic repository")
         assert machine.succeed(f"mount {PART} /srv/look && ls -A /srv/look && cat /srv/look/file; umount /srv/look") == "file\nmine\n"
+
+    with subtest("many names on it are refused with the same sentence"):
+        machine.succeed(
+            f"mkfs.btrfs -q -f -L ravnix-backup {PART}", "udevadm settle",
+            f"mount {PART} /srv/look && (cd /srv/look && seq -f 'a-name-of-some-length-that-fills-a-pipe-%g' 5000 | xargs touch) && umount /srv/look",
+        )
+        fails("holds something other than a restic repository")
+
+    with subtest("remains of another file system are named as what may hide the btrfs"):
+        # The superblock of an ext4 in front of the btrfs's: libblkid names
+        # neither.
+        machine.succeed(
+            f"wipefs -q -a {PART}", f"mkfs.ext4 -q {PART}", f"dd if={PART} of=/tmp/rest bs=4k count=1 status=none",
+            f"mkfs.btrfs -q -f -L ravnix-backup {PART}", f"dd if=/tmp/rest of={PART} conv=notrunc,fsync status=none",
+            f"udevadm trigger --settle $(readlink -f {PART})",
+        )
+        assert machine.succeed(f"lsblk -dnro FSTYPE,LABEL {PART}").strip() == ""
+        before = writes(SECOND)
+        fails("remains of another file system")
+        assert writes(SECOND) == before
+        machine.succeed(f"wipefs -q -a {PART}")
 
     with subtest("while the first run goes on, the user sees nothing, and killing it leaves nothing"):
         # As an init leaves it that was cut short.
@@ -331,8 +365,36 @@ pkgs.testers.runNixOSTest {
         fails("the backup stopped")
         assert snapshots() == kept
         inspect("check")
-        machine.succeed(f"rm {HOME}/big")
+
+    with subtest("the run after it has room again for new data"):
+        machine.succeed(f"rm {HOME}/big; head -c 40M /dev/urandom > {HOME}/new")
         works()
+
+    # The run saves a snapshot, fails and prunes nothing; the next one is good
+    # and prunes again.
+    def fails_once(says, between="true"):
+        kept = snapshots()
+        fails(says)
+        now = snapshots()
+        assert now[:-1] == kept and len(now) == len(kept) + 1, (kept, now)
+        machine.succeed(between)
+        works()
+        assert len(snapshots()) < len(now) + 1
+
+    with subtest("a home with less than half of its files alarms once"):
+        machine.succeed(f"mkdir {HOME}/many && touch {HOME}/many/{{1..60}}")
+        works()
+        machine.succeed(f"rm -r {HOME}/many")
+        fails_once("the home shrank")
+
+    with subtest("a home with less than half of its bytes alarms once"):
+        machine.succeed(f"rm {HOME}/new")
+        fails_once("the home shrank")
+
+    with subtest("a run that could not read every file prunes nothing"):
+        # restic may not read the environment of another process.
+        machine.succeed(f"touch {HOME}/unreadable && mount --bind /proc/1/environ {HOME}/unreadable")
+        fails_once("some files could not be read", between=f"umount {HOME}/unreadable")
 
     with subtest("a clone on USB is refused, beside the disk and alone"):
         partition(USB)
@@ -368,5 +430,13 @@ pkgs.testers.runNixOSTest {
         machine.succeed("date -s '+8 days'")
         works()
         assert machine.succeed(f"cat {STATE}/checked") != checked
+
+    with subtest("a snapshot from a clock that ran ahead is not the newest"):
+        machine.succeed("date -s '+30 days'")
+        works()
+        machine.succeed("date -s '-30 days'")
+        works()
+        ahead = int(status()["newest"]) - int(machine.succeed("date +%s"))
+        assert -600 < ahead <= 0, ahead
   '';
 }
