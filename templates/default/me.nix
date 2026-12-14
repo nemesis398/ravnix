@@ -589,6 +589,9 @@
       passwordItem = "Nextcloud - app password (server)";
       # The calendar khal puts a new event in, by its name on the server.
       defaultCalendar = "personal";
+      # More calendars of the account that Thunderbird shows and never writes
+      # to, by their names on the server.
+      shownCalendars = [ ];
       # Calendars published as a file, which you only read: a name of your
       # choice and the address of the feed.
       feeds.class = {

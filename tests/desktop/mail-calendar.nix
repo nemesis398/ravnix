@@ -13,6 +13,8 @@
 #     for it (colors, the cache, the password's entry belongs to the address);
 #   - the calendars a profile has already are not touched: the preferences
 #     name no other calendar, and nothing is deleted;
+#   - a name in shownCalendars is one more calendar of the same account, which
+#     Thunderbird may only read, in a color of the palette that is not warm;
 #   - no calendar option, no calendar in Thunderbird; no mail account, no
 #     Thunderbird and so no calendar there;
 #   - a click on the clock runs `thunderbird -calendar`, which a running
@@ -87,6 +89,17 @@ let
       }
     ))
   ];
+  shown = laptop [
+    (withCalendar (
+      base
+      // {
+        shownCalendars = [
+          "plane-life"
+          "birthdays"
+        ];
+      }
+    ))
+  ];
   noCalendar = laptop [ (withCalendar null) ];
   noMail = laptop [ (withMail { }) ];
 
@@ -137,6 +150,28 @@ let
         order = prefs."calendar.list.sortOrder" or null;
       };
 
+  # Every calendar of the preferences, by the name Thunderbird shows.
+  byName =
+    c:
+    let
+      prefs = prefsOf c;
+    in
+    lib.listToAttrs (
+      map (
+        id:
+        let
+          get = key: prefs."calendar.registry.${id}.${key}" or null;
+        in
+        lib.nameValuePair (get "name") {
+          uri = get "uri";
+          username = get "username";
+          main = get "calendar-main-default";
+          readOnly = get "readOnly";
+          color = get "color";
+        }
+      ) (registry prefs)
+    );
+
   # The command of the click on the clock, from the line of modules.jsonc.
   click =
     c:
@@ -153,6 +188,14 @@ let
   check = cond: msg: lib.optional (!cond) msg;
 
   root = "https://cloud.example.org/remote.php/dav/";
+  cool = with (hm one).ravnix.theme.palette; [
+    teal
+    sky
+    sapphire
+    blue
+    lavender
+    pink
+  ];
   want = {
     type = "caldav";
     uri = "${root}calendars/alice/personal/";
@@ -186,6 +229,30 @@ let
       "${root}calendars/bob/work/"
     ++ expect "the calendar's login for another user" (calendarOf renamed).username "bob"
     ++ expect "the id of the calendar, whatever its address" (calendarOf renamed).id (calendarOf one).id
+    ++ expect "the calendars with two more shown" (lib.attrNames (byName shown)) [
+      "birthdays"
+      "nextcloud"
+      "plane-life"
+    ]
+    ++ lib.concatMap (
+      name:
+      let
+        found = (byName shown).${name} or { };
+      in
+      expect "the shown calendar ${name}" (removeAttrs found [ "color" ]) {
+        uri = "${root}calendars/alice/${name}/";
+        username = "alice";
+        main = null;
+        readOnly = true;
+      }
+      ++ check (lib.elem (found.color or null) cool) "${name} has the color ${
+        builtins.toJSON (found.color or null)
+      }, which is no cool color of the palette"
+    ) [ "plane-life" "birthdays" ]
+    ++ check (
+      (byName shown).birthdays.color or 1 != (byName shown).plane-life.color or 2
+    ) "two shown calendars have one color"
+    ++ expect "the first calendar beside two more" (byName shown).nextcloud (byName one).nextcloud
     # Nothing declared, nothing written: the calendars Thunderbird has stay.
     ++ expect "the calendars of a laptop without ravnix.calendar" (registry (prefsOf noCalendar)) [ ]
     ++ check (
