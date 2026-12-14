@@ -36,24 +36,14 @@
 let
   inherit (config.ravnix.laptop) diskModel diskSerial;
 
-  # udev's link for an NVMe disk: nvme-<model>_<serial>, where each run of
-  # white space is one "_" and every character but letters, digits and
-  # #+-.:=@_ is "_" too (udev's string_escape=replace, for ASCII). It names
-  # the disk by the model and the serial the private flake gives, never by a
-  # kernel name. Only disko's own scripts in the system
+  # udev's link for that disk. Only disko's own scripts in the system
   # (config.system.build.diskoScript and its kin) read it; the install runs
   # disko on the path the disk guard prints, which is this one
   # (tests/laptop/disko.nix checks that on a VM's NVMe disks).
-  udevName =
-    s:
-    lib.concatMapStrings (c: if builtins.match "[0-9A-Za-z#+.:=@_-]" c != null then c else "_") (
-      lib.stringToCharacters (
-        lib.concatStringsSep "_" (
-          lib.filter (w: builtins.isString w && w != "") (builtins.split "[[:space:]]+" s)
-        )
-      )
-    );
-  byId = "/dev/disk/by-id/nvme-${udevName diskModel}_${udevName diskSerial}";
+  byId = import ../../lib/nvme-by-id.nix { inherit lib; } {
+    model = diskModel;
+    serial = diskSerial;
+  };
 in
 {
   # The shape is a module a function returns, so without this its
@@ -65,6 +55,8 @@ in
     inputs.disko.nixosModules.disko
     self.nixosModules.common
     ./hide-other-disks.nix
+    # ravnix-second-disk, the command that erases the second disk.
+    (import ./second-disk-command.nix { inherit inputs; })
     ./zram.nix
     ./atuin-root.nix
     # The Claude Code update, whose laptop end follows the lock the server

@@ -31,6 +31,7 @@ in
     ./services.nix
     ./nix.nix
     ./laptop.nix
+    ./second-disk.nix
     ./link.nix
     ./peripherals.nix
     ./nas.nix
@@ -46,6 +47,7 @@ in
     ./backdrop.nix
     ./radial.nix
     ./backup.nix
+    ./backup-local.nix
     ./monitoring.nix
     ./dictionary.nix
     ./editor.nix

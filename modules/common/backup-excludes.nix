@@ -1,6 +1,6 @@
 # The exclude patterns of the host's backup (./backup.nix), made from
-# ravnix.backup.nas's paths, exclude and keep. Not a module: backup.nix and
-# its test call it as
+# ravnix.backup.nas's paths, exclude and keep, and of the local one
+# (./backup-local.nix). Not a module: both and their tests call it as
 #
 #   import ./backup-excludes.nix { inherit lib; } { home; paths; exclude; keep; always; }
 #   => { patterns = [ "--exclude" values, in order ]; problems = [ messages ]; }
@@ -30,6 +30,8 @@
   # Left out whatever keep says, such as ~/.cache; a kept path inside one
   # is refused.
   always ? [ ],
+  # The option the messages name.
+  option ? "ravnix.backup.nas",
 }:
 let
   expand =
@@ -128,14 +130,14 @@ in
   problems =
     map (
       k:
-      "ravnix.backup.nas.keep has ${k}, which is inside no plain path of exclude (one without *, ? or [): it is backed up anyway, or a wildcard leaves it out; drop it, or exclude its parent by name"
+      "${option}.keep has ${k}, which is inside no plain path of exclude (one without *, ? or [): it is backed up anyway, or a wildcard leaves it out; drop it, or exclude its parent by name"
     ) stray
     ++ map (
-      k: "ravnix.backup.nas.keep has ${k}, which is inside no entry of paths: nothing backs it up. Drop it, or add a path above it"
+      k: "${option}.keep has ${k}, which is inside no entry of paths: nothing backs it up. Drop it, or add a path above it"
     ) outside
     ++ map (
       k:
-      "ravnix.backup.nas.keep has ${k}, which is inside ${(lib.head (sealed k)).path}, which is left out always: drop it"
+      "${option}.keep has ${k}, which is inside ${(lib.head (sealed k)).path}, which is left out always: drop it"
     ) (lib.filter (k: sealed k != [ ]) kept)
     ++ lib.concatMap (
       p:
@@ -143,6 +145,6 @@ in
         p' = expand p;
       in
       lib.optional (buried p' != [ ] && !isKept p')
-        "ravnix.backup.nas.paths has ${p'}, which exclude leaves out (${lib.head (buried p')}): restic would record the bare directory and nothing in it. Put it in keep instead."
+        "${option}.paths has ${p'}, which exclude leaves out (${lib.head (buried p')}): restic would record the bare directory and nothing in it. Put it in keep instead."
     ) paths;
 }

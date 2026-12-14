@@ -35,14 +35,7 @@ let
     inherit (cfg) paths exclude keep;
     always = [ "~/.cache" ];
   };
-  expand =
-    p:
-    if p == "~" then
-      home
-    else if lib.hasPrefix "~/" p then
-      home + lib.removePrefix "~" p
-    else
-      p;
+  parts = import ./backup-parts.nix { inherit lib pkgs; };
 
   fromFile = cfg.secrets == "file";
   sed = lib.getExe pkgs.gnused;
@@ -114,9 +107,13 @@ in
       export RESTIC_REPOSITORY=${lib.escapeShellArg cfg.repository}
       export RESTIC_PASSWORD_COMMAND=${password}
       RESTIC_REST_USERNAME=${lib.escapeShellArg cfg.host} RESTIC_REST_PASSWORD=$login \
-        restic backup --host ${lib.escapeShellArg cfg.host} --exclude-caches \
-          ${lib.escapeShellArgs (map (p: "--exclude=${p}") excludes.patterns)} \
-          -- ${lib.escapeShellArgs (map expand cfg.paths)}
+        ${
+          parts.resticBackup {
+            inherit home;
+            inherit (cfg) host paths;
+            inherit (excludes) patterns;
+          }
+        }
     '';
   };
 }

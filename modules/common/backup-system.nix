@@ -45,22 +45,9 @@ let
     home = config.users.users.${user}.home;
   };
 
-  # ravnix-backup-check FILE: refuses, with one line, a file that is not
-  # root's or not mode 600. Run as root before the backup.
-  check = pkgs.writeShellApplication {
-    name = "ravnix-backup-check";
-    runtimeInputs = [ pkgs.coreutils ];
-    text = ''
-      file=$1
-      if ! found=$(stat -c '%u %a' -- "$file" 2>/dev/null); then
-        echo "the backup's secrets file $file cannot be read by stat" >&2
-        exit 1
-      fi
-      if [ "$found" != "0 600" ]; then
-        echo "the backup's secrets file $file is owner and mode $found, not root's with mode 600: install it again, as ravnix.backup.nas.secretsFile says" >&2
-        exit 1
-      fi
-    '';
+  check = (import ./backup-parts.nix { inherit lib pkgs; }).fileCheck {
+    what = "the backup's secrets file";
+    option = "ravnix.backup.nas.secretsFile";
   };
 in
 {

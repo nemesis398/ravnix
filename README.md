@@ -125,6 +125,7 @@ of those connections needs a touch from someone sitting there.
 | Tool | What it does |
 | --- | --- |
 | [`ravnix-disk-guard`](tools/ravnix-disk-guard) | Picks the one disk an installer may write, by model and serial, and refuses when there is not exactly one |
+| [`ravnix-second-disk`](tools/ravnix-second-disk) | Erases the laptop's second disk and partitions it for the rescue system and the local backup, after asking, and refuses every other disk |
 | [`ravnix-link`](tools/ravnix-link) | Carries what the server wants from the desktop to the laptop, queued while it is away |
 | [`ravnix-notify`](tools/ravnix-notify) | Posts a message to the Matrix room of a topic, so it reaches your phone with the lid closed |
 | [`ravnix-keyring-unlock`](tools/ravnix-keyring-unlock) | Opens the login keyring after a YubiKey tap at the greeter, with its password kept as a machine-bound systemd credential |
