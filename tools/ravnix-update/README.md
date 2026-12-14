@@ -34,7 +34,10 @@ terminal on standard input a run exits 64 before anything runs.
 6. Pin: the private flake is locked on the merged ravnix and pushed.
 7. Ask and apply: `Update the systems now? [y/N]`, then each apply command,
    each after a `Next:` line that waits for Enter and says what the command
-   asks for.
+   asks for. Before the question it says when the rescue system on the second
+   disk is older than 90 days, which `update-rescue` renews. It reads the time
+   of the installation from `/var/lib/ravnix/rescue-installed` (`rescueStamp`
+   in the config), and says nothing on a host without that file.
 
 ## What it shows
 

@@ -1,8 +1,9 @@
 # ravnix-second-disk on a laptop that sets ravnix.laptop.secondDisk: the tool
 # (tools/ravnix-second-disk/README.md) with the disk, huginn's serial and the
-# program that writes ./second-disk.nix built in, so that
+# programs that write ./second-disk.nix and the rescue system built in, so that
 #
 #   sudo ravnix-second-disk format [--dry-run]
+#   sudo ravnix-second-disk install-rescue SYSTEM
 #
 # is all there is to type, and nothing typed can name another disk. Only the
 # command comes from the layout: no file system, LUKS device or swap.
@@ -16,78 +17,60 @@
 let
   inherit (config.ravnix.laptop) secondDisk diskSerial;
 
-  device = import ../../lib/nvme-by-id.nix { inherit lib; } {
+  disk = import ../../lib/write-disk.nix { inherit inputs pkgs lib; } {
+    layout = import ./second-disk.nix;
     inherit (secondDisk) model serial;
+    systemSerial = diskSerial;
   };
-  layout = import ./second-disk.nix { inherit device; };
-  inherit (layout.disko.devices.disk.second.content) partitions;
-  mapping = partitions.rescue.content.name;
+  partition = name: lib.findFirst (p: p.name == name) null disk.partitions;
+  mount =
+    p: content: device:
+    "mount -t ${content.format or content.type} -o ${lib.concatStringsSep "," content.mountOptions} ${device} \"$root\"${p}";
+  esp = partition "ESP";
+  rescue = partition "rescue";
 
-  # For the writing, each partition is the disk's own, by its by-id link, and
-  # not whatever disk-second-* points at: a second disk with the same labels,
-  # a clone on USB for instance, would win that link half of the time. And
-  # disko keeps a file system or a LUKS header it finds in a new partition, so
-  # one left over from an older table, which wiping the disk's current
-  # partitions misses, is wiped first. Only for the writing: a layout that
-  # wipes is nothing a host should import.
-  writing = lib.recursiveUpdate layout {
-    disko.devices.disk.second.content.partitions = lib.mapAttrs (
-      _: p:
-      let
-        partition = "${device}-part${toString p.priority}";
-      in
-      {
-        device = partition;
-        content.preCreateHook = ''
-          wipefs --all --force "${partition}"
-        '';
-      }
-    ) partitions;
-  };
-  disko = import inputs.disko { inherit lib; };
-
-  # Not disko's own destroy step: it removes every LVM group and ZFS pool it
-  # finds a member of on the disk, by the name of the group or pool, and so
-  # writes to other disks too where one spans them or shares its name. Nothing
-  # on this disk is open, the tool has made sure of that, so its partition
-  # table is all that has to go; disko then writes a new one.
-  #
-  # disko leaves the new LUKS volume open; it is closed again, also when the
-  # formatting stops half-way. The tool has made sure that no mapping of that
-  # name was there before.
-  format = pkgs.writeShellScript "ravnix-second-disk-format" ''
+  # Puts the system $1 onto the rescue partition. It runs in a mount namespace
+  # of its own, so no other process sees the rescue system mounted. The mount
+  # point is not for root alone, because nixos-install refuses one that other
+  # users cannot enter.
+  install = pkgs.writeShellScript "ravnix-install-rescue" ''
     set -eu
     export PATH=${
       lib.makeBinPath [
         pkgs.bash
         pkgs.coreutils
+        pkgs.util-linux
+        pkgs.cryptsetup
+        pkgs.nixos-install
+        config.nix.package
       ]
     }
-    trap 'if [ -e /dev/mapper/${mapping} ]; then ${lib.getExe pkgs.cryptsetup} close ${mapping}; fi' EXIT
-    ${lib.getExe' pkgs.util-linux "wipefs"} --all --force "${device}"
-    ${disko._cliFormat writing pkgs}/bin/disko-format
+    export HOME=/root
+    umask 022
+    if [ "$1" != --alone ]; then
+      exec unshare --mount --propagation private -- "$0" --alone "$1"
+    fi
+    root=/run/ravnix-rescue-install
+    close() {
+      if mountpoint -q "$root"; then umount -R "$root"; fi
+      if [ -e /dev/mapper/${disk.mapping} ]; then cryptsetup close ${disk.mapping}; fi
+    }
+    trap close EXIT
+    cryptsetup open "${rescue.device}" ${disk.mapping}
+    mkdir -p "$root"
+    ${mount "" rescue.content.content.content "/dev/mapper/${disk.mapping}"}
+    mkdir -p "$root${esp.content.content.mountpoint}"
+    ${mount esp.content.content.mountpoint esp.content.content "\"${esp.device}\""}
+    nixos-install --root "$root" --system "$2" --no-root-password --no-channel-copy
+    sync
+    close
+    trap - EXIT
   '';
 
-  arguments = [
-    "--model"
-    secondDisk.model
-    "--serial"
-    secondDisk.serial
-    "--system-serial"
-    diskSerial
-    "--device"
-    device
-    "--mapping"
-    mapping
-    "--guard"
-    (lib.getExe pkgs.ravnix.ravnix-disk-guard)
-    "--format-program"
-    "${format}"
-  ]
-  ++ lib.concatMap (p: [
-    "--partition"
-    "disk-second-${p.name}=${p.size}"
-  ]) (lib.sortOn (p: p.priority) (lib.mapAttrsToList (name: p: p // { inherit name; }) partitions));
+  arguments = disk.arguments ++ [
+    "--install-program"
+    "${install}"
+  ];
 in
 {
   config = lib.mkIf (secondDisk != null) {

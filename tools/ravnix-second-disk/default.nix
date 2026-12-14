@@ -36,6 +36,8 @@ buildOdinTool {
     "disk-second-rescue=40G"
     "--partition"
     "disk-second-backup=300G"
+    "--install-program"
+    "/bin/install"
     "format"
     "--dry-run"
     "--help"

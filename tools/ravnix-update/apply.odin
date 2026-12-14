@@ -207,6 +207,9 @@ ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
 	if summary != "" {
 		say(r, summary)
 	}
+	if note := rescue_note(r.cfg.rescue_stamp, hnow(r.hooks)); note != "" {
+		say(r, note)
+	}
 	if !ask_yes(r, "Update the systems now? [y/N] ", "the update is ready, answer whether to switch the systems now") {
 		say(r, "ravnix-update: the systems stay as they are\n")
 		return EXIT_OK

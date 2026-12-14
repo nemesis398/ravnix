@@ -325,6 +325,15 @@
         imports = [ ./hosts/server/images.nix ];
       };
 
+      # The rescue system on the laptop's second disk: a host of its own, which
+      # opens huginn's disk, restores from the backups and reinstalls huginn
+      # (hosts/rescue/default.nix). It brings nixosModules.options along and
+      # nothing else of ravnix.
+      nixosModules.rescue = {
+        key = "ravnix/nixosModules.rescue";
+        imports = [ (import ./hosts/rescue { inherit self inputs; }) ];
+      };
+
       packages.${system} =
         # A tool named claude-code is an error of lib/ravnix-packages.nix, which
         # packagesOf runs through.

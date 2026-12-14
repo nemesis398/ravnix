@@ -7,9 +7,11 @@ package ravnix_second_disk_tests
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
 import "core:testing"
+import "core:time"
 import tool ".."
 
 FAKE :: #directory + "/testdata/fake-program"
@@ -26,6 +28,11 @@ Case :: struct {
 	// Replaces the value of one option; "" as the value drops the option.
 	set_name, set_value:       string,
 	extra:                     []string,
+	// install-rescue instead of format, with a system whose RESCUE_DISK holds
+	// this; "-" makes one without the file.
+	rescue_disk:               string,
+	// What the partitions' labels are, the shell's commands for the path $3.
+	labels, installer:         string,
 	// Runs in the scratch directory before the command does.
 	prepare:                   proc(t: ^testing.T, dir: string),
 }
@@ -36,12 +43,15 @@ Ran :: struct {
 	// Whether the program that writes was run, and how often the guard was.
 	wrote:    bool,
 	guarded:  int,
+	// What the installer was given, and the stamp.
+	installed, stamp: string,
 }
 
 free_disk :: proc(device: string) -> tool.Claim {return .Free}
 held_disk :: proc(device: string) -> tool.Claim {return .Held}
 no_disk :: proc(device: string) -> tool.Claim {return .Unreadable}
 
+LABELS :: "case $3 in */nvme-Example_SSD_2TB_EXAMPLE1SERIAL-part1) echo disk-second-ESP ;; *-part2) echo disk-second-rescue ;; esac"
 GUARD_OK :: "echo " + DEVICE + "; echo 'guard: found' >&2"
 
 run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
@@ -56,8 +66,9 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 	writer := c.writer if c.writer != "" else ":"
 	scripts := [?][2]string {
 		{"guard", fmt.aprintf("echo \"$*\" >> '%s/guard.log'\n%s\n", dir, guard)},
-		{"lsblk", fmt.aprintf("case \"$1\" in -bdno) %s ;; *) echo \"TABLE $2\"; echo \"of $3\" ;; esac\n", size)},
+		{"lsblk", fmt.aprintf("case \"$1\" in -bdno) %s ;; -dno) %s ;; *) echo \"TABLE $2\"; echo \"of $3\" ;; esac\n", size, c.labels if c.labels != "" else LABELS)},
 		{"writer", fmt.aprintf("echo \"$# ${{IN_DISKO_TEST-unset}}\" > '%s/writer.log'\n%s\n", dir, writer)},
+		{"installer", fmt.aprintf("echo \"$*\" > '%s/installer.log'\n%s\n", dir, c.installer if c.installer != "" else ":")},
 	}
 	for s in scripts {
 		testing.expect_value(t, os.symlink(FAKE, at(dir, s[0])), nil)
@@ -79,6 +90,7 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		{"--format-program", at(dir, "writer")},
 		{"--partition", "disk-second-ESP=1G"},
 		{"--partition", "disk-second-rescue=40G"},
+		{"--install-program", at(dir, "installer")},
 	}
 	args := make([dynamic]string)
 	for o in options {
@@ -91,7 +103,15 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		}
 		append(&args, o[0], value)
 	}
-	if c.extra != nil {
+	if c.rescue_disk != "" {
+		etc := at(dir, "system/etc/ravnix")
+		testing.expect_value(t, os.make_directory_all(etc), nil)
+		if c.rescue_disk != "-" {
+			testing.expect_value(t, os.write_entire_file(at(etc, "rescue-disk"), c.rescue_disk), nil)
+		}
+		append(&args, "install-rescue", at(dir, "system"))
+		append(&args, ..c.extra)
+	} else if c.extra != nil {
 		append(&args, ..c.extra)
 	} else {
 		append(&args, "format")
@@ -105,6 +125,7 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		{
 			uid = c.uid,
 			lock = at(dir, "lock"),
+			stamp = at(dir, "state/ravnix/stamp"),
 			lsblk = at(dir, "lsblk"),
 			mapper = at(dir, "mapper"),
 			claim = c.claim if c.claim != nil else free_disk,
@@ -121,6 +142,12 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		return string(data)
 	}
 	r.out, r.err = read(at(dir, "stdout")), read(at(dir, "stderr"))
+	r.installed, _ = strings.replace_all(read(at(dir, "installer.log")), dir, "DIR")
+	r.stamp = read(at(dir, "state/ravnix/stamp"))
+	if r.stamp != "" {
+		info, _ := os.stat(at(dir, "state/ravnix/stamp"), context.allocator)
+		testing.expect_value(t, info.mode, os.perm(0o644))
+	}
 	r.wrote = os.exists(at(dir, "writer.log"))
 	if r.wrote {
 		testing.expect_value(t, read(at(dir, "writer.log")), "0 unset\n")
@@ -136,7 +163,7 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 expect_refusal :: proc(t: ^testing.T, c: Case, code: int, says: string, loc := #caller_location) {
 	r := run_case(t, c)
 	testing.expect_value(t, r.code, code, loc)
-	testing.expectf(t, !r.wrote, "it wrote", loc = loc)
+	testing.expectf(t, !r.wrote && r.installed == "" && r.stamp == "", "it wrote", loc = loc)
 	testing.expectf(t, strings.contains(r.err, says), "stderr lacks %q: %s", says, r.err, loc = loc)
 	if code != 3 {
 		testing.expectf(t, strings.has_suffix(r.err, ". Nothing was written.\n"), "stderr: %s", r.err, loc = loc)
@@ -306,16 +333,18 @@ bad_usage :: proc(t: ^testing.T) {
 			{"format", "--device", "/dev/nvme1n1"},
 			{"format", "--system-serial", "X"},
 			{"format", "--model"},
-			{"format", "--partition", "x"},
-			{"format", "--partition", "x="},
-			{"format", "--partition", "x=G"},
-			{"format", "--partition", "x=0G"},
-			{"format", "--partition", "x=12"},
-			{"format", "--partition", "x=-1G"},
-			{"format", "--partition", "=1G"},
-			{"format", "--partition", "x=99999999999999999999G"},
 		}) {
 		expect_refusal(t, {input = "RIAL\n", extra = extra}, 3, "ravnix-second-disk: ")
+	}
+	for extra in ([][]string {
+			{"format", "--partition", "x=1G"},
+			{"--partition", "x=1G", "format"},
+			{"--partition", "x=100%", "format"},
+		}) {
+		expect_refusal(t, {input = "RIAL\n", extra = extra}, 3, "--partition is built into the command")
+	}
+	for partition in ([]string{"x", "x=G", "x=0G", "x=12", "x=-1G", "=1G", "x=99999999999999999999G", "x="}) {
+		expect_refusal(t, {input = "RIAL\n", set_name = "--partition", set_value = partition}, 3, "LABEL=SIZE")
 	}
 	for name in ([]string{"--model", "--serial", "--system-serial", "--device", "--mapping", "--guard", "--format-program", "--partition"}) {
 		expect_refusal(t, {input = "RIAL\n", set_name = name}, 3, "is missing")
@@ -326,6 +355,93 @@ bad_usage :: proc(t: ^testing.T) {
 	expect_refusal(t, {input = "RIAL\n", set_name = "--serial", set_value = "ABC"}, 3, "shorter than the four")
 	expect_refusal(t, {input = "RIAL\n", set_name = "--mapping", set_value = "../sda"}, 3, "is no name")
 	expect_refusal(t, {input = "RIAL\n", set_name = "--guard", set_value = "guard"}, 3, "absolute path")
+}
+
+@(test)
+a_partition_takes_the_rest_of_the_disk :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	r := run_case(t, {input = "RIAL\n", set_name = "--partition", set_value = "disk-second-all=100%"})
+	testing.expect_value(t, r.code, 0)
+	testing.expect(t, strings.contains(r.out, "  disk-second-all 100%\n") && !strings.contains(r.out, "unallocated"))
+	for size in ([]string{"x=99%", "x=100", "x=%", "x=1100%", "=100%"}) {
+		expect_refusal(t, {input = "RIAL\n", set_name = "--partition", set_value = size}, 3, "LABEL=SIZE")
+	}
+}
+
+@(test)
+install_rescue_runs_the_installer_and_leaves_the_date :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	before := time.time_to_unix(time.now())
+	r := run_case(t, {rescue_disk = DEVICE + "\n", input = "pass phrase\n", installer = "IFS= read -r p; echo \"got <$p>\""})
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "")
+	testing.expect(t, !r.wrote)
+	testing.expect_value(t, r.installed, "DIR/system\n")
+	testing.expect(t, strings.contains(r.out, "got <pass phrase>\n"))
+	at, is_number := strconv.parse_i64(strings.trim_suffix(r.stamp, "\n"))
+	testing.expectf(t, is_number && before <= at && at <= time.time_to_unix(time.now()), "the stamp is %q", r.stamp)
+}
+
+@(test)
+install_rescue_refuses_what_format_refuses :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_refusal(t, {rescue_disk = DEVICE, uid = 1000}, 1, "needs root")
+	expect_refusal(t, {rescue_disk = DEVICE, set_name = "--system-serial", set_value = "EXAMPLE1SERIAL"}, 1, "the disk the laptop runs from")
+	expect_refusal(t, {rescue_disk = DEVICE, guard = "exit 1"}, 1, "did not find the disk")
+	expect_refusal(t, {rescue_disk = DEVICE, guard = "exit 2"}, 2, "in use")
+	expect_refusal(t, {rescue_disk = DEVICE, claim = held_disk}, 2, "in use")
+	expect_refusal(t, {rescue_disk = DEVICE, prepare = proc(t: ^testing.T, dir: string) {
+			testing.expect_value(t, os.symlink("../dm-9", fmt.tprintf("%s/mapper/rescue", dir)), nil)
+		}}, 1, "needs that name")
+	expect_refusal(t, {rescue_disk = DEVICE, set_name = "--install-program", set_value = "/no/such/program"}, 1, "cannot start")
+}
+
+@(test)
+install_rescue_refuses_another_system_and_another_layout :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_refusal(t, {rescue_disk = "-"}, 1, "no rescue system")
+	for disk in ([]string{"\n", "/dev/disk/by-id/nvme-Example_SSD_1TB_EXAMPLE0SERIAL\n", DEVICE + "\n" + DEVICE}) {
+		expect_refusal(t, {rescue_disk = disk}, 1, "is the rescue system for")
+	}
+	for labels in ([]string{":", "echo disk-second-ESP", "exit 1", "echo disk-huginn-ESP"}) {
+		expect_refusal(t, {rescue_disk = DEVICE, labels = labels}, 1, "run ravnix-second-disk format first")
+	}
+}
+
+@(test)
+a_failed_installation_leaves_no_date :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for installer in ([]string{"exit 1", "kill -9 $$"}) {
+		r := run_case(t, {rescue_disk = DEVICE, installer = installer})
+		testing.expect_value(t, r.code, 4)
+		testing.expect_value(t, r.stamp, "")
+		testing.expect(t, strings.contains(r.err, "the installation failed"))
+	}
+	// Installed, and the date cannot be written.
+	r := run_case(t, {rescue_disk = DEVICE, prepare = proc(t: ^testing.T, dir: string) {
+			testing.expect_value(t, os.write_entire_file(fmt.tprintf("%s/state", dir), "a file"), nil)
+		}})
+	testing.expect_value(t, r.code, 4)
+	testing.expect(t, strings.contains(r.err, "is installed, but its date is not"))
+}
+
+@(test)
+install_rescue_usage :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for extra in ([][]string {
+			{"install-rescue"},
+			{"install-rescue", ""},
+			{"install-rescue", "result"},
+			{"install-rescue", "/a", "format"},
+			{"install-rescue", "/a", "install-rescue", "/b"},
+			{"install-rescue", "/a", "--dry-run"},
+			{"install-rescue", "/a", "/b"},
+			{"install-rescue", "/a", "--install-program", "/b"},
+		}) {
+		expect_refusal(t, {extra = extra}, 3, "ravnix-second-disk: ")
+	}
+	expect_refusal(t, {rescue_disk = DEVICE, set_name = "--install-program"}, 3, "is missing")
+	expect_refusal(t, {rescue_disk = DEVICE, set_name = "--install-program", set_value = "x"}, 3, "absolute path")
 }
 
 @(test)

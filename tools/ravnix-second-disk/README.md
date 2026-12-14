@@ -23,15 +23,34 @@ rescue system. The new disk (`hosts/laptop/second-disk.nix`):
 
 The rest stays unallocated.
 
+```sh
+sudo ravnix-second-disk install-rescue SYSTEM
+```
+
+puts a rescue system (`nixosModules.rescue`, see
+[`ravnix-rescue`](../ravnix-rescue/README.md)) into the second partition, over
+an older one. SYSTEM is the store path of its built
+`config.system.build.toplevel`. The command makes the checks of `format`,
+refuses a disk without the layout and a system that is not a rescue system for
+this very disk, and asks for the partition's passphrase. `nixos-install` then
+runs in a mount namespace of its own, and everything is unmounted and closed
+afterwards, also when it fails. The boot files go to that disk's own ESP, and
+no EFI variable changes. At the end it notes the time in
+`/var/lib/ravnix/rescue-installed`, which `ravnix-update` reads to say when the
+rescue system is old.
+
 | Exit | Means |
 | --- | --- |
 | 0 | done, or the dry run is |
 | 1 | refused: not root, the lock is held, another disk or none, a disk too small, a wrong answer, or `/dev/mapper/rescue` exists |
 | 2 | refused: the disk is in use |
 | 3 | bad usage |
-| 4 | the formatting failed and the second disk is half written; run it again |
+| 4 | the formatting or the installation failed and is half done; run it again |
 
 After 1, 2 and 3 nothing was written to any disk.
+
+The rescue system runs the same `format` with huginn's disk built in, to
+reinstall huginn (`lib/write-disk.nix` makes both).
 
 ## What keeps it off every other disk
 
@@ -64,7 +83,7 @@ header that it finds there, and with it the old passphrase.
 
 - `ravnix-second-disk-tests`: every refusal, every exit code, the question
   and the arguments, with scripts in place of the guard, lsblk and the
-  program that writes.
+  programs that write.
 - `laptop-second-disk` (`tests/laptop/second-disk.nix`): the installed command
   in a VM with two NVMe disks of one model and a USB disk with the same
   partition labels. After every refusal the kernel's counters of all three
@@ -72,6 +91,8 @@ header that it finds there, and with it the old passphrase.
 - `laptop-second-disk-script` (`tests/laptop/second-disk-script.nix`): the
   laptop mounts, opens and waits for nothing of the disk, and the program
   that writes names no other device.
+- `rescue-system` (`tests/rescue/system.nix`): `install-rescue` in a VM, and
+  the system it installed, booted.
 - `ravnix-second-disk-bench`: reads the whole built-in configuration and
   prints the usage. What follows needs root and a disk.
 
@@ -80,10 +101,14 @@ header that it finds there, and with it the old passphrase.
 - A process that has the disk open without claiming it, such as a QEMU VM
   that boots it, is not in use to the guard or the kernel. Only the lock
   covers that, and only for programs that take it.
-- What mounts or opens something on the second disk between the second check
-  and the first write is not seen. It is written over while it is in use.
-  Only that disk is affected.
+- Between the second check and the first write lies a moment, the start of the
+  format program. `wipefs` refuses a disk on which something was mounted or
+  opened by then. Between its write and the end of the formatting, about half
+  a minute, nothing looks again: what opens a partition in that time is
+  written over while it is in use. Only that disk is affected.
 - NVMe disks only: the by-id path is built as udev writes it for those.
+- Each `install-rescue` leaves the older rescue systems' store paths on the
+  partition. `nix-collect-garbage -d` in the rescue system removes them.
 - When the command is killed with SIGKILL while it formats,
   `/dev/mapper/rescue` can stay open. The next run refuses until
   `cryptsetup close rescue`.

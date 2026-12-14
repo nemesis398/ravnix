@@ -37,12 +37,20 @@ claim_device :: proc(device: string) -> Claim {
 	return .Unreadable
 }
 
-format :: proc(c: Config, env: Env) -> int {
+// may_start refuses what no run may do. It returns 0 or the exit status.
+may_start :: proc(c: Config, env: Env) -> int {
 	if strings.equal_fold(c.serial, c.system_serial) {
-		return refuse(env, 1, "the serial %q is the one of the disk the laptop runs from (ravnix.laptop.diskSerial)", c.serial)
+		return refuse(env, 1, "the serial %q is the one of the disk the laptop runs from", c.serial)
 	}
 	if env.uid != 0 {
-		return refuse(env, 1, "this needs root: sudo ravnix-second-disk format")
+		return refuse(env, 1, "this needs root: sudo ravnix-second-disk")
+	}
+	return 0
+}
+
+format :: proc(c: Config, env: Env) -> int {
+	if code := may_start(c, env); code != 0 {
+		return code
 	}
 
 	lock, locked := take_lock(env)
@@ -170,8 +178,10 @@ show_disk :: proc(c: Config, env: Env) -> int {
 	}
 
 	needed: i64 = TABLE_BYTES
+	rest := false
 	for p in c.partitions {
 		needed += p.bytes
+		rest |= p.bytes == 0
 	}
 	fmt.fprintfln(env.out, "Model:   %s", c.model)
 	fmt.fprintfln(env.out, "Serial:  %s", c.serial)
@@ -185,7 +195,10 @@ show_disk :: proc(c: Config, env: Env) -> int {
 	if bytes < needed {
 		return refuse(env, 1, "the disk has %d bytes and the layout needs %d", bytes, needed)
 	}
-	fmt.fprintfln(env.out, "  and %.1f GB unallocated\n", f64(bytes - needed) / 1e9)
+	if !rest {
+		fmt.fprintfln(env.out, "  and %.1f GB unallocated", f64(bytes - needed) / 1e9)
+	}
+	fmt.fprintln(env.out)
 	return 0
 }
 
@@ -246,7 +259,7 @@ write_disk :: proc(c: Config, env: Env) -> int {
 	if werr != nil || !state.exited || state.exit_code != 0 {
 		fmt.fprintfln(
 			env.errf,
-			"ravnix-second-disk: the formatting failed (exit %d). The second disk is half written and no other disk was touched: run the command again.",
+			"ravnix-second-disk: the formatting failed (exit %d). The disk is half written and no other disk was touched: run the command again.",
 			state.exit_code,
 		)
 		return 4
