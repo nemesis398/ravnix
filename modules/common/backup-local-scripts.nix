@@ -175,7 +175,8 @@ let
   # In a home in use that happens now and then (browser profiles, builds).
   # Vanished means: the system's "no such file" for the very path restic was
   # at. The same words about a file of the repository are damage. Any line
-  # that is something else counts against it.
+  # that is something else counts against it, and so does a list without
+  # restic's own last line, since a full disk may have cut it off.
   #
   # A FUSE mount without allow_root or allow_other (rclone, sshfs) is not
   # readable for root either, so it fails every run until
@@ -195,9 +196,13 @@ let
         def vanished:
           .item as $item | $item != "" and (.error.message | split($item)
             | length > 1 and (last | test("\\A( [^/]*)?: no such file or directory\n*\\z")));
-        [inputs | select(. != "") | try fromjson catch null
-          | select((.message_type? == "exit_error" or (.message_type? == "error" and .during? == "scan")) | not)]
-        | length > 0 and all(.[]; .message_type? == "error" and .during? == "archival" and vanished)
+        def ended: type == "object" and .message_type == "exit_error" and .code == 3;
+        def noted: type == "object" and .message_type == "error" and .during == "scan";
+        [inputs | select(. != "") | try fromjson catch null]
+        | any(.[]; ended)
+          and (map(select((ended or noted) | not))
+            | length > 0 and all(.[];
+              type == "object" and .message_type == "error" and .during == "archival" and vanished))
       ' <<<"$said" >/dev/null
     '';
   };
@@ -244,12 +249,13 @@ let
       fi
       said=$(ravnix-backup-check "$file" 2>&1) || fail "$said"
 
-      # 2. The lock of ravnix-second-disk and the install, until the end and
-      # without waiting. While that tool formats the disk and waits for the
-      # passphrase, the old backup partition can show up again in its old
-      # place, and must not be mounted. Bash cannot open a file without
-      # following a symlink: dd creates it that way, the open below creates
-      # nothing, and the descriptor must be the file that has the name.
+      # 2. The lock of ravnix-second-disk, ravnix-rescue and the install,
+      # until the end and without waiting. While the disk is formatted and the
+      # tool waits for the passphrase, the old backup partition can show up
+      # again in its old place, and must not be mounted. Bash cannot open a
+      # file without following a symlink: dd creates it that way, the open
+      # below creates nothing, and the descriptor must be the file that has the
+      # name.
       (umask 077 && dd if=/dev/null of="$lock" oflag=nofollow conv=notrunc status=none) ||
         fail "the disk's lock file $lock could not be opened"
       exec {held}<"$lock"
@@ -257,7 +263,7 @@ let
         fail "the disk's lock file $lock is not a plain file"
       fi
       flock --nonblock "$held" ||
-        fail "the lock $lock is held, by ravnix-second-disk or an install, so there was no local backup this time" 75
+        fail "the lock $lock is held, by ravnix-second-disk, ravnix-rescue or an install, so there was no local backup this time" 75
 
       # 3. The partition: the only one with either label, with both, and not
       # on USB. The kernel takes two btrfs with one UUID for one file system,

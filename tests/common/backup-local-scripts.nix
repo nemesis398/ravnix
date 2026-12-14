@@ -370,6 +370,16 @@ pkgs.runCommand "common-backup-local-scripts"
     error archival /home/me/d "open /home/me/d: transport endpoint is not connected" | gaps 1
     echo "a line that is no JSON" | gaps 1
     grep -qxF "a line that is no JSON" said || die "gaps hides a line: $(cat said)"
+    for line in 123 true '"permission denied"' '[1]'; do
+      echo "$line" | gaps 1
+    done
+    # The last line is restic's own, about its end. Without it, or with
+    # another code, errors can be missing: a full disk cuts the file off.
+    grep -v '"exit_error"' vanished >cut && [ -s cut ] || die "the vanished file's run has only its end: $(cat vanished)"
+    ! ravnix-backup-local-gaps cut 2>said || die "a list of errors without its end passes"
+    sed '/"exit_error"/s/"code":3/"code":1/' vanished >other
+    ! cmp -s vanished other || die "no exit_error with the code 3: $(cat vanished)"
+    ! ravnix-backup-local-gaps other 2>said || die "a run that ended with another code passes"
 
     # What the host's unit leaves out, and what it keeps.
     [ "$runScript" = "$unitScript" ] || die "the unit runs another script: $unitScript"
