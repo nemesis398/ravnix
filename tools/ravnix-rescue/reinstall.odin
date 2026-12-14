@@ -4,6 +4,7 @@
 package ravnix_rescue
 
 import "core:fmt"
+import "core:strings"
 
 // What has to be typed to erase the disk with no backup to restore.
 WITHOUT_BACKUP :: "erase without a backup"
@@ -146,6 +147,10 @@ reinstall :: proc(c: Config, env: Env) -> int {
 			c.mount_point,
 		)
 	}
+	built := "the one in\n/etc/ravnix/flake"
+	if c.flake_date != "" {
+		built = strings.concatenate({"last changed on\n", c.flake_date})
+	}
 	fmt.fprintfln(
 		env.out,
 		`
@@ -155,11 +160,19 @@ makes a new one:
   efibootmgr --create --disk %s --part 1 --label %s --loader '\EFI\systemd\systemd-bootx64.efi'
 
 An account without a password in the configuration needs one before the first
-boot: ravnix-rescue open --rw, then nixos-enter --root %s -c 'passwd NAME'.`,
+boot: ravnix-rescue open --rw, then nixos-enter --root %s -c 'passwd NAME'.
+
+Its configuration is from the day the rescue system was built, %s. Update it after the first boot.
+
+Outside the home, files that were only on the old disk are not restored. Among
+them is /var/lib/ravnix with the passwords of both backups, whose runs fail
+until each is stored again, as ravnix.backup.local.passwordFile and
+ravnix.backup.nas.secretsFile say.`,
 		c.host,
 		c.device,
 		c.host,
 		c.mount_point,
+		built,
 	)
 	return 0
 }

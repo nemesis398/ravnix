@@ -112,6 +112,7 @@ let
       + lib.concatStrings (lib.mapAttrsToList (name: file: "cp ${file} $out/${name}\n") flakeFiles)
     )}";
     inputs.dependency = inputs.galdr;
+    lastModifiedDate = "20261102030405";
   };
 
   rescue = systemOf [
@@ -244,6 +245,8 @@ pkgs.testers.runNixOSTest {
         laptop.fail("test -e /var/lib/ravnix/rescue-installed")
 
     with subtest("it installs the rescue system and leaves nothing open, and huginn's disk and firmware as they were"):
+        # As an owner may have made it, for the secrets in it.
+        laptop.succeed("install -d -m 700 /var/lib/ravnix")
         before, variables = writes(laptop, HUGINN), efi_variables(laptop)
         expect(laptop, 0, "installed", install, "rescue pass\n")
         closed(laptop, "rescue", "/run/ravnix-rescue-install")
@@ -350,6 +353,7 @@ pkgs.testers.runNixOSTest {
         assert empty.succeed("cat /tmp/status") == "0\n", err
 
         assert "${huginnSerial}" in out and "disk-huginn-luks 100%" in out and "efibootmgr" in out, out
+        assert "2026-11-02." in out and "/var/lib/ravnix" in out, out
         assert f"from the backup of {older_date}" in out, "it does not show the backup's date"
         assert out.index(f"from the backup of {older_date}") < out.index("${huginnSerial}"), "it shows the date after the disk"
         closed(empty, "cryptroot", "/mnt/huginn")

@@ -74,6 +74,13 @@ let
     repository = if cfg.repository == null then "" else cfg.repository;
     login = cfg.host;
     flake = cfg.flake.outPath;
+    # YYYYMMDDhhmmss in UTC; a flake given as a plain attribute set has none.
+    flakeDate =
+      let
+        date = cfg.flake.lastModifiedDate or "";
+        part = from: length: builtins.substring from length date;
+      in
+      lib.optionalString (date != "") "${part 0 4}-${part 4 2}-${part 6 2}";
     inherit (cfg) host home;
     erase = [ (lib.getExe pkgs.ravnix.ravnix-second-disk) ] ++ huginn.arguments ++ [ "format" ];
     guard = lib.getExe pkgs.ravnix.ravnix-disk-guard;

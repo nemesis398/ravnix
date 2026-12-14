@@ -27,6 +27,8 @@ Config :: struct {
 	repository, login:         string,
 	// What reinstall installs, and the directory it restores.
 	flake, host, home:         string,
+	// When the flake was last changed, YYYY-MM-DD, or "".
+	flake_date:                string `json:"flakeDate"`,
 	// ravnix-second-disk format for huginn's disk, with its arguments.
 	erase:                     []string,
 	guard, cryptsetup:         string,

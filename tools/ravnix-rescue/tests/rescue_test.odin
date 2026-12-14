@@ -78,11 +78,9 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		testing.expect_value(t, os.write_entire_file(at(dir, "scratch/config"), ""), nil)
 	}
 	testing.expect_value(t, os.write_entire_file(at(dir, "stdin"), c.input), nil)
-	config := c.config
-	if config == "" {
-		config, _ = strings.replace_all(CONFIG, "DIR", dir)
-		config, _ = strings.replace_all(config, "REPOSITORY", c.repository)
-	}
+	config := c.config if c.config != "" else CONFIG
+	config, _ = strings.replace_all(config, "DIR", dir)
+	config, _ = strings.replace_all(config, "REPOSITORY", c.repository)
 	testing.expect_value(t, os.write_entire_file(at(dir, "config"), config), nil)
 	if c.prepare != nil {
 		c.prepare(t, dir)
@@ -134,7 +132,7 @@ CONFIG :: `{
 	],
 	"backup": "` + BACKUP + `",
 	"repository": "REPOSITORY", "login": "huginn",
-	"flake": "/nix/store/x-source", "host": "huginn", "home": "/home/alice",
+	"flake": "/nix/store/x-source", "flakeDate": "2026-12-13", "host": "huginn", "home": "/home/alice",
 	"erase": ["DIR/erase", "--serial", "EXAMPLE0SERIAL", "format"],
 	"guard": "DIR/guard", "cryptsetup": "DIR/cryptsetup", "mount": "DIR/mount", "umount": "DIR/umount",
 	"restic": "DIR/restic", "nixosInstall": "DIR/install"
@@ -443,7 +441,13 @@ reinstall_goes_through_its_stages :: proc(t: ^testing.T) {
 	date := strings.index(r.out, "from the backup of 2026-12-13 03:00:12 +01:00 (4e3c0000)")
 	testing.expect(t, date >= 0 && date < strings.index(r.out, "erase got RIAL"))
 	has(t, r.out, "efibootmgr --create --disk " + DEVICE + " --part 1")
-	testing.expect(t, !strings.contains(r.out, "is not restored"))
+	testing.expect(t, !strings.contains(r.out, "/home/alice is not restored"))
+	has(t, r.out, "the rescue system was built, last changed on\n2026-12-13.")
+	has(t, r.out, "/var/lib/ravnix")
+
+	config, _ := strings.replace_all(CONFIG, `"flakeDate": "2026-12-13"`, `"flakeDate": ""`, context.temp_allocator)
+	undated := run_case(t, {args = {"reinstall"}, config = config, input = WITHOUT + "y\n"})
+	has(t, undated.out, "the rescue system was built, the one in\n/etc/ravnix/flake.")
 
 	older := run_case(t, {args = {"reinstall"}, input = "what\nlocal\npass\n01d0\nyes\nwhat\ny\n"})
 	testing.expect_value(t, older.code, 0)

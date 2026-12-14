@@ -40,7 +40,10 @@ ravnix-rescue reinstall
   ([README](../ravnix-second-disk/README.md)). Each further stage asks again,
   and one that failed can be repeated, the restore also from another backup.
   It overwrites what an earlier try left. At the end it prints the command
-  that makes the firmware's entry.
+  that makes the firmware's entry and what is still to do: an update, since
+  the configuration is the one from the day the rescue system was built, and
+  the passwords of both backups in `/var/lib/ravnix`, since nothing outside
+  the home is restored.
 
 | Exit | Means |
 | --- | --- |
