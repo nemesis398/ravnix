@@ -21,6 +21,7 @@ Config :: struct {
 	apply_commands:       []string `json:"applyCommands"`,
 	gate_timeout_minutes: int `json:"gateTimeoutMinutes"`,
 	rescue_stamp:         string `json:"rescueStamp"`,
+	second_disk:          bool `json:"secondDisk"`,
 }
 
 // parse_config reads the config from JSON. The error is "" when it is fine.
