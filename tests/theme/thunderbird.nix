@@ -53,6 +53,12 @@ let
     "--color-yellow-30" = roles.accent;
     "--unread-indicator-fill" = roles.accent;
     "--message-bar-background-color" = roles.wash;
+    # The calendar, which brings grays and blues of its own.
+    "--mmMainBackground" = roles.canvas;
+    "--mmDayColor" = roles.text;
+    "--mmDayTodayColor" = roles.accent;
+    "--viewWeekendBackground" = roles.dock;
+    "--viewDragboxBackground" = roles.accent;
     "border-radius" = "0";
     "box-shadow" = "none";
   };
