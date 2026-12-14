@@ -126,14 +126,15 @@
   },
 
   // Clock — custom: right-click toggles time<->date, left-click opens the calendar
-  // (khal, on the server) in a floating terminal, hover shows an agenda (via khal)
+  // (Thunderbird's, or khal on the server in a floating terminal without mail),
+  // hover shows an agenda (via khal)
   // or a month calendar. signal:8 lets the toggle refresh instantly (SIGRTMIN+8).
   "custom/clock": {
     "exec": "waybar-clock",
     "return-type": "json",
     "interval": 15,
     "signal": 8,
-    "on-click": "@khalCommand@",
+    "on-click": @clockCommand@,
     "on-click-right": "waybar-clock toggle",
   },
 

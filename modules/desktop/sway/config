@@ -80,7 +80,10 @@ set $office        gtk-launch onlyoffice-desktopeditors
 #   and vnc platform plugins, with no libqwayland at all. Do not add ozone or
 #   -platform wayland flags expecting the browser fix to transfer.
 set $music         gtk-launch webapp-apple-music
-set $passwords-app bwm
+#   rofi-rbw on the vault rbw holds (sway-passwords); bwm, the old menu, stays on
+#   the key with Ctrl until it can go.
+set $passwords-app sway-passwords
+set $passwords-old bwm
 set $ai-web        gtk-launch webapp-claude
 #   Mail ($mail, Thunderbird) is set beside its key below, because it is there
 #   only when ravnix.mail has an account. Matrix is Element, a web app window.
@@ -303,11 +306,11 @@ bindsym $mod+Shift+g exec $matrix
 
 # Two families where a second modifier picks the variant, so there is only one
 # letter to remember per topic:
-#   Ctrl+A   claude.ai, hosted           P        the vault menu (bwm), typing
-#                                        Ctrl+P   the vault menu, copying (bwm -C)
+#   Ctrl+A   claude.ai, hosted           P        the vault menu (rofi-rbw), type or copy
+#                                        Ctrl+P   the old vault menu (bwm), typing
 bindsym $mod+Shift+Ctrl+a exec $ai-web
 bindsym $mod+Shift+p      exec $passwords-app
-bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
+bindsym $mod+Shift+Ctrl+p exec $passwords-old
 #
 # $calc is ALSO listed in fuzzel as "Calculator", from the .desktop file of
 # this module. That works because a fuzzel spawned BY
@@ -490,7 +493,8 @@ mode "resize" {
 bindsym $mod+r mode "resize"
 
 ### ─── Key bindings — system & notifications ───────────────────────────────────
-bindsym $mod+Ctrl+l       exec $lock
+# The lock key is $mod+l, in 50-laptop.conf: the laptop's F10 types it, and
+# every keyboard has the letter.
 # Cycle Waybar: full -> focus -> none -> full. `focus` drops the workspaces and
 # the whole right cluster; `none` kills the bar outright. What `none` costs:
 # waybar is the SNI tray HOST, so the tray icons go with it, and the keep-awake
@@ -607,7 +611,6 @@ mode "game" {
     bindsym $mod+Shift+Tab  workspace prev_on_output
     bindsym $mod+Ctrl+Tab   workspace back_and_forth
     bindsym $mod+f          fullscreen
-    bindsym $mod+Ctrl+l     exec $lock
     bindsym --locked XF86AudioRaiseVolume exec $volume_helper --limit "$volume_limit" --increase "$volume_step"
     bindsym --locked XF86AudioLowerVolume exec $volume_helper --limit "$volume_limit" --decrease "$volume_step"
     bindsym --locked XF86AudioMute        exec pactl set-sink-mute   @DEFAULT_SINK@   toggle && $volume_helper
@@ -624,7 +627,6 @@ mode "game" {
 ### ─── Window rules ────────────────────────────────────────────────────────────
 # The policykit agent floats centered.
 for_window [app_id="lxqt-policykit-agent"]   floating enable, move position center
-for_window [app_id="org.gnome.Calculator"]   floating enable
 
 # The floating terminal: `ghostty-float` launches ghostty with this dedicated
 # app_id; the rule floats it centered at 40% x 70% of the workspace. The app_id

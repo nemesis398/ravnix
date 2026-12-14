@@ -464,7 +464,10 @@ in
       description = ''
         Your calendar and contacts, kept in a local copy by vdirsyncer and
         read in khal. Null: khal and vdirsyncer are installed without an
-        account.
+        account. The laptop's Thunderbird gets the calendar named by
+        `defaultCalendar` ("personal" when null) of the same server, under
+        `<caldavUrl>/calendars/<user>/`, which is Nextcloud's layout; it asks
+        for the password itself, once, and `passwordItem` is not used there.
       '';
       type = types.nullOr (
         types.submodule {
