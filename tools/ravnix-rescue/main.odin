@@ -69,6 +69,9 @@ Env :: struct {
 	stdin:              ^os.File,
 	out:                ^os.File,
 	errf:               ^os.File,
+	// Whether reinstall has erased the disk: "Nothing was written" is not true
+	// any more.
+	erased:             bool,
 }
 
 Command :: enum {
@@ -258,9 +261,9 @@ clean_path :: proc(path: string) -> (clean: string, ok: bool) {
 }
 
 refuse :: proc(env: Env, code: int, format: string, args: ..any) -> int {
-	fmt.fprint(env.errf, "ravnix-rescue: refused: ")
+	fmt.fprint(env.errf, "ravnix-rescue: " if env.erased else "ravnix-rescue: refused: ")
 	fmt.fprintf(env.errf, format, ..args)
-	fmt.fprintln(env.errf, ". Nothing was written.")
+	fmt.fprintln(env.errf, "." if env.erased else ". Nothing was written.")
 	return code
 }
 

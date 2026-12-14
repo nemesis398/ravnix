@@ -454,6 +454,12 @@ reinstall_goes_through_its_stages :: proc(t: ^testing.T) {
 	testing.expect_value(t, not_now.code, 0)
 	testing.expect_value(t, without_fds(not_now.log), fmt.tprintf(GUARDED + OPENED + ERASED + INSTALLED + CLOSED, "latest"))
 	has(t, not_now.out, "/home/alice is not restored")
+
+	// What goes wrong after the erase does not say that nothing was written.
+	no_lock := run_case(t, {args = {"reinstall"}, input = PICK, erase = "mkdir \"${0%/*}/lock\""})
+	testing.expect_value(t, no_lock.code, 4)
+	has(t, no_lock.err, "cannot open the lock file")
+	testing.expectf(t, !strings.contains(no_lock.err, "Nothing was written"), "stderr: %s", no_lock.err)
 }
 
 @(test)

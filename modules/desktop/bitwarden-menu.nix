@@ -20,12 +20,12 @@
 #                              add a second account to it: add a vault in
 #                              me.nix, not in the menu.
 #   the launcher               `bitwarden-menu.desktop`, in the package: fuzzel
-#                              lists it as "Bitwarden Menu". Super+Shift+P
-#                              runs `bwm`, which types what is picked, and
-#                              Super+Shift+Ctrl+P `bwm -C`, which copies it
-#                              instead: there Enter copies an item's user
-#                              name and Shift+Enter its password (the package
-#                              patches bwm; `fuzzelCommand` binds the key).
+#                              lists it as "Bitwarden Menu".
+#                              Super+Shift+Ctrl+P runs `bwm`, which types what
+#                              is picked. `bwm -C` copies it instead: there
+#                              Enter copies an item's user name and Shift+Enter
+#                              its password (the package patches bwm;
+#                              `fuzzelCommand` binds the key).
 #                              The main menu's "View/Type
 #                              individual entries" shows an item's fields.
 #                              The radial menu's Passwords slot launches

@@ -72,6 +72,8 @@ reinstall :: proc(c: Config, env: Env) -> int {
 	if code := execute(env, c.erase, env.stdin); code != 0 {
 		return code if code > 0 else 4
 	}
+	env := env
+	env.erased = true
 	lock, locked := take_lock(env)
 	if !locked {
 		close_huginn(c, env, true)
