@@ -81,8 +81,9 @@ let
   ];
   # A name that starts with BASH or LD_ is one of the families bash and the
   # loader own. The others are the families of ravnix's tools: with-secret-env
-  # hands its reason on in WITH_SECRET_ENV_WHY and claude-bg prints its own
-  # CLAUDE_BG_WHY, so a secret exported under either would be printed.
+  # hands its reason on in WITH_SECRET_ENV_WHY, and the launcher that printed
+  # CLAUDE_BG_WHY is gone but its prefix stays reserved, so a name that an old
+  # private flake still sets is refused rather than printed.
   reservedPrefixes = [
     "BASH"
     "LD_"

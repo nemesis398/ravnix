@@ -898,7 +898,7 @@
 
     # What the small scripts (packages/NAME) need of you, besides what they
     # read from claude.skillValues above (web.searxngUrl for searx, vault.root
-    # for vault-check, agent-doctor and the Anki deck builders, nextcloud.root
+    # for vault-check and the Anki deck builders, nextcloud.root
     # for claude-telemetry). None of them has a default that could pass for a
     # real value; a script whose value is not set says which one it wants.
     scripts = {
@@ -913,10 +913,6 @@
       # `<!-- machine-facts:begin -->` and `<!-- machine-facts:end -->`.
       # For example "/home/alice/Notes/Laptop.md".
       machineFacts.note = null;
-      # The document with your machine-wide working norms, which agent-doctor
-      # takes as the home of the rules stated there. An absolute path.
-      # For example "/home/alice/src/config/docs/working-norms.md".
-      agentDoctor.normsFile = null;
       claudeTelemetry = {
         # Whether this host writes the weekly report (Monday 07:00). The
         # daily rows run on every host that has a telemetry folder
