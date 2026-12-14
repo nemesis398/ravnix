@@ -82,7 +82,7 @@ tool and image are built and not yet deployed).
    rbw unlock && sudo -v && (
      set -euo pipefail
      f=/var/lib/ravnix/backup-secrets
-     sudo install -d -m 700 -- "$(dirname -- "$f")"
+     sudo install -d -m 755 -- "$(dirname -- "$f")"
      trap 'sudo rm -f -- "$f.new"' EXIT
      { printf 'repository='; rbw get -- "<passwordItem>"
        printf 'login='; rbw get -- "<loginItem>"; } |
@@ -103,12 +103,6 @@ tool and image are built and not yet deployed).
    `CAP_DAC_READ_SEARCH` alone, so the login user's processes, agents
    among them, cannot read the file or the credential.
 
-   On muninn's container shape only `/home` outlives an image swap, and
-   the default `/var/lib/ravnix/backup-secrets` is gone with every new
-   image: set `secretsFile` in a directory of root's beside the home, as
-   sshd's host key is (`/home/.muninn-ssh`), for example
-   `/home/.ravnix/backup-secrets`, and run the command with that path in
-   `f`. `ravnix.backup.nas.secretsFile` has the rest.
 6. **Verify**, from each host, and record the output in the private flake:
    - `systemctl --user start ravnix-backup` (with rbw) or `sudo systemctl
      start ravnix-backup` (with the file), then `restic snapshots` on the

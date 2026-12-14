@@ -129,7 +129,11 @@ let
         readOnly = true;
         # One name for all three: the snapshots' host, the repository's
         # path and, with the server's --private-repos, the login's user.
-        default = if server != null && server.enable then "rest:${server.url}/${sub.config.host}/" else throw noServer;
+        default =
+          if server != null && server.enable then
+            "rest:${server.url}/${sub.config.host}/"
+          else
+            throw noServer;
         defaultText = lib.literalExpression ''"rest:''${ravnix.services.restic-server.url}/''${host}/"'';
         description = ''
           The host's repository on the NAS's rest-server, over the LAN (or
@@ -201,7 +205,7 @@ let
           rbw unlock && sudo -v && (
             set -euo pipefail
             f=/var/lib/ravnix/backup-secrets
-            sudo install -d -m 700 -- "$(dirname -- "$f")"
+            sudo install -d -m 755 -- "$(dirname -- "$f")"
             trap 'sudo rm -f -- "$f.new"' EXIT
             { printf 'repository='; rbw get -- "<passwordItem>"
               printf 'login='; rbw get -- "<loginItem>"; } |
@@ -368,11 +372,7 @@ in
       }
       {
         assertion = hostName == null || backup.ignoreHostName || backup.host == hostName;
-        message = "ravnix.backup.nas.host is \"${backup.host}\", but this machine is ${
-          toString hostName
-        } (networking.hostName): it would back up into ${backup.host}'s repository under that host's name. Set host to ${
-          toString hostName
-        }, or, for a machine renamed after its first backup, set ravnix.backup.nas.ignoreHostName = true.";
+        message = "ravnix.backup.nas.host is \"${backup.host}\", but this machine is ${toString hostName} (networking.hostName): it would back up into ${backup.host}'s repository under that host's name. Set host to ${toString hostName}, or, for a machine renamed after its first backup, set ravnix.backup.nas.ignoreHostName = true.";
       }
     ];
 }
