@@ -9,38 +9,48 @@
 computer in two. The laptop, `huginn`, runs the desktop and the graphical
 applications. The server, `muninn`, runs your terminal sessions, so they keep
 working when the lid closes, the train enters a tunnel, or the battery dies.
-One key on the laptop opens them again, right where you left them. Both hosts
-are built from the same modules, so the shell, the tools and the look are the
-same on each.
+One key on the laptop opens them again, right where you left them.
 
-The flake holds no personal values. You keep yours in a private flake of your
-own that imports this one, starting from the template in `templates/default/`.
+![Terminal sessions in herdr: an Odin source file in Neovim on the left, the git log and the list of tools on the right, and four projects in the sidebar](docs/screenshots/sessions.webp)
+
+## 💡 Why I built it
+
+My laptop did two jobs at once. The terminal half, with its containers
+and its Claude Code sessions, stopped whenever I closed the lid, and it drained
+the battery while it ran.
+
+I had already tried to move that half to a server, and it didn't stick. The
+server was a stranger: none of my configuration, other clones of my
+repositories, other credentials. So I never just carried on there.
+
+In ravnix both machines are built from the same modules. The shell, the tools
+and the look are the same on each, and links, notifications and the security
+key cross from one to the other.
+
+## 🖼️ How it looks
+
+| | |
+| --- | --- |
+| ![The empty desktop: Waybar at the top, the ravens in the middle of the wallpaper, and the facts about the machine on the right](docs/screenshots/desktop.webp) | ![The lock screen: the same wallpaper without the bar, and a ring around the ravens](docs/screenshots/lock.webp) |
+| The desktop. The wallpaper draws its own facts about the machine. | The lock screen. The ring lights up as you type. |
+| ![The launcher fuzzel with a short list of applications](docs/screenshots/launcher.webp) | ![A notification at the top right that says that a backup has finished](docs/screenshots/notification.webp) |
+| The launcher, fuzzel. | A notification from dunst. |
+
+Everything is Catppuccin Mocha with one accent, and you pick the accent. The
+rules behind it are in [the style guide](docs/style.md).
 
 ## 📈 Status
 
-![ravnix is 73 % built](docs/brand/progress.svg)
+I work on both machines every day, and they took over from my Fedora setup.
+Measured after the install, the laptop drew 10.4 W at idle, where Fedora drew
+15.3 W.
 
-Not ready to install yet. The figure is the share of steps done in the
-authors' own build plan, and it moves by hand when that plan is recounted.
+**It isn't ready for you to install yet.** The template for your own flake is
+there, but the guide that takes you from an empty disk to a running system is
+still missing. Until then, ravnix is a good place to read and to borrow from.
 
-- **Done:** the foundation (the repository, the gate, the typed options, the
-  private-flake template), the modules both hosts share (shell, git, the CLI
-  tools, the theme, Neovim, Claude Code and its MCP servers), and the laptop's
-  first install: `huginn` boots from its own disk, unlocked with a FIDO2 key,
-  into Sway, with Wi-Fi and suspend. At idle it draws 10.4 W, where the
-  authors' previous Fedora setup drew 15.3 W. Since then it has gained the
-  Fn-row keys with their notifications, the login keyring's auto-unlock with
-  a one-command setup, `bwm` in place of the Bitwarden desktop app, and an XDG
-  autostart that works.
-- **Under way:** the rest of the laptop (the desktop and its applications,
-  power), the server (the workbench and its images), the glue between them,
-  keeping Claude Code current, and the shared dictionary.
-- **Not started:** public versions of the agent skills, self-hosted services
-  as modules, quick settings in Odin, performance baselines, the full docs,
-  Odin ports of the carried-over scripts, and the switch from the authors'
-  current setup.
-
-![Screenshot after the first boot](docs/brand/screenshot-placeholder.svg)
+Next come the rescue system and the local backup on a second disk, quick
+settings written in Odin, and that guide.
 
 ## 🐦‍⬛ The name
 
@@ -85,6 +95,9 @@ the server reach the git hosts with the security key in the laptop, so each
 of those connections needs a touch from someone sitting there.
 
 ## 🧰 What you get
+
+The flake holds no personal values. You keep yours in a private flake of your
+own that imports this one, starting from the template in `templates/default/`.
 
 - A Sway desktop on the laptop: Waybar, fuzzel, dunst, swaylock, kanshi and
   greetd, all in one Catppuccin Mocha theme with the accent you pick.
