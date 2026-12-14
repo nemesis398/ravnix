@@ -14,7 +14,8 @@
 // this one to be one. unavailable, when an adapter has it, says why the
 // tool cannot be reached right now (LanguageTool without credentials, the
 // vault locked): sync then skips the adapter and says so, and that is no
-// failure.
+// failure. refuses, when an adapter has it, says which words the tool cannot
+// hold (a phrase in LanguageTool); they are not given to it.
 package ravnix_dict
 
 import "core:fmt"
@@ -30,6 +31,7 @@ Adapter :: struct {
 	write:       proc(words: []string) -> Error,
 	must_stop:   bool,
 	unavailable: proc() -> string,
+	refuses:     proc(word: string) -> bool,
 }
 
 // ADAPTER_NAMES is every adapter there is, in the order sync reads them.
@@ -108,7 +110,7 @@ adapters :: proc(setup: Setup) -> (list: []Adapter, why: string) {
 			if config != "" {
 				tools.languagetool.credentials = strings.concatenate({config, "/languagetool/credentials"})
 			}
-			append(&out, Adapter{name = name, read = tools.languagetool_read, write = tools.languagetool_write, unavailable = tools.languagetool_unavailable})
+			append(&out, Adapter{name = name, read = tools.languagetool_read, write = tools.languagetool_write, unavailable = tools.languagetool_unavailable, refuses = tools.is_phrase})
 		case "prose":
 			file := setup.prose_file
 			if file == "" && config != "" {
@@ -424,6 +426,9 @@ write_tool :: proc(cfg: Config, t: ^Tool, file_words: []string, spelling: map[st
 	}
 	given := 0
 	for w in file_words {
+		if t.adapter.refuses != nil && t.adapter.refuses(w) {
+			continue
+		}
 		if key(w, context.temp_allocator) not_in t.keys {
 			append(&target, w)
 			given += 1
