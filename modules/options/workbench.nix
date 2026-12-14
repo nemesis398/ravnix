@@ -500,6 +500,13 @@ in
               description = "The calendar khal puts a new event in, by its name on the server; null leaves it to khal.";
             };
 
+            shownCalendars = mkOption {
+              type = types.listOf (types.strMatching "[A-Za-z0-9._-]+");
+              default = [ ];
+              example = [ "birthdays" ];
+              description = "More calendars of the account that the laptop's Thunderbird shows and never writes to, by their names on the server. khal has every calendar anyway.";
+            };
+
             feeds = mkOption {
               type = types.attrsOf feed;
               default = { };

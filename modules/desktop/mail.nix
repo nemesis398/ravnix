@@ -49,9 +49,10 @@
 # the CalDAV root with calendars/USER/NAME/ below it, which is where Nextcloud
 # keeps a calendar (NAME is defaultCalendar, and "personal" when that is null,
 # which is the name Nextcloud gives the first one); Thunderbird takes the
-# address of one calendar, not of the root. Another calendar of the account is
-# added in Thunderbird's window, where it stays, like every calendar that the
-# profile has already: user.js names this one alone, and no other is touched
+# address of one calendar, not of the root. The names in shownCalendars are
+# more calendars of the account, to look at only, each with a cool color of
+# the palette that tells them apart. Any other is added in Thunderbird's window, where it stays, like every calendar that the
+# profile has already: user.js names the declared ones, and no other is touched
 # or deleted. Only a calendar that was added by hand with the very address
 # declared here is there twice, and one of them is removed in the window. The
 # password is not here either: Thunderbird asks for it when it first loads
@@ -81,6 +82,17 @@ let
     theme
     ;
   profile = "ravnix";
+  calendarUrl =
+    name: "${lib.removeSuffix "/" calendar.caldavUrl}/calendars/${calendar.user}/${name}/";
+  # Not the warm ones, which mean that something is wrong (docs/style.md).
+  calendarColors = with theme.palette; [
+    teal
+    blue
+    pink
+    sky
+    lavender
+    sapphire
+  ];
   primaries = lib.attrNames (lib.filterAttrs (_: account: account.primary) mail);
 
   orAddress = sender: if sender.login != null then sender.login else sender.address;
@@ -226,17 +238,36 @@ in
       # and not read here; the account has no local copy.
       accounts.calendar = lib.mkIf (calendar != null) {
         basePath = ".local/share/calendars";
-        accounts.nextcloud = {
-          primary = true;
-          remote = {
-            type = "caldav";
-            url = "${lib.removeSuffix "/" calendar.caldavUrl}/calendars/${calendar.user}/${
-              if calendar.defaultCalendar != null then calendar.defaultCalendar else "personal"
-            }/";
-            userName = calendar.user;
+        accounts = {
+          nextcloud = {
+            primary = true;
+            remote = {
+              type = "caldav";
+              url = calendarUrl (
+                if calendar.defaultCalendar != null then calendar.defaultCalendar else "personal"
+              );
+              userName = calendar.user;
+            };
+            thunderbird.enable = true;
           };
-          thunderbird.enable = true;
-        };
+        }
+        // lib.listToAttrs (
+          lib.imap0 (
+            i: name:
+            lib.nameValuePair name {
+              remote = {
+                type = "caldav";
+                url = calendarUrl name;
+                userName = calendar.user;
+              };
+              thunderbird = {
+                enable = true;
+                readOnly = true;
+                color = lib.elemAt calendarColors (lib.mod i (lib.length calendarColors));
+              };
+            }
+          ) calendar.shownCalendars
+        );
       };
 
       # A mailto: link in the browser writes a message.

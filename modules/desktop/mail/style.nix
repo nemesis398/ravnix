@@ -254,6 +254,77 @@ let
       "--spaces-button-opacity" = "1";
     };
 
+  # The calendar's views. They mix grays and blues of Thunderbird's own into
+  # the surfaces above, so the mixes are replaced: a day that is off lies one
+  # step lower, what is selected is a wash, and what is dragged is the accent.
+  calendar =
+    same roles.dock [
+      "--viewCalendarHeaderBackground"
+      "--viewMonthDayOffLabelBackground"
+      "--viewMonthDayOtherBackground"
+      "--viewMonthOtherBackground"
+      "--viewMonthWeekLabelBackground"
+      "--viewOffTimeBackground"
+      "--viewWeekendBackground"
+    ]
+    // same roles.wash [
+      "--viewDayBoxOffSelectedBackground"
+      "--viewDayBoxOtherSelectedBackground"
+      "--viewDayBoxSelectedBackground"
+      "--viewTodayBackground"
+      "--viewTodayDayLabelBackground"
+      "--viewTodayOffBackground"
+      "--viewTodayWeekendBackground"
+    ]
+    // same roles.accent [
+      "--viewDayLabelSelectedBackground"
+      "--viewDragboxBackground"
+      "--viewDropshadowBackground"
+      "--viewHighlightBorderColor"
+    ]
+    // {
+      "--viewHeaderSelectedBackground" = roles.selected;
+      "--viewDayLabelSelectedColor" = roles.deepest;
+      "--viewDragboxColor" = roles.deepest;
+    };
+
+  # The small month, also the one that opens below a date field. It sets its
+  # colors on itself, so the root's would not reach it.
+  month = {
+    "--mmMainBackground" = roles.canvas;
+    "--mmMainBorderColor" = roles.wash;
+    "--mmMainBorderRadius" = "0";
+    "--mmBoxBackground" = roles.wash;
+    "--mmBoxItemColor" = roles.line;
+    "--mmDayColor" = roles.text;
+    "--mmDayOtherColor" = roles.placeholder;
+    "--mmDayWeekColor" = roles.secondary;
+    "--mmHighlightColor" = roles.deepest;
+  }
+  // same "transparent" [
+    "--mmDayTodayBackground"
+    "--mmDayTodayBorderColor"
+  ]
+  // same roles.selected [
+    "--mmDaySelectedBackground"
+    "--mmDaySelectedTodayBackground"
+  ]
+  // same roles.accent [
+    "--mmDayBusyColor"
+    "--mmDaySelectedBorderColor"
+    "--mmDaySelectedColor"
+    "--mmDaySelectedTodayBorderColor"
+    "--mmDayTodayColor"
+    "--mmHighlightBackground"
+    "--mmHighlightBorderColor"
+  ];
+
+  # The button beside a calendar that is switched off.
+  enable = {
+    background-color = roles.accent;
+    color = roles.deepest;
+  };
+
   # A window of Thunderbird, and each dialog, is a page with this root. So is
   # an icon, which is an SVG and has to keep its own (the `:not(svg)` below).
   ground = {
@@ -312,7 +383,9 @@ let
   };
 
   sheet = ''
-    ${block ":root:not(svg)" (tokens // ground)}
+    ${block ":root:not(svg)" (tokens // calendar // ground)}
+    ${block "calendar-minimonth" month}
+    ${block "#calendar-list > li > button.calendar-enable-button" enable}
     ${block "#navigation-toolbox" strip}
     ${block ":is(menupopup, panel, panel-list, tooltip):not(.autoscroller)" floating}
     ${block "notification-message" bar}
