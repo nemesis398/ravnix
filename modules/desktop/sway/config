@@ -493,7 +493,8 @@ mode "resize" {
 bindsym $mod+r mode "resize"
 
 ### ─── Key bindings — system & notifications ───────────────────────────────────
-bindsym $mod+Ctrl+l       exec $lock
+# The lock key is $mod+l, in 50-laptop.conf: the laptop's F10 types it, and
+# every keyboard has the letter.
 # Cycle Waybar: full -> focus -> none -> full. `focus` drops the workspaces and
 # the whole right cluster; `none` kills the bar outright. What `none` costs:
 # waybar is the SNI tray HOST, so the tray icons go with it, and the keep-awake
@@ -610,7 +611,6 @@ mode "game" {
     bindsym $mod+Shift+Tab  workspace prev_on_output
     bindsym $mod+Ctrl+Tab   workspace back_and_forth
     bindsym $mod+f          fullscreen
-    bindsym $mod+Ctrl+l     exec $lock
     bindsym --locked XF86AudioRaiseVolume exec $volume_helper --limit "$volume_limit" --increase "$volume_step"
     bindsym --locked XF86AudioLowerVolume exec $volume_helper --limit "$volume_limit" --decrease "$volume_step"
     bindsym --locked XF86AudioMute        exec pactl set-sink-mute   @DEFAULT_SINK@   toggle && $volume_helper
@@ -627,7 +627,6 @@ mode "game" {
 ### ─── Window rules ────────────────────────────────────────────────────────────
 # The policykit agent floats centered.
 for_window [app_id="lxqt-policykit-agent"]   floating enable, move position center
-for_window [app_id="org.gnome.Calculator"]   floating enable
 
 # The floating terminal: `ghostty-float` launches ghostty with this dedicated
 # app_id; the rule floats it centered at 40% x 70% of the workspace. The app_id

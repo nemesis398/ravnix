@@ -199,6 +199,10 @@ def main():
         # F10 and F12 were measured and stay as they are (F9 and F11 stay unbound: their keysyms are not read).
         expect(re.search(r"^bindsym --no-repeat \$mod\+l\s+exec \$lock$", flaptop, re.M), label("50-laptop.conf lost F10 (Super+L locks)"))
         expect(re.search(r"^bindsym XF86Calculator\s+exec \$calc$", flaptop, re.M), label("50-laptop.conf lost F12 (XF86Calculator)"))
+        # One lock key: Super+L, in the laptop fragment and in game mode. The second one, Super+Ctrl+L, is gone.
+        expect(re.search(r"^\s+bindsym --no-repeat \$mod\+l\s+exec \$lock$", flaptop, re.M), label("50-laptop.conf: game mode does not repeat the lock (Super+L)"))
+        expect(not re.search(r"\$mod\+Ctrl\+l\b", code + flaptop), label("the doubled lock key Super+Ctrl+L is bound again"))
+        expect("org.gnome.Calculator" not in code, label("a window rule names gnome-calculator, which is not installed"))
         # The Dygma Defy types the umlauts on Right Alt, and its mod keys are
         # real Super keys, so no key of it is turned into one.
         defy = re.search(r'^input "13807:18:DYGMA_DEFY_Keyboard" \{\n(.*?)^\}', code, re.M | re.S)
