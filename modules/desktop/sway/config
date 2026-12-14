@@ -80,7 +80,10 @@ set $office        gtk-launch onlyoffice-desktopeditors
 #   and vnc platform plugins, with no libqwayland at all. Do not add ozone or
 #   -platform wayland flags expecting the browser fix to transfer.
 set $music         gtk-launch webapp-apple-music
-set $passwords-app bwm
+#   rofi-rbw on the vault rbw holds (sway-passwords); bwm, the old menu, stays on
+#   the key with Ctrl until it can go.
+set $passwords-app sway-passwords
+set $passwords-old bwm
 set $ai-web        gtk-launch webapp-claude
 #   Mail ($mail, Thunderbird) is set beside its key below, because it is there
 #   only when ravnix.mail has an account. Matrix is Element, a web app window.
@@ -303,11 +306,11 @@ bindsym $mod+Shift+g exec $matrix
 
 # Two families where a second modifier picks the variant, so there is only one
 # letter to remember per topic:
-#   Ctrl+A   claude.ai, hosted           P        the vault menu (bwm), typing
-#                                        Ctrl+P   the vault menu, copying (bwm -C)
+#   Ctrl+A   claude.ai, hosted           P        the vault menu (rofi-rbw), type or copy
+#                                        Ctrl+P   the old vault menu (bwm), typing
 bindsym $mod+Shift+Ctrl+a exec $ai-web
 bindsym $mod+Shift+p      exec $passwords-app
-bindsym $mod+Shift+Ctrl+p exec $passwords-app -C
+bindsym $mod+Shift+Ctrl+p exec $passwords-old
 #
 # $calc is ALSO listed in fuzzel as "Calculator", from the .desktop file of
 # this module. That works because a fuzzel spawned BY
