@@ -28,7 +28,7 @@
 #     added there: the lists of them are written whole, so the next start
 #     drops it. Which account is the default is written too.
 # What home-manager does not write stays: how the folders and columns look,
-# the calendars, the address books, the filters.
+# the calendars that are not declared, the address books, the filters.
 #
 # The ids of an account and its identities come from the account's name and
 # the sender's address (home-manager hashes them), so another account beside
@@ -42,6 +42,23 @@
 # preferences name it. Thunderbird 162 goes by sig_file-rel, which it stores
 # itself when it first reads sig_file, and from then on it ignores sig_file,
 # without a fallback when the older file is gone. So both are written.
+#
+# THE CALENDAR is ravnix.calendar, the account vdirsyncer copies on the
+# server, as one more calendar of the same profile: home-manager's own
+# accounts.calendar, written to user.js with the mail accounts. Its address is
+# the CalDAV root with calendars/USER/NAME/ below it, which is where Nextcloud
+# keeps a calendar (NAME is defaultCalendar, and "personal" when that is null,
+# which is the name Nextcloud gives the first one); Thunderbird takes the
+# address of one calendar, not of the root. Another calendar of the account is
+# added in Thunderbird's window, where it stays, like every calendar that the
+# profile has already: user.js names this one alone, and no other is touched
+# or deleted. Only a calendar that was added by hand with the very address
+# declared here is there twice, and one of them is removed in the window. The
+# password is not here either: Thunderbird asks for it when it first loads
+# the calendar (the app password of the account, the one the server's
+# vdirsyncer uses), and keeps it in the profile when the box in its question
+# is ticked. A click on Waybar's clock runs `thunderbird -calendar`
+# (waybar.nix). Without ravnix.calendar Thunderbird has no calendar of ours.
 #
 # THE LOOK (docs/style.md) is ./mail/style.nix, from the roles.
 #
@@ -57,7 +74,12 @@
 }:
 let
   os = config;
-  inherit (os.ravnix) mail user theme;
+  inherit (os.ravnix)
+    mail
+    calendar
+    user
+    theme
+    ;
   profile = "ravnix";
   primaries = lib.attrNames (lib.filterAttrs (_: account: account.primary) mail);
 
@@ -197,6 +219,25 @@ in
             };
         };
       }) mail;
+
+      # One name for it, whatever its address, user or calendar, so that its
+      # id (home-manager hashes the name) and with it what Thunderbird stored
+      # for it stay when those change. basePath is for khal and vdirsyncer
+      # and not read here; the account has no local copy.
+      accounts.calendar = lib.mkIf (calendar != null) {
+        basePath = ".local/share/calendars";
+        accounts.nextcloud = {
+          primary = true;
+          remote = {
+            type = "caldav";
+            url = "${lib.removeSuffix "/" calendar.caldavUrl}/calendars/${calendar.user}/${
+              if calendar.defaultCalendar != null then calendar.defaultCalendar else "personal"
+            }/";
+            userName = calendar.user;
+          };
+          thunderbird.enable = true;
+        };
+      };
 
       # A mailto: link in the browser writes a message.
       xdg.mimeApps.defaultApplications."x-scheme-handler/mailto" = [ "thunderbird.desktop" ];

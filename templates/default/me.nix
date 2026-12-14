@@ -98,7 +98,9 @@
     # The server.
     server = {
       # user@host or an ssh alias: the calendar that a click on Waybar's
-      # clock opens on the server (khal over ssh), and an ssh of your own.
+      # clock opens on the server (khal over ssh) when there is no mail
+      # account (with one, the click opens Thunderbird's calendar), and an ssh
+      # of your own.
       sshTarget = "alice@192.0.2.20";
       # The server's address in your NetBird network. The main terminal key
       # opens herdr there, and the main connection goes there.
@@ -567,7 +569,9 @@
       };
     };
 
-    # Your calendar and contacts, copied by vdirsyncer and read in khal. For
+    # Your calendar and contacts, copied by vdirsyncer and read in khal on the
+    # server, and the calendar of this account in Thunderbird on the laptop
+    # (it asks for the password once; a click on Waybar's clock opens it). For
     # Nextcloud both URLs are <url>/remote.php/dav/. carddavUrl is null to
     # keep no contacts.
     calendar = {

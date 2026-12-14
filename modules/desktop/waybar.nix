@@ -18,8 +18,12 @@
 # reaches all three.
 #
 # SEAMS
-#   The calendar a click on the clock opens lives on the server: a floating
-#   terminal runs `khal interactive` there over ssh, to ravnix.server.sshTarget.
+#   A click on the clock opens Thunderbird's calendar when ravnix.mail has an
+#   account (mail.nix): `thunderbird -calendar` goes to the Thunderbird that is
+#   running, or starts one, and the window is then brought forward as the mail
+#   key does. Without an account there is no Thunderbird, and the click is as
+#   it was: a floating terminal runs `khal interactive` on the server over ssh,
+#   to ravnix.server.sshTarget.
 #   The tooltip shows an agenda when khal is on the PATH and a month otherwise.
 #
 # WHAT THIS MODULE TURNS ON, because a module of the bar shows nothing without
@@ -124,7 +128,14 @@ let
     ++ [ "@define-color accent ${roles.accent};" ]
   );
 
-  khalCommand = "ghostty-float -e ssh -t ${config.ravnix.server.sshTarget} khal interactive";
+  # The click on the clock, as the JSON string of modules.jsonc, so that no
+  # quote of the command or of a value reaches the file as it is.
+  clockCommand = builtins.toJSON (
+    if config.ravnix.mail != { } then
+      "thunderbird -calendar; swaymsg -q '[app_id=\"^thunderbird$\" title=\"Mozilla Thunderbird$\"] focus'"
+    else
+      "ghostty-float -e ssh -t ${config.ravnix.server.sshTarget} khal interactive"
+  );
 
   # The raven mark at the left end of the bar: the one-color mark, whose fills
   # are Text, with Text made the accent. Made here and not in a build step, so
@@ -146,7 +157,7 @@ let
     // lib.mapAttrs' (n: v: lib.nameValuePair "w.${n}" (toString v)) widths
   ) (builtins.readFile ./waybar/style.css);
 
-  modules = helpers.fill (colorTokens // { inherit khalCommand; mark = "${mark}"; }) (
+  modules = helpers.fill (colorTokens // { inherit clockCommand; mark = "${mark}"; }) (
     builtins.readFile ./waybar/modules.jsonc
   );
 in
