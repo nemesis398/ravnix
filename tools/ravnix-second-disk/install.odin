@@ -67,12 +67,17 @@ install_rescue :: proc(c: Config, env: Env) -> int {
 }
 
 // write_stamp puts the time into path at once, readable for everybody: the
-// user's ravnix-update reads it. It returns what went wrong, or "".
+// user's ravnix-update reads it. The directory, which an owner may have made
+// for root alone, gets the mode for that too. It returns what went wrong, or
+// "".
 write_stamp :: proc(path: string, now: time.Time) -> string {
 	new_path := strings.concatenate({path, ".new"})
 	dir, _ := os.split_path(path)
 	if err := os.make_directory_all(dir, os.perm(0o755)); err != nil && err != .Exist {
 		return fmt.aprintf("cannot make %s: %s", dir, os.error_string(err))
+	}
+	if err := os.chmod(dir, os.perm(0o755)); err != nil {
+		return fmt.aprintf("cannot change %s: %s", dir, os.error_string(err))
 	}
 	if err := os.write_entire_file(new_path, fmt.aprintf("%d\n", time.time_to_unix(now))); err != nil {
 		return fmt.aprintf("cannot write %s: %s", new_path, os.error_string(err))

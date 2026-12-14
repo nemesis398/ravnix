@@ -13,9 +13,10 @@ import "core:sys/linux"
 // path.
 LSBLK :: #config(LSBLK, "lsblk")
 
-// What the install and try-huginn take before they touch a disk
-// (hosts/laptop/disko.nix, scripts/try-huginn.sh). Fixed, and no option moves
-// it: another path would protect nothing.
+// What an installation (hosts/laptop/disko.nix), ravnix-rescue and a run of
+// the local backup (modules/common/backup-local-scripts.nix) take before they
+// touch a disk. Fixed, and no option moves it: another path would protect
+// nothing.
 LOCK :: "/run/lock/ravnix-huginn-disk.lock"
 
 // When install-rescue last succeeded, in seconds since 1970. ravnix-update

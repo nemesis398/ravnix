@@ -64,9 +64,9 @@ reinstall huginn (`lib/write-disk.nix` makes both).
 4. **The kernel is asked for the disk alone** (`O_EXCL`). It refuses while a
    partition is mounted, is swap or carries a mapping, also where lsblk and
    so the guard see nothing: in the mount namespace of a service.
-5. **The lock** of the install and of `scripts/try-huginn.sh`,
-   `/run/lock/ravnix-huginn-disk.lock`, is held from before the first check
-   until the last program that writes has ended.
+5. **The lock** that an installation, `ravnix-rescue` and a run of the local
+   backup take too, `/run/lock/ravnix-huginn-disk.lock`, is held from before
+   the first check until the last program that writes has ended.
 6. **Both checks run again** after the question, which may have stood there
    for an hour.
 7. **The writing goes through the disk's by-id links only**, also for the

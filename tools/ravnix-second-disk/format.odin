@@ -115,7 +115,7 @@ take_lock :: proc(env: Env) -> (fd: linux.Fd, ok: bool) {
 	}
 	if e != .NONE {
 		linux.close(fd)
-		refuse(env, 1, "the lock %s is held: an install or try-huginn is running", env.lock)
+		refuse(env, 1, "the lock %s is held: an installation, ravnix-rescue or a run of the local backup is at work", env.lock)
 		return
 	}
 	return fd, true

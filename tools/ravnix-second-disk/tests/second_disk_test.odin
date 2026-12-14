@@ -147,6 +147,8 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 	if r.stamp != "" {
 		info, _ := os.stat(at(dir, "state/ravnix/stamp"), context.allocator)
 		testing.expect_value(t, info.mode, os.perm(0o644))
+		info, _ = os.stat(at(dir, "state/ravnix"), context.allocator)
+		testing.expect_value(t, info.mode, os.perm(0o755))
 	}
 	r.wrote = os.exists(at(dir, "writer.log"))
 	if r.wrote {
@@ -380,6 +382,16 @@ install_rescue_runs_the_installer_and_leaves_the_date :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(r.out, "got <pass phrase>\n"))
 	at, is_number := strconv.parse_i64(strings.trim_suffix(r.stamp, "\n"))
 	testing.expectf(t, is_number && before <= at && at <= time.time_to_unix(time.now()), "the stamp is %q", r.stamp)
+
+	// A directory that the owner made for root alone: run_case looks at its
+	// mode.
+	r = run_case(t, {rescue_disk = DEVICE, prepare = proc(t: ^testing.T, dir: string) {
+			closed := fmt.tprintf("%s/state/ravnix", dir)
+			testing.expect_value(t, os.make_directory_all(closed), nil)
+			testing.expect_value(t, os.chmod(closed, os.perm(0o700)), nil)
+		}})
+	testing.expect_value(t, r.code, 0)
+	testing.expect(t, r.stamp != "")
 }
 
 @(test)
