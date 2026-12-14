@@ -78,7 +78,6 @@ let
   # energy, charge-mode and panel-crtc (Task 3.4), btop-auto and
   # magic-trackpad-battery (Task 3.2b), nord (Task 3.6) and handy-ptt (Task
   # 3.3). A script checks for the optional ones.
-  opaque = hex: "${lib.removePrefix "#" hex}ff";
   bin = ./sway/bin;
   bash = name: runtimeInputs: tokens: helpers.bash { inherit name runtimeInputs tokens; src = bin + "/${name}"; };
 
