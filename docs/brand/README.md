@@ -34,8 +34,6 @@ a's counter is a hole, and the dot on the i is a diamond. "rav" is Text and
 | `lockup.svg` | Mark and name side by side, transparent, for dark backgrounds only |
 | `header.svg` | The lockup on its own Base background, for the README and any light page |
 | `social-preview.svg`, `.png` | The lockup and one line about ravnix, 1280 by 640, for links to the repository |
-| `progress.svg` | The progress bar in the README |
-| `screenshot-placeholder.svg` | Stands in for the screenshot until the first boot |
 
 On a light background, use `header.svg`: "rav" is Text and disappears on
 white, and Mauve on white is too faint to carry the name.
