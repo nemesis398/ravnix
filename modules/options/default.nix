@@ -31,6 +31,7 @@ in
     ./services.nix
     ./nix.nix
     ./laptop.nix
+    ./second-disk.nix
     ./link.nix
     ./peripherals.nix
     ./nas.nix
@@ -46,6 +47,7 @@ in
     ./backdrop.nix
     ./radial.nix
     ./backup.nix
+    ./backup-local.nix
     ./monitoring.nix
     ./dictionary.nix
     ./editor.nix
@@ -56,6 +58,7 @@ in
     ./sk-agent.nix
     ./security.nix
     ./placeholders.nix
+    ./removed.nix
     # The accent is a value the user sets in me.nix, so the option is here too;
     # nixosModules.theme imports the same file and the module system keeps one.
     ../theme/options.nix

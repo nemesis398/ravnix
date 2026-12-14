@@ -1,10 +1,10 @@
 # The workbench
 
-What the server runs for you: herdr's server, iamb, khal and vdirsyncer, Podman
+What the server runs for you: herdr's server, khal and vdirsyncer, Podman
 and the toolchains, a copy of your Nextcloud, and Claude Code's Remote Control.
 `hosts/server` is the server shape that brings it along with the common module.
 Everything personal is a typed option (`ravnix.nextcloud`, `ravnix.calendar`,
-`ravnix.matrix.userId`, `ravnix.server.remoteControlFolders`), and no option
+`ravnix.server.remoteControlFolders`), and no option
 holds a password: where one is needed, the option names the Bitwarden item and
 rbw reads it when the unit runs. Mail is read on the laptop, in Thunderbird
 (`modules/desktop/mail.nix`).
@@ -155,10 +155,7 @@ These cannot be declared, because each one is a login or a secret.
    (`systemctl --user start vdirsyncer`): until then its default calendar does
    not exist and it says so. The feeds are copied before the vault is asked,
    so they arrive even while it is locked.
-3. **iamb.** Run `iamb` once. It asks for the password of `ravnix.matrix.userId`
-   in the terminal, logs in, and keeps the session in `~/.local/share/iamb`. It
-   cannot read a password from a command.
-4. **Remote Control.** Run `claude auth login` and choose claude.ai (an API key or
+3. **Remote Control.** Run `claude auth login` and choose claude.ai (an API key or
    a setup token does not work with Remote Control). The login makes
    `~/.claude/.credentials.json` and records in `~/.claude.json` that Claude Code
    had its first run (`hasCompletedOnboarding`); Remote Control needs both.
@@ -221,55 +218,3 @@ These cannot be declared, because each one is a login or a secret.
   client's source and is still unverified against a real server; the test VM
   has none. The test runs the real client with the unit's command line, but
   only as far as the connection it cannot make.
-
-### The container form (Task 4.4)
-
-`hosts/server/oci.nix` makes muninn an image for Docker; `tests/workbench/oci.md`
-is the record.
-
-- **Root in the container is root on the Docker host.** systemd needs
-  `SYS_ADMIN` and Docker's AppArmor profile off, in the host's own user
-  namespace. That is not fixed here. The narrower ways (rootless Podman with
-  `--systemd=always`, Docker with `userns-remap`, an AppArmor profile that
-  allows only the mounts stage 2 needs) are named in the compose files and
-  none of them was tried.
-- **Steps 2 and 3 of the task are done** (`oci.md`). Round 1 ran a first image
-  on a Docker host with stand-ins for what the image now does itself. Round 2
-  ran the committed image: the system came up `running` with no failed unit
-  and the cleanup proof held, but the checks failed three ways. Round 3 ran
-  the fixed image on Docker 29.6.2: 47, 51 and 51 checks passed, none failed,
-  and the host was left as it was.
-- `tmpfs` on `/run` and its `exec` option are reasoned, not observed.
-- Rootless Podman inside the container form needs the Podman compose file,
-  whose seccomp profile is Docker's default and `pivot_root`
-  (`packages/muninn-seccomp`, copied to `deploy/compose/muninn/seccomp.json`;
-  `workbench-oci` fails when the copy drifts). The profile is the one Docker
-  29.6.2 builds in: a newer Docker's may allow newer system calls, which this
-  one refuses until the package moves to that release. Under any other
-  profile (Docker's builtin, Kubernetes' RuntimeDefault) Podman's containers
-  fail at `pivot_root`.
-- The Kubernetes manifests are validated against the schema with
-  `kubeconform -strict` and never applied. A node on cgroup v1, or a runtime
-  that ignores the image's `StopSignal`, does not stop the pod cleanly.
-- The list of the laptop's programs is written in four places
-  (`workbench-oci`, `docker-checks.sh`, `workbench-server`,
-  `workbench-optional`), and the four are not one list. The server carries a
-  headless Helium for the Chrome DevTools MCP server
-  (`modules/common/chrome-devtools-mcp.nix`), so Helium is in the closure of
-  the server system, and the checks of that closure (`workbench-server`, and
-  the closure check of `workbench-oci`) leave it out. The server reaches Helium
-  only by store path, never on a `PATH`, so the lists that look at a `PATH`
-  (`docker-checks.sh`, in a running container) keep it. `workbench-optional`
-  looks at the closure of the Nextcloud client alone, which the MCP server's
-  Helium is not part of, and keeps it too. The rule: Helium is in a list
-  unless the list is a closure that holds the whole server system. One shared
-  list means a change to the other two tests.
-- `docker-checks.sh` is Bash, a record script piped over ssh into a container;
-  it puts a key into `/etc/ssh/authorized_keys.d/alice` of the container (the
-  configuration's keys, the only ones sshd reads) and one into the volume's
-  `~/.ssh/authorized_keys`, which must be refused, and removes both, and it
-  refuses to run unless the container belongs to the project
-  `ravnix-muninn-test`. It is not part of `nix flake check`.
-- The image is 6.9 GB with one editor language, and grows by several GB with
-  the template's other languages (Odin alone is 2.3 GB). A first `docker load`
-  on a loaded NAS took half an hour.

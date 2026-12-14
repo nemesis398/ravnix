@@ -38,7 +38,6 @@ let
     "a note path with a backtick" = note "/srv/a`id`.md";
     "a note path with a backslash" = note ''/srv/a\b.md'';
     "a relative note path" = note "notes/a.md";
-    "a norms file with a command substitution" = scripts { agentDoctor.normsFile = "/srv/$(id).md"; };
     "a conflict root with a colon, which would be two roots" = roots "/srv/a:/srv/b";
     "a conflict root with a double quote" = roots ''/srv/"x"'';
     "a memory folder with a slash" = dirs "a/b";

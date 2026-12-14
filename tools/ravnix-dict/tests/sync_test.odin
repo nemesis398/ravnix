@@ -597,6 +597,30 @@ an_unavailable_adapter_is_skipped_and_is_no_failure :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_word_the_tool_cannot_hold_is_not_given_to_it :: proc(t: ^testing.T) {
+	// LanguageTool takes no phrase. Counted as missing there, each sync would
+	// write to the tool again and report the phrase as written.
+	f := fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, f.file, "a\ntwo words\n")
+	set(ALPHA)
+	set(BETA)
+	list := [2]dict.Adapter {
+		{name = "alpha", read = read_alpha, write = write_alpha},
+		{name = "beta", read = read_beta, write = write_beta, refuses = tools.is_phrase},
+	}
+	r := run(f, list[:], "sync")
+	testing.expectf(t, r.code == 0, "%s", r.err)
+	testing.expect_value(t, joined(f, ALPHA), "a,two words")
+	testing.expect_value(t, joined(f, BETA), "a")
+	testing.expectf(t, strings.contains(r.out, "beta: 0 new in the dictionary, 1 written to it"), "%s", r.out)
+	// In step: nothing to write, nothing to say.
+	r = run(f, list[:], "sync")
+	testing.expect_value(t, r.out, "")
+	testing.expect_value(t, stores[BETA].writes, 1)
+}
+
+@(test)
 sync_tells_the_adapters_where_the_state_is :: proc(t: ^testing.T) {
 	// Handy's adapter keeps the marker of a stopped Handy there.
 	f := fixture(t)

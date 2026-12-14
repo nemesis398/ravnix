@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1796977203,
-        "narHash": "sha256-lHvSvND3XXqm3SDxARY4Li53rQHO3VkvUiIs6+PIzhI=",
+        "lastModified": 1797253729,
+        "narHash": "sha256-V/GRoy6IApR/n8Dpb1IxR/rRTcHQpz51LRGEtuyu9oU=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "4a043b3f690e98f1cb5e7851cd68fd98d98ba5ff",
+        "rev": "42d959b7c96f68345a3a6cb5c515494444b258f4",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.9.2",
+        "ref": "v0.9.3",
         "repo": "galdr",
         "type": "github"
       }
@@ -183,16 +183,16 @@
     "galdr-handoff": {
       "flake": false,
       "locked": {
-        "lastModified": 1795976660,
-        "narHash": "sha256-A4oaVRSOh4GPx466yHryH7esrKFc+eym/Pp05LLyphc=",
+        "lastModified": 1797253693,
+        "narHash": "sha256-RonvlpuG45m8T/1Bn8pqciYxNuf0kwn2irJmqxgJXio=",
         "owner": "nemesis398",
         "repo": "handoff",
-        "rev": "1edc23358d8efc3c10acd6eb1388ba480d7af49d",
+        "rev": "747823ef9c4f493fb31c8dca83c1887c92471951",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.2.0",
+        "ref": "v0.2.2",
         "repo": "handoff",
         "type": "github"
       }

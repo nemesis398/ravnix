@@ -46,7 +46,6 @@ let
           unresolved Planned Note
         '';
         machineFacts.note = lib.mkForce "/srv/notes/Laptop.md";
-        agentDoctor.normsFile = lib.mkForce "/srv/config/working-norms.md";
         # A plain definition: the template's is a mkDefault, so a host module
         # turns the report on without a mkForce.
         claudeTelemetry = {
@@ -131,7 +130,6 @@ let
     {
       what = "no script variable is set without a value";
       ok = !(lib.any (n: (vars bare) ? ${n}) [
-        "AGENT_DOCTOR_NORMS"
         "CLAUDE_TELEMETRY_CONFLICT_ROOTS"
         "CLAUDE_TELEMETRY_MEMORY_DIRS"
         "CCNA_DECK_NOTES_DIR"
@@ -145,10 +143,9 @@ let
       ]);
     }
     {
-      what = "the norms file, the conflict roots and the memory folders become session variables";
+      what = "the conflict roots and the memory folders become session variables";
       ok =
-        (vars common).AGENT_DOCTOR_NORMS == "/srv/config/working-norms.md"
-        && (vars common).CLAUDE_TELEMETRY_CONFLICT_ROOTS == "/srv/notes:/srv/100%/it's here"
+        (vars common).CLAUDE_TELEMETRY_CONFLICT_ROOTS == "/srv/notes:/srv/100%/it's here"
         && (vars common).CLAUDE_TELEMETRY_MEMORY_DIRS == "old-memory:memory";
     }
     {
@@ -231,8 +228,8 @@ let
         && lib.elem ''"RAVNIX_SKILL_VALUES=${skillValues}"'' (environmentOf common "claude-telemetry-extract");
     }
     {
-      what = "the units get nothing they do not read: no norms file, no deck folder";
-      ok = lib.all (e: !(lib.hasPrefix ''"AGENT_DOCTOR'' e) && !(lib.hasPrefix ''"CCNA'' e) && !(lib.hasPrefix ''"SAP'' e)) (
+      what = "the units get nothing they do not read: no deck folder";
+      ok = lib.all (e: !(lib.hasPrefix ''"CCNA'' e) && !(lib.hasPrefix ''"SAP'' e)) (
         environmentOf common "claude-telemetry-extract"
       );
     }
@@ -245,7 +242,6 @@ let
   # The session variables as a shell reads them: home-manager writes
   # export NAME="value" into a profile script, and escapes nothing.
   shellExpected = {
-    AGENT_DOCTOR_NORMS = (vars common).AGENT_DOCTOR_NORMS;
     CLAUDE_TELEMETRY_CONFLICT_ROOTS = (vars common).CLAUDE_TELEMETRY_CONFLICT_ROOTS;
     CLAUDE_TELEMETRY_MEMORY_DIRS = (vars common).CLAUDE_TELEMETRY_MEMORY_DIRS;
     CCNA_DECK_NAME = (vars common).CCNA_DECK_NAME;

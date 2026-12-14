@@ -43,7 +43,7 @@ skill values, and a start with an empty `PATH` and no home.
 
 - The reader of the skill values (`RAVNIX_SKILL_VALUES`, and for the vault
   `--vault`, then `VAULT_DIR`, then `vault.root`) is a copy of the one in the
-  other tools that read them: `searx`, `vault-check`, `agent-doctor`,
+  other tools that read them: `searx`, `vault-check`,
   `claude-telemetry`, `ccna-deck` and `sap-deck`. They stay as carried over;
   one library for them belongs to the port, when the language is chosen,
   because a shared Python or Bash module would be discarded with it.

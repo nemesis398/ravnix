@@ -12,7 +12,12 @@
 #     }; }
 #
 # ravnixCheckout follows ravnix.dev.checkout.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   inherit (lib) mkOption types;
   cfg = config.ravnix.update;
@@ -105,6 +110,8 @@ in
         applyCommands
         gateTimeoutMinutes
         ;
+      # The disk that has a rescue system. A server may read the same me.nix.
+      secondDisk = config.ravnix.shape == "laptop" && config.ravnix.laptop.secondDisk != null;
     };
     environment.systemPackages = [
       pkgs.ravnix.ravnix-update

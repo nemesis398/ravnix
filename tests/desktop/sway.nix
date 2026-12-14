@@ -257,40 +257,14 @@ let
   atHost = hostOf [
     {
       ravnix.desktop.terminal.main = "ghostty -e sh -c 'echo a@b@c'";
-      ravnix.desktop.ask = lib.mkForce {
-        url = "https://chat.example.org";
-        model = "quick";
-        rbwItem = "key@work@x";
-      };
     }
   ];
   swayLib = import ../../modules/desktop/sway/lib.nix { inherit lib pkgs; };
 
-  # A value that would end a Python string, a line and a statement: the
-  # address of the Open WebUI is the one user value that reaches a Python
-  # literal, and the option's type lets quotes and backslashes through.
-  hostileUrl = ''https://chat.example.org/");__import__("os").system("id");x=("\end'';
-  askHostile = hostOf [
-    {
-      ravnix.desktop.ask = lib.mkForce {
-        url = hostileUrl;
-        model = "quick";
-        rbwItem = "Open WebUI - API key";
-      };
-    }
-  ];
-  swayAsk =
-    host:
-    "${
-      lib.findFirst (p: p.name == "sway-ask") (throw "no sway-ask") host.config.environment.systemPackages
-    }/bin/sway-ask";
   # Every character a literal has to survive, line breaks included (the option
   # refuses white space, so only the helper can be shown them).
   hostileAll = "a\"b\\c\nd\re\tf'g\${h}#ié";
 
-  # The template sets ravnix.desktop.ask; a user who leaves it out gets no popup.
-  askOff = hostOf [ { ravnix.desktop.ask = lib.mkForce null; } ];
-  askOffStub = "${lib.findFirst (p: p.name == "sway-ask") (throw "ravnix.desktop.ask is null and sway-ask is not installed: the radial menu's sector would run a command that is not found") askOff.config.environment.systemPackages}/bin/sway-ask";
   noMail = hostOf [ { ravnix.mail = lib.mkForce { }; } ];
 
   # What another module does with the seams: a fragment of config.d, and the
@@ -386,11 +360,6 @@ let
         udev = gpu.config.services.udev.extraRules;
       };
       noGpuSession = mauve.config.programs.sway.extraSessionCommands;
-      askInjection = {
-        script = swayAsk askHostile;
-        url = hostileUrl;
-        host = "chat.example.org";
-      };
       bigCursor = {
         sway = source bigCursor "sway/config";
         inherit (cursorOf bigCursor) name size;
@@ -407,12 +376,6 @@ let
       # What other tasks call by name has to be on the session's PATH, which
       # is the system profile: environment.systemPackages.
       installed = map (p: p.name) mauve.config.environment.systemPackages;
-      ask = {
-        entriesOn = lib.attrNames (homeOf mauve).xdg.desktopEntries;
-        entriesOff = lib.attrNames (homeOf askOff).xdg.desktopEntries;
-        installedOff = map (p: p.name) askOff.config.environment.systemPackages;
-        swayOff = source askOff "sway/config";
-      };
     }
   );
 
@@ -466,9 +429,6 @@ let
     ];
     scriptList = pkgs.writeText "scripts" (
       lib.concatStringsSep "\n" (lib.mapAttrsToList (n: p: "${n} ${p}") (scriptsOf mauve)) + "\n"
-      # The sway-ask of a host without ravnix.desktop.ask: the radial menu may
-      # still offer its sector, so the command must exist and say why it does nothing.
-      + "sway-ask-off ${askOffStub}\n"
     );
     kanshiConfig = source mauve "kanshi/config";
   } (builtins.readFile ./helpers/script-tests.sh);
@@ -694,11 +654,6 @@ let
     ++ lib.optional (
       !evaluates ((files atHost)."sway/config".source.drvPath)
     ) "a terminal command with @b@ in it makes the Sway config throw"
-    ++ lib.optional (
-      !evaluates (
-        map (p: p.drvPath) (lib.filter (p: p.name == "sway-ask") atHost.config.environment.systemPackages)
-      )
-    ) "a Bitwarden item with @work@ in it makes the sway-ask script throw"
     # GPU: where the address comes from.
     ++
       lib.optional (huginn.config.ravnix.desktop.gpu.primary != "0000:36:00.0")

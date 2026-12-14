@@ -30,10 +30,9 @@
 #
 # --report puts two variables into the command's environment, names only:
 # WITH_SECRET_ENV_LOADED, the names that were set, or WITH_SECRET_ENV_WHY, why
-# none was. claude-bg uses them to compare the tokens with a running service.
+# none was.
 #
-# This is the one place that loads the table for a launcher (claude-artifacts,
-# claude-bg). The `claude` function of the interactive shell
+# This is the one place that loads the table for a launcher. The `claude` function of the interactive shell
 # (modules/common/bash/secrets.bash) is the other reader of the same table's
 # source and keeps its own loop; it differs in one respect, noted in the
 # README: it sets the secrets that could be read and names the others.

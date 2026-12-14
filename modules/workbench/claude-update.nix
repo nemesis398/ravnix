@@ -68,8 +68,8 @@
 #     revision in the private lock.
 #   - The switch is root's own unit's: restartIfChanged is off, as for
 #     system.autoUpgrade, so the switch it runs does not stop it.
-#   - The OCI container form updates by image swap only, so the timer is
-#     off where boot.isContainer is set.
+#   - A container updates by image swap only, so the timer is off where
+#     boot.isContainer is set.
 #
 # What the private flake sets, in each host's modules:
 #
@@ -315,7 +315,7 @@ in
       }
       {
         assertion = !config.boot.isContainer;
-        message = "ravnix.claudeUpdate is on in a container, which updates by image swap only (hosts/server/oci.nix); turn it off.";
+        message = "ravnix.claudeUpdate is on in a container, which updates by image swap only; turn it off.";
       }
     ];
 

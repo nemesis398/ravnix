@@ -13,9 +13,8 @@
 #     gets a stand-in from this file, which also proves that it is looked up
 #     on the PATH and not built in.
 #
-# with-secret-env, the helper that claude-artifacts and claude-bg carry, is a
-# package too but no command of the user's: it builds and starts here, and is
-# in neither profile.
+# with-secret-env, the loader of the secret table, is a package too but no
+# command of the user's: it builds and starts here, and is in neither profile.
 #
 # The behavior of the scripts is in the tests of their own (checks bin-*).
 {
@@ -29,10 +28,7 @@
 let
   # package -> the commands its bin/ holds.
   commonScripts = {
-    agent-doctor = [ "agent-doctor" ];
     ccna-deck = [ "ccna-deck" ];
-    claude-artifacts = [ "claude-artifacts" ];
-    claude-bg = [ "claude-bg" ];
     claude-telemetry = [ "claude-telemetry" ];
     dl-video = [ "dl-video" ];
     sap-deck = [ "sap-deck" ];
@@ -97,7 +93,7 @@ let
         self.nixosModules.common
         self.nixosModules.desktop
       ]
-    )) "with-secret-env is in the user's profile; it belongs to the launchers that carry it"
+    )) "with-secret-env is in the user's profile; it is a helper, not a command"
     ++ lib.optional (
       onDesktop != sorted (lib.attrNames allScripts)
     ) "a host with desktop has the scripts [${toString onDesktop}], expected [${toString (sorted (lib.attrNames allScripts))}]";
@@ -110,10 +106,6 @@ let
     echo "claude-stand-in $*"
   '';
   invocations = [
-    {
-      cmd = "agent-doctor --help";
-      says = "usage: agent-doctor";
-    }
     {
       cmd = "bt-game-codec";
       says = "usage: bt-game-codec on|off";
@@ -129,14 +121,6 @@ let
     {
       cmd = "ccna-deck --help";
       says = "usage: ccna-deck";
-    }
-    {
-      cmd = "claude-artifacts --version";
-      says = "claude-stand-in --settings";
-    }
-    {
-      cmd = "claude-bg --version";
-      says = "claude-stand-in --bg --version";
     }
     {
       cmd = "claude-telemetry --help";

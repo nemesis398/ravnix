@@ -7,6 +7,8 @@ import "core:fmt"
 
 DEFAULT_CONFIG :: "/etc/ravnix/update.json"
 DEFAULT_GATE_TIMEOUT_MINUTES :: 90
+// Where ravnix-second-disk install-rescue notes the time.
+DEFAULT_RESCUE_STAMP :: "/var/lib/ravnix/rescue-installed"
 
 @(rodata)
 DEFAULT_INPUTS := [?]string{"nixpkgs", "home-manager", "disko", "catppuccin"}
@@ -18,6 +20,8 @@ Config :: struct {
 	inputs:               []string `json:"inputs"`,
 	apply_commands:       []string `json:"applyCommands"`,
 	gate_timeout_minutes: int `json:"gateTimeoutMinutes"`,
+	rescue_stamp:         string `json:"rescueStamp"`,
+	second_disk:          bool `json:"secondDisk"`,
 }
 
 // parse_config reads the config from JSON. The error is "" when it is fine.
@@ -42,6 +46,9 @@ parse_config :: proc(data: []byte, allocator := context.allocator) -> (cfg: Conf
 	}
 	if cfg.gate_timeout_minutes == 0 {
 		cfg.gate_timeout_minutes = DEFAULT_GATE_TIMEOUT_MINUTES
+	}
+	if cfg.rescue_stamp == "" {
+		cfg.rescue_stamp = DEFAULT_RESCUE_STAMP
 	}
 	return cfg, ""
 }

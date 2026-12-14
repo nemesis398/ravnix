@@ -108,6 +108,8 @@ in
     # The backup from the root-only file (ravnix.backup.nas.secrets =
     # "file"), a system unit; the one from rbw is home-manager's.
     ./backup-system.nix
+    # The backup to the laptop's second disk (ravnix.backup.local).
+    ./backup-local.nix
     # Weekly garbage collection, a low-disk floor and an empty /tmp at boot.
     ./store-cleanup.nix
     # What the boot menu says and which systems stay in it, where systemd-boot

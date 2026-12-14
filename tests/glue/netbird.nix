@@ -13,7 +13,6 @@
 #      has it.
 #   3. What a host without the value gets: the build is refused, the message
 #      names the option, and no client is half set up.
-#   4. The container form, which cannot run a tunnel, has no client.
 {
   self,
   inputs,
@@ -212,17 +211,6 @@ let
       ++ expect (refused none) "a server without a management URL builds"
       ++ expect (!none.config.services.netbird.enable) "a server without a management URL gets a client with no server to enroll with"
       ++ expect (!(none.config.systemd.services ? netbird)) "a server without a management URL gets netbird.service"
-    )
-    # The container form cannot run a tunnel (no /dev/net/tun, no NET_ADMIN).
-    ++ (
-      let
-        oci = buildServer [
-          self.nixosModules.server
-          self.nixosModules.server-oci
-        ];
-      in
-      expect (!oci.config.services.netbird.enable) "the OCI image has a NetBird client, which cannot run in a container"
-      ++ expect (!(oci.config.systemd.services ? netbird)) "the OCI image has netbird.service"
     );
 in
 inputs.nixpkgs.legacyPackages.${system}.runCommand "glue-netbird" { } (

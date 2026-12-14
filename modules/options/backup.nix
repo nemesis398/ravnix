@@ -129,7 +129,11 @@ let
         readOnly = true;
         # One name for all three: the snapshots' host, the repository's
         # path and, with the server's --private-repos, the login's user.
-        default = if server != null && server.enable then "rest:${server.url}/${sub.config.host}/" else throw noServer;
+        default =
+          if server != null && server.enable then
+            "rest:${server.url}/${sub.config.host}/"
+          else
+            throw noServer;
         defaultText = lib.literalExpression ''"rest:''${ravnix.services.restic-server.url}/''${host}/"'';
         description = ''
           The host's repository on the NAS's rest-server, over the LAN (or
@@ -201,7 +205,7 @@ let
           rbw unlock && sudo -v && (
             set -euo pipefail
             f=/var/lib/ravnix/backup-secrets
-            sudo install -d -m 700 -- "$(dirname -- "$f")"
+            sudo install -d -m 755 -- "$(dirname -- "$f")"
             trap 'sudo rm -f -- "$f.new"' EXIT
             { printf 'repository='; rbw get -- "<passwordItem>"
               printf 'login='; rbw get -- "<loginItem>"; } |
@@ -225,13 +229,6 @@ let
           run a step as root refuses the file unless it is root's and mode
           600. A host without the file makes no backup, and its unit fails
           at each timer and says so.
-
-          On muninn's container shape (hosts/server/oci.nix) only /home
-          outlives an image swap, so the default under /var/lib is gone with
-          every new image. There, set a path in a directory of root's beside
-          the home, as sshd's host key is (/home/.muninn-ssh), for example
-          `/home/.ravnix/backup-secrets`, and not in the home, which the
-          user owns.
 
           This is a deliberate exception to "secrets come from the password
           manager at runtime through rbw", the same as the Nix builder's key
@@ -375,11 +372,7 @@ in
       }
       {
         assertion = hostName == null || backup.ignoreHostName || backup.host == hostName;
-        message = "ravnix.backup.nas.host is \"${backup.host}\", but this machine is ${
-          toString hostName
-        } (networking.hostName): it would back up into ${backup.host}'s repository under that host's name. Set host to ${
-          toString hostName
-        }, or, for a machine renamed after its first backup, set ravnix.backup.nas.ignoreHostName = true.";
+        message = "ravnix.backup.nas.host is \"${backup.host}\", but this machine is ${toString hostName} (networking.hostName): it would back up into ${backup.host}'s repository under that host's name. Set host to ${toString hostName}, or, for a machine renamed after its first backup, set ravnix.backup.nas.ignoreHostName = true.";
       }
     ];
 }

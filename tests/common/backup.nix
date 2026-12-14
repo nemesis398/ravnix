@@ -179,7 +179,10 @@ let
   fileTimer = fileOs.systemd.timers.ravnix-backup or null;
   fileHome = fileOs.home-manager.users.${user};
   fileScript = fileUnit.serviceConfig.ExecStart or "";
-  envOf = unit: toString (unit.serviceConfig.Environment or [ ]) + toString (lib.attrValues (unit.environment or { }));
+  envOf =
+    unit:
+    toString (unit.serviceConfig.Environment or [ ])
+    + toString (lib.attrValues (unit.environment or { }));
 
   service = on.systemd.user.services.ravnix-backup;
   timer = on.systemd.user.timers.ravnix-backup;
@@ -439,7 +442,9 @@ let
     ++ lib.optional (
       !refused (nas // { paths = [ "~/Nextcloud/other" ]; })
     ) "a backup path inside an exclude is not refused"
-    ++ lib.optional (!refused (nas // { keep = [ "~/.cache/k" ]; })) "a kept path inside ~/.cache is not refused"
+    ++ lib.optional (
+      !refused (nas // { keep = [ "~/.cache/k" ]; })
+    ) "a kept path inside ~/.cache is not refused"
     ++ lib.optional (
       patternsOf {
         always = [ "~/.cache" ];
@@ -461,9 +466,7 @@ let
         "repository-secret"
       ]
     )
-    ++ lib.optional (
-      !lib.hasInfix "--host huginn" script
-    ) "the script does not pin the snapshot's host"
+    ++ lib.optional (!lib.hasInfix "--host huginn" script) "the script does not pin the snapshot's host"
     ++ lib.optional (
       !lib.hasInfix "RESTIC_REPOSITORY=${repository}" script
     ) "the script's repository is not the registered rest-server's, at the host's path"
@@ -472,37 +475,55 @@ let
       !lib.hasInfix "RESTIC_REST_USERNAME=huginn" script
     ) "the login's user is not the host name"
     # The root-only file.
-    ++ lib.optional (!refused (nas // { secrets = "file"; })) "home-manager alone takes secrets = \"file\", which needs a system unit"
+    ++ lib.optional (
+      !refused (nas // { secrets = "file"; })
+    ) "home-manager alone takes secrets = \"file\", which needs a system unit"
     ++ lib.optional (rbwOs.systemd.services ? ravnix-backup) "with rbw there is a system unit as well"
     ++ lib.optional (fileUnit == null) "with the file there is no system unit"
     ++ lib.optional (fileTimer == null) "with the file there is no system timer"
     ++ lib.optional (
       fileHome.systemd.user.services ? ravnix-backup || fileHome.systemd.user.timers ? ravnix-backup
     ) "with the file the user unit or timer is still there"
-    ++ lib.optional (lib.any (p: (p.name or "") == "ravnix-backup") fileHome.home.packages) "with the file ravnix-backup is on the user's PATH, where it cannot read the file"
+    ++ lib.optional (lib.any (p: (p.name or "") == "ravnix-backup")
+      fileHome.home.packages
+    ) "with the file ravnix-backup is on the user's PATH, where it cannot read the file"
     ++ lib.optionals (fileUnit != null) (
-      lib.optional (fileUnit.serviceConfig.User or null == user) "the system unit runs as the login user ${user}, who could read the credential"
-      ++ lib.optional (!(fileUnit.serviceConfig.DynamicUser or false)) "the system unit does not run under a UID of its own"
+      lib.optional (
+        fileUnit.serviceConfig.User or null == user
+      ) "the system unit runs as the login user ${user}, who could read the credential"
+      ++ lib.optional (
+        !(fileUnit.serviceConfig.DynamicUser or false)
+      ) "the system unit does not run under a UID of its own"
       ++ lib.optional (
         fileUnit.serviceConfig.AmbientCapabilities or null != [ "CAP_DAC_READ_SEARCH" ]
       ) "the system unit's ambient capabilities are not CAP_DAC_READ_SEARCH alone"
       ++ lib.optional (
         fileUnit.serviceConfig.CapabilityBoundingSet or null != [ "CAP_DAC_READ_SEARCH" ]
       ) "the system unit's bounding set is not CAP_DAC_READ_SEARCH alone"
-      ++ lib.optional (fileUnit.serviceConfig.CacheDirectory or null != "ravnix-backup") "restic's cache is not the unit's CacheDirectory"
+      ++ lib.optional (
+        fileUnit.serviceConfig.CacheDirectory or null != "ravnix-backup"
+      ) "restic's cache is not the unit's CacheDirectory"
       ++ lib.optional (
         !lib.hasPrefix "+" (toString (fileUnit.serviceConfig.ExecStartPre or ""))
         || !lib.hasSuffix " ${secretsFile}" (toString (fileUnit.serviceConfig.ExecStartPre or ""))
       ) "no root step checks the owner and mode of ${secretsFile}"
-      ++ lib.optional (
-        fileUnit.serviceConfig.LoadCredential or null != [ "ravnix-backup:${secretsFile}" ]
-      ) "the system unit does not load ${secretsFile} as the credential ravnix-backup: ${builtins.toJSON (fileUnit.serviceConfig.LoadCredential or null)}"
+      ++
+        lib.optional (fileUnit.serviceConfig.LoadCredential or null != [ "ravnix-backup:${secretsFile}" ])
+          "the system unit does not load ${secretsFile} as the credential ravnix-backup: ${
+            builtins.toJSON (fileUnit.serviceConfig.LoadCredential or null)
+          }"
       ++ lib.optional (
         fileUnit.unitConfig.AssertPathExists or null != secretsFile
       ) "the system unit does not assert that ${secretsFile} exists"
-      ++ lib.optional (fileUnit.serviceConfig.Type or null != "oneshot") "the system unit is not a oneshot"
-      ++ lib.optional (fileUnit.serviceConfig.Restart or null != "on-failure") "the system unit does not try again"
-      ++ lib.optional (fileUnit.serviceConfig.RestartPreventExitStatus or null != "3") "the system unit retries restic's exit 3"
+      ++ lib.optional (
+        fileUnit.serviceConfig.Type or null != "oneshot"
+      ) "the system unit is not a oneshot"
+      ++ lib.optional (
+        fileUnit.serviceConfig.Restart or null != "on-failure"
+      ) "the system unit does not try again"
+      ++ lib.optional (
+        fileUnit.serviceConfig.RestartPreventExitStatus or null != "3"
+      ) "the system unit retries restic's exit 3"
       ++ lib.optional (lib.hasInfix "PASSWORD" (envOf fileUnit)) "the system unit's environment names a password"
     )
     ++ lib.optional (setupCommand == "") "ravnix.backup.nas.secretsFile shows no setup command"
@@ -511,7 +532,9 @@ let
     ) "the compose file's README does not show the setup command of ravnix.backup.nas.secretsFile"
     ++ lib.optionals (fileTimer != null) (
       lib.optional (fileTimer.timerConfig.OnCalendar or null != "daily") "the system timer is not daily"
-      ++ lib.optional (!(fileTimer.timerConfig.Persistent or false)) "the system timer does not make up a missed run"
+      ++ lib.optional (
+        !(fileTimer.timerConfig.Persistent or false)
+      ) "the system timer does not make up a missed run"
       ++ lib.optional (fileTimer.wantedBy or [ ] != [ "timers.target" ]) "the system timer is not started"
     );
 in
@@ -635,7 +658,11 @@ pkgs.runCommand "common-backup"
         # The root-only file, as systemd hands it over: $CREDENTIALS_DIRECTORY
         # with the credential ravnix-backup in it.
         fileScript=${fileScript}
-        fileCheck=${lib.removeSuffix " ${secretsFile}" (lib.removePrefix "+" (toString (fileUnit.serviceConfig.ExecStartPre or "")))}
+        fileCheck=${
+          lib.removeSuffix " ${secretsFile}" (
+            lib.removePrefix "+" (toString (fileUnit.serviceConfig.ExecStartPre or ""))
+          )
+        }
         [ -x "$fileScript" ] || fail "the system unit's ExecStart is not a program: $fileScript"
         if grep -q rbw "$fileScript"; then fail "the file's script runs rbw"; fi
         rbw_calls=$(wc -l <"$FAKE_RBW_LOG")
@@ -723,7 +750,7 @@ pkgs.runCommand "common-backup"
           fail "the setup command failed: $(cat ${build}/setup.log)"
         written=$setup/ravnix/backup-secrets
         [ "$(stat -c %a "$written")" = 600 ] || fail "the setup command wrote mode $(stat -c %a "$written"), not 600"
-        [ "$(stat -c %a "$setup/ravnix")" = 700 ] || fail "the setup command's directory is not mode 700"
+        [ "$(stat -c %a "$setup/ravnix")" = 755 ] || fail "the setup command's directory is not mode 755"
         [ "$(cat "$written")" = "$(printf 'repository=repository-secret\nlogin=repository-secret')" ] ||
           fail "the setup command wrote something else than the two lines: $(od -c "$written" | head -5)"
         only "" "$fileCheck" "$written" || fail "the root step refuses what the setup command wrote"

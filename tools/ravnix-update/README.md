@@ -34,7 +34,13 @@ terminal on standard input a run exits 64 before anything runs.
 6. Pin: the private flake is locked on the merged ravnix and pushed.
 7. Ask and apply: `Update the systems now? [y/N]`, then each apply command,
    each after a `Next:` line that waits for Enter and says what the command
-   asks for.
+   asks for. Before the question it says when the rescue system on the second
+   disk is older than 90 days, or that there is none on a laptop with
+   `ravnix.laptop.secondDisk` (`secondDisk` in the config).
+   `ravnix-second-disk install-rescue` installs it
+   ([instructions](../ravnix-rescue/README.md#a-private-flake)). The time of
+   the installation is in `/var/lib/ravnix/rescue-installed` (`rescueStamp`
+   in the config).
 
 ## What it shows
 

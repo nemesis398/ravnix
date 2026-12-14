@@ -101,7 +101,7 @@ baselines_install_each_measure :: proc(t: ^testing.T) {
 	e := bump_env(t)
 	defer env_destroy(e)
 	context.allocator = e.a
-	answer_at(e.w, RAVNIX, "nix eval .#checks.x86_64-linux --apply builtins.attrNames --json", 0, `["energy-bench","template-bench","workbench-oci","ravnix-update-bench"]`)
+	answer_at(e.w, RAVNIX, "nix eval .#checks.x86_64-linux --apply builtins.attrNames --json", 0, `["energy-bench","template-bench","workbench-server","ravnix-update-bench"]`)
 	for name in ([]string{"energy", "template", "ravnix-update"}) {
 		answer_at(e.w, RAVNIX, fmt.aprintf("nix build --no-link --print-out-paths .#checks.x86_64-linux.%s-bench.measure", name), 0, fmt.aprintf("/nix/store/m-%s\n", name))
 	}

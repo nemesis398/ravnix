@@ -1,9 +1,9 @@
 # The built-in keyboard's layout in huginn's configuration, evaluated as the
 # private flake builds huginn, with the template's values. By default there is
-# no laptop-layout service and copilot-key-super runs. With
+# no laptop-layout service. With
 # ravnix.laptop.keyboardLayout = "colemak-dh" nixpkgs' kanata
 # runs on the built-in keyboard alone, hardened, before the login screen, with
-# a restart limit and no key or layer in its log, copilot-key-super is masked,
+# a restart limit and no key or layer in its log,
 # and Sway's config has a block for kanata's output device: EurKEY, and the
 # repeat and Num Lock of the raw keyboard, whose German block stays as the
 # fallback.
@@ -60,10 +60,8 @@ let
   failures =
     # Without the option, as before it.
     check (!(german.systemd.services ? laptop-layout)) "huginn has a laptop-layout service by default"
-    ++ check german.systemd.services.copilot-key-super.enable "copilot-key-super is off by default"
 
-    # With it, one filter holds the keyboard, and it is kanata.
-    ++ check (!colemak.systemd.services.copilot-key-super.enable) "copilot-key-super runs beside kanata"
+    # With it, kanata holds the keyboard.
     ++ check (lib.hasPrefix (builtins.unsafeDiscardStringContext (lib.getExe pkgs.kanata) + " --nodelay --no-wait --cfg /nix/store/") exec) "laptop-layout runs ${exec}, not nixpkgs' kanata with these options"
     ++ check (lib.hasInfix "\n  linux-continue-if-no-devs-found no\n" kbd) "a start of kanata that finds no keyboard does not fail"
     ++ check (lib.hasInfix "\n  log-layer-changes no\n" kbd) "kanata logs every press of the Copilot key"

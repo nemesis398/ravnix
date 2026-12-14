@@ -76,7 +76,7 @@ let
   # Which variable comes from which rbw item (ravnix.shell.secretEnv): the
   # list ~/.config/ravnix/secret-env, "NAME=item" a line in name order below
   # two comment lines, which scripts.nix writes and which with-secret-env
-  # (claude-bg, claude-artifacts) reads too, one list with one writer. The
+  # reads too, one list with one writer. The
   # bashrc only names it, and `claude` and ai-unlock read it each time they
   # run (bash/secrets.bash). Not an array in the bashrc: a shell reads that
   # once and lives for days (a herdr pane), and would keep the list of the

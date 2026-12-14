@@ -89,7 +89,7 @@ of those connections needs a touch from someone sitting there.
 - A Sway desktop on the laptop: Waybar, fuzzel, dunst, swaylock, kanshi and
   greetd, all in one Catppuccin Mocha theme with the accent you pick.
 - Mail in Thunderbird on the laptop, with every account and sender declared.
-- Terminal sessions on the server in herdr, with Claude Code, chat in iamb, a
+- Terminal sessions on the server in herdr, with Claude Code, a
   calendar in khal, the toolchains and Podman.
 - Claude Code kept current on both hosts: each new release is checked against
   Anthropic's manifest, and the running sessions move onto it without losing
@@ -98,7 +98,7 @@ of those connections needs a touch from someone sitting there.
   list.
 - Secrets read from Bitwarden through `rbw` when they are needed, and stored
   in neither repository.
-- The server as a NixOS host, a Proxmox image or an OCI image.
+- The server as a NixOS host, or a Proxmox image.
 - A disk layout and install steps that touch only the disk your configuration
   names, by model and serial, checked by a guard before anything is written.
 
@@ -125,6 +125,8 @@ of those connections needs a touch from someone sitting there.
 | Tool | What it does |
 | --- | --- |
 | [`ravnix-disk-guard`](tools/ravnix-disk-guard) | Picks the one disk an installer may write, by model and serial, and refuses when there is not exactly one |
+| [`ravnix-second-disk`](tools/ravnix-second-disk) | Erases the laptop's second disk and partitions it for the rescue system and the local backup, after asking, installs the rescue system there, and refuses every other disk |
+| [`ravnix-rescue`](tools/ravnix-rescue) | The command of the rescue system on the second disk: opens huginn's disk, restores from the local backup or the NAS, and reinstalls huginn |
 | [`ravnix-link`](tools/ravnix-link) | Carries what the server wants from the desktop to the laptop, queued while it is away |
 | [`ravnix-notify`](tools/ravnix-notify) | Posts a message to the Matrix room of a topic, so it reaches your phone with the lid closed |
 | [`ravnix-keyring-unlock`](tools/ravnix-keyring-unlock) | Opens the login keyring after a YubiKey tap at the greeter, with its password kept as a machine-bound systemd credential |

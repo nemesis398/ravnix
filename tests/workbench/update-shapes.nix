@@ -47,6 +47,11 @@ let
       hosts = [ "laptop" ];
     };
   };
+  # The server reads the same me.nix.
+  second.ravnix.laptop.secondDisk = lib.mkForce {
+    model = "Example SSD 2TB";
+    serial = "EXAMPLE1SERIAL";
+  };
   off = host [ ];
   on = host [ full ];
   fromDev = host [
@@ -111,16 +116,32 @@ let
         j.ravnixCheckout == "/home/alice/src/ravnix"
         && j.privateCheckout == "/home/alice/src/private"
         && j.hosts == [ "laptop" ]
-        && j.inputs == [
-          "nixpkgs"
-          "home-manager"
-          "disko"
-          "catppuccin"
-        ]
+        &&
+          j.inputs == [
+            "nixpkgs"
+            "home-manager"
+            "disko"
+            "catppuccin"
+          ]
         && j.applyCommands == [ ]
         && j.gateTimeoutMinutes == 90
       )
       "the config file does not carry the options and their defaults: ${builtins.toJSON (json on)}"
+    ]
+    [
+      (
+        !(json on).secondDisk
+        && (json (host [
+          full
+          second
+        ])).secondDisk
+        && !(json (host [
+          full
+          second
+          { ravnix.shape = lib.mkForce "server"; }
+        ])).secondDisk
+      )
+      "secondDisk is not true on the laptop that has one, and only there"
     ]
     [
       (failed fromDev == [ ] && (json fromDev).ravnixCheckout == "/home/alice/src/ravnix")

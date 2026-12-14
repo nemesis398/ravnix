@@ -27,7 +27,7 @@
     # and the check claude-galdr-pins fails when a ref here and galdr's own
     # disagree. A new galdr release moves these lines together.
     galdr = {
-      url = "github:nemesis398/galdr/v0.9.2";
+      url = "github:nemesis398/galdr/v0.9.3";
       flake = false;
     };
     galdr-prose = {
@@ -39,7 +39,7 @@
       flake = false;
     };
     galdr-handoff = {
-      url = "github:nemesis398/handoff/v0.2.0";
+      url = "github:nemesis398/handoff/v0.2.2";
       flake = false;
     };
     galdr-journal = {
@@ -131,7 +131,7 @@
                 pkgs.jq
                 pkgs.ripgrep
                 pkgs.shellcheck
-                # flock, for scripts/tests/try-huginn.test.sh and the gate.
+                # flock, for the gate.
                 pkgs.util-linux
               ];
               # The style check that the gate's tests give the gate of their
@@ -302,7 +302,7 @@
         key = "ravnix/nixosModules.hardware-ideapad-pro-5-16ahp9";
         imports = [ ./modules/hardware/ideapad-pro-5-16ahp9 ];
       };
-      # The server's side: herdr's server, iamb, khal and vdirsyncer,
+      # The server's side: herdr's server, khal and vdirsyncer,
       # Podman and the toolchains, a copy of Nextcloud, Claude Code's Remote
       # Control (modules/workbench). It brings nixosModules.common along.
       nixosModules.workbench = {
@@ -325,12 +325,13 @@
         imports = [ ./hosts/server/images.nix ];
       };
 
-      # The server shape as an OCI image: systemd as PID 1, the home on a
-      # volume (hosts/server/oci.nix). It goes beside nixosModules.server, and
-      # a private flake builds config.system.build.ociImage from the two.
-      nixosModules.server-oci = {
-        key = "ravnix/nixosModules.server-oci";
-        imports = [ ./hosts/server/oci.nix ];
+      # The rescue system on the laptop's second disk: a host of its own, which
+      # opens huginn's disk, restores from the backups and reinstalls huginn
+      # (hosts/rescue/default.nix). It brings nixosModules.options along and
+      # nothing else of ravnix.
+      nixosModules.rescue = {
+        key = "ravnix/nixosModules.rescue";
+        imports = [ (import ./hosts/rescue { inherit self inputs; }) ];
       };
 
       packages.${system} =

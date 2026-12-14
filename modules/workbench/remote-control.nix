@@ -13,6 +13,15 @@
 # names must differ, may not be `roll` (claude-update.nix has
 # claude-remote-control-roll), and must be fit for a unit name.
 #
+# A folder waits without a session (`--no-create-session-in-dir`). Claude Code
+# otherwise starts one in advance: with its MCP servers it held 140 of a
+# unit's 160 MB, and every folder stood as an empty entry in the phone's
+# list. A session now begins when the phone or a claude.ai project asks for
+# one, and archiving it there ends its process and removes its worktree; a
+# worktree with uncommitted changes is kept (both seen on 2026-12-13 with
+# Claude Code 2.1.346). The price: what a stop of the unit leaves is archived,
+# where Claude Code would otherwise offer it again after the start.
+#
 # The vault (ravnix.link.vault) is worked in, never in a worktree of it: its
 # folder must have worktree = false, and the module refuses it on. That
 # compares the paths as written; a folder that reaches the vault through a
@@ -538,7 +547,7 @@ in
                 "${pkgs.coreutils}/bin/mkdir -p -m 0700 %t/rbw"
               ];
               ExecStart =
-                "${profile}/claude remote-control --name ${e.name}"
+                "${profile}/claude remote-control --name ${e.name} --no-create-session-in-dir"
                 + lib.optionalString e.worktree " --spawn worktree";
               Restart = "always";
               RestartSec = 30;

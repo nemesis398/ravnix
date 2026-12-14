@@ -7,10 +7,8 @@
 // wins, and either way <ESC> ends up as Caps_Lock. This sets both keys
 // itself, so it replaces compose:caps on the devices that request it.
 //
-// Applied per device through the internal keyboard's two `input` blocks in
-// ~/.config/sway/config: the copilot-key-super virtual device (which normally
-// carries every keystroke, since that filter grabs the keyboard) and the raw
-// AT Translated Set 2 keyboard (the fallback when the filter is down). The
+// Applied per device through the internal keyboard's `input` block in
+// ~/.config/sway/config, the raw AT Translated Set 2 keyboard. The
 // laptop-layout device (ravnix.laptop.keyboardLayout) does not request it:
 // kanata sends Escape for Caps Lock itself.
 

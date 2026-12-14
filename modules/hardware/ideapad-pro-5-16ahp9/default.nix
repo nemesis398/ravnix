@@ -12,8 +12,7 @@
 #   nvidia.nix   the dGPU around a suspend: no nvidia-powerd, where the
 #                video memory is saved
 #   panel.nix    the panel's ABM level, pinned
-#   keys.nix     F4 and F8 reported once: the driver's WMI copies dropped;
-#                the Copilot key as a plain Super (copilot-key-super)
+#   keys.nix     F4 and F8 reported once: the driver's WMI copies dropped
 #   layout.nix   the built-in keyboard in another layout than the printed one
 #                (ravnix.laptop.keyboardLayout), off by default
 #   radios.nix   Bluetooth on after a boot: no rfkill switch of the driver's

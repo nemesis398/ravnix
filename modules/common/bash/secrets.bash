@@ -12,8 +12,7 @@
 #
 #   NAME=item name
 #
-# in name order. It is the one list: with-secret-env (claude-bg,
-# claude-artifacts) reads the same file, and bash.nix names it in
+# in name order. It is the one list: with-secret-env reads the same file, and bash.nix names it in
 # _ravnix_secrets_file. The list holds names and item names only, never a
 # value; the names are checked to hold no "=", and an item with a line break
 # is refused. Both functions read the list each time they run
