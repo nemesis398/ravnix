@@ -1,4 +1,4 @@
-// The command of the rescue system: ravnix-rescue open, restore and
+// The command of the rescue system: ravnix-rescue open, snapshots, restore and
 // reinstall. README.md says what each does and what the exit codes are;
 // open.odin, restore.odin and reinstall.odin do the work.
 package ravnix_rescue
@@ -15,28 +15,36 @@ import "core:sys/linux"
 LOCK :: "/run/lock/ravnix-huginn-disk.lock"
 
 USAGE :: `usage: ravnix-rescue open [--rw]
-       ravnix-rescue restore --from local|nas [--path PATH] --to DIR [--overwrite]
+       ravnix-rescue snapshots --from local|nas
+       ravnix-rescue restore --from local|nas [--snapshot ID] [--path PATH] --to DIR
+                             [--overwrite]
        ravnix-rescue reinstall
 
 open opens huginn's disk, for which it asks the passphrase, and mounts the
-whole system at /mnt/huginn, read-only. It says how to close it again.
+whole system at /mnt/huginn, read-only. It says how to close it again, and
+names a file system that it could not mount and left out.
 
   --rw             writable
 
-restore brings PATH back from the newest backup, the whole backup without
---path. It asks for the repository's password, and for the NAS also for a
-login and, where the configuration has none, the repository's address.
+snapshots lists the backups there are, with their IDs, the newest last.
 
-  --from local     the backup on the second disk
-  --from nas       the backup on the NAS
+restore brings PATH back from a backup, the whole backup without --path. Both
+ask for the repository's password, and for the NAS also for a login and,
+where the configuration has none, the repository's address.
+
+  --from local     the backups on the second disk
+  --from nas       the backups on the NAS
+  --snapshot ID    the backup with this ID; without it the newest
   --path PATH      a file or a directory, with the path it had on huginn
   --to DIR         the directory that gets it, below its whole old path:
                    /home/alice/notes goes to DIR/home/alice/notes
-  --overwrite      replace files that exist; without it they stay as they are
+  --overwrite      replace files that exist; without it they stay as they are,
+                   also those that a restore that ended early left half-written
 
 reinstall erases huginn's disk, installs huginn from the flake in this
-system, and restores the home. It shows the disk and asks for the last four
-characters of its serial first, and asks again before every further stage.
+system, and restores the home. It opens the backup first and shows its date.
+Then it shows the disk and asks for the last four characters of its serial,
+and it asks again before every further stage.
 
 The disk cannot be given as an argument: the rescue system's configuration
 names it by model and serial, and --config FILE, which holds that, is built
@@ -49,15 +57,15 @@ same, because the disk is in use; 3 bad usage; 4 it failed half-way.`
 // its configuration, so a test can stand in for it.
 Env :: struct {
 	uid:                int,
-	// This program, which reinstall runs again for the restore.
-	self:               string,
 	lock:               string,
 	// The directory of the device mapper's names.
 	mapper:             string,
 	// Where the backup is mounted while a restore reads it.
 	scratch:            string,
-	// Gives the process a mount namespace of its own.
-	isolate:            proc() -> bool,
+	// Gives the process a mount namespace of its own, and says how to get back
+	// into the one it had.
+	isolate:            proc() -> (outside: linux.Fd, ok: bool),
+	rejoin:             proc(outside: linux.Fd) -> bool,
 	stdin:              ^os.File,
 	out:                ^os.File,
 	errf:               ^os.File,
@@ -66,6 +74,7 @@ Env :: struct {
 Command :: enum {
 	None,
 	Open,
+	Snapshots,
 	Restore,
 	Reinstall,
 }
@@ -74,6 +83,8 @@ Options :: struct {
 	command:              Command,
 	config:               string,
 	from, path, to:       string,
+	// The ID of a backup, or latest.
+	snapshot:             string,
 	rw, overwrite, help:  bool,
 }
 
@@ -109,10 +120,12 @@ run :: proc(args: []string, env: Env) -> int {
 	case .None:
 	case .Open:
 		return open_huginn(c, env, o.rw)
+	case .Snapshots:
+		return snapshots(c, env, o)
 	case .Restore:
 		return restore(c, env, o)
 	case .Reinstall:
-		return reinstall(c, env, o)
+		return reinstall(c, env)
 	}
 	return 3
 }
@@ -131,6 +144,8 @@ parse_args :: proc(args: []string) -> (o: Options, why: string) {
 			continue
 		case "open":
 			command = .Open
+		case "snapshots":
+			command = .Snapshots
 		case "restore":
 			command = .Restore
 		case "reinstall":
@@ -143,6 +158,8 @@ parse_args :: proc(args: []string) -> (o: Options, why: string) {
 			value = &o.config
 		case "--from":
 			value = &o.from
+		case "--snapshot":
+			value = &o.snapshot
 		case "--path":
 			value = &o.path
 		case "--to":
@@ -179,7 +196,7 @@ parse_args :: proc(args: []string) -> (o: Options, why: string) {
 		return
 	}
 	if o.command == .None {
-		return o, "say what to do: open, restore or reinstall"
+		return o, "say what to do: open, snapshots, restore or reinstall"
 	}
 	if o.config == "" {
 		return o, "--config is missing: run the command that the rescue system installs"
@@ -187,14 +204,26 @@ parse_args :: proc(args: []string) -> (o: Options, why: string) {
 	if o.rw && o.command != .Open {
 		return o, "--rw is for open"
 	}
-	if o.command != .Restore {
-		if o.from != "" || o.path != "" || o.to != "" || o.overwrite {
-			return o, "--from, --path, --to and --overwrite are for restore"
+	if o.command != .Restore && (o.snapshot != "" || o.path != "" || o.to != "" || o.overwrite) {
+		return o, "--snapshot, --path, --to and --overwrite are for restore"
+	}
+	if o.command != .Restore && o.command != .Snapshots {
+		if o.from != "" {
+			return o, "--from is for snapshots and restore"
 		}
 		return
 	}
 	if o.from != "local" && o.from != "nas" {
-		return o, "restore needs --from local or --from nas"
+		return o, "say which backups: --from local or --from nas"
+	}
+	if o.command == .Snapshots {
+		return
+	}
+	if o.snapshot == "" {
+		o.snapshot = LATEST
+	}
+	if !is_snapshot(o.snapshot) {
+		return o, fmt.aprintf("--snapshot %q is no ID of a backup: ravnix-rescue snapshots lists them", o.snapshot)
 	}
 	if o.to == "" {
 		return o, "restore needs --to DIR"
@@ -257,31 +286,43 @@ execute :: proc(env: Env, command: []string, stdin: ^os.File = nil, environment:
 
 // own_mounts takes the process, and what it starts, out of the system's mount
 // namespace: what it mounts nobody else sees, and it is gone when the last of
-// them ends, however that is.
-own_mounts :: proc() -> bool {
-	CLONE_NEWNS :: 0x20000
-	if linux.Errno(-int(linux.syscall(linux.SYS_unshare, uintptr(CLONE_NEWNS)))) != .NONE {
-		return false
+// them ends or has left, however that is.
+own_mounts :: proc() -> (outside: linux.Fd, ok: bool) {
+	e: linux.Errno
+	outside, e = linux.open("/proc/self/ns/mnt", {.CLOEXEC})
+	if e != .NONE {
+		return
 	}
-	return linux.mount("none", "/", nil, {.REC, .PRIVATE}, nil) == .NONE
+	if linux.Errno(-int(linux.syscall(linux.SYS_unshare, uintptr(CLONE_NEWNS)))) != .NONE {
+		linux.close(outside)
+		return
+	}
+	if linux.mount("none", "/", nil, {.REC, .PRIVATE}, nil) != .NONE {
+		rejoin_mounts(outside)
+		return
+	}
+	return outside, true
 }
 
+rejoin_mounts :: proc(outside: linux.Fd) -> bool {
+	defer linux.close(outside)
+	return linux.Errno(-int(linux.syscall(linux.SYS_setns, uintptr(outside), uintptr(CLONE_NEWNS)))) == .NONE
+}
+
+@(private = "file")
+CLONE_NEWNS :: 0x20000
+
 main :: proc() {
-	self, err := os.get_executable_path(context.allocator)
-	if err != nil {
-		fmt.eprintln("ravnix-rescue: cannot find its own program")
-		os.exit(1)
-	}
 	os.exit(
 		run(
 			os.args[1:],
 			Env {
 				uid = int(linux.geteuid()),
-				self = self,
 				lock = LOCK,
 				mapper = "/dev/mapper",
 				scratch = "/run/ravnix-rescue",
 				isolate = own_mounts,
+				rejoin = rejoin_mounts,
 				stdin = os.stdin,
 				out = os.stdout,
 				errf = os.stderr,

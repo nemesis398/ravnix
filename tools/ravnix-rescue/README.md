@@ -7,28 +7,40 @@ the two backups and reinstalls huginn.
 
 ```sh
 ravnix-rescue open [--rw]
-ravnix-rescue restore --from local|nas [--path PATH] --to DIR [--overwrite]
+ravnix-rescue snapshots --from local|nas
+ravnix-rescue restore --from local|nas [--snapshot ID] [--path PATH] --to DIR [--overwrite]
 ravnix-rescue reinstall
 ```
 
 - `open` asks for the passphrase of huginn's disk and mounts the whole system
   at `/mnt/huginn`, read-only without `--rw`. It prints the command that
-  closes it again: `umount -R /mnt/huginn && cryptsetup close cryptroot`.
-- `restore` brings a file or a directory back from the newest backup, below
-  its whole old path: `/home/alice/notes` goes to `DIR/home/alice/notes`.
-  Without `--path` it is the whole backup. `local` is the repository on the
-  second disk, which it mounts read-only for the time it reads. `nas` is the
-  one on the NAS's rest-server. It asks for the repository's password, for the
-  NAS also for the login, and for the address where the configuration has
-  none. A path that is not in the backup is an error. A file that exists stays
-  as it is without `--overwrite`.
+  closes it again: `umount -R /mnt/huginn && cryptsetup close cryptroot`. Only
+  the root has to be there: another file system that cannot be mounted, such
+  as a broken ESP, is named and left out, and its directory then shows the
+  root's own, which is empty.
+- `snapshots` lists the backups with their IDs and dates, the newest last.
+  `local` is the repository on the second disk, which it mounts read-only for
+  the time it reads. `nas` is the one on the NAS's rest-server. It asks for
+  the repository's password, for the NAS also for the login, and for the
+  address where the configuration has none.
+- `restore` brings a file or a directory back, below its whole old path:
+  `/home/alice/notes` goes to `DIR/home/alice/notes`. Without `--path` it is
+  the whole backup, and without `--snapshot` the newest one. It asks for what
+  `snapshots` asks for. A path that is not in the backup is an error. A file
+  that exists stays as it is without `--overwrite`. That is also true of the
+  files that a restore which ended early left half-written, so repeat such a
+  restore with `--overwrite`, which compares every file with the backup.
 - `reinstall` erases huginn's disk, installs huginn from the flake in the
-  rescue system's store, and restores the home. The first stage is
+  rescue system's store, and restores the home. Before it erases anything it
+  opens the repository, lists the backups, asks for one, looks for the home in
+  it and shows its date. Without such a backup it goes on only after the typed
+  sentence `erase without a backup`. The erasing is
   `ravnix-second-disk format` with huginn's disk built in: its checks, what it
   shows and its question, the last four characters of the serial
   ([README](../ravnix-second-disk/README.md)). Each further stage asks again,
-  and one that failed can be repeated. At the end it prints the command that
-  makes the firmware's entry.
+  and one that failed can be repeated, the restore also from another backup.
+  It overwrites what an earlier try left. At the end it prints the command
+  that makes the firmware's entry.
 
 | Exit | Means |
 | --- | --- |
@@ -115,14 +127,15 @@ nixos-rebuild switch --flake /root/flake#huginn-rescue
 
 ## Known gaps
 
-- Only the newest backup. For an older one, use restic by hand: the local
-  repository lies at the root of the partition `disk-second-backup`.
+- `reinstall` reads the list of the files before it erases, not their content.
+  `restic check --read-data` does that, and takes as long as a restore.
 - After a crash of huginn, a read-only `open` can miss the last seconds before
   it, since it does not replay btrfs' log. `open --rw` does.
 - `restore` sets the owner, the mode and the times of directories that exist
   as the backup has them, also without `--overwrite`.
-- Ctrl-C in a stage of `reinstall` leaves huginn's new disk open. The next run
-  refuses until it is closed.
+- Ctrl-C while `reinstall` erases or installs leaves huginn's new disk open.
+  The next run refuses until it is closed. During the restore it ends only
+  that, and `reinstall` asks again.
 - The installation needs the network for the packages that are not in the
   rescue system's store.
 - The passphrase is typed with the German layout, whatever

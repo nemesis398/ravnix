@@ -18,10 +18,16 @@ FAKE :: #directory + "/testdata/fake-program"
 DEVICE :: "/dev/disk/by-id/nvme-Example_SSD_1TB_EXAMPLE0SERIAL"
 BACKUP :: "/dev/disk/by-id/nvme-Example_SSD_2TB_EXAMPLE1SERIAL-part3"
 
+// The newest backup and an older one, as restic ls names them in its first line.
+NEW_ID :: "4e3c000000000000000000000000000000000000000000000000000000000001"
+OLD_ID :: "01d0000000000000000000000000000000000000000000000000000000000002"
+NEW :: `{"time":"2026-12-13T03:00:12.123456789+01:00","paths":["/home/alice"],"id":"` + NEW_ID + `","struct_type":"snapshot"}`
+OLD :: `{"time":"2026-11-02T04:05:06Z","paths":["/home/alice"],"id":"` + OLD_ID + `","struct_type":"snapshot"}`
+
 // What restic does by default: it reads both secrets, says them in its log,
-// and has the path.
+// and has the path in both backups.
 RESTIC_READS :: `IFS= read -r a < "$3" || :; IFS= read -r p < "$5" || :; echo "secrets <$a> <$p> env ${RESTIC_PASSWORD-none}" >> "$D/log"; `
-RESTIC_OK :: RESTIC_READS + `case "$6" in ls) echo '{"snapshot":1}'; echo '{"path":1}' ;; *) echo restored ;; esac`
+RESTIC_OK :: RESTIC_READS + `case "$6" in ls) case "$9" in latest) echo '` + NEW + `' ;; *) echo '` + OLD + `' ;; esac; echo '{"path":1}' ;; *) echo "restic did $6" ;; esac`
 
 // One run: what the programs do beyond the note in the log, the input, and
 // what is different from a machine where all is right.
@@ -29,7 +35,7 @@ Case :: struct {
 	args:                                                 []string,
 	input:                                                string,
 	guard, cryptsetup, mount, umount, restic, erase:      string,
-	install, self:                                        string,
+	install:                                              string,
 	// Replaces the configuration's text.
 	config:                                               string,
 	repository:                                           string,
@@ -58,7 +64,6 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		{"restic", c.restic, RESTIC_OK},
 		{"erase", c.erase, ":"},
 		{"install", c.install, ":"},
-		{"self", c.self, ":"},
 	}
 	for s in scripts {
 		testing.expect_value(t, os.symlink(FAKE, at(dir, s[0])), nil)
@@ -96,11 +101,11 @@ run_case :: proc(t: ^testing.T, c: Case) -> (r: Ran) {
 		args[:],
 		{
 			uid = c.uid,
-			self = at(dir, "self"),
 			lock = at(dir, "lock"),
 			mapper = at(dir, "mapper"),
 			scratch = at(dir, "scratch"),
-			isolate = (proc() -> bool {return false}) if c.not_isolated else (proc() -> bool {return true}),
+			isolate = (proc() -> (linux.Fd, bool) {return -1, false}) if c.not_isolated else (proc() -> (linux.Fd, bool) {return -1, true}),
+			rejoin = proc(outside: linux.Fd) -> bool {return true},
 			stdin = stdin,
 			out = out,
 			errf = errf,
@@ -210,10 +215,10 @@ the_lock_keeps_open_and_the_install_out :: proc(t: ^testing.T) {
 	testing.expect_value(t, refused(t, {args = {"open"}, prepare = hold}, 1, "is held").log, "")
 	linux.close(held)
 	// After the erasing, what it left open is closed.
-	r := run_case(t, {args = {"reinstall"}, prepare = hold})
+	r := run_case(t, {args = {"reinstall"}, input = WITHOUT, prepare = hold})
 	linux.close(held)
 	testing.expect_value(t, r.code, 4)
-	testing.expect_value(t, r.log, "erase --serial EXAMPLE0SERIAL format\n" + CLOSED)
+	testing.expect_value(t, r.log, GUARDED + ERASED + CLOSED)
 }
 
 @(test)
@@ -221,18 +226,36 @@ open_leaves_nothing_open_when_it_fails :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	wrong := refused(t, {args = {"open"}, cryptsetup = "exit 2"}, 1, "did not open")
 	testing.expect(t, !strings.contains(wrong.log, "mount"))
-	// The first file system, and one after it.
-	first := refused(t, {args = {"open"}, mount = "exit 32"}, 1, "not complete")
-	testing.expect(t, strings.has_suffix(first.log, "huginn\ncryptsetup close cryptroot\n"))
-	later := `case "$*" in *@home*) exit 32 ;; esac`
-	second := refused(t, {args = {"open"}, mount = later}, 1, "not complete")
-	testing.expect(t, strings.has_suffix(second.log, CLOSED))
+	// Without the root there is nothing to show.
+	root := refused(t, {args = {"open"}, mount = "exit 32"}, 1, "root file system")
+	testing.expect(t, strings.has_suffix(root.log, "DIR/huginn\ncryptsetup close cryptroot\n"))
 	// Writable, something may have been written: 4.
-	r := run_case(t, {args = {"open", "--rw"}, mount = later, umount = "exit 1"})
+	r := run_case(t, {args = {"open", "--rw"}, mount = "exit 32", cryptsetup = `[ "$1" = open ]`})
 	testing.expect_value(t, r.code, 4)
 	has(t, r.err, "still open. To close it: umount -R DIR/huginn && cryptsetup close cryptroot")
 }
 
+// A damaged ESP or a lost subvolume is a reason to look at the rest.
+@(test)
+open_leaves_out_what_it_cannot_mount :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for args in ([][]string{{"open"}, {"open", "--rw"}}) {
+		one := run_case(t, {args = args, mount = `case "$*" in *@home*) exit 32 ;; esac`})
+		testing.expect_value(t, one.code, 0)
+		has(t, one.log, "DIR/huginn/boot\n")
+		testing.expect(t, !strings.contains(one.log, "umount"))
+		has(t, one.out, "Left out, since it cannot be mounted: DIR/huginn/home\n")
+		has(t, one.out, "umount -R DIR/huginn && cryptsetup close cryptroot")
+		both := run_case(t, {args = args, mount = `case "$*" in */huginn/*) exit 32 ;; esac`})
+		testing.expect_value(t, both.code, 0)
+		has(t, both.out, "DIR/huginn/home, DIR/huginn/boot\n")
+	}
+	whole := run_case(t, {args = {"open"}})
+	testing.expect(t, !strings.contains(whole.out, "Left out"))
+}
+
+LOCAL_MOUNT :: "mount -t btrfs -o ro,rescue=nologreplay " + BACKUP + " DIR/scratch\n"
+FILES :: "--no-cache --repository-file FD --password-file FD "
 LOCAL := []string{"restore", "--from", "local", "--path", "/home/alice//a[1]*\\?.txt/", "--to", "DIR/to"}
 
 @(test)
@@ -240,16 +263,47 @@ restore_from_the_second_disk :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	r := run_case(t, {args = LOCAL, input = " pass word\n"})
 	testing.expect_value(t, r.code, 0)
-	files :: "--no-cache --repository-file FD --password-file FD "
 	secrets :: "secrets <DIR/scratch> < pass word> env none\n"
 	testing.expect_value(
 		t,
 		without_fds(r.log),
-		"mount -t btrfs -o ro,rescue=nologreplay " + BACKUP + " DIR/scratch\n" +
-		"restic " + files + "ls --json --no-lock latest /home/alice/a[1]*\\?.txt\n" + secrets +
-		"restic " + files + "restore latest --target DIR/to --overwrite never --include /home/alice/a\\[1]\\*\\\\\\?.txt --no-lock\n" + secrets,
+		LOCAL_MOUNT +
+		"restic " + FILES + "ls --json --no-lock latest /home/alice/a[1]*\\?.txt\n" + secrets +
+		"restic " + FILES + "restore " + NEW_ID + " --target DIR/to --overwrite never --include /home/alice/a\\[1]\\*\\\\\\?.txt --no-lock\n" + secrets,
 	)
 	has(t, r.out, "--overwrite replaces them")
+	has(t, r.out, "the backup of 2026-12-13 03:00:12 +01:00 (4e3c0000)")
+}
+
+@(test)
+restore_takes_an_older_backup :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	older := []string{"restore", "--from", "local", "--snapshot", "01d0", "--to", "DIR/to"}
+	r := run_case(t, {args = older, input = "p\n"})
+	testing.expect_value(t, r.code, 0)
+	has(t, r.log, "ls --json --no-lock 01d0 /\n")
+	has(t, r.log, "restore " + OLD_ID + " --target DIR/to")
+	has(t, r.out, "the backup of 2026-11-02 04:05:06 UTC (01d00000)")
+	gone := refused(t, {args = older, input = "p\n", restic = "echo 'no matching ID' >&2; exit 1"}, 1, "cannot read the backup 01d0")
+	has(t, gone.err, "ID")
+}
+
+@(test)
+snapshots_lists_the_backups :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	local := run_case(t, {args = {"snapshots", "--from", "local"}, input = "pw\n"})
+	testing.expect_value(t, local.code, 0)
+	testing.expect_value(
+		t,
+		without_fds(local.log),
+		LOCAL_MOUNT + "restic " + FILES + "snapshots --no-lock\nsecrets <DIR/scratch> <pw> env none\n",
+	)
+	has(t, local.out, "restic did snapshots")
+	nas := run_case(t, {args = {"snapshots", "--from", "nas"}, repository = "rest:http://nas.example/h/", input = "\nlogin\nrepo\n"})
+	testing.expect_value(t, nas.code, 0)
+	has(t, nas.log, "secrets <rest:http://huginn:login@nas.example/h/> <repo> ")
+	refused(t, {args = {"snapshots", "--from", "local"}, input = "pw\n", restic = "exit 12"}, 1, "a wrong password")
+	testing.expect_value(t, refused(t, {args = {"snapshots", "--from", "local"}, uid = 1000}, 1, "needs root").log, "")
 }
 
 // The numbers of the pipes depend on the other tests that run.
@@ -313,16 +367,21 @@ restore_from_the_nas_asks_for_what_is_missing :: proc(t: ^testing.T) {
 @(test)
 restore_says_when_there_is_nothing_to_restore :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	none := refused(t, {args = LOCAL, input = "p\n", restic = `echo '{"snapshot":1}'`}, 1, "is not in the newest backup")
-	testing.expect(t, !strings.contains(none.log, "restore latest"))
+	none := refused(t, {args = LOCAL, input = "p\n", restic = "echo '" + NEW + "'"}, 1, "is not in the backup of 2026-12-13 03:00:12 +01:00 (4e3c0000)")
+	testing.expect(t, !strings.contains(none.log, "restore " + NEW_ID))
 	refused(t, {args = LOCAL, input = "p\n", restic = "echo 'wrong password' >&2; exit 12"}, 1, "restic cannot read the repository")
 	refused(t, {args = LOCAL, input = "p\n", restic = "kill -9 $$"}, 1, "restic cannot read the repository")
+	// No ID, or one that would be an option.
+	for first in ([]string{"", "{}", `{"time":"2026-12-13T03:00:12Z","id":"--target"}`}) {
+		lines := fmt.tprintf("echo '%s'; echo '{{}}'", first)
+		refused(t, {args = LOCAL, input = "p\n", restic = lines}, 1, "restic cannot read the repository")
+	}
 }
 
 @(test)
 a_long_listing_is_not_read_to_its_end :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	endless :: `case "$6" in ls) while :; do echo '{"path":1}'; done ;; esac`
+	endless :: `case "$6" in ls) echo '` + NEW + `'; while :; do echo '{"path":1}'; done ;; esac`
 	r := run_case(t, {args = LOCAL, input = "p\n", restic = endless})
 	testing.expect_value(t, r.code, 0)
 	testing.expect_value(t, r.err, "")
@@ -347,33 +406,90 @@ restore_refuses_before_it_reads :: proc(t: ^testing.T) {
 @(test)
 a_failed_restore_is_no_success :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	r := run_case(t, {args = LOCAL, input = "p\n", restic = `case "$6" in ls) echo; echo ;; *) exit 1 ;; esac`})
+	r := run_case(t, {args = LOCAL, input = "p\n", restic = RESTORE_FAILS + "exit 1 ;; esac"})
 	testing.expect_value(t, r.code, 4)
-	has(t, r.err, "may hold a part of it")
+	has(t, r.err, "half-written")
+	has(t, r.err, "--overwrite")
+}
+
+RESTORE_FAILS :: `case "$6" in ls) echo '` + NEW + `'; echo ;; snapshots) ;; *) `
+
+// Ctrl-C goes to restic and to this program alike, and this one must live to
+// say what is left.
+@(test)
+an_interrupted_restore_says_what_is_left :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	r := run_case(t, {args = LOCAL, input = "p\n", restic = RESTORE_FAILS + "kill -INT $PPID; exit 130 ;; esac"})
+	testing.expect_value(t, r.code, 4)
+	has(t, r.err, "half-written")
 }
 
 ERASED :: "erase --serial EXAMPLE0SERIAL format\n"
 INSTALLED :: "install --root DIR/huginn --flake /nix/store/x-source#huginn --no-root-password --no-channel-copy\n"
-RESTORED :: "self --config DIR/config restore --from %s --path /home/alice --to DIR/huginn\n"
+// The backup is opened, listed and looked into.
+SECRETS :: "secrets <DIR/scratch> <pass> env none\n"
+OPENED :: LOCAL_MOUNT + "restic " + FILES + "snapshots --no-lock\n" + SECRETS + "restic " + FILES + "ls --json --no-lock %s /home/alice\n" + SECRETS
+RESTORED :: LOCAL_MOUNT + "restic " + FILES + "restore %s --target DIR/huginn --overwrite always --include /home/alice --no-lock\n" + SECRETS
+PICK :: "local\npass\n\n"
+WITHOUT :: "no\nerase without a backup\n"
 
 @(test)
 reinstall_goes_through_its_stages :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	r := run_case(t, {
-		args = {"reinstall"},
-		input = "RIAL\ny\nlocal\npass\n",
-		erase = "read -r a; echo \"erase got $a\"",
-		self = "read -r a; echo \"restore got $a\"",
-	})
+	r := run_case(t, {args = {"reinstall"}, input = PICK + "RIAL\ny\nyes\n", erase = "read -r a; echo \"erase got $a\""})
 	testing.expect_value(t, r.code, 0)
-	testing.expect_value(t, r.log, fmt.tprintf(ERASED + INSTALLED + RESTORED + CLOSED, "local"))
-	has(t, r.out, "erase got RIAL")
-	has(t, r.out, "restore got pass")
+	testing.expect_value(t, without_fds(r.log), fmt.tprintf(GUARDED + OPENED + ERASED + INSTALLED + RESTORED + CLOSED, "latest", NEW_ID))
+	// Which backup it is stands there before the disk is erased.
+	date := strings.index(r.out, "from the backup of 2026-12-13 03:00:12 +01:00 (4e3c0000)")
+	testing.expect(t, date >= 0 && date < strings.index(r.out, "erase got RIAL"))
 	has(t, r.out, "efibootmgr --create --disk " + DEVICE + " --part 1")
+	testing.expect(t, !strings.contains(r.out, "is not restored"))
 
-	without := run_case(t, {args = {"reinstall"}, input = "yes\nwhat\nno\n"})
+	older := run_case(t, {args = {"reinstall"}, input = "what\nlocal\npass\n01d0\nyes\nwhat\ny\n"})
+	testing.expect_value(t, older.code, 0)
+	testing.expect_value(t, without_fds(older.log), fmt.tprintf(GUARDED + OPENED + ERASED + INSTALLED + RESTORED + CLOSED, "01d0", OLD_ID))
+	has(t, older.out, "the backup of 2026-11-02 04:05:06 UTC (01d00000)")
+
+	not_now := run_case(t, {args = {"reinstall"}, input = PICK + "y\nno\n"})
+	testing.expect_value(t, not_now.code, 0)
+	testing.expect_value(t, without_fds(not_now.log), fmt.tprintf(GUARDED + OPENED + ERASED + INSTALLED + CLOSED, "latest"))
+	has(t, not_now.out, "/home/alice is not restored")
+}
+
+@(test)
+reinstall_erases_nothing_without_a_backup_or_the_sentence :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for input in ([]string{"", "no\n", "no\ny\n", "no\nyes\n", "no\nerase\n", "local\n", "local\npass\n"}) {
+		r := refused(t, {args = {"reinstall"}, input = input}, 1, "no backup")
+		testing.expect(t, !strings.contains(r.log, "erase "))
+	}
+	// A disk that is in use or not there is said before any question.
+	testing.expect_value(t, refused(t, {args = {"reinstall"}, guard = "exit 2"}, 2, "in use").log, GUARDED)
+	testing.expect_value(t, refused(t, {args = {"reinstall"}, guard = "exit 1"}, 1, "did not find").log, GUARDED)
+	// A wrong password, a home that is not in it, no such disk, a bad ID.
+	for c in ([]Case {
+			{restic = "exit 12"},
+			{restic = `case "$6" in ls) echo '` + NEW + `' ;; esac`},
+			{mount = "exit 32"},
+			{no_repository = true},
+			{not_isolated = true},
+		}) {
+		c := c
+		c.args = {"reinstall"}
+		c.input = PICK + "yes\n"
+		testing.expect(t, !strings.contains(refused(t, c, 1, "no backup").log, "erase "))
+	}
+	testing.expect(t, !strings.contains(refused(t, {args = {"reinstall"}, input = "local\npass\n--target\n\n"}, 1, "is no ID").log, "ls "))
+
+	without := run_case(t, {args = {"reinstall"}, input = WITHOUT + "yes\n"})
 	testing.expect_value(t, without.code, 0)
-	testing.expect_value(t, without.log, ERASED + INSTALLED + CLOSED)
+	testing.expect_value(t, without.log, GUARDED + ERASED + INSTALLED + CLOSED)
+	has(t, without.out, "/home/alice is not restored")
+
+	// Another try after one that failed.
+	again := run_case(t, {args = {"reinstall"}, input = PICK + "\n" + PICK + "y\ny\n", mount = `[ -e "$D/m" ] || { : > "$D/m"; exit 32; }`})
+	testing.expect_value(t, again.code, 0)
+	testing.expect_value(t, strings.count(again.log, ERASED), 1)
 }
 
 @(test)
@@ -381,20 +497,23 @@ reinstall_stops_where_it_is_told_to :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	// Nothing after an erasing that did not happen, and its exit status.
 	for code in ([]int{1, 2, 3, 4}) {
-		r := run_case(t, {args = {"reinstall"}, input = "y\nno\n", erase = fmt.tprintf("exit %d", code)})
+		r := run_case(t, {args = {"reinstall"}, input = WITHOUT + "y\n", erase = fmt.tprintf("exit %d", code)})
 		testing.expect_value(t, r.code, code)
-		testing.expect_value(t, r.log, ERASED)
+		testing.expect_value(t, r.log, GUARDED + ERASED)
 	}
 	for input in ([]string{"", "\n", "n\n", "local\n"}) {
-		r := run_case(t, {args = {"reinstall"}, input = input})
+		r := run_case(t, {args = {"reinstall"}, input = strings.concatenate({WITHOUT, input}, context.temp_allocator)})
 		testing.expect_value(t, r.code, 4)
-		testing.expect_value(t, r.log, ERASED)
+		testing.expect_value(t, r.log, GUARDED + ERASED)
 		has(t, r.err, "install --root DIR/huginn --flake /nix/store/x-source#huginn")
 	}
-	r := run_case(t, {args = {"reinstall"}, input = "y\n"})
-	testing.expect_value(t, r.code, 4)
-	has(t, r.err, "without its home, and open at DIR/huginn")
-	open := run_case(t, {args = {"reinstall"}, input = "y\nno\n", umount = "exit 1"})
+	for input in ([]string{"", "another\n", "another\nlocal\n"}) {
+		r := run_case(t, {args = {"reinstall"}, input = strings.concatenate({PICK, "y\n", input}, context.temp_allocator)})
+		testing.expect_value(t, r.code, 4)
+		has(t, r.err, "without its home, and open at DIR/huginn")
+		testing.expect(t, !strings.contains(r.log, "umount"))
+	}
+	open := run_case(t, {args = {"reinstall"}, input = WITHOUT + "y\n", umount = "exit 1"})
 	testing.expect_value(t, open.code, 4)
 	has(t, open.err, "still open")
 }
@@ -404,12 +523,17 @@ reinstall_tries_again :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	r := run_case(t, {
 		args = {"reinstall"},
-		input = "y\ny\nnas\nlocal\n",
+		input = PICK + "y\ny\ny\nanother\nlocal\npass\n01d0\nanother\nno\ny\n",
 		install = `[ -e "$D/i" ] || { : > "$D/i"; exit 1; }`,
-		self = `[ -e "$D/s" ] || { : > "$D/s"; exit 1; }`,
+		restic = RESTIC_OK + `; [ "$6" != restore ] || [ -e "$D/s" ] || { : > "$D/s"; exit 1; }`,
 	})
 	testing.expect_value(t, r.code, 0)
-	testing.expect_value(t, r.log, fmt.tprintf(ERASED + INSTALLED + INSTALLED + RESTORED + RESTORED + CLOSED, "nas", "local"))
+	testing.expect_value(
+		t,
+		without_fds(r.log),
+		fmt.tprintf(GUARDED + OPENED + ERASED + INSTALLED + INSTALLED + RESTORED + OPENED + RESTORED + CLOSED, "latest", NEW_ID, "01d0", OLD_ID),
+	)
+	has(t, r.err, "half-written")
 }
 
 @(test)
@@ -437,6 +561,14 @@ bad_usage :: proc(t: ^testing.T) {
 			{"restore", "--from", "local", "--to", "DIR/to", "--path", "notes"},
 			{"restore", "--from", "local", "--to", "DIR/to", "--path", "/home/../etc"},
 			{"open", "--config", "DIR/config"},
+			{"snapshots"},
+			{"snapshots", "--from", "usb"},
+			{"snapshots", "--from", "local", "--path", "/home"},
+			{"snapshots", "--from", "local", "--snapshot", "01d0"},
+			{"reinstall", "--from", "local"},
+			{"restore", "--from", "local", "--to", "DIR/to", "--snapshot", "--target"},
+			{"restore", "--from", "local", "--to", "DIR/to", "--snapshot", "01d0:/home"},
+			{"restore", "--from", "local", "--to", "DIR/to", "--snapshot", "yesterday"},
 		}) {
 		testing.expect_value(t, refused(t, {args = args, input = "p\n"}, 3, "ravnix-rescue: ").log, "")
 	}

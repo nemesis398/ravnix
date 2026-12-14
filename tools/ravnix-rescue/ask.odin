@@ -58,9 +58,8 @@ read_line :: proc(f: ^os.File) -> (line: string, ok: bool) {
 	n := 0
 	for n < len(buf) {
 		got, e := linux.read(linux.Fd(os.fd(f)), buf[n:n + 1])
-		if e == .EINTR {
-			continue
-		}
+		// A Ctrl-C that did not end this program, as after a restore
+		// (catch_interrupt), is EINTR: there is no answer then either.
 		if e != .NONE || got == 0 {
 			return
 		}

@@ -194,6 +194,7 @@ in
         helpLine = ''
 
           ravnix-rescue open         opens huginn's disk, read-only
+          ravnix-rescue snapshots    lists the backups
           ravnix-rescue restore      brings files back from a backup
           ravnix-rescue reinstall    erases huginn's disk and installs huginn
           nmtui                      connects a Wi-Fi

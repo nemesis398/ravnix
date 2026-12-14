@@ -35,6 +35,9 @@ open_huginn :: proc(c: Config, env: Env, rw: bool) -> int {
 		close_huginn(c, env, false)
 		return refuse(env, 1, "cannot make %s: %s", c.mount_point, os.error_string(err))
 	}
+	// The root is the first. Without another one, what is there can still be
+	// looked at and repaired.
+	missing := make([dynamic]string)
 	for m, i in c.mounts {
 		options := m.options
 		if !rw {
@@ -43,11 +46,18 @@ open_huginn :: proc(c: Config, env: Env, rw: bool) -> int {
 			options = strings.concatenate({options, ",ro", ",rescue=nologreplay" if m.type == "btrfs" else ""})
 		}
 		target := strings.concatenate({c.mount_point, m.target})
-		if execute(env, {c.mount, "-t", m.type, "-o", options, m.source, target}) != 0 {
-			say(env, "cannot mount %s at %s", m.source, target)
-			close_huginn(c, env, i > 0)
-			return 4 if rw else refuse(env, 1, "huginn's system is not complete")
+		if execute(env, {c.mount, "-t", m.type, "-o", options, m.source, target}) == 0 {
+			continue
 		}
+		say(env, "cannot mount %s at %s", m.source, target)
+		if i == 0 {
+			close_huginn(c, env, false)
+			return 4 if rw else refuse(env, 1, "huginn's root file system cannot be mounted")
+		}
+		append(&missing, target)
+	}
+	if len(missing) > 0 {
+		fmt.fprintfln(env.out, "Left out, since it cannot be mounted: %s", strings.join(missing[:], ", "))
 	}
 	fmt.fprintfln(env.out, "huginn is at %s, %s. To close it:\n\n  %s\n", c.mount_point, "writable" if rw else "read-only", closing(c))
 	return 0
