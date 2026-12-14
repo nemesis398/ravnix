@@ -6,10 +6,9 @@
 # It takes the disk as `device`, the /dev/disk/by-id path that
 # ravnix-disk-guard printed, and refuses anything else: a kernel name such
 # as /dev/nvme0n1 can be the other disk after the next boot (AGENTS.md,
-# rule 2). The install takes the disk lock first, so that no QEMU passthrough
-# (which the guard cannot see) holds the disk while a command writes it, and
-# then runs, in that one shell and after the guard
-# exited 0:
+# rule 2). The install takes the disk lock first, so that no other command
+# that takes it (the local backup, ravnix-rescue) works on a disk while this
+# one writes it, and then runs, in that one shell and after the guard exited 0:
 #
 #   sudo flock -n /run/lock/ravnix-huginn-disk.lock bash    # exits 1 if the lock is held
 #   dev=$(ravnix-disk-guard --model "$MODEL" --serial "$SERIAL" --print-device) || exit

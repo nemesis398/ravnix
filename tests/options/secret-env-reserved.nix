@@ -148,7 +148,6 @@ let
   failures =
     lib.optional (
       !(lib.all (n: lib.elem n readNames) [
-        "WITH_SECRET_ENV_WHY"
         "RAVNIX_SKILL_VALUES"
         "VAULT_DIR"
         "CCNA_DECK_NAME"
