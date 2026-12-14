@@ -616,7 +616,7 @@ pkgs.testers.runNixOSTest (
             machine.wait_until_succeeds("su - " + USER + " -c 'test -s ~/remote-control.log'", timeout=60)
             log = as_user("cat ~/remote-control.log").splitlines()
             assert "cwd:" + HOME + "/work" in log, log
-            assert log[1:6] == ["arg:remote-control", "arg:--name", "arg:machine", "arg:--spawn", "arg:worktree"], log
+            assert log[1:7] == ["arg:remote-control", "arg:--name", "arg:machine", "arg:--no-create-session-in-dir", "arg:--spawn", "arg:worktree"], log
             assert "api-key:unset" in log, log
             # Nix does the updating: the setting that keeps Claude Code from
             # replacing itself is in the settings file the unit's claude reads.
