@@ -1,10 +1,10 @@
 # The workbench
 
-What the server runs for you: herdr's server, iamb, khal and vdirsyncer, Podman
+What the server runs for you: herdr's server, khal and vdirsyncer, Podman
 and the toolchains, a copy of your Nextcloud, and Claude Code's Remote Control.
 `hosts/server` is the server shape that brings it along with the common module.
 Everything personal is a typed option (`ravnix.nextcloud`, `ravnix.calendar`,
-`ravnix.matrix.userId`, `ravnix.server.remoteControlFolders`), and no option
+`ravnix.server.remoteControlFolders`), and no option
 holds a password: where one is needed, the option names the Bitwarden item and
 rbw reads it when the unit runs. Mail is read on the laptop, in Thunderbird
 (`modules/desktop/mail.nix`).
@@ -155,10 +155,7 @@ These cannot be declared, because each one is a login or a secret.
    (`systemctl --user start vdirsyncer`): until then its default calendar does
    not exist and it says so. The feeds are copied before the vault is asked,
    so they arrive even while it is locked.
-3. **iamb.** Run `iamb` once. It asks for the password of `ravnix.matrix.userId`
-   in the terminal, logs in, and keeps the session in `~/.local/share/iamb`. It
-   cannot read a password from a command.
-4. **Remote Control.** Run `claude auth login` and choose claude.ai (an API key or
+3. **Remote Control.** Run `claude auth login` and choose claude.ai (an API key or
    a setup token does not work with Remote Control). The login makes
    `~/.claude/.credentials.json` and records in `~/.claude.json` that Claude Code
    had its first run (`hasCompletedOnboarding`); Remote Control needs both.

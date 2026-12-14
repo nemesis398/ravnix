@@ -287,12 +287,6 @@ let
     "a calendar feed without a URL" = calendar {
       feeds.class.url = "ftp://calendar.example.org/x.ics";
     };
-    "a Matrix user without its server" = {
-      ravnix.matrix.userId = "@alice";
-    };
-    "a Matrix user without the leading @" = {
-      ravnix.matrix.userId = "alice:example.org";
-    };
     # Complete but for its topic: only the unknown topic can refuse it.
     "a Matrix room for a topic ravnix does not have" = {
       ravnix.matrix.rooms.gossip = {
@@ -473,8 +467,7 @@ let
       ravnix.nextcloud = null;
       ravnix.calendar = null;
     };
-    "no Matrix account and no Remote Control" = {
-      ravnix.matrix.userId = null;
+    "no Remote Control" = {
       ravnix.server.remoteControlFolders = [ ];
     };
     "the whole Nextcloud account as a folder" = nextcloud { folders = [ "/" ]; };

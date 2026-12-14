@@ -302,7 +302,7 @@
         key = "ravnix/nixosModules.hardware-ideapad-pro-5-16ahp9";
         imports = [ ./modules/hardware/ideapad-pro-5-16ahp9 ];
       };
-      # The server's side: herdr's server, iamb, khal and vdirsyncer,
+      # The server's side: herdr's server, khal and vdirsyncer,
       # Podman and the toolchains, a copy of Nextcloud, Claude Code's Remote
       # Control (modules/workbench). It brings nixosModules.common along.
       nixosModules.workbench = {

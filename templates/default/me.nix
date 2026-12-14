@@ -592,9 +592,6 @@
     matrix = {
       # Your homeserver's client API.
       homeserver = "https://matrix.example.org";
-      # Your own account there, which iamb logs in as (null: iamb has no
-      # profile). Not one of the bots below.
-      userId = "@alice:example.org";
       # roomId is null until the room exists, then its id ("!..."). A topic
       # without one is warned about at build time, and ravnix-notify exits
       # with status 78 for it. botUser is only for the record.

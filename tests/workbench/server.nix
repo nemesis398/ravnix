@@ -1,7 +1,7 @@
 # The server shape, muninn, in a VM: hosts/server with the workbench on top of
 # the common module, as a user sits down at it. herdr's server runs and
 # answers, a pane of it has the user's tools, and the terminal programs of the
-# server are on the PATH (iamb, khal, vdirsyncer, podman, uv, node,
+# server are on the PATH (khal, vdirsyncer, podman, uv, node,
 # cargo, go, odin, lazygit). The Nextcloud sync, the calendar sync and Claude
 # Code's Remote Control are user units that need a secret or a login the VM
 # does not have: they run here against stand-ins (an rbw that is locked or
@@ -337,7 +337,6 @@ pkgs.testers.runNixOSTest (
 
         with subtest("the terminal programs of the server are on the PATH"):
             for command in [
-                "iamb --version",
                 "khal --version",
                 "vdirsyncer --version",
                 "podman --version",
@@ -408,7 +407,7 @@ pkgs.testers.runNixOSTest (
             assert not bad, "the closure of the server holds: " + ", ".join(bad)
             # What the server is for is in it, so the test cannot pass on an
             # empty list.
-            assert any(re.match(r"herdr-[0-9]", n) for n in names) and any(n.startswith("iamb-") for n in names)
+            assert any(re.match(r"herdr-[0-9]", n) for n in names) and any(n.startswith("khal-") for n in names)
 
         with subtest("the Nextcloud sync unit exists, runs every few minutes, and is enabled"):
             user_ctl("cat nextcloud-sync.service")
@@ -553,10 +552,6 @@ pkgs.testers.runNixOSTest (
             user_ctl("start vdirsyncer.service")
             assert "Late event of the workbench" in as_user("khal list 2030-06-17 1d")
             assert "Lesson of the class feed" in as_user("khal list 2030-06-16 1d")
-
-        with subtest("iamb has its account"):
-            iamb = as_user("cat ~/.config/iamb/config.toml")
-            assert "${me.ravnix.matrix.userId}" in iamb and "${me.ravnix.matrix.homeserver}" in iamb, iamb
 
         with subtest("Claude Code's Remote Control is enabled, and waits for a login"):
             assert user_ctl("is-enabled claude-remote-control.service").strip() == "enabled"
