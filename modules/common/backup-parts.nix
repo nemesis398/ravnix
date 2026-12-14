@@ -26,13 +26,15 @@
 
   # The `restic backup` command, as shell text. It starts with `restic `:
   # idle-suspend looks for the process by that (tools/energy). patterns are
-  # ./backup-excludes.nix's.
+  # ./backup-excludes.nix's. With json, restic reports errors as one JSON
+  # object a line on stderr, and no progress.
   resticBackup =
     {
       home,
       host,
       paths,
       patterns,
+      json ? false,
     }:
     let
       expand =
@@ -45,7 +47,7 @@
           p;
     in
     lib.concatStringsSep " \\\n    " [
-      "restic backup --host ${lib.escapeShellArg host} --exclude-caches"
+      "restic backup ${lib.optionalString json "--json --quiet "}--host ${lib.escapeShellArg host} --exclude-caches"
       (lib.escapeShellArgs (map (p: "--exclude=${p}") patterns))
       "-- ${lib.escapeShellArgs (map expand paths)}"
     ];

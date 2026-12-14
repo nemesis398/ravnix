@@ -20,6 +20,8 @@
 #     next run has the room again that the failed one took;
 #   - a home that lost more than half of its files or bytes fails one run,
 #     which like one that could not read every file prunes nothing;
+#   - a file that vanishes while restic waits to read it fails nothing, and a
+#     FUSE mount that root may not enter fails each run until it is left out;
 #   - a snapshot from a clock that ran ahead is not the newest one;
 #   - on battery nothing runs until the newest snapshot is a day old, and a
 #     week later the repository is checked again;
@@ -91,7 +93,10 @@ pkgs.testers.runNixOSTest {
       networking.hostName = "machine";
       ravnix.backup.local = {
         partitionLabel = "disk-second-backup";
-        exclude = [ "~/Git/**/node_modules" ];
+        exclude = [
+          "~/Git/**/node_modules"
+          "~/left-out"
+        ];
       };
       users.users.${user} = {
         isNormalUser = true;
@@ -102,11 +107,14 @@ pkgs.testers.runNixOSTest {
         users.${user}.home.stateVersion = "26.05";
       };
       services.timesyncd.enable = lib.mkForce false;
+      # fusermount3, for the user's own mounts.
+      programs.fuse.enable = true;
 
       environment.etc."setup-password".text = setup;
       environment.systemPackages = [
         fakeRbw
         fakeSudo
+        pkgs.bindfs
         pkgs.btrfs-progs
         pkgs.gptfdisk
         pkgs.jq
@@ -395,6 +403,36 @@ pkgs.testers.runNixOSTest {
         # restic may not read the environment of another process.
         machine.succeed(f"touch {HOME}/unreadable && mount --bind /proc/1/environ {HOME}/unreadable")
         fails_once("some files could not be read", between=f"umount {HOME}/unreadable")
+
+    with subtest("a file that vanishes during the run is no failure, and the run prunes"):
+        # Two huge files keep restic's two readers busy, so it waits with the
+        # third one open.
+        kept = snapshots()
+        machine.succeed(as_user("mkdir vanish && truncate -s 8G vanish/1 vanish/2 && touch vanish/3"), f"systemctl start --no-block {UNIT}")
+        machine.succeed(
+            "until p=$(pgrep -f '^restic backup '); do :; done;"
+            f" until [ -n \"$(find /proc/$p/fd -lname {HOME}/vanish/3)\" ]; do :; done;"
+            f" kill -STOP $p; rm {HOME}/vanish/3; truncate -s 0 {HOME}/vanish/1 {HOME}/vanish/2; kill -CONT $p",
+            timeout=120,
+        )
+        # Waits for the run that goes on.
+        works()
+        log = journal()
+        assert log.count("were deleted while the backup ran") == 1 and f"{HOME}/vanish/3: no such file or directory" in log, log
+        now = snapshots()
+        assert now[-1] not in kept and len(now) <= len(kept), (kept, now)
+        # What restic had read of the huge files counts as the home's size.
+        start()
+        works()
+
+    with subtest("a mount of the user that root may not enter fails the run, unless it is left out"):
+        machine.succeed(as_user("mkdir mount left-out && bindfs --no-allow-other Git left-out"))
+        machine.fail(f"ls {HOME}/left-out")
+        works()
+        machine.succeed(as_user("bindfs --no-allow-other Git mount"))
+        fails_once("some files could not be read", between=f"umount {HOME}/mount")
+        assert f"{HOME}/mount: permission denied" in journal()
+        machine.succeed(f"umount {HOME}/left-out")
 
     with subtest("a clone on USB is refused, beside the disk and alone"):
         partition(USB)

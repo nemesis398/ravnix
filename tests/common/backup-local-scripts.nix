@@ -9,6 +9,8 @@
 #     ravnix-notify: a failure is told once, at once on the desktop, and in
 #     the room when the vault is open; a backup that is too old is told once
 #     a day; a shutdown and a held lock are not told;
+#   - ravnix-backup-local-gaps with what a real restic says about files that
+#     vanish while it runs, that nobody may read, and both;
 #   - the evaluated host: no unit without ravnix.backup.local, the unit, the
 #     timer and what is left out with it, and the values that are refused.
 {
@@ -99,21 +101,26 @@ let
   };
   broken = lib.attrNames (lib.filterAttrs (_: ok: !ok) facts);
 in
-assert lib.assertMsg (broken == [ ]) "common-backup-local-scripts: ${lib.concatStringsSep "; " broken}";
+assert lib.assertMsg (
+  broken == [ ]
+) "common-backup-local-scripts: ${lib.concatStringsSep "; " broken}";
 pkgs.runCommand "common-backup-local-scripts"
   {
     nativeBuildInputs = [
       scripts.decide
       scripts.record
       scripts.watch
+      scripts.gaps
+      pkgs.jq
+      pkgs.restic
     ];
-    runScript = lib.getExe (
-      import ../../modules/common/backup-local-scripts.nix { inherit lib pkgs; } {
-        cfg = on.ravnix.backup.local;
-        inherit home;
-        host = "huginn";
-      }
-    ).run;
+    runScript =
+      lib.getExe
+        (import ../../modules/common/backup-local-scripts.nix { inherit lib pkgs; } {
+          cfg = on.ravnix.backup.local;
+          inherit home;
+          host = "huginn";
+        }).run;
     unitScript = unit.serviceConfig.ExecStart;
   }
   ''
@@ -298,12 +305,79 @@ pkgs.runCommand "common-backup-local-scripts"
     told 7 6
     tail -n 1 room | grep -qF "there is no snapshot yet" || die "the room: $(cat room)"
 
+    # Files that vanish while restic runs. Its two readers are busy with two
+    # huge files, so it has opened the third one and waits with it.
+    export RESTIC_REPOSITORY=${build}/repository RESTIC_PASSWORD=x RESTIC_CACHE_DIR=${build}/cache
+    restic init >/dev/null
+    tree=${build}/tree
+    # backup [COMMAND ARGUMENTS]: one run over a new tree, with the command
+    # while it stands still. It sets rc to restic's status and gaps to the
+    # program's, and writes what they said to errors and said.
+    backup() {
+      local i
+      rm -rf "$tree"
+      mkdir -p "$tree"/5
+      for i in 3 4 5/file 6; do echo "$i" >"$tree/$i"; done
+      truncate -s 8G "$tree"/{1,2}
+      restic backup --json --quiet -- "$tree" >/dev/null 2>errors &
+      for ((i = 0; ; i++)); do
+        if [ -n "$(find "/proc/$!/fd" -lname "$tree/3" 2>/dev/null)" ]; then break; fi
+        [ "$i" -lt 3000 ] || die "restic never waited with the third file"
+        sleep 0.01
+      done
+      kill -STOP $!
+      "$@"
+      truncate -s 0 "$tree"/{1,2}
+      kill -CONT $!
+      rc=0 gaps=0
+      wait $! || rc=$?
+      ravnix-backup-local-gaps errors 2>said || gaps=$?
+    }
+    ended() { [ "$rc $gaps" = "$1" ] || die "line ''${BASH_LINENO[0]}: restic and gaps ended with $rc $gaps, not $1: $(cat errors)"; }
+    # Gone before restic came to them: not even a message.
+    backup rm -r "$tree"/{4,5,6}
+    ended "0 1"
+    [ ! -s errors ] || die "restic said something: $(cat errors)"
+    # Gone while it waited.
+    backup rm "$tree"/{3,4}
+    ended "3 0"
+    grep -qF "$tree/3: no such file or directory" said || die "gaps does not name the file: $(cat said)"
+    cp errors vanished
+    # Nobody may read it.
+    backup chmod 000 "$tree/4"
+    ended "3 1"
+    grep -qxF "open $tree/4: permission denied" said || die "gaps does not name the file: $(cat said)"
+    both() { rm "$tree/3"; chmod 000 "$tree/6"; }
+    backup both
+    ended "3 1"
+
+    # gaps STATUS: what it makes of the vanished file and the lines on stdin.
+    gaps() {
+      local rc=0
+      cat vanished - | ravnix-backup-local-gaps /dev/stdin 2>said || rc=$?
+      [ "$rc" = "$1" ] || die "line ''${BASH_LINENO[0]}: gaps: $rc, not $1: $(cat said)"
+    }
+    # error DURING ITEM MESSAGE
+    error() { jq -nc '{message_type: "error", error: {message: $ARGS.positional[2]}, during: $ARGS.positional[0], item: $ARGS.positional[1]}' --args "$@"; }
+    gaps 0 </dev/null
+    error archival /home/me/d "openfile for readdirnames failed: open /home/me/d: no such file or directory" | gaps 0
+    error archival "/home/me/ä b" "xattr.get /home/me/ä b user.tag: no such file or directory" | gaps 0
+    error scan /home/me/x "lstat /home/me/x: permission denied" | gaps 0
+    # A file of the repository is missing, not one of the home.
+    error archival /home/me/d "/home/me/d: tree 1234 could not be loaded: open /run/ravnix-backup-local/data/12/1234: no such file or directory" | gaps 1
+    error archival /home/me/d "open /run/ravnix-backup-local/data/12/1234: no such file or directory" | gaps 1
+    error archival "" "no such file or directory" | gaps 1
+    error archival /home/me/d "open /home/me/d: transport endpoint is not connected" | gaps 1
+    echo "a line that is no JSON" | gaps 1
+    grep -qxF "a line that is no JSON" said || die "gaps hides a line: $(cat said)"
+
     # What the host's unit leaves out, and what it keeps.
     [ "$runScript" = "$unitScript" ] || die "the unit runs another script: $unitScript"
     for left in .cache .local/share/Steam/steamapps .local/share/containers 'Git/**/node_modules'; do
       grep -qF -- "--exclude=${home}/$left" "$runScript" || die "$left is not left out"
     done
     grep -qF -- "--exclude-caches" "$runScript" || die "CACHEDIR.TAG is ignored"
-    grep -qxF -- "    -- ${home} || saved=\$?" "$runScript" || die "the home is not what is backed up"
+    grep -qxF -- "    -- ${home} >/dev/null 2>\"\$errors\" || saved=\$?" "$runScript" || die "the home is not what is backed up"
+    grep -qF -- "restic backup --json --quiet --host " "$runScript" || die "the unit's restic does not report in JSON"
     touch "$out"
   ''

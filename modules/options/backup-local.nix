@@ -71,6 +71,11 @@ let
           directory with a CACHEDIR.TAG, Steam's library
           (`~/.local/share/Steam/steamapps`) and the containers' storage
           (`~/.local/share/containers`).
+
+          A FUSE mount below the home that root may not enter, as rclone
+          and sshfs make them without `allow_root` or `allow_other`, makes
+          every run fail with files that could not be read. Name its
+          directory here.
         '';
       };
 
@@ -111,7 +116,8 @@ in
       keeps the last 12 snapshots, 7 daily, 4 weekly and 12 monthly ones.
       A snapshot with less than half of the files or bytes of the one before
       it, or without files that could not be read, is kept, but its run
-      prunes nothing and counts as failed.
+      prunes nothing and counts as failed. Files that are deleted while the
+      backup runs do not count as unread.
       A failed run is shown on the desktop and posted to the `backups` room
       (ravnix.matrix.rooms). null: none. Set it in the laptop's own module.
     '';

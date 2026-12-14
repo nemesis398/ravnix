@@ -2,7 +2,7 @@
 # and the tests call it as
 #
 #   import ./backup-local-scripts.nix { inherit lib pkgs; } { cfg; home; host; ... }
-#   => { problems = [ messages ]; decide; due; run; record; watch; }
+#   => { problems = [ messages ]; decide; due; gaps; run; record; watch; }
 #
 # cfg is ravnix.backup.local. The other programs have defaults, and a test
 # hands in stand-ins and a clock.
@@ -165,12 +165,50 @@ let
     '';
   };
 
+  # ravnix-backup-local-gaps FILE: what `restic backup --json` wrote to
+  # stderr. It prints that as plain text to stderr, and exits 0 when files are
+  # missing in the snapshot only because they vanished during the run.
+  #
+  # restic ends with 3 for both. A file that is gone before restic comes to it
+  # is left out without a word, but one that it has listed and that is gone
+  # when its turn to be read comes is an error like one without permission.
+  # In a home in use that happens now and then (browser profiles, builds).
+  # Vanished means: the system's "no such file" for the very path restic was
+  # at. The same words about a file of the repository are damage. Any line
+  # that is something else counts against it.
+  #
+  # A FUSE mount without allow_root or allow_other (rclone, sshfs) is not
+  # readable for root either, so it fails every run until
+  # ravnix.backup.local.exclude names it; restic does not touch what is
+  # excluded. tests/common/backup-local-scripts.nix and backup-local.nix hold
+  # all of this against the real restic.
+  gaps = pkgs.writeShellApplication {
+    name = "ravnix-backup-local-gaps";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+    ];
+    text = ''
+      said=$(cat -- "$1")
+      jq -Rr '. as $line | try (fromjson | .error.message // .message // $line) catch $line' <<<"$said" >&2
+      jq -nRe '
+        def vanished:
+          .item as $item | $item != "" and (.error.message | split($item)
+            | length > 1 and (last | test("\\A( [^/]*)?: no such file or directory\n*\\z")));
+        [inputs | select(. != "") | try fromjson catch null
+          | select((.message_type? == "exit_error" or (.message_type? == "error" and .during? == "scan")) | not)]
+        | length > 0 and all(.[]; .message_type? == "error" and .during? == "archival" and vanished)
+      ' <<<"$said" >/dev/null
+    '';
+  };
+
   # The run, as root in the unit's own mount namespace.
   run = pkgs.writeShellApplication {
     name = "ravnix-backup-local";
     runtimeInputs = [
       check
       decide
+      gaps
       restic
       pkgs.coreutils
       pkgs.findutils
@@ -310,14 +348,24 @@ let
         fail "the home $home is empty or not there, so there is nothing to back up"
       fi
       saved=0
+      errors=$(mktemp)
       ${
         parts.resticBackup {
           inherit home host;
           paths = [ "~" ];
           inherit (excludes) patterns;
+          json = true;
         }
-      } || saved=$?
-      # 3: the snapshot is saved, but some files could not be read.
+      } >/dev/null 2>"$errors" || saved=$?
+      # 3: the snapshot is saved, but some files could not be read. Files that
+      # vanished meanwhile are no gap.
+      vanished=0
+      ravnix-backup-local-gaps "$errors" || vanished=$?
+      rm -f -- "$errors"
+      if ((saved == 3 && vanished == 0)); then
+        echo "the files named above were deleted while the backup ran; that is no failure" >&2
+        saved=0
+      fi
       if ((saved != 0 && saved != 3)); then
         free=$(df --output=avail -BM "$mnt" | tail -n 1)
         # The data it had written belongs to no snapshot, and on a full
@@ -329,6 +377,8 @@ let
         fail "the backup stopped (restic's status $saved, ''${free// /} free on the partition); the older snapshots are kept$left"
       fi
       note_newest || fail "restic could not list the snapshots on $dev"
+
+      echo "snapshot ''${id:0:8}: $files files, $(numfmt --to=iec "$bytes")"
 
       # A home that lost most of its data: the older snapshots may be needed,
       # so nothing is pruned. The next run compares with this snapshot, so a
@@ -359,7 +409,7 @@ let
 
       said=$(umount -- "$mnt" 2>&1) || fail "the backup partition $dev could not be unmounted: ''${said//$'\n'/ }"
       if ((saved == 3)); then
-        fail "the snapshot is saved, but some files could not be read and are not in it, so no old snapshot was pruned; the journal of ravnix-backup-local names them" 3
+        fail "the snapshot is saved, but some files could not be read and are not in it, so no old snapshot was pruned; the journal of ravnix-backup-local names them, and ravnix.backup.local.exclude leaves out what root can never read" 3
       fi
     '';
   };
@@ -483,6 +533,7 @@ in
   inherit
     decide
     due
+    gaps
     run
     record
     watch
