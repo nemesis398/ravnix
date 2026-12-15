@@ -324,11 +324,15 @@ MODEL_CLOZE_DEF = genanki.Model(
 
 
 class StabileNote(genanki.Note):
-    """GUID from the Key field alone, so rewording keeps the review history."""
+    """GUID from the Key field, so rewording keeps the review history. The
+    default prefix keeps the GUIDs of before; another prefix is salted in, so
+    the same key in two decks is two notes in Anki and not one."""
 
     @property
     def guid(self):
-        return genanki.guid_for("ccna", self.fields[0])
+        if NOTE_PREFIX == "CCNA":
+            return genanki.guid_for("ccna", self.fields[0])
+        return genanki.guid_for("ccna", NOTE_PREFIX, self.fields[0])
 
 
 # ── reading the vault ───────────────────────────────────────────────────────
@@ -476,7 +480,8 @@ def main():
         sys.exit(f"ccna-deck: not set: {', '.join(unset)} "
                  "(ravnix.scripts.ccnaDeck.notesDir, mediaDir and deckName)")
     # "::" nests decks in Anki but a colon breaks the sync of the file to a phone.
-    out = Path(args.out) if args.out else vault / MEDIA_DIR / f"{DECK_TOP.replace('::', ' - ')}.apkg"
+    file_stem = DECK_TOP.replace("::", " - ").replace(":", "-")
+    out = Path(args.out) if args.out else vault / MEDIA_DIR / f"{file_stem}.apkg"
     media_dir = vault / MEDIA_DIR
 
     warnings, errors = [], []

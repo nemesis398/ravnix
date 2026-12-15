@@ -171,13 +171,13 @@ check "a vault.root that is no string is the same as none" \
 
 # ── a note prefix and the deck ids ─────────────────────────────────────────
 P=$(vault prefixed)
-cat >"$P/Notes/Cards/ITN 01 – Networking Today.md" <<'NOTE'
+cat >"$P/Notes/Cards/ABC 01 – Networking Today.md" <<'NOTE'
 # Cards
 
 > [!card] net-today
 > **Q:** What is a network?
 > **A:** Devices that share data.
-> **Src:** NetAcad ITN, module 1
+> **Src:** Course A, module 1
 NOTE
 cat >"$P/Notes/Cards/CCNA 01 – Old Prefix.md" <<'NOTE'
 # Cards
@@ -187,7 +187,7 @@ cat >"$P/Notes/Cards/CCNA 01 – Old Prefix.md" <<'NOTE'
 > **A:** A.
 > **Src:** x
 NOTE
-cp "$P/Notes/Cards/CCNA 01 – Old Prefix.md" "$P/Notes/Cards/ITXN 01 – Trap.md"
+cp "$P/Notes/Cards/CCNA 01 – Old Prefix.md" "$P/Notes/Cards/ABCX 01 – Trap.md"
 deckinfo() { python3 -I -c '
 import json, sys, sqlite3, tempfile, zipfile
 z = zipfile.ZipFile(sys.argv[1])
@@ -198,29 +198,89 @@ decks = json.loads(c.execute("select decks from col").fetchone()[0])
 names = sorted((v["name"], k) for k, v in decks.items() if v["name"] != "Default")
 print(";".join(n + "=" + k for n, k in names))
 ' "$1" "$SB"; }
-rootid() { deckinfo "$1" | tr ';' '\n' | grep -E "^NetAcad::[A-Z]+=" | cut -d= -f2; }
+rootid() { deckinfo "$1" | tr ';' '\n' | grep -E "^Course::[A-Z]+=" | cut -d= -f2; }
 
-run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ITN CCNA_DECK_NAME="NetAcad::ITN" -- 
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ABC CCNA_DECK_NAME="Course::A" -- 
 check "a note prefix builds the notes of that prefix into a subdeck of the deck" \
-    '[[ $rc == 0 && $out == *"1 notes, 1 cards"* ]] && [[ "$(deckinfo "$P/Media/cards/NetAcad - ITN.apkg")" == *"NetAcad::ITN::01 Networking Today="* ]]'
+    '[[ $rc == 0 && $out == *"1 notes, 1 cards"* ]] && [[ "$(deckinfo "$P/Media/cards/Course - A.apkg")" == *"Course::A::01 Networking Today="* ]]'
 check "a deck name with :: is written as a file name without colons" \
-    '[[ -s "$P/Media/cards/NetAcad - ITN.apkg" && ! -e "$P/Media/cards/NetAcad::ITN.apkg" ]]'
-cp "$P/Media/cards/NetAcad - ITN.apkg" "$SB/itn1.apkg"
-run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ITN CCNA_DECK_NAME="NetAcad::ITN" -- --out "$SB/itn2.apkg"
+    '[[ -s "$P/Media/cards/Course - A.apkg" && ! -e "$P/Media/cards/Course::A.apkg" ]]'
+cp "$P/Media/cards/Course - A.apkg" "$SB/abc1.apkg"
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ABC CCNA_DECK_NAME="Course::A" -- --out "$SB/abc2.apkg"
 check "two builds of the same deck name keep their deck ids" \
-    '[[ -n "$(deckinfo "$SB/itn1.apkg")" && "$(deckinfo "$SB/itn1.apkg")" == "$(deckinfo "$SB/itn2.apkg")" ]]'
-run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ITN CCNA_DECK_NAME="NetAcad::SRWE" -- 
-check "another deck name writes its own file" '[[ $rc == 0 && -s "$P/Media/cards/NetAcad - SRWE.apkg" ]]'
+    '[[ -n "$(deckinfo "$SB/abc1.apkg")" && "$(deckinfo "$SB/abc1.apkg")" == "$(deckinfo "$SB/abc2.apkg")" ]]'
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ABC CCNA_DECK_NAME="Course::B" -- 
+check "another deck name writes its own file" '[[ $rc == 0 && -s "$P/Media/cards/Course - B.apkg" ]]'
 check "the same notes under another deck name get other deck ids" \
-    '[[ -n "$(rootid "$SB/itn1.apkg")" && -n "$(rootid "$P/Media/cards/NetAcad - SRWE.apkg")" && "$(rootid "$SB/itn1.apkg")" != "$(rootid "$P/Media/cards/NetAcad - SRWE.apkg")" ]]'
-check "the deck ids of a generated deck do not meet the ids of the first decks" \
-    '[[ "$(deckinfo "$SB/itn1.apkg")" != *1375823793* && "$(deckinfo "$SB/itn1.apkg")" != *1649887508* ]]'
+    '[[ -n "$(rootid "$SB/abc1.apkg")" && -n "$(rootid "$P/Media/cards/Course - B.apkg")" && "$(rootid "$SB/abc1.apkg")" != "$(rootid "$P/Media/cards/Course - B.apkg")" ]]'
+subid() { deckinfo "$1" | tr ';' '\n' | grep -E "^Course::[A-Z]+::01 " | cut -d= -f2; }
+check "the subdeck ids of the two decks differ too" \
+    '[[ -n "$(subid "$SB/abc1.apkg")" && -n "$(subid "$P/Media/cards/Course - B.apkg")" && "$(subid "$SB/abc1.apkg")" != "$(subid "$P/Media/cards/Course - B.apkg")" ]]'
+check "the subdeck id of one deck name is the same in two builds" \
+    '[[ -n "$(subid "$SB/abc1.apkg")" && "$(subid "$SB/abc1.apkg")" == "$(subid "$SB/abc2.apkg")" ]]'
+check "a root id lies from 2^31 on and a subdeck id from 2^32 on, above the ids of the first decks" \
+    '[[ "$(rootid "$SB/abc1.apkg")" -ge 2147483648 && "$(subid "$SB/abc1.apkg")" -ge 4294967296 ]]'
 run VAULT_DIR="$P" -- --check
 check "without a prefix the notes are the CCNA ones, as before" \
     '[[ $rc == 0 && $out == *"OK     check only: 1 notes, 1 cards"* ]]'
-run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX="IT.N" -- --check
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX="AB.C" -- --check
 check "a prefix is literal text: a dot does not match any character" \
     '[[ $rc != 0 && $out != *"1 notes"* ]]'
+
+# The option type refuses these characters, so the script is run with the
+# variable set directly. Both the glob and the pattern read the prefix as text.
+cat >"$P/Notes/Cards/[A+B] 01 – X.md" <<'NOTE'
+# Cards
+
+> [!card] meta-x
+> **Q:** Q?
+> **A:** A.
+> **Src:** x
+NOTE
+cat >"$P/Notes/Cards/A 01 – Decoy.md" <<'NOTE'
+# Cards
+
+> [!card] decoy-x
+> **Q:** Q?
+> **A:** A.
+> **Src:** x
+NOTE
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX="[A+B]" -- --check
+check "a prefix with glob and regex characters is literal text and builds its one note" \
+    '[[ $rc == 0 && $out == *"OK     check only: 1 notes, 1 cards"* ]]'
+
+# The same key in two decks must not be one note in Anki.
+cat >"$P/Notes/Cards/ZZ 01 – Same Key.md" <<'NOTE'
+# Cards
+
+> [!card] net-today
+> **Q:** Q?
+> **A:** A.
+> **Src:** x
+NOTE
+cat >"$P/Notes/Cards/YY 01 – Same Key.md" <<'NOTE'
+# Cards
+
+> [!card] net-today
+> **Q:** Q?
+> **A:** A.
+> **Src:** x
+NOTE
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ZZ CCNA_DECK_NAME="Course::Z" -- --out "$SB/zz.apkg"
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=YY CCNA_DECK_NAME="Course::Y" -- --out "$SB/yy.apkg"
+check "the same key under two prefixes gives two GUIDs" \
+    '[[ -n "$(ids "$SB/zz.apkg")" && -n "$(ids "$SB/yy.apkg")" && "$(ids "$SB/zz.apkg")" != "$(ids "$SB/yy.apkg")" ]]'
+D=$(vault defaultguid)
+cp "$P/Notes/Cards/CCNA 01 – Old Prefix.md" "$D/Notes/Cards/CCNA 01 – Old Prefix.md"
+run VAULT_DIR="$D" -- --out "$SB/dflt.apkg"
+check "with the default prefix the GUID is the one made before prefixes existed" \
+    '[[ "$(ids "$SB/dflt.apkg")" == "A[jr[ov<G+" ]]'
+run VAULT_DIR="$P" CCNA_DECK_NAME="Course:C" -- 
+check "a single colon in the deck name is not in the file name" \
+    '[[ $rc == 0 && -s "$P/Media/cards/Course-C.apkg" ]]'
+run VAULT_DIR="$P" CCNA_DECK_NAME="Course::D:E" -- 
+check "a colon after :: is replaced as well" \
+    '[[ $rc == 0 && -s "$P/Media/cards/Course - D-E.apkg" ]]'
 
 # ── where things are is the user's ────────────────────────────────────────
 run VAULT_DIR="$V" CCNA_DECK_NOTES_DIR= -- --check

@@ -34,17 +34,28 @@ To redraw the diagrams:
 | the prefix of the note names, `<prefix> NN – Subject.md` | `CCNA_DECK_NOTE_PREFIX`, from `ravnix.scripts.ccnaDeck.notePrefix`; default `CCNA` |
 
 The two folders are below the vault. The deck is written to
-`MEDIA_DIR/DECK_NAME.apkg` (with `::` in the name written as ` - `, because a
-colon breaks the sync of the file to a phone), or where `--out` says. Fedora defaulted to the
-user's vault, folders and deck name. There is no default now: the options are
-null in the template, and the script names the ones that are unset and stops. Only the
-note prefix has a default, `CCNA`.
+`MEDIA_DIR/DECK_NAME.apkg` (with `::` in the name written as ` - ` and any
+other `:` as `-`, because a colon breaks the sync of the file to a phone), or
+where `--out` says. Fedora defaulted to the user's vault, folders and deck
+name. There is no default now: the options are null in the template, and the
+script names the ones that are unset and stops. Only the note prefix has a
+default, `CCNA`.
 The private flake sets them, so the public repository holds none of the user's
 folders.
 
 ## Changes from the original
 
 - the vault, the two folders and the deck name as above;
+- the note prefix (`CCNA_DECK_NOTE_PREFIX`, default `CCNA`) is read as literal
+  text, in the file pattern and in the name check. The GUID of a note is the
+  old one under the default prefix and has the prefix salted in under any
+  other, so one key in two decks is two notes in Anki;
+- the deck ids come from a hash of the deck name: one name keeps its ids from
+  build to build, and two decks (say `Course::A` and `Course::B`) get
+  different ones, for the root deck and for each subdeck. The model ids stay
+  constants, so every deck shares one set of note types and one look.
+  Changing a deck's name makes a new deck, as before;
+- the deck file name has `::` written as ` - ` and any other `:` as `-`;
 - the media are copied into a temporary directory before they are packed.
   A file in the Nix store has the modification time 1 (1970), which a zip cannot
   hold, and genanki writes with strict timestamps: the build stopped with
@@ -80,7 +91,11 @@ the vault markup, and the vaults it must refuse or warn about: none, no
 without Q and A, a missing diagram, a malformed key, an em dash, a stray
 line, a note without a Cards section, four hundred cards, and the vault from
 the skill values (a bad file counts as none), and each of the three variables
-missing, alone and together.
+missing, alone and together. Also: a note prefix builds its notes into a
+subdeck, a prefix with glob and regex characters (`[A+B]`) is literal text, the
+same key under two prefixes gives two GUIDs while the default prefix keeps the
+old one, deck ids stay equal for one name and differ for two (root from 2^31,
+subdeck from 2^32), and colons in the deck name are not in the file name.
 
 ## Findings not fixed
 
@@ -90,8 +105,3 @@ missing, alone and together.
   (`stage_media`) is a copy of the other deck's. They are kept as they were
   carried over; one library for them is for the port, when the language is
   chosen, because a shared Python module would be thrown away with it.
-
-The model ids are constants, so every deck shares one set of note types and one
-look. The deck ids come from a hash of the deck name: one name keeps its ids
-from build to build, and two decks (say `NetAcad::ITN` and `NetAcad::SRWE`) get
-different ones. Changing a deck's name therefore makes a new deck, as before.
