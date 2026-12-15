@@ -93,6 +93,7 @@ let
     // set "CCNA_DECK_NOTES_DIR" cfg.ccnaDeck.notesDir
     // set "CCNA_DECK_MEDIA_DIR" cfg.ccnaDeck.mediaDir
     // set "CCNA_DECK_NAME" cfg.ccnaDeck.deckName
+    // set "CCNA_DECK_NOTE_PREFIX" cfg.ccnaDeck.notePrefix
     // set "SAP_DECK_DIR" cfg.sapDeck.notesDir
     // set "SAP_DECK_SHORTCUTS" cfg.sapDeck.shortcutsNote
     // set "SAP_DECK_BASE" cfg.sapDeck.transactionsBase

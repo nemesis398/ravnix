@@ -169,6 +169,59 @@ run XDG_CONFIG_HOME="$SB/xdg" -- --check
 check "a vault.root that is no string is the same as none" \
     '[[ $rc == 1 && $err == *"no vault: set VAULT_DIR"* ]]'
 
+# ── a note prefix and the deck ids ─────────────────────────────────────────
+P=$(vault prefixed)
+cat >"$P/Notes/Cards/ITN 01 – Networking Today.md" <<'NOTE'
+# Cards
+
+> [!card] net-today
+> **Q:** What is a network?
+> **A:** Devices that share data.
+> **Src:** NetAcad ITN, module 1
+NOTE
+cat >"$P/Notes/Cards/CCNA 01 – Old Prefix.md" <<'NOTE'
+# Cards
+
+> [!card] old-prefix
+> **Q:** Q?
+> **A:** A.
+> **Src:** x
+NOTE
+cp "$P/Notes/Cards/CCNA 01 – Old Prefix.md" "$P/Notes/Cards/ITXN 01 – Trap.md"
+deckinfo() { python3 -I -c '
+import json, sys, sqlite3, tempfile, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+d = tempfile.mkdtemp(dir=sys.argv[2])
+z.extract("collection.anki2", d)
+c = sqlite3.connect(d + "/collection.anki2")
+decks = json.loads(c.execute("select decks from col").fetchone()[0])
+names = sorted((v["name"], k) for k, v in decks.items() if v["name"] != "Default")
+print(";".join(n + "=" + k for n, k in names))
+' "$1" "$SB"; }
+rootid() { deckinfo "$1" | tr ';' '\n' | grep -E "^NetAcad::[A-Z]+=" | cut -d= -f2; }
+
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ITN CCNA_DECK_NAME="NetAcad::ITN" -- 
+check "a note prefix builds the notes of that prefix into a subdeck of the deck" \
+    '[[ $rc == 0 && $out == *"1 notes, 1 cards"* ]] && [[ "$(deckinfo "$P/Media/cards/NetAcad - ITN.apkg")" == *"NetAcad::ITN::01 Networking Today="* ]]'
+check "a deck name with :: is written as a file name without colons" \
+    '[[ -s "$P/Media/cards/NetAcad - ITN.apkg" && ! -e "$P/Media/cards/NetAcad::ITN.apkg" ]]'
+cp "$P/Media/cards/NetAcad - ITN.apkg" "$SB/itn1.apkg"
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ITN CCNA_DECK_NAME="NetAcad::ITN" -- --out "$SB/itn2.apkg"
+check "two builds of the same deck name keep their deck ids" \
+    '[[ -n "$(deckinfo "$SB/itn1.apkg")" && "$(deckinfo "$SB/itn1.apkg")" == "$(deckinfo "$SB/itn2.apkg")" ]]'
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX=ITN CCNA_DECK_NAME="NetAcad::SRWE" -- 
+check "another deck name writes its own file" '[[ $rc == 0 && -s "$P/Media/cards/NetAcad - SRWE.apkg" ]]'
+check "the same notes under another deck name get other deck ids" \
+    '[[ -n "$(rootid "$SB/itn1.apkg")" && -n "$(rootid "$P/Media/cards/NetAcad - SRWE.apkg")" && "$(rootid "$SB/itn1.apkg")" != "$(rootid "$P/Media/cards/NetAcad - SRWE.apkg")" ]]'
+check "the deck ids of a generated deck do not meet the ids of the first decks" \
+    '[[ "$(deckinfo "$SB/itn1.apkg")" != *1375823793* && "$(deckinfo "$SB/itn1.apkg")" != *1649887508* ]]'
+run VAULT_DIR="$P" -- --check
+check "without a prefix the notes are the CCNA ones, as before" \
+    '[[ $rc == 0 && $out == *"OK     check only: 1 notes, 1 cards"* ]]'
+run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX="IT.N" -- --check
+check "a prefix is literal text: a dot does not match any character" \
+    '[[ $rc != 0 && $out != *"1 notes"* ]]'
+
 # ── where things are is the user's ────────────────────────────────────────
 run VAULT_DIR="$V" CCNA_DECK_NOTES_DIR= -- --check
 check "without the notes folder it says what to set" \

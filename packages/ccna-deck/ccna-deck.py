@@ -8,12 +8,12 @@
 Sibling of `sap-deck`, same look, same rules. The notes are hand-written (or
 researched and reviewed) and this only generates.
 
-    <notes dir>/CCNA NN – <Subject>.md  ──►  <deck name>::NN <Subject>
+    <notes dir>/<prefix> NN – <Subject>.md  ──►  <deck name>::NN <Subject>
 
 The notes folder, the folder the diagrams are in and the deck's name are the
 user's own: CCNA_DECK_NOTES_DIR and CCNA_DECK_MEDIA_DIR (folders of the vault)
-and CCNA_DECK_NAME, which ravnix sets from ravnix.scripts.ccnaDeck. Nothing is
-built in.
+and CCNA_DECK_NAME, which ravnix sets from ravnix.scripts.ccnaDeck. The notes'
+prefix is CCNA_DECK_NOTE_PREFIX (default CCNA). Nothing else is built in.
 
 Each note holds its cards as callouts under `## Cards`:
 
@@ -39,6 +39,8 @@ subject note creates a second subdeck instead of renaming the first.
 """
 
 import argparse
+import glob
+import hashlib
 import html
 import json
 import os
@@ -72,14 +74,32 @@ def vault_default():
 MODEL_FACT = 1492212467
 MODEL_TERM = 1245484431
 MODEL_CLOZE = 1414464252
-DECK_ROOT = 1375823793
-DECK_SUBJECT_BASE = 1649887507  # + the subject number from the filename
+# The model ids above stay constants: every deck shares one set of note types
+# and one look. The deck ids hang on the deck's name (deck_ids below), so two
+# decks built by this generator never meet in one collection.
 
-# The deck's name (Anki matches decks by name), and two folders of the vault.
+
+def deck_ids(name):
+    """(root id, subject base) of the deck called `name`: the same name gives
+    the same ids on every build, another name gives other ones.
+
+    The root lies in [2^31, 2^31 + 2^30), above the ids of the first decks
+    (below 2^31). The subject base lies from 2^32 on, in steps of 128, so base
+    plus a subject number (1 to 99) never reaches the next deck's base, and
+    neither range meets the other or the old constants."""
+    h = int.from_bytes(hashlib.sha256(name.encode("utf-8")).digest()[:8], "big")
+    root = (1 << 31) + h % (1 << 30)
+    base = (1 << 32) + ((h >> 30) % (1 << 30)) * 128
+    return root, base
+
+
+# The deck's name (Anki matches decks by name), the prefix of the note names,
+# and two folders of the vault.
 DECK_TOP = os.environ.get("CCNA_DECK_NAME", "")
+NOTE_PREFIX = os.environ.get("CCNA_DECK_NOTE_PREFIX") or "CCNA"
 CARD_DIR = os.environ.get("CCNA_DECK_NOTES_DIR", "")
 MEDIA_DIR = os.environ.get("CCNA_DECK_MEDIA_DIR", "")
-NOTE_NAME = re.compile(r"^CCNA (\d{2}) – (.+)$")
+NOTE_NAME = re.compile(rf"^{re.escape(NOTE_PREFIX)} (\d{{2}}) – (.+)$")
 
 FONTS = ("_ccna-jbmono-regular.woff2", "_ccna-jbmono-bold.woff2",
          "_ccna-jbmono-italic.woff2")
@@ -441,7 +461,7 @@ def main():
     ap.add_argument("--vault", default=vault_default(),
                     help="the vault (default: $VAULT_DIR, else the skill value vault.root)")
     ap.add_argument("--out", default=None,
-                    help="default: <vault>/$CCNA_DECK_MEDIA_DIR/$CCNA_DECK_NAME.apkg")
+                    help="default: <vault>/$CCNA_DECK_MEDIA_DIR/$CCNA_DECK_NAME.apkg, with \"::\" written as \" - \"")
     ap.add_argument("--check", action="store_true", help="parse and validate only")
     args = ap.parse_args()
 
@@ -455,7 +475,8 @@ def main():
     if unset:
         sys.exit(f"ccna-deck: not set: {', '.join(unset)} "
                  "(ravnix.scripts.ccnaDeck.notesDir, mediaDir and deckName)")
-    out = Path(args.out) if args.out else vault / MEDIA_DIR / f"{DECK_TOP}.apkg"
+    # "::" nests decks in Anki but a colon breaks the sync of the file to a phone.
+    out = Path(args.out) if args.out else vault / MEDIA_DIR / f"{DECK_TOP.replace('::', ' - ')}.apkg"
     media_dir = vault / MEDIA_DIR
 
     warnings, errors = [], []
@@ -474,11 +495,12 @@ def main():
         if not f.exists():
             sys.exit(f"ccna-deck: missing embedded font {f}")
 
+    root_id, subject_base = deck_ids(DECK_TOP)
     notes_by_subject, seen, media = {}, {}, set()
-    for path in sorted((vault / CARD_DIR).glob("CCNA [0-9][0-9] – *.md")):
+    for path in sorted((vault / CARD_DIR).glob(f"{glob.escape(NOTE_PREFIX)} [0-9][0-9] – *.md")):
         m = NOTE_NAME.match(path.stem)
         if not m:
-            warn(f"{path.name}: name is not 'CCNA NN – Subject', skipped")
+            warn(f"{path.name}: name is not '{NOTE_PREFIX} NN – Subject', skipped")
             continue
         num, subject = int(m.group(1)), f"{m.group(1)} {m.group(2)}"
         raw = path.read_text(encoding="utf-8")
@@ -517,7 +539,7 @@ def main():
 
     subject_decks, cards, expected, total_notes = [], 0, 0, 0
     for (num, subject), rows in sorted(notes_by_subject.items()):
-        deck = genanki.Deck(DECK_SUBJECT_BASE + num, f"{DECK_TOP}::{subject}")
+        deck = genanki.Deck(subject_base + num, f"{DECK_TOP}::{subject}")
         subject_decks.append(deck)
         for r in rows:
             imgs = "".join(img_tag(i) for i in r["images"])
@@ -568,7 +590,7 @@ def main():
               f"{len(media)} diagram(s)" + (f", {len(warnings)} warning(s)" if warnings else ""))
         return
 
-    root = genanki.Deck(DECK_ROOT, DECK_TOP)  # holds the tree together, stays empty
+    root = genanki.Deck(root_id, DECK_TOP)  # holds the tree together, stays empty
     pkg = genanki.Package([root, *subject_decks])
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:

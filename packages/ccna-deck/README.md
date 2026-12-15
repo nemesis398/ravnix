@@ -31,11 +31,13 @@ To redraw the diagrams:
 | the folder of the card notes | `CCNA_DECK_NOTES_DIR`, from `ravnix.scripts.ccnaDeck.notesDir` |
 | the folder of the diagrams and fonts the cards show | `CCNA_DECK_MEDIA_DIR`, from `ravnix.scripts.ccnaDeck.mediaDir` |
 | the deck's name, which Anki matches decks by | `CCNA_DECK_NAME`, from `ravnix.scripts.ccnaDeck.deckName`; it is also the file name of the deck, so the option refuses a `/` and a leading `.` |
+| the prefix of the note names, `<prefix> NN – Subject.md` | `CCNA_DECK_NOTE_PREFIX`, from `ravnix.scripts.ccnaDeck.notePrefix`; default `CCNA` |
 
 The two folders are below the vault. The deck is written to
-`MEDIA_DIR/DECK_NAME.apkg`, or where `--out` says. Fedora defaulted to the
+`MEDIA_DIR/DECK_NAME.apkg` (with `::` in the name written as ` - `, because a
+colon breaks the sync of the file to a phone), or where `--out` says. Fedora defaulted to the
 user's vault, folders and deck name. There is no default now: the options are
-null in the template, and the script names the ones that are unset and stops.
+null in the template (the prefix is `CCNA`), and the script names the ones that are unset and stops.
 The private flake sets them, so the public repository holds none of the user's
 folders.
 
@@ -88,3 +90,7 @@ missing, alone and together.
   carried over; one library for them is for the port, when the language is
   chosen, because a shared Python module would be thrown away with it.
 
+The model ids are constants, so every deck shares one set of note types and one
+look. The deck ids come from a hash of the deck name: one name keeps its ids
+from build to build, and two decks (say `NetAcad::ITN` and `NetAcad::SRWE`) get
+different ones. Changing a deck's name therefore makes a new deck, as before.
