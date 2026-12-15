@@ -37,7 +37,8 @@ The two folders are below the vault. The deck is written to
 `MEDIA_DIR/DECK_NAME.apkg` (with `::` in the name written as ` - `, because a
 colon breaks the sync of the file to a phone), or where `--out` says. Fedora defaulted to the
 user's vault, folders and deck name. There is no default now: the options are
-null in the template (the prefix is `CCNA`), and the script names the ones that are unset and stops.
+null in the template, and the script names the ones that are unset and stops. Only the
+note prefix has a default, `CCNA`.
 The private flake sets them, so the public repository holds none of the user's
 folders.
 
