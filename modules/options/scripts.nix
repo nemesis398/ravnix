@@ -117,7 +117,7 @@ in
           }
         );
         default = "CCNA";
-        example = "ITN";
+        example = "ABC";
         description = ''
           The prefix of the card note names: `<prefix> NN – Subject.md`. A
           second deck from the same generator, such as one for a later course,
