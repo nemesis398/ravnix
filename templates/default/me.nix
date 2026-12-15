@@ -967,11 +967,14 @@
       # The CCNA deck builder: where your card notes and their diagrams are,
       # as paths below the vault, and the name of the deck in Anki. Null
       # leaves ccna-deck unable to build and it says what to set.
-      # For example "Notes/Cards", "attachments/cards" and "My CCNA".
+      # For example "Notes/Cards", "attachments/cards" and "My CCNA". The
+      # note prefix names the card notes, "<prefix> NN – Subject.md"; a second
+      # deck uses its own prefix and deck name.
       ccnaDeck = {
         notesDir = null;
         mediaDir = null;
         deckName = null;
+        notePrefix = "CCNA";
       };
       # The SAP deck builder: the folder of the transaction notes, the note
       # with the shortcut tables (null leaves out those cards), the base that

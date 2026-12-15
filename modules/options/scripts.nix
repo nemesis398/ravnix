@@ -107,6 +107,24 @@ in
           `CCNA_DECK_NAME`.
         '';
       };
+      notePrefix = mkOption {
+        # The prefix is read as literal text in a file name and a pattern, so
+        # it holds letters, digits, space, underscore and hyphen only.
+        type = types.nullOr (
+          types.strMatching "[A-Za-z0-9][A-Za-z0-9 _-]*"
+          // {
+            description = "note name prefix of letters, digits, spaces, _ and -";
+          }
+        );
+        default = "CCNA";
+        example = "ABC";
+        description = ''
+          The prefix of the card note names: `<prefix> NN – Subject.md`. A
+          second deck from the same generator, such as one for a later course,
+          uses its own prefix and its own deck name. Exported as
+          `CCNA_DECK_NOTE_PREFIX`.
+        '';
+      };
     };
 
     sapDeck = {

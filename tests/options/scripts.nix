@@ -52,6 +52,10 @@ let
     "a deck name of two dots" = deck { deckName = ".."; };
     "a deck name of one dot" = deck { deckName = "."; };
     "a deck name that starts with a dot, which would be a hidden file" = deck { deckName = ".deck"; };
+    "a note prefix with a double quote" = deck { notePrefix = ''A"BC''; };
+    "a note prefix with a dollar sign" = deck { notePrefix = "$ABC"; };
+    "an empty note prefix" = deck { notePrefix = ""; };
+    "a note prefix with a slash" = deck { notePrefix = "a/b"; };
     "a notes folder that is absolute" = deck { notesDir = "/srv/notes"; };
     "a notes folder that climbs out of the vault" = deck { notesDir = "../notes"; };
     "a media folder that climbs out in the middle" = deck { mediaDir = "a/../../b"; };
@@ -73,6 +77,8 @@ let
     "a notes folder two levels down, with a space" = deck { notesDir = "Notes/Card Deck"; };
     "a folder name that merely contains two dots" = deck { mediaDir = "a..b/c"; };
     "a deck name with a dot inside and a hyphen" = deck { deckName = "My CCNA v1.2 - 2026"; };
+    "a note prefix of letters and digits" = deck { notePrefix = "XYZ2"; };
+    "a deck name with two colons, as Anki nests decks" = deck { deckName = "Course::A"; };
     "a deck name that ends in two dots" = deck { deckName = "Deck.."; };
     "a transactions base at the root of the vault" = sap { transactionsBase = "Transactions.base"; };
     "a transactions base with an en dash and a space" = sap { transactionsBase = "Notes/Tx – list.base"; };
@@ -81,6 +87,7 @@ let
       notesDir = null;
       mediaDir = null;
       deckName = null;
+      notePrefix = null;
     };
     "every SAP setting null" = sap {
       notesDir = null;
@@ -90,8 +97,11 @@ let
     };
   };
 
+  defaultPrefix = (eval [ template ]).config.ravnix.scripts.ccnaDeck.notePrefix;
+
   failures =
-    lib.mapAttrsToList (what: _: "accepted ${what}") (lib.filterAttrs (_: accepted) refused)
+    lib.optional (defaultPrefix != "CCNA") "the note prefix defaults to ${toString defaultPrefix}, not CCNA"
+    ++ lib.mapAttrsToList (what: _: "accepted ${what}") (lib.filterAttrs (_: accepted) refused)
     ++ lib.mapAttrsToList (what: _: "refused ${what}") (lib.filterAttrs (_: m: !(accepted m)) allowed);
 in
 pkgs.runCommand "options-scripts" { } (

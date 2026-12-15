@@ -63,6 +63,7 @@ let
           notesDir = lib.mkForce "Notes/Cards";
           mediaDir = lib.mkForce "Media/cards";
           deckName = lib.mkForce "Deck of 100%";
+          notePrefix = lib.mkForce "ABC";
         };
         sapDeck = {
           notesDir = lib.mkForce "Notes/Tx";
@@ -154,6 +155,7 @@ let
         (vars common).CCNA_DECK_NOTES_DIR == "Notes/Cards"
         && (vars common).CCNA_DECK_MEDIA_DIR == "Media/cards"
         && (vars common).CCNA_DECK_NAME == "Deck of 100%"
+        && (vars common).CCNA_DECK_NOTE_PREFIX == "ABC"
         && (vars common).SAP_DECK_DIR == "Notes/Tx"
         && (vars common).SAP_DECK_SHORTCUTS == "Notes/Tx/Shortcut table.md"
         && (vars common).SAP_DECK_BASE == "Notes/Tx/List of 100%.base"
