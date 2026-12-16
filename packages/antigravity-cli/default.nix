@@ -11,11 +11,8 @@
   pin ? lib.importJSON ./pin.json,
 }:
 let
-  acceptedUrlPrefix = "https://storage.googleapis.com/antigravity-public/";
+  pinRule = import ../../lib/antigravity-pin.nix { inherit lib; };
 in
-assert
-  lib.assertMsg (lib.hasPrefix acceptedUrlPrefix pin.url)
-    "antigravity-cli: pin.url must start with ${acceptedUrlPrefix}, got ${pin.url}";
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "antigravity-cli";
   inherit (pin) version;
@@ -23,7 +20,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   strictDeps = true;
 
   src = fetchurl {
-    url = pin.url;
+    url = pinRule.checkUrl "antigravity-cli" pin.url;
     sha512 = pin.sha512;
   };
 

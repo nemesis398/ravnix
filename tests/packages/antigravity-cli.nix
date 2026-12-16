@@ -29,21 +29,14 @@ let
     ++ lib.optional (package.meta.license != lib.licenses.unfree)
       "meta.license is not unfree";
 
-  badPinExpr = ''
-    let
-      pkgs = import ${inputs.nixpkgs} {
-        system = "${system}";
-        config.allowUnfree = true;
-      };
-    in
-    (pkgs.callPackage ${../../packages/antigravity-cli} { }).override {
-      pin = {
-        version = "${version}";
-        url = "https://example.invalid/antigravity-cli/${version}/linux-x64/cli_linux_x64.tar.gz";
-        sha512 = "${package.passthru.pin.sha512}";
-      };
-    }
-  '';
+  badUrls = [
+    "https://example.invalid/antigravity-cli/${version}/linux-x64/cli_linux_x64.tar.gz"
+    "${acceptedPrefix}../other-bucket/cli_linux_x64.tar.gz"
+    "${acceptedPrefix}antigravity-cli/./x/cli_linux_x64.tar.gz"
+    "${acceptedPrefix}antigravity-cli/x%2F..%2Fy.tar.gz"
+    "${acceptedPrefix}"
+  ];
+
 in
 pkgs.runCommand "packages-antigravity-cli"
   {
@@ -64,17 +57,25 @@ pkgs.runCommand "packages-antigravity-cli"
         export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/state NIX_LOG_DIR=$TMPDIR/log
         failed=0
         fail() { printf 'FAIL: %s\n' "$*"; failed=1; }
+        badPinExpr() {
+          printf '%s' "let pkgs = import ${inputs.nixpkgs} { system = \"${system}\"; config.allowUnfree = true; };
+            in (pkgs.callPackage ${self}/packages/antigravity-cli { }).override {
+              pin = { version = \"${version}\"; url = \"$1\"; sha512 = \"${package.passthru.pin.sha512}\"; };
+            }"
+        }
 
         printed="$(${package}/bin/agy --version)"
         [ "$printed" = ${lib.escapeShellArg version} ] \
           || fail "agy --version printed '$printed', expected '${version}'"
 
-        if nix-instantiate --eval --strict --store dummy:// --expr ${lib.escapeShellArg badPinExpr} >out.txt 2>err.txt; then
-          fail "a pin with a foreign url evaluated"
-        else
-          grep -qF -- ${lib.escapeShellArg acceptedPrefix} err.txt \
-            || fail "the refusal does not name the accepted prefix: $(cat err.txt)"
-        fi
+        for url in ${lib.escapeShellArgs badUrls}; do
+          if nix-instantiate --eval --strict --store dummy:// --expr "$(badPinExpr "$url")" >out.txt 2>err.txt; then
+            fail "a pin with the url $url evaluated"
+          else
+            grep -qF -- ${lib.escapeShellArg acceptedPrefix} err.txt \
+              || fail "the refusal of $url does not name the accepted prefix: $(cat err.txt)"
+          fi
+        done
 
         [ "$failed" = 0 ] && touch $out || exit 1
       ''
