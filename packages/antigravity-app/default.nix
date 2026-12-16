@@ -121,17 +121,10 @@ let
     css=$2
     js=${./ravnix-theme.js}
 
-    work=""
-    cleanup() {
-      if [ -n "$work" ] && [ -d "$work" ]; then
-        rm -r -- "$work" 2>/dev/null || true
-      fi
-    }
-    trap cleanup EXIT
-
     unpacked="$(asar list -i "$asar_file" | sed -n 's/^unpack *: //p')"
 
     work="$(mktemp -d "$PWD/ravnix-theme.XXXXXX")"
+    trap 'rm -r -- "$work" 2>/dev/null || true' EXIT
     asar extract "$asar_file" "$work"
 
     mkdir -p "$work/dist"
@@ -153,16 +146,9 @@ let
 
     pattern=""
     if [ -n "$unpacked" ]; then
-      while IFS= read -r rel; do
-        [ -n "$rel" ] || continue
-        esc="$(printf '%s' "$rel" | sed 's/[][*?{},]/\\&/g')"
-        esc="**$esc"
-        if [ -z "$pattern" ]; then
-          pattern=$esc
-        else
-          pattern="$pattern,$esc"
-        fi
-      done <<< "$unpacked"
+      pattern="$(printf '%s\n' "$unpacked" \
+        | sed -e '/^$/d' -e 's/[][*?{},]/\\&/g' -e 's/^/**/' \
+        | paste -sd, -)"
       case $pattern in
         *,*) pattern="{$pattern}" ;;
       esac
@@ -177,10 +163,6 @@ let
     else
       asar pack "$work" "$asar_file"
     fi
-  '';
-
-  themeStep = lib.optionalString (themeCss != null) ''
-    ${patchAsar} "$out/lib/antigravity-app/resources/app.asar" "${themeCss}"
   '';
 
   runtimeLibs = [
@@ -272,7 +254,9 @@ stdenv.mkDerivation {
     # electron-updater on its inert AppImage path, which needs no APPIMAGE.
     rm -f "$out/lib/antigravity-app/resources/package-type"
 
-    ${themeStep}
+    ${lib.optionalString (themeCss != null) ''
+      ${patchAsar} "$out/lib/antigravity-app/resources/app.asar" "${themeCss}"
+    ''}
 
     install -Dm644 usr/share/icons/hicolor/512x512/apps/antigravity.png \
       "$out/share/icons/hicolor/512x512/apps/antigravity-app.png"

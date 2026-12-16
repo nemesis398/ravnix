@@ -26,14 +26,10 @@ let
     toolsDir = ../../tools;
   };
   ravnix = pkgs.ravnix or (pkgs.extend ravnixPackages.overlay).ravnix;
-  appPackage =
-    if cfg.pins == null then
-      ravnix.antigravity-app.override { inherit (cfg.app) themeCss; }
-    else
-      ravnix.antigravity-app.override {
-        pin = (lib.importJSON cfg.pins).app;
-        inherit (cfg.app) themeCss;
-      };
+  appPackage = ravnix.antigravity-app.override (
+    { inherit (cfg.app) themeCss; }
+    // lib.optionalAttrs (cfg.pins != null) { pin = (lib.importJSON cfg.pins).app; }
+  );
 in
 {
   config = lib.mkIf cfg.app.enable {

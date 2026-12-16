@@ -42,15 +42,12 @@ let
       lib.concatMap (
         line:
         let
-          m = builtins.match "[ \t]*(--[a-zA-Z0-9-]+):[ \t]*([^;]+);.*" line;
+          m = builtins.match "[ \t]*(--[a-zA-Z0-9-]+):[ \t]*([^ \t;!]+).*;" line;
         in
         if m == null then
           [ ]
         else
-          let
-            value = builtins.match "[ \t]*([^ \t;!]+).*" (lib.elemAt m 1);
-          in
-          [ (lib.nameValuePair (lib.elemAt m 0) (lib.head value)) ]
+          [ (lib.nameValuePair (lib.elemAt m 0) (lib.elemAt m 1)) ]
       ) (lib.splitString "\n" text)
     );
 
@@ -112,18 +109,32 @@ let
     "--sdk-scrollbar-indicator-color"
     "--sdk-scrollbar-indicator-hover-color"
   ];
+  accents = [
+    {
+      name = "Mauve";
+      set = s;
+      color = palette.mauve;
+    }
+    {
+      name = "Teal";
+      set = st;
+      color = palette.teal;
+    }
+    {
+      name = "Sky";
+      set = ss;
+      color = palette.sky;
+    }
+  ];
   accentFailures = lib.concatMap (
     k:
     lib.optional (!(builtins.hasAttr k s)) "accent slot ${k} is missing"
-    ++ lib.optional (
-      val s k != palette.mauve
-    ) "${k} is ${toString (val s k)}, not the Mauve accent"
-    ++ lib.optional (
-      val st k != palette.teal
-    ) "${k} is ${toString (val st k)}, not the Teal accent"
-    ++ lib.optional (
-      val ss k != palette.sky
-    ) "${k} is ${toString (val ss k)}, not the Sky accent"
+    ++ lib.concatMap (
+      a:
+      lib.optional (
+        val a.set k != a.color
+      ) "${k} is ${toString (val a.set k)}, not the ${a.name} accent"
+    ) accents
   ) accentSlots;
 
   nonAccent = lib.filter (k: !(lib.elem k accentSlots)) (lib.attrNames s);

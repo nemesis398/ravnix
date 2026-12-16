@@ -208,113 +208,144 @@ let
   };
 
   # The Tailwind hue scales: every step of a hue is the one Catppuccin hue.
-  tailwindSteps = {
-    red = [
-      "50"
-      "100"
-      "200"
-      "300"
-      "400"
-      "500"
-      "600"
-      "900"
-      "950"
-    ];
-    orange = [
-      "500"
-      "600"
-    ];
-    amber = [
-      "300"
-      "400"
-      "500"
-      "600"
-      "700"
-      "900"
-      "950"
-    ];
-    yellow = [
-      "200"
-      "400"
-      "500"
-      "600"
-      "800"
-    ];
-    green = [
-      "300"
-      "400"
-      "500"
-      "600"
-    ];
-    emerald = [
-      "400"
-      "500"
-      "600"
-    ];
-    teal = [
-      "400"
-      "500"
-      "600"
-      "700"
-    ];
-    cyan = [
-      "400"
-      "500"
-      "600"
-    ];
-    sky = [ "500" ];
-    blue = [
-      "300"
-      "400"
-      "500"
-      "600"
-    ];
-    indigo = [
-      "400"
-      "500"
-      "600"
-    ];
-    violet = [
-      "500"
-      "600"
-    ];
-    purple = [
-      "300"
-      "400"
-      "500"
-      "600"
-    ];
-    pink = [
-      "400"
-      "500"
-    ];
-    rose = [
-      "400"
-      "500"
-    ];
-  };
-  tailwindHue = {
-    red = palette.red;
-    orange = palette.peach;
-    amber = palette.yellow;
-    yellow = palette.yellow;
-    green = palette.green;
-    emerald = palette.green;
-    teal = palette.teal;
-    cyan = palette.sky;
-    sky = palette.sky;
-    blue = palette.blue;
-    indigo = palette.lavender;
-    violet = palette.mauve;
-    purple = palette.mauve;
-    pink = palette.pink;
-    rose = palette.pink;
+  tailwindHues = {
+    red = {
+      color = palette.red;
+      steps = [
+        "50"
+        "100"
+        "200"
+        "300"
+        "400"
+        "500"
+        "600"
+        "900"
+        "950"
+      ];
+    };
+    orange = {
+      color = palette.peach;
+      steps = [
+        "500"
+        "600"
+      ];
+    };
+    amber = {
+      color = palette.yellow;
+      steps = [
+        "300"
+        "400"
+        "500"
+        "600"
+        "700"
+        "900"
+        "950"
+      ];
+    };
+    yellow = {
+      color = palette.yellow;
+      steps = [
+        "200"
+        "400"
+        "500"
+        "600"
+        "800"
+      ];
+    };
+    green = {
+      color = palette.green;
+      steps = [
+        "300"
+        "400"
+        "500"
+        "600"
+      ];
+    };
+    emerald = {
+      color = palette.green;
+      steps = [
+        "400"
+        "500"
+        "600"
+      ];
+    };
+    teal = {
+      color = palette.teal;
+      steps = [
+        "400"
+        "500"
+        "600"
+        "700"
+      ];
+    };
+    cyan = {
+      color = palette.sky;
+      steps = [
+        "400"
+        "500"
+        "600"
+      ];
+    };
+    sky = {
+      color = palette.sky;
+      steps = [ "500" ];
+    };
+    blue = {
+      color = palette.blue;
+      steps = [
+        "300"
+        "400"
+        "500"
+        "600"
+      ];
+    };
+    indigo = {
+      color = palette.lavender;
+      steps = [
+        "400"
+        "500"
+        "600"
+      ];
+    };
+    violet = {
+      color = palette.mauve;
+      steps = [
+        "500"
+        "600"
+      ];
+    };
+    purple = {
+      color = palette.mauve;
+      steps = [
+        "300"
+        "400"
+        "500"
+        "600"
+      ];
+    };
+    pink = {
+      color = palette.pink;
+      steps = [
+        "400"
+        "500"
+      ];
+    };
+    rose = {
+      color = palette.pink;
+      steps = [
+        "400"
+        "500"
+      ];
+    };
   };
   hueColors = lib.listToAttrs (
     lib.concatMap (
       hue:
-      map (step: lib.nameValuePair "--color-${hue}-${step}" tailwindHue.${hue}) tailwindSteps.${hue}
-    ) (lib.attrNames tailwindSteps)
+      let
+        inherit (tailwindHues.${hue}) color steps;
+      in
+      map (step: lib.nameValuePair "--color-${hue}-${step}" color) steps
+    ) (lib.attrNames tailwindHues)
   );
 
   # The gray scales by lightness: 300/400 lighter overlays, 500 middle
