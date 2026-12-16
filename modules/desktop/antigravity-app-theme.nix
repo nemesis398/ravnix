@@ -5,19 +5,30 @@
 # CSS into every window of that origin at build time (ravnix-theme.js). The
 # App's ~/.gemini/config/config.json is never written.
 #
-# The variables are the shadcn-style and SDK ones of the App's stylesheets
-# (/jetbox.css and /compiled_tailwind.css). How they map (docs/style.md):
-#   - Base is the background, Mantle the sidebar, Surface0 the cards and muted
-#     surfaces, Surface1 the secondary surface, Text the foreground, Subtext0
-#     the muted text, Surface2 the border;
-#   - the accent marks focus and place: --primary, its --color-* copy and the
-#     SDK's primary color; the text on it is Crust;
+# The variables are the shadcn-style, SDK and Tailwind ones of the App's
+# stylesheets (/jetbox.css and /compiled_tailwind.css); tests/theme/helpers/
+# antigravity-app-vars holds every color and radius name they define. How
+# they map (docs/style.md):
+#   - Base is the background, Mantle the strips and sidebars (dock), Surface0
+#     the cards, inputs, glass, popovers and washes, Surface1 the selected
+#     and active surfaces, Text the foreground, Subtext0 the muted text,
+#     Surface2 every border (roles.line);
+#   - the accent marks focus and place: primary, CTA, link, info, focus
+#     rings, the speaker accent, scrollbar indicators and the SDK primary
+#     (hover and active too, flat, no shimmer); the text on the accent is
+#     Crust (roles.deepest);
 #   - state keeps its hue whatever the accent is: Red error, Peach warning,
-#     Green success;
+#     Green success; the Tailwind hue scales and the syntax colors are the
+#     Catppuccin hues from the palette (keyword Mauve, string Green, number
+#     and constant Peach, function Blue, class Yellow, tag and deleted Red,
+#     inserted Green, operator Sky, punctuation and comment overlays);
+#   - translucent overlays, editor highlights with alpha, illustrations and
+#     the App's other alpha-only variables are skipped, each with its reason
+#     (the skip set below; the palette has no translucent color);
 #   - square corners: every radius variable is 0, and the universal rule
 #     squares anything that still sets a literal radius (the 9999px pills);
-#   - flat and opaque: no shadow, no backdrop blur, no transition, no
-#     animation.
+#   - flat and opaque: every shadow variable is none, no backdrop blur, no
+#     transition, no animation.
 {
   config,
   lib,
@@ -29,45 +40,402 @@ let
 
   accent = roles.accent;
 
-  # Every color variable the App's stylesheets define, set to its role.
-  colors = {
+  coreColors = {
     "--background" = roles.canvas;
-    "--color-background" = roles.canvas;
-    "--foreground" = roles.text;
-    "--color-foreground" = roles.text;
-    "--primary" = accent;
-    "--color-primary" = accent;
-    "--primary-foreground" = roles.deepest;
-    "--color-primary-foreground" = roles.deepest;
-    "--secondary" = roles.selected;
-    "--color-secondary" = roles.selected;
-    "--muted" = roles.wash;
-    "--color-muted" = roles.wash;
-    "--muted-foreground" = roles.secondary;
-    "--color-muted-foreground" = roles.secondary;
-    "--card" = roles.wash;
-    "--color-card" = roles.wash;
     "--border" = roles.line;
-    "--color-border" = roles.line;
+    "--card" = roles.wash;
+    "--card-border" = roles.line;
+    "--card-edge" = roles.line;
+    "--cta" = accent;
+    "--cta-foreground" = roles.deepest;
+    "--error" = palette.red;
+    "--focus-ring-color" = accent;
+    "--focus-ring-offset-color" = roles.canvas;
+    "--foreground" = roles.text;
+    "--glass" = roles.wash;
+    "--glass-border" = roles.line;
+    "--link" = accent;
+    "--muted" = roles.wash;
+    "--muted-foreground" = roles.secondary;
+    "--nux-focus-ring" = accent;
+    "--placeholder" = roles.placeholder;
+    "--primary" = accent;
+    "--primary-foreground" = roles.deepest;
+    "--secondary" = roles.selected;
+    "--secondary-foreground" = roles.text;
+    "--session-speaker-accent" = accent;
+    "--shell" = roles.canvas;
+    "--shell-canvas" = roles.canvas;
     "--sidebar" = roles.dock;
+    "--sidebar-muted" = roles.dock;
+    "--sidebar-secondary" = roles.dock;
+    "--success" = palette.green;
+    "--warning" = palette.peach;
+
+    # The shadcn-style --color-* copies the first round set, kept alongside
+    # their --name variables.
+    "--color-background" = roles.canvas;
+    "--color-foreground" = roles.text;
+    "--color-primary" = accent;
+    "--color-primary-foreground" = roles.deepest;
+    "--color-secondary" = roles.selected;
+    "--color-muted" = roles.wash;
+    "--color-muted-foreground" = roles.secondary;
+    "--color-card" = roles.wash;
+    "--color-border" = roles.line;
     "--color-sidebar" = roles.dock;
     "--color-error" = palette.red;
     "--color-warning" = palette.peach;
     "--color-success" = palette.green;
-    "--sdk-background-primary" = roles.canvas;
-    "--sdk-text-primary" = roles.text;
-    "--sdk-color-text-base" = roles.text;
-    "--sdk-color-text-muted" = roles.secondary;
-    "--sdk-border-color" = roles.line;
-    "--sdk-color-border-base" = roles.line;
-    "--sdk-primary-color" = accent;
-    "--sdk-secondary-color" = roles.selected;
+
+    # Single named colors outside the numeric scales.
+    "--color-black" = palette.crust;
+    "--color-white" = roles.text;
+    "--color-overlay-default" = palette.overlay1;
+    "--color-surface-500" = palette.surface1;
+    "--color-window-close" = palette.red;
+    "--color-gold" = palette.yellow;
+    "--color-gold-500" = palette.yellow;
+    "--color-orange" = palette.peach;
+    "--color-green" = palette.green;
   };
 
-  # Every radius variable the App's stylesheets name is 0. The families the
-  # recon saw only as patterns (--nux-radius-*, --sdk-border-radius-*,
-  # --sdk-*-border-radius) are squared by the universal rule below as well;
-  # their common names are written out here so a var() use sees 0 too.
+  sdkColors = {
+    "--sdk-action-button-active-bg" = roles.selected;
+    "--sdk-action-button-active-color" = roles.deepest;
+    "--sdk-action-button-hover-bg" = roles.wash;
+    "--sdk-background-base" = roles.dock;
+    "--sdk-background-primary" = roles.canvas;
+    "--sdk-background-secondary" = roles.dock;
+    "--sdk-background-tertiary" = roles.wash;
+    "--sdk-background-viewport" = roles.canvas;
+    "--sdk-border-color" = roles.line;
+    "--sdk-button-hover-bg" = roles.wash;
+    "--sdk-color-black" = roles.canvas;
+    "--sdk-color-border-base" = roles.line;
+    "--sdk-color-border-dark" = roles.line;
+    "--sdk-color-border-hover" = roles.line;
+    "--sdk-color-border-light" = roles.line;
+    "--sdk-color-canvas" = roles.canvas;
+    "--sdk-color-error" = palette.red;
+    "--sdk-color-surface" = roles.wash;
+    "--sdk-color-surface-alt" = roles.dock;
+    "--sdk-color-text-base" = roles.text;
+    "--sdk-color-text-muted" = roles.secondary;
+    "--sdk-color-white" = roles.text;
+    "--sdk-comment-avatar-bg" = roles.selected;
+    "--sdk-comment-badge-bg" = roles.selected;
+    "--sdk-comment-card-bg" = roles.wash;
+    "--sdk-comment-content-color" = roles.text;
+    "--sdk-comment-timestamp-color" = roles.secondary;
+    "--sdk-input-bg" = roles.wash;
+    "--sdk-input-placeholder" = roles.placeholder;
+    "--sdk-nav-button-active-bg" = roles.selected;
+    "--sdk-nav-button-hover-bg" = roles.wash;
+    "--sdk-nav-input-bg" = roles.wash;
+    "--sdk-primary" = accent;
+    "--sdk-primary-active" = accent;
+    "--sdk-primary-color" = accent;
+    "--sdk-primary-hover" = accent;
+    "--sdk-scrollbar-btn-active-bg" = roles.selected;
+    "--sdk-scrollbar-btn-hover-bg" = roles.wash;
+    "--sdk-scrollbar-indicator-color" = accent;
+    "--sdk-scrollbar-indicator-hover-color" = accent;
+    "--sdk-scrollbar-popover-bg" = roles.wash;
+    "--sdk-scrollbar-popover-item-hover" = roles.selected;
+    "--sdk-scrollbar-thumb-active" = roles.placeholder;
+    "--sdk-scrollbar-thumb-bg" = roles.line;
+    "--sdk-scrollbar-thumb-hover" = roles.muted;
+    "--sdk-scrollbar-track-bg" = roles.canvas;
+    "--sdk-search-bg" = roles.wash;
+    "--sdk-search-focus-bg" = roles.selected;
+    "--sdk-search-focus-border" = roles.line;
+    "--sdk-search-icon-color" = roles.secondary;
+    "--sdk-search-placeholder" = roles.placeholder;
+    "--sdk-secondary-active" = roles.selected;
+    "--sdk-secondary-color" = roles.selected;
+    "--sdk-secondary-hover" = roles.selected;
+    "--sdk-sidebar-bg" = roles.dock;
+    "--sdk-text-disabled" = roles.secondary;
+    "--sdk-text-error" = palette.red;
+    "--sdk-text-info" = accent;
+    "--sdk-text-muted" = roles.secondary;
+    "--sdk-text-primary" = roles.text;
+    "--sdk-text-success" = palette.green;
+    "--sdk-text-warning" = palette.peach;
+    "--sdk-thumbnail-bg" = roles.wash;
+    "--sdk-thumbnail-bg-active" = roles.selected;
+    "--sdk-thumbnail-border-hover" = roles.line;
+    "--sdk-thumbnail-image-bg" = roles.wash;
+    "--sdk-thumbnail-number-active-color" = roles.text;
+    "--sdk-toolbar-bg" = roles.dock;
+  };
+
+  # Catppuccin's own code colors. Keyword, string, number, constant, function,
+  # class name, tag, deleted/inserted, operator, overlays, property and
+  # attribute names, variable and default text; regex reads as a string and a
+  # builtin as red.
+  syntaxColors = {
+    "--code-foreground" = roles.text;
+    "--syntax-attr-name" = palette.blue;
+    "--syntax-attr-value" = palette.green;
+    "--syntax-builtin" = palette.red;
+    "--syntax-class-name" = palette.yellow;
+    "--syntax-comment" = roles.muted;
+    "--syntax-constant" = palette.peach;
+    "--syntax-default-fg" = roles.text;
+    "--syntax-deleted" = palette.red;
+    "--syntax-function" = palette.blue;
+    "--syntax-inserted" = palette.green;
+    "--syntax-keyword" = palette.mauve;
+    "--syntax-number" = palette.peach;
+    "--syntax-operator" = palette.sky;
+    "--syntax-property" = palette.lavender;
+    "--syntax-punctuation" = palette.overlay2;
+    "--syntax-regex" = palette.green;
+    "--syntax-string" = palette.green;
+    "--syntax-tag" = palette.red;
+    "--syntax-variable" = roles.text;
+  };
+
+  chartColors = {
+    "--chart-1" = palette.blue;
+    "--chart-2" = palette.yellow;
+    "--chart-3" = palette.green;
+    "--chart-4" = palette.mauve;
+    "--chart-5" = palette.red;
+    "--chart-6" = palette.sky;
+  };
+
+  # The Tailwind hue scales: every step of a hue is the one Catppuccin hue.
+  tailwindSteps = {
+    red = [
+      "50"
+      "100"
+      "200"
+      "300"
+      "400"
+      "500"
+      "600"
+      "900"
+      "950"
+    ];
+    orange = [
+      "500"
+      "600"
+    ];
+    amber = [
+      "300"
+      "400"
+      "500"
+      "600"
+      "700"
+      "900"
+      "950"
+    ];
+    yellow = [
+      "200"
+      "400"
+      "500"
+      "600"
+      "800"
+    ];
+    green = [
+      "300"
+      "400"
+      "500"
+      "600"
+    ];
+    emerald = [
+      "400"
+      "500"
+      "600"
+    ];
+    teal = [
+      "400"
+      "500"
+      "600"
+      "700"
+    ];
+    cyan = [
+      "400"
+      "500"
+      "600"
+    ];
+    sky = [ "500" ];
+    blue = [
+      "300"
+      "400"
+      "500"
+      "600"
+    ];
+    indigo = [
+      "400"
+      "500"
+      "600"
+    ];
+    violet = [
+      "500"
+      "600"
+    ];
+    purple = [
+      "300"
+      "400"
+      "500"
+      "600"
+    ];
+    pink = [
+      "400"
+      "500"
+    ];
+    rose = [
+      "400"
+      "500"
+    ];
+  };
+  tailwindHue = {
+    red = palette.red;
+    orange = palette.peach;
+    amber = palette.yellow;
+    yellow = palette.yellow;
+    green = palette.green;
+    emerald = palette.green;
+    teal = palette.teal;
+    cyan = palette.sky;
+    sky = palette.sky;
+    blue = palette.blue;
+    indigo = palette.lavender;
+    violet = palette.mauve;
+    purple = palette.mauve;
+    pink = palette.pink;
+    rose = palette.pink;
+  };
+  hueColors = lib.listToAttrs (
+    lib.concatMap (
+      hue:
+      map (step: lib.nameValuePair "--color-${hue}-${step}" tailwindHue.${hue}) tailwindSteps.${hue}
+    ) (lib.attrNames tailwindSteps)
+  );
+
+  # The gray scales by lightness: 300/400 lighter overlays, 500 middle
+  # overlay, 700/800 surfaces; Surface500 is the middle surface.
+  neutralSteps = {
+    "300" = palette.overlay2;
+    "400" = palette.overlay1;
+    "500" = palette.overlay0;
+    "700" = palette.surface1;
+    "800" = palette.surface0;
+  };
+  neutralFamilies = {
+    gray = [
+      "300"
+      "400"
+      "500"
+      "700"
+      "800"
+    ];
+    zinc = [
+      "300"
+      "400"
+      "500"
+      "700"
+    ];
+    neutral = [
+      "400"
+      "500"
+    ];
+    slate = [
+      "400"
+      "500"
+    ];
+  };
+  neutralColors = lib.listToAttrs (
+    lib.concatMap (
+      family:
+      map (
+        step: lib.nameValuePair "--color-${family}-${step}" neutralSteps.${step}
+      ) neutralFamilies.${family}
+    ) (lib.attrNames neutralFamilies)
+  );
+
+  colors = coreColors // sdkColors // syntaxColors // chartColors // hueColors // neutralColors;
+
+  # The variables left alone, grouped by why. Every one is in the color
+  # fixture in tests/theme/helpers/antigravity-app-vars/colors.txt, and a
+  # fixture name is either here or in `colors`.
+  skipGroups = [
+    {
+      reason = "translucent overlay, selection, cursor, sash, focus or scrim by design";
+      names = [
+        "--bg-cursor-line"
+        "--bg-selection"
+        "--bg-selection-overlay"
+        "--fg-cursor"
+        "--sash-glow"
+        "--sash-line"
+        "--scrim"
+        "--sdk-comment-highlight-bg"
+        "--sdk-primary-light"
+        "--sdk-search-focus-ring"
+        "--sdk-text-select"
+      ];
+    }
+    {
+      reason = "editor find-match highlights carry alpha";
+      names = [
+        "--vscode-editor-findMatchBackground"
+        "--vscode-editor-findMatchHighlightBackground"
+      ];
+    }
+    {
+      reason = "generated-image illustration colors";
+      names = [
+        "--image-gen-banana"
+        "--image-gen-banana-cheek"
+        "--image-gen-banana-core"
+        "--image-gen-banana-eye-hi"
+        "--image-gen-banana-face"
+        "--image-gen-banana-fill"
+        "--image-gen-banana-spark"
+        "--image-gen-banana-spark-mini"
+        "--image-gen-banana-stem"
+        "--image-gen-banana-text"
+        "--image-gen-champagne"
+        "--image-gen-champagne-soft"
+        "--image-gen-pill-bg"
+        "--image-gen-pill-border"
+      ];
+    }
+    {
+      reason = "vault illustration colors";
+      names = [
+        "--vault-art"
+        "--vault-back"
+        "--vault-bolt"
+        "--vault-coin-reed"
+        "--vault-coin-rim"
+        "--vault-coin-side"
+        "--vault-depth"
+        "--vault-door"
+        "--vault-door-edge"
+        "--vault-edge"
+        "--vault-hinge"
+        "--vault-hinge-edge"
+        "--vault-inside"
+        "--vault-inside-deep"
+        "--vault-metal"
+        "--vault-plate-edge"
+        "--vault-tick"
+      ];
+    }
+  ];
+  skip = lib.listToAttrs (
+    lib.concatMap (group: map (name: lib.nameValuePair name group.reason) group.names) skipGroups
+  );
+
+  # Every radius variable the App's stylesheets define is 0; the families the
+  # recon saw only as patterns keep their common names too, and the universal
+  # rule below squares anything that still sets a literal radius.
   radii = [
     "--radius-xs"
     "--radius-sm"
@@ -86,6 +454,8 @@ let
     "--nux-radius-xl"
     "--nux-radius-2xl"
     "--nux-radius-3xl"
+    "--nux-radius-pill"
+    "--sdk-action-button-border-radius"
     "--sdk-border-radius-xs"
     "--sdk-border-radius-sm"
     "--sdk-border-radius-md"
@@ -93,22 +463,74 @@ let
     "--sdk-border-radius-xl"
     "--sdk-border-radius-2xl"
     "--sdk-border-radius-3xl"
+    "--sdk-border-radius-full"
+    "--sdk-border-radius-none"
+    "--sdk-comment-border-radius"
+    "--sdk-nav-button-border-radius"
+    "--sdk-scrollbar-border-radius"
+    "--sdk-scrollbar-indicator-border-radius"
+    "--sdk-scrollbar-thumb-border-radius"
+    "--sdk-sidebar-border-radius"
+    "--sdk-toolbar-border-radius"
+  ];
+
+  # Every shadow variable is none; the universal box-shadow rule stays.
+  shadows = [
+    "--glass-shadow"
+    "--sdk-shadow-xs"
+    "--sdk-shadow-sm"
+    "--sdk-shadow-md"
+    "--sdk-shadow-lg"
+    "--sdk-shadow-xl"
+    "--shadow-sm"
+    "--shadow-md"
+    "--shadow-lg"
+    "--drop-shadow-sm"
+    "--drop-shadow-md"
+    "--sdk-sidebar-shadow"
+    "--sdk-toolbar-shadow"
+    "--sdk-thumbnail-shadow"
+    "--sdk-thumbnail-shadow-xs"
+    "--sdk-thumbnail-shadow-sm"
+    "--sdk-thumbnail-shadow-md"
+    "--sdk-thumbnail-shadow-lg"
+    "--sdk-thumbnail-shadow-xl"
+    "--sdk-thumbnail-shadow-2xl"
+    "--sdk-thumbnail-shadow-default"
+    "--sdk-thumbnail-shadow-hover"
+    "--sdk-thumbnail-shadow-active"
+    "--nux-chip-shadow"
+    "--peek-shadow"
+    "--image-gen-pill-shadow"
   ];
 
   colorLines = lib.concatStrings (
     lib.mapAttrsToList (name: value: "  ${name}: ${value} !important;\n") colors
   );
   radiusLines = lib.concatMapStrings (name: "  ${name}: 0 !important;\n") radii;
+  shadowLines = lib.concatMapStrings (name: "  ${name}: none !important;\n") shadows;
 
   css = ''
     /*
      * ravnix: the Antigravity App in ravnix.theme. Generated at build time by
      * modules/desktop/antigravity-app-theme.nix; every declaration is
-     * !important so it wins over the App's own stylesheets.
+     * !important so it wins over the App's own stylesheets. The variables
+     * go on every element the App re-declares them on, not on :root alone:
+     * its own theme classes and attributes, and elements with inline
+     * variables from its theme picker.
      */
-    :root {
-    ${colorLines}${radiusLines}  --glass-shadow: none !important;
-    }
+    :root,
+    .dark,
+    .dark-theme,
+    .vscode-dark,
+    .vscode-light,
+    [data-theme],
+    .theme-dark,
+    .theme-light,
+    .agy-inset-shell,
+    [class*="agy-session-tone-"],
+    [style*="--"] {
+    ${colorLines}${radiusLines}${shadowLines}    }
 
     *, *::before, *::after {
       border-radius: 0 !important;
@@ -125,6 +547,13 @@ in
     internal = true;
     description = "The Antigravity App's stylesheet, generated from ravnix.theme and passed to packages/antigravity-app.";
   };
+  options.ravnix.antigravity.app.themeSkippedColors = lib.mkOption {
+    type = lib.types.attrsOf lib.types.str;
+    readOnly = true;
+    internal = true;
+    description = "Color variables the App's stylesheets define that ravnix leaves alone, each with its one-line reason.";
+  };
 
   config.ravnix.antigravity.app.themeCss = pkgs.writeText "ravnix-theme.css" css;
+  config.ravnix.antigravity.app.themeSkippedColors = skip;
 }

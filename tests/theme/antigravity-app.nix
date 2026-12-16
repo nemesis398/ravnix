@@ -1,10 +1,16 @@
 # The Antigravity desktop App's stylesheet, made from ravnix.theme by
 # modules/desktop/antigravity-app-theme.nix and injected into the App at build
 # time (packages/antigravity-app, ravnix-theme.js). Rendered with the Mauve,
-# Teal and Sky accents, the Mauve file uses only palette colors, the accent
+# Teal and Sky accents, the stylesheet uses only palette colors, the accent
 # slots are the only ones that move, and the accent of each config is
 # --primary. Every radius variable is 0, the universal rule squares the rest,
 # shadows and backdrop blur are off, and nothing transitions or animates.
+#
+# The two fixtures hold every color and radius variable the App's own
+# stylesheets define (names only). Every color name must be either set by the
+# theme or in the module's explicit skip set with a one-line reason, and every
+# radius name must be set to 0, so a new name in the App's stylesheets fails
+# here until it has a mapping or a stated reason.
 {
   self,
   inputs,
@@ -48,18 +54,89 @@ let
       ) (lib.splitString "\n" text)
     );
 
+  fixture = path: lib.filter (n: n != "") (lib.splitString "\n" (builtins.readFile path));
+  colorFixture = fixture ./helpers/antigravity-app-vars/colors.txt;
+  radiusFixture = fixture ./helpers/antigravity-app-vars/radii.txt;
+
   text = textOf mauve;
   s = declarations text;
   st = declarations (textOf teal);
   ss = declarations (textOf sky);
+  skipped = mauve.ravnix.antigravity.app.themeSkippedColors or { };
+
+  val = set: k: if builtins.hasAttr k set then set.${k} else null;
+
+  # Coverage of the App's own color variables: set, or skipped with a reason.
+  notCovered = lib.filter (
+    n: !(builtins.hasAttr n s) && !(builtins.hasAttr n skipped)
+  ) colorFixture;
+  bothSetAndSkipped = lib.filter (
+    n: builtins.hasAttr n s && builtins.hasAttr n skipped
+  ) colorFixture;
+  unknownSkips = lib.filter (n: !(lib.elem n colorFixture)) (lib.attrNames skipped);
+  badSkipReasons = lib.filter (
+    n:
+    let
+      r = skipped.${n};
+    in
+    !builtins.isString r || r == "" || lib.hasInfix "\n" r
+  ) (lib.attrNames skipped);
+
+  # Coverage of the App's own radius variables: each is 0, and no radius key
+  # in the declarations holds anything else.
+  missingRadii = lib.filter (n: !(builtins.hasAttr n s)) radiusFixture;
+  nonzeroRadii = lib.filter (n: builtins.hasAttr n s && s.${n} != "0") radiusFixture;
+  radiusKeys = lib.filter (k: lib.hasInfix "radius" k) (lib.attrNames s);
+  nonzeroRadiusKeys = lib.filter (k: s.${k} != "0") radiusKeys;
+
+  # Every hex color in the three renders is a palette color.
+  paletteHexes = lib.attrValues palette;
+  stray = lib.filter (h: !(lib.elem (lib.toLower h) paletteHexes)) (
+    colors.hexes (text + textOf teal + textOf sky)
+  );
 
   # The slots that mark focus and place: the accent, and nothing else.
   accentSlots = [
     "--primary"
     "--color-primary"
     "--sdk-primary-color"
+    "--sdk-primary"
+    "--sdk-primary-hover"
+    "--sdk-primary-active"
+    "--cta"
+    "--link"
+    "--sdk-text-info"
+    "--session-speaker-accent"
+    "--focus-ring-color"
+    "--nux-focus-ring"
+    "--sdk-scrollbar-indicator-color"
+    "--sdk-scrollbar-indicator-hover-color"
   ];
+  accentFailures = lib.concatMap (
+    k:
+    lib.optional (!(builtins.hasAttr k s)) "accent slot ${k} is missing"
+    ++ lib.optional (
+      val s k != palette.mauve
+    ) "${k} is ${toString (val s k)}, not the Mauve accent"
+    ++ lib.optional (
+      val st k != palette.teal
+    ) "${k} is ${toString (val st k)}, not the Teal accent"
+    ++ lib.optional (
+      val ss k != palette.sky
+    ) "${k} is ${toString (val ss k)}, not the Sky accent"
+  ) accentSlots;
 
+  nonAccent = lib.filter (k: !(lib.elem k accentSlots)) (lib.attrNames s);
+  keysEqual =
+    lib.attrNames s == lib.attrNames st && lib.attrNames s == lib.attrNames ss;
+  moving = lib.concatMap (
+    k:
+    lib.optional (val st k != val s k) "${k} moves with the accent"
+    ++ lib.optional (val ss k != val s k) "${k} moves with the accent"
+  ) nonAccent;
+
+  # The mapping of the variables the first round already set, plus a
+  # representative of each group the fix list maps.
   fixed = {
     "--background" = roles.canvas;
     "--color-background" = roles.canvas;
@@ -89,59 +166,164 @@ let
     "--sdk-border-color" = roles.line;
     "--sdk-color-border-base" = roles.line;
     "--sdk-secondary-color" = roles.selected;
-  };
 
-  requiredRadii = [
-    "--radius-xs"
-    "--radius-sm"
-    "--radius-md"
-    "--radius-lg"
-    "--radius-xl"
-    "--radius-2xl"
-    "--radius-3xl"
-    "--card-radius"
-    "--nux-composer-radius"
-    "--nux-composer-frame-radius"
+    # Backgrounds, strips, surfaces and borders.
+    "--shell" = roles.canvas;
+    "--shell-canvas" = roles.canvas;
+    "--sdk-background-viewport" = roles.canvas;
+    "--sdk-color-canvas" = roles.canvas;
+    "--sdk-color-black" = roles.canvas;
+    "--sidebar-muted" = roles.dock;
+    "--sidebar-secondary" = roles.dock;
+    "--sdk-sidebar-bg" = roles.dock;
+    "--sdk-toolbar-bg" = roles.dock;
+    "--sdk-background-base" = roles.dock;
+    "--sdk-background-secondary" = roles.dock;
+    "--sdk-color-surface-alt" = roles.dock;
+    "--card-border" = roles.line;
+    "--card-edge" = roles.line;
+    "--glass-border" = roles.line;
+    "--sdk-color-border-dark" = roles.line;
+    "--sdk-thumbnail-border-hover" = roles.line;
+    "--glass" = roles.wash;
+    "--sdk-color-surface" = roles.wash;
+    "--sdk-input-bg" = roles.wash;
+    "--sdk-search-bg" = roles.wash;
+    "--sdk-comment-card-bg" = roles.wash;
+    "--sdk-nav-button-hover-bg" = roles.wash;
+    "--sdk-nav-button-active-bg" = roles.selected;
+    "--sdk-action-button-hover-bg" = roles.wash;
+    "--sdk-action-button-active-bg" = roles.selected;
+
+    # Text on the accent, muted text and state hues.
+    "--cta-foreground" = roles.deepest;
+    "--sdk-action-button-active-color" = roles.deepest;
+    "--placeholder" = roles.placeholder;
+    "--sdk-input-placeholder" = roles.placeholder;
+    "--sdk-search-placeholder" = roles.placeholder;
+    "--sdk-text-disabled" = roles.secondary;
+    "--sdk-comment-timestamp-color" = roles.secondary;
+    "--sdk-comment-content-color" = roles.text;
+    "--error" = palette.red;
+    "--warning" = palette.peach;
+    "--success" = palette.green;
+    "--sdk-text-error" = palette.red;
+    "--sdk-text-success" = palette.green;
+    "--sdk-text-warning" = palette.peach;
+    "--sdk-color-error" = palette.red;
+    "--color-window-close" = palette.red;
+    "--color-gold" = palette.yellow;
+    "--color-gold-500" = palette.yellow;
+    "--color-orange" = palette.peach;
+    "--color-orange-500" = palette.peach;
+    "--color-green" = palette.green;
+    "--color-green-500" = palette.green;
+
+    # Tailwind scales and neutrals.
+    "--color-red-50" = palette.red;
+    "--color-red-500" = palette.red;
+    "--color-amber-500" = palette.yellow;
+    "--color-yellow-400" = palette.yellow;
+    "--color-emerald-500" = palette.green;
+    "--color-teal-500" = palette.teal;
+    "--color-cyan-500" = palette.sky;
+    "--color-sky-500" = palette.sky;
+    "--color-blue-500" = palette.blue;
+    "--color-indigo-500" = palette.lavender;
+    "--color-violet-500" = palette.mauve;
+    "--color-purple-500" = palette.mauve;
+    "--color-pink-500" = palette.pink;
+    "--color-rose-500" = palette.pink;
+    "--color-gray-300" = palette.overlay2;
+    "--color-gray-400" = palette.overlay1;
+    "--color-gray-500" = palette.overlay0;
+    "--color-gray-700" = palette.surface1;
+    "--color-gray-800" = palette.surface0;
+    "--color-zinc-300" = palette.overlay2;
+    "--color-zinc-700" = palette.surface1;
+    "--color-neutral-500" = palette.overlay0;
+    "--color-slate-500" = palette.overlay0;
+    "--color-surface-500" = palette.surface1;
+    "--color-overlay-default" = palette.overlay1;
+    "--color-black" = palette.crust;
+    "--color-white" = roles.text;
+
+    # Code colors and charts.
+    "--code-foreground" = roles.text;
+    "--syntax-keyword" = palette.mauve;
+    "--syntax-string" = palette.green;
+    "--syntax-number" = palette.peach;
+    "--syntax-constant" = palette.peach;
+    "--syntax-function" = palette.blue;
+    "--syntax-class-name" = palette.yellow;
+    "--syntax-tag" = palette.red;
+    "--syntax-deleted" = palette.red;
+    "--syntax-inserted" = palette.green;
+    "--syntax-operator" = palette.sky;
+    "--syntax-comment" = roles.muted;
+    "--syntax-punctuation" = palette.overlay2;
+    "--syntax-property" = palette.lavender;
+    "--syntax-attr-name" = palette.blue;
+    "--syntax-attr-value" = palette.green;
+    "--syntax-builtin" = palette.red;
+    "--syntax-regex" = palette.green;
+    "--syntax-variable" = roles.text;
+    "--syntax-default-fg" = roles.text;
+    "--chart-1" = palette.blue;
+    "--chart-2" = palette.yellow;
+    "--chart-3" = palette.green;
+    "--chart-4" = palette.mauve;
+    "--chart-5" = palette.red;
+    "--chart-6" = palette.sky;
+  };
+  fixedFailures = lib.concatMap (
+    k:
+    lib.optional (
+      val s k != fixed.${k}
+    ) "${k} is ${toString (val s k)}, want ${fixed.${k}}"
+    ++ lib.optional (val st k != fixed.${k}) "${k} moves with the accent"
+  ) (lib.attrNames fixed);
+
+  # Shadows: every shadow variable is none, and the global rule stays.
+  requiredShadows = [
+    "--glass-shadow"
+    "--sdk-shadow-xs"
+    "--sdk-shadow-sm"
+    "--sdk-shadow-md"
+    "--sdk-shadow-lg"
+    "--sdk-shadow-xl"
+    "--shadow-sm"
+    "--shadow-md"
+    "--shadow-lg"
+    "--drop-shadow-sm"
+    "--drop-shadow-md"
+    "--sdk-sidebar-shadow"
+    "--sdk-toolbar-shadow"
+    "--nux-chip-shadow"
+    "--peek-shadow"
+    "--image-gen-pill-shadow"
   ];
-  radiusKeys = lib.filter (k: lib.hasInfix "radius" k) (lib.attrNames s);
-  moving = lib.filter (k: !(lib.elem k accentSlots)) (lib.attrNames s);
+  missingShadows = lib.filter (k: !(builtins.hasAttr k s)) requiredShadows;
+  shadowKeys = lib.filter (k: lib.hasInfix "shadow" k) (lib.attrNames s);
+  badShadows = lib.filter (k: s.${k} != "none") shadowKeys;
+  thumbnailShadow = lib.any (k: lib.hasPrefix "--sdk-thumbnail-shadow" k) (lib.attrNames s);
 
   extra =
-    lib.concatMap (
-      k:
-      lib.optional (
-        s.${k} or null != palette.mauve
-      ) "${k} is ${toString (s.${k} or null)}, not the Mauve accent"
-      ++ lib.optional (
-        st.${k} or null != palette.teal
-      ) "${k} is ${toString (st.${k} or null)}, not the Teal accent"
-      ++ lib.optional (
-        ss.${k} or null != palette.sky
-      ) "${k} is ${toString (ss.${k} or null)}, not the Sky accent"
-    ) accentSlots
-    ++ lib.concatMap (
-      k:
-      lib.optional (st.${k} or null != s.${k}) "${k} moves with the accent"
-      ++ lib.optional (ss.${k} or null != s.${k}) "${k} moves with the accent"
-    ) moving
-    ++ lib.concatMap (
-      k:
-      lib.optional (
-        s.${k} or null != fixed.${k}
-      ) "${k} is ${toString (s.${k} or null)}, want ${fixed.${k}}"
-    ) (lib.attrNames fixed)
-    ++ lib.optional (
-      s ? "--primary" && s."--primary" != palette.mauve
-    ) "--primary is not the accent"
-    ++ lib.optional (
-      lib.any (k: s.${k} != "0") radiusKeys
-    ) "a radius variable is not 0: ${toString (lib.filter (k: s.${k} != "0") radiusKeys)}"
-    ++ lib.concatMap (
-      k: lib.optional (!(s ? ${k})) "radius variable ${k} is missing"
-    ) requiredRadii
-    ++ lib.optional (
-      s."--glass-shadow" or null != "none"
-    ) "--glass-shadow is ${toString (s."--glass-shadow" or null)}, not none"
+    lib.optional (notCovered != [ ]) "color variables with no mapping or skip: ${lib.concatStringsSep ", " notCovered}"
+    ++ lib.optional (bothSetAndSkipped != [ ]) "color variables both mapped and skipped: ${lib.concatStringsSep ", " bothSetAndSkipped}"
+    ++ lib.optional (unknownSkips != [ ]) "skipped names that are not in the color fixture: ${lib.concatStringsSep ", " unknownSkips}"
+    ++ lib.optional (badSkipReasons != [ ]) "skipped names without a one-line reason: ${lib.concatStringsSep ", " badSkipReasons}"
+    ++ lib.optional (missingRadii != [ ]) "radius variables missing: ${lib.concatStringsSep ", " missingRadii}"
+    ++ lib.optional (nonzeroRadii != [ ]) "radius variables not 0: ${lib.concatStringsSep ", " nonzeroRadii}"
+    ++ lib.optional (nonzeroRadiusKeys != [ ]) "radius keys not 0: ${lib.concatStringsSep ", " nonzeroRadiusKeys}"
+    ++ lib.optional (stray != [ ]) "colors that are not the palette's: ${lib.concatStringsSep ", " (lib.unique stray)}"
+    ++ accentFailures
+    ++ lib.optional (!keysEqual) "the declarations change between the accent renders"
+    ++ moving
+    ++ fixedFailures
+    ++ lib.optional (missingShadows != [ ]) "shadow variables missing: ${lib.concatStringsSep ", " missingShadows}"
+    ++ lib.optional (badShadows != [ ]) "shadow variables not none: ${lib.concatStringsSep ", " badShadows}"
+    ++ lib.optional (!thumbnailShadow) "no --sdk-thumbnail-shadow* variable is set to none"
     ++ lib.optional (
       !(lib.hasInfix "border-radius: 0 !important;" text)
     ) "the universal border-radius rule is missing"
@@ -151,12 +333,33 @@ let
     ++ lib.optional (
       !(lib.hasInfix "backdrop-filter: none !important;" text)
     ) "backdrop-filter is not disabled"
+    # The App re-declares its variables below :root (tw.css `.dark, …,
+    # [data-theme='dark']`, jetbox.css `@scope … :scope[data-theme="dark"]`,
+    # `.theme-dark`, `.agy-inset-shell`, the session tones) and its theme
+    # picker may set them inline; a :root-only block loses on those elements.
+    ++ map (s: "the variable block does not reach ${s}") (
+      lib.filter (s: !(lib.hasInfix s text)) [
+        ".dark,"
+        ".dark-theme,"
+        "[data-theme],"
+        ".theme-dark,"
+        ".theme-light,"
+        ".agy-inset-shell,"
+        "[class*=\"agy-session-tone-\"],"
+        "[style*=\"--\"]"
+      ]
+    )
     ++ lib.optional (lib.hasInfix "transition" text) "the stylesheet has a transition"
     ++ lib.optional (lib.hasInfix "animation" text) "the stylesheet has an animation";
 in
-colors.check "theme-antigravity-app" {
-  inherit palette extra;
-  mauve = textOf mauve;
-  teal = textOf teal;
-  sky = textOf sky;
-}
+pkgs.runCommand "theme-antigravity-app" { } (
+  if extra == [ ] then
+    ''
+      touch $out
+    ''
+  else
+    ''
+      printf '%s\n' ${lib.escapeShellArgs extra} >&2
+      exit 1
+    ''
+)
