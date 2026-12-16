@@ -1,0 +1,12 @@
+{
+  "cli": {
+    "version": "9.9.9",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/9.9.9/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "45843648ecf9da8e513286f136e3f271e7d6dee4d29b947a50dde8c61f3e197694c13bcdc279ce459839757cd8de19c11b23b33565384a97afcf360483578cd4"
+  },
+  "app": {
+    "version": "9.9.9",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-hub/9.9.9/linux-x64/Antigravity.deb",
+    "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+  }
+}

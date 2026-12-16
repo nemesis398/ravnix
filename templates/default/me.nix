@@ -902,6 +902,72 @@
       content = null;
     };
 
+    # Google's Antigravity beside Claude Code: the CLI (agy) on both hosts,
+    # the App on the laptop. Off by default. With enable = true ravnix puts
+    # the CLI on PATH with its self-updater off, merges the settings below
+    # into ~/.gemini/antigravity-cli/settings.json, tightens ~/.gemini to
+    # 0700, and gives it Claude's MCP servers, rules, skills and permissions
+    # (modules/common/antigravity).
+    antigravity = {
+      # Install and configure the CLI. Off leaves nothing under ~/.gemini
+      # written by ravnix.
+      enable = {
+        _type = "override";
+        priority = 1000;
+        content = false;
+      };
+
+      # The pin file of the CLI and the App, a path in your flake with
+      # { "cli": { version; url; sha512; }, "app": { … } }, which the update
+      # timer keeps current. Null uses ravnix's own pins in
+      # packages/antigravity-cli and packages/antigravity-app.
+      pins = {
+        _type = "override";
+        priority = 1000;
+        content = null;
+      };
+
+      # Keys merged into ~/.gemini/antigravity-cli/settings.json at every
+      # switch; a declared key replaces the file's value and the rest stays.
+      # ravnix's defaults are colorScheme = "terminal" and
+      # toolPermission = "always-proceed"; set a key here to override one.
+      settings = { };
+
+      # Your own instructions for Antigravity, written to ~/.gemini/GEMINI.md.
+      # The default is ravnix's preamble followed by
+      # claude.userInstructions above. For example:
+      #   userInstructions = ./antigravity/GEMINI.md;
+      userInstructions = {
+        _type = "override";
+        priority = 1000;
+        content = null;
+      };
+
+      # The MCP servers Antigravity knows in every project, by name in its
+      # mcp_config.json shape. The default is a translation of
+      # claude.mcpServers above; set one here to change or add one.
+      mcpServers = { };
+
+      # The MCP servers Antigravity knows in one project only, by the
+      # project's absolute directory and then by server name.
+      projectMcpServers = { };
+
+      # Antigravity's permission rules by decision (allow, ask, deny), in its
+      # own rule syntax; the default lists live in modules/common/antigravity.
+      permissions = {
+        allow = [ ];
+        ask = [ ];
+        deny = [ ];
+      };
+
+      # The desktop App on the laptop shape; off by default.
+      app.enable = {
+        _type = "override";
+        priority = 1000;
+        content = false;
+      };
+    };
+
     # The desktop's wallpaper and lock image. image is your own picture: a
     # path in your flake (./wallpaper.jpg) or an absolute path as a string;
     # null keeps ravnix's own wallpaper, Base with the ravnix mark in the

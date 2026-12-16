@@ -132,6 +132,20 @@ in
     )
   ) [ self.overlays.default ];
 
+  # The Antigravity CLI is unfree: on a host that turns it on, allow its
+  # name alone (lib/unfree.nix); the App on the laptop is allowed by
+  # modules/desktop/apps.nix, which owns the desktop's unfree list. Read-only
+  # pkgs (a NixOS VM test node) declares nixpkgs.config read-only too, so it
+  # takes no definition from a module; whoever hands it the pkgs allows the
+  # same name with unfree.predicate.
+  nixpkgs.config = lib.mkIf (
+    !lib.any (lib.hasSuffix "/misc/nixpkgs/read-only.nix") (
+      map toString options.nixpkgs.config.declarations
+    )
+  ) {
+    allowUnfreePackages = lib.optional config.ravnix.antigravity.enable "antigravity-cli";
+  };
+
   users.users.${user} = {
     isNormalUser = true;
     description = config.ravnix.user.name;

@@ -215,14 +215,16 @@
           ./modules/theme
         ];
       };
-      # The shell, the prompt, git, the command-line tools, Claude Code and the
-      # user's account, for both hosts. nixosModules.common brings home-manager,
+      # The shell, the prompt, git, the command-line tools, Claude Code, the
+      # Antigravity module and the user's account, for both hosts.
+      # nixosModules.common brings home-manager,
       # the options and the theme along; homeModules.common needs
       # homeModules.options and homeModules.theme beside it, and brings
       # homeModules.claude-skills (so Claude Code, its hooks and its skills)
-      # along, because the `claude` function of its shell starts that build.
-      # Each carries a key, so a host and a private flake can both import it
-      # and get one copy, not two.
+      # and homeModules.antigravity (off unless ravnix.antigravity.enable is
+      # set) along, because the `claude` function of its shell starts that
+      # build. Each carries a key, so a host and a private flake can both
+      # import it and get one copy, not two.
       nixosModules.common = {
         key = "ravnix/nixosModules.common";
         imports = [ (import ./modules/common/nixos.nix { inherit self; }) ];
@@ -232,6 +234,7 @@
         imports = [
           ./modules/common
           self.homeModules.claude-skills
+          self.homeModules.antigravity
         ];
       };
       # The desktop, for the laptop shape: Sway and what runs on it; and the
@@ -287,6 +290,14 @@
           self.homeModules.claude-code
           ./modules/common/claude-skills.nix
         ];
+      };
+      # Google's Antigravity CLI (agy), off unless ravnix.antigravity.enable
+      # is set: the package from packages/antigravity-cli or the pin file of
+      # ravnix.antigravity.pins, the settings merge, the permissions, the
+      # MCP servers, the rules and skills.
+      homeModules.antigravity = {
+        key = "ravnix/homeModules.antigravity";
+        imports = [ ./modules/common/antigravity ];
       };
 
       # The laptop shape, huginn: the common module, the desktop, the glue,
