@@ -1,0 +1,28 @@
+{
+  "allow": [
+    "write_file(${HOME}/Git)"
+  ],
+  "ask": [
+    "command(git push)",
+    "command(ssh git@)"
+  ],
+  "deny": [
+    "command(git push --no-verify)",
+    "command(git commit --no-verify)",
+    "command(git -c core.hooksPath)",
+    "command(sudo)",
+    "command(pkill)",
+    "command(killall)",
+    "command(disko)",
+    "command(nixos-install)",
+    "command(mkfs)",
+    "command(wipefs)",
+    "command(sgdisk)",
+    "command(parted)",
+    "write_file(${HOME}/.ssh)",
+    "write_file(${HOME}/.claude)",
+    "write_file(${HOME}/.gemini/config)",
+    "read_file(${HOME}/.gemini/antigravity-cli/jetski_state.pbtxt)",
+    "read_file(${HOME}/.gemini/config/config.json)"
+  ]
+}
