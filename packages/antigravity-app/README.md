@@ -45,6 +45,56 @@ shared with `antigravity-cli`).
   at the wrapper. The 512x512 icon is installed from the `.deb` as
   `share/icons/hicolor/512x512/apps/antigravity-app.png`.
 
+### Theme injection (Task 2.8)
+
+- The package takes `themeCss ? null` (a path). Null builds the App unpatched.
+  A non-null stylesheet rewrites `resources/app.asar` in the install phase
+  (`passthru.patchAsar`): `asar extract`, check `package.json` (`main` must be
+  `dist/main.js` and `type` must not be `module`, or the `require` on line 2
+  of an ES module would throw before the App starts), copy `ravnix-theme.js`
+  and the CSS to `dist/ravnix-theme.js` and `dist/ravnix-theme.css`, insert
+  `require('./ravnix-theme.js');` as line 2 of `dist/main.js`, then pack into
+  a temporary asar and check that its unpacked set equals the original's.
+  Only `app.asar` is replaced: the original `app.asar.unpacked` tree stays
+  untouched, so its file modes and sizes survive. The patch step fails the
+  build, naming the anchor, unless line 1 of `dist/main.js` is exactly
+  `"use strict";`, and names `package.json` on a wrong `main` or a `module`
+  type.
+- `ravnix-theme.js` reads `ravnix-theme.css` next to it once, hooks
+  `app.on('web-contents-created', ...)` and on each `dom-ready` calls
+  `contents.insertCSS(css, { cssOrigin: 'user' })` when the URL is `http:` on
+  host `127.0.0.1` (the language server's origin). Every exception is caught
+  and logged, never thrown: the App starts without its theme rather than not
+  at all.
+- `modules/desktop/antigravity-app-theme.nix` generates the stylesheet from
+  `ravnix.theme.{roles,palette}` and `modules/desktop/antigravity-app.nix`
+  passes it as `themeCss`. The App's `~/.gemini/config/config.json` (the file
+  with the login) is never written. Colors become the shadcn and SDK custom
+  properties, every radius variable is `0`, a universal rule squares anything
+  that still sets a literal radius, and shadows and backdrop blur are off. The
+  variables are set on the App's re-declaring selectors, not `:root` alone:
+  `:root, .dark, .dark-theme, .vscode-dark, .vscode-light, [data-theme],
+  [data-agy-theme], .theme-dark, .theme-light, .agy-inset-shell,
+  [class*="agy-session-tone-"], [style*="--"]` (its own theme classes, data
+  attributes and inline variables from the theme picker). The App's seasonal
+  decoration, the `data-testid` values starting `holiday-` (a WebGL frost
+  overlay and a snow ridge on the composer, animated and translucent), is
+  hidden by `[data-testid^="holiday-"] { display: none !important; }`. The
+  universal rule also sets `transition: none` and `animation: none`
+  (`!important`), so CSS motion is off.
+- Style exception (docs/style.md rule 9), stated in
+  `modules/desktop/antigravity-app.nix`: motion the App drives from
+  JavaScript (the WebGL effects, scripted scrolling) cannot be reached from
+  CSS and stays; the translucent
+  overlays and illustration variables in the theme module's skip set keep the
+  App's values, since the palette has no translucent color and the
+  illustrations are artwork.
+- Known finding: every Tailwind step of a hue maps to one color, so a
+  `bg-red-950 text-red-400` pair would show red on red (not seen in use).
+- `tests/theme/antigravity-app.nix` checks the rendered CSS with the Mauve,
+  Teal and Sky accents; `tests/antigravity/app-theme-hook.nix` checks the
+  patched and unpatched asars.
+
 ## Facts for Tasks 2.7, 2.8 and 2.9
 
 All of these are **read from the files** of the 2.41.1 `.deb` (its

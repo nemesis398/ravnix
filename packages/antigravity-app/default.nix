@@ -23,8 +23,11 @@
   autoPatchelfHook,
   makeWrapper,
   writeShellScript,
+  asar,
   jq,
   coreutils,
+  gawk,
+  gnused,
 
   alsa-lib,
   at-spi2-atk,
@@ -65,6 +68,9 @@
   # { version; url; sha512; } of the .deb the App manifest lists;
   # lib.importJSON ./pin.json.
   pin ? lib.importJSON ./pin.json,
+  # A stylesheet path (modules/desktop/antigravity-app-theme.nix) to inject
+  # into the App's UI at build time; null builds the App as it ships.
+  themeCss ? null,
 }:
 let
   pinRule = import ../../lib/antigravity-pin.nix { inherit lib; };
@@ -92,6 +98,104 @@ let
       mv "$tmp" "$storage" || rm -f "$tmp"
     fi
     exit 0
+  '';
+
+  # Rewrites resources/app.asar in place: extracts it, checks package.json
+  # (main must be dist/main.js and type must not be module, or the require on
+  # line 2 of an ES module would throw before the App starts), adds
+  # ravnix-theme.js and the stylesheet to dist/, requires ravnix-theme.js on
+  # line 2 of dist/main.js (only when line 1 is the anchor "use strict";,
+  # else it fails naming the anchor), packs into a temporary asar, checks its
+  # unpacked set equals the original's, and replaces only app.asar. The
+  # original app.asar.unpacked tree stays untouched (the patch only adds
+  # packed files), so its file modes survive. APP_ASAR and CSS are the
+  # arguments.
+  patchAsar = writeShellScript "antigravity-app-patch-asar" ''
+    set -eu
+    export PATH="${lib.makeBinPath [
+      asar
+      coreutils
+      gawk
+      gnused
+      jq
+    ]}''${PATH:+:$PATH}"
+    if [ "$#" -ne 2 ]; then
+      printf 'usage: %s APP_ASAR CSS\n' "$0" >&2
+      exit 2
+    fi
+    asar_file=$1
+    css=$2
+    js=${./ravnix-theme.js}
+
+    unpacked="$(asar list -i "$asar_file" | sed -n 's/^unpack *: //p')"
+
+    new_asar="$asar_file.new"
+    work="$(mktemp -d "$PWD/ravnix-theme.XXXXXX")"
+    trap 'rm -r -- "$work" "$new_asar" "$new_asar.unpacked" 2>/dev/null || true' EXIT
+    asar extract "$asar_file" "$work"
+
+    pkg="$work/package.json"
+    if [ ! -f "$pkg" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json is missing from the asar' >&2
+      exit 1
+    fi
+    if ! main_field="$(jq -r '.main' "$pkg" 2>/dev/null)"; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json is not valid JSON' >&2
+      exit 1
+    fi
+    if [ "$main_field" != "dist/main.js" ]; then
+      printf 'antigravity-app: cannot theme the App: package.json main is %s, not dist/main.js\n' "$main_field" >&2
+      exit 1
+    fi
+    if ! type_field="$(jq -r '.type' "$pkg" 2>/dev/null)"; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json is not valid JSON' >&2
+      exit 1
+    fi
+    if [ "$type_field" = "module" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json type is module; require() on line 2 of dist/main.js would fail' >&2
+      exit 1
+    fi
+
+    mkdir -p "$work/dist"
+    cp "$js" "$work/dist/ravnix-theme.js"
+    cp "$css" "$work/dist/ravnix-theme.css"
+
+    main="$work/dist/main.js"
+    if [ ! -f "$main" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: dist/main.js is missing (the anchor line is "use strict";)' >&2
+      exit 1
+    fi
+    first="$(head -n 1 "$main")"
+    if [ "$first" != '"use strict";' ]; then
+      printf 'antigravity-app: cannot theme the App: dist/main.js line 1 is %s, not the anchor line "use strict";\n' "$first" >&2
+      exit 1
+    fi
+    awk "NR == 1 { print; print \"require('./ravnix-theme.js');\"; next } { print }" "$main" > "$main.new"
+    mv -- "$main.new" "$main"
+
+    pattern=""
+    if [ -n "$unpacked" ]; then
+      pattern="$(printf '%s\n' "$unpacked" \
+        | sed -e '/^$/d' -e 's/[][*?{},]/\\&/g' -e 's/^/**/' \
+        | paste -sd, -)"
+      case $pattern in
+        *,*) pattern="{$pattern}" ;;
+      esac
+    fi
+
+    if [ -n "$pattern" ]; then
+      asar pack "$work" "$new_asar" --unpack "$pattern"
+    else
+      asar pack "$work" "$new_asar"
+    fi
+
+    new_unpacked="$(asar list -i "$new_asar" | sed -n 's/^unpack *: //p')"
+    if [ "$(printf '%s\n' "$unpacked" | sed '/^$/d' | sort)" != "$(printf '%s\n' "$new_unpacked" | sed '/^$/d' | sort)" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: the repacked asar unpacked set differs from the original' >&2
+      exit 1
+    fi
+
+    mv -f -- "$new_asar" "$asar_file"
   '';
 
   runtimeLibs = [
@@ -183,6 +287,10 @@ stdenv.mkDerivation {
     # electron-updater on its inert AppImage path, which needs no APPIMAGE.
     rm -f "$out/lib/antigravity-app/resources/package-type"
 
+    ${lib.optionalString (themeCss != null) ''
+      ${patchAsar} "$out/lib/antigravity-app/resources/app.asar" "${themeCss}"
+    ''}
+
     install -Dm644 usr/share/icons/hicolor/512x512/apps/antigravity.png \
       "$out/share/icons/hicolor/512x512/apps/antigravity-app.png"
 
@@ -216,7 +324,7 @@ stdenv.mkDerivation {
   '';
 
   passthru = {
-    inherit pin seedUpdaterOff;
+    inherit pin seedUpdaterOff patchAsar themeCss;
   };
 
   meta = {
