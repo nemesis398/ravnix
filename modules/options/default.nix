@@ -53,6 +53,7 @@ in
     ./editor.nix
     ./claude.nix
     ./claude-galdr.nix
+    ./antigravity.nix
     ./shell.nix
     ./shape.nix
     ./sk-agent.nix

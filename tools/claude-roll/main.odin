@@ -14,10 +14,13 @@ import "core:time"
 USAGE :: `usage: claude-roll [--dry-run] [--deadline DURATION] [OPTION...]
        claude-roll record
        claude-roll classify FILE...
-       claude-roll update --mode bump|follow --flake DIR --host NAME --user NAME
-                          --group NAME --running VERSION --candidate FILE [OPTION...]
-       claude-roll update-prepare --mode bump|follow --remote URL --host NAME [OPTION...]
-       claude-roll update-finish --mode bump|follow --remote URL [OPTION...]
+       claude-roll update [--product claude-code|antigravity] --mode bump|follow
+                          --flake DIR --host NAME --user NAME --group NAME
+                          --candidate FILE [OPTION...]
+       claude-roll update-prepare [--product claude-code|antigravity] --mode bump|follow
+                          --remote URL --host NAME [OPTION...]
+       claude-roll update-finish [--product claude-code|antigravity] --mode bump|follow
+                          --remote URL [OPTION...]
        claude-roll remote-control [--unit UNIT] [--deadline DURATION] [OPTION...]`
 
 HELP :: USAGE + `
@@ -46,14 +49,15 @@ input and the command line of the Claude Code above it. It always exits 0.
 claude-roll classify reads screens as herdr agent read --format ansi prints
 them and says, for each, what claude-roll would make of it.
 
-claude-roll update, update-prepare and update-finish are the Claude Code
-update timer's three steps, root's and the user's; remote-control restarts
-Remote Control's unit once it holds no session. README.md has their
-options and what each does.
+claude-roll update, update-prepare and update-finish are the update timer's
+three steps, root's and the user's; --product antigravity moves Antigravity's
+pin file instead of Claude Code's flake input (default claude-code).
+remote-control restarts Remote Control's unit once it holds no session.
+README.md has their options and what each does.
 
 Exit status: 0 done (sessions left on their version included); 1 herdr could
 not be read, or a session did not come back, or an update step failed; 64
-bad usage; 75 another claude-roll is running, or an update could not reach
+bad usage; 75 another claude-roll or update is running, or an update could not reach
 what it needs and tries again at the next run.`
 
 Command :: enum {
@@ -291,13 +295,13 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 	switch args[0] {
 	case "update":
 		a.command = .Update
-		known = {"--mode", "--flake", "--host", "--user", "--group", "--running", "--candidate", "--input", "--package", "--releases", "--state", "--prepare-unit", "--finish-unit", "--profile", "--override"}
+		known = {"--product", "--mode", "--flake", "--host", "--user", "--group", "--running", "--candidate", "--input", "--package", "--releases", "--state", "--prepare-unit", "--finish-unit", "--profile", "--override", "--pins", "--cli-manifest", "--app-manifest"}
 	case "update-prepare":
 		a.command = .Update_Prepare
-		known = {"--mode", "--remote", "--branch", "--input", "--state", "--repo", "--host", "--ravnix-notify"}
+		known = {"--product", "--mode", "--remote", "--branch", "--input", "--state", "--repo", "--host", "--ravnix-notify", "--pins", "--cli-manifest", "--app-manifest"}
 	case "update-finish":
 		a.command = .Update_Finish
-		known = {"--mode", "--remote", "--branch", "--state", "--repo", "--result", "--ravnix-notify", "--roll-unit"}
+		known = {"--product", "--mode", "--remote", "--branch", "--state", "--repo", "--result", "--ravnix-notify", "--roll-unit", "--pins"}
 	case "remote-control":
 		a.command = .Remote_Control
 		known = {"--unit", "--deadline", "--ravnix-notify", "--sys-root"}
@@ -365,6 +369,17 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 			return a, fmt.aprintf("--mode %q is not bump or follow", values["--mode"], allocator = allocator)
 		}
 	}
+	product := Product.Claude_Code
+	if a.command != .Remote_Control {
+		switch values["--product"] {
+		case "", "claude-code":
+			product = .Claude_Code
+		case "antigravity":
+			product = .Antigravity
+		case:
+			return a, fmt.aprintf("--product %q is not claude-code or antigravity", values["--product"], allocator = allocator)
+		}
+	}
 	need :: proc(values: map[string]string, names: ..string) -> string {
 		for n in names {
 			if values[n] == "" {
@@ -377,20 +392,30 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 		v := values[name]
 		return v if v != "" else fallback
 	}
+	state_name := "claude-update" if product == .Claude_Code else "antigravity-update"
+	root_state_default := DEFAULT_ROOT_STATE if product == .Claude_Code else ANTIGRAVITY_ROOT_STATE
+	prepare_unit_default := PREPARE_UNIT if product == .Claude_Code else ANTIGRAVITY_PREPARE_UNIT
+	finish_unit_default := FINISH_UNIT if product == .Claude_Code else ANTIGRAVITY_FINISH_UNIT
 	user_state := ""
 	switch {
 	case env.state_home != "":
-		user_state, _ = filepath.join({env.state_home, "ravnix", "claude-update"}, allocator)
+		user_state, _ = filepath.join({env.state_home, "ravnix", state_name}, allocator)
 	case env.home != "":
-		user_state, _ = filepath.join({env.home, ".local", "state", "ravnix", "claude-update"}, allocator)
+		user_state, _ = filepath.join({env.home, ".local", "state", "ravnix", state_name}, allocator)
 	}
 
 	switch a.command {
 	case .Update:
-		if missing := need(values, "--flake", "--host", "--user", "--group", "--running", "--candidate"); missing != "" {
+		if missing := need(values, "--flake", "--host", "--user", "--group", "--candidate"); missing != "" {
 			return a, fmt.aprintf("update needs %s", missing, allocator = allocator)
 		}
+		if product == .Claude_Code {
+			if missing := need(values, "--running"); missing != "" {
+				return a, fmt.aprintf("update needs %s", missing, allocator = allocator)
+			}
+		}
 		c := default_update_config()
+		c.product = product
 		c.mode = mode
 		c.flake = values["--flake"]
 		c.host = values["--host"]
@@ -401,10 +426,13 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 		c.input = or_default(values, "--input", c.input)
 		c.package_attr = or_default(values, "--package", fmt.aprintf("home-manager.users.%s.programs.claude-code.package", c.user, allocator = allocator))
 		c.releases = or_default(values, "--releases", c.releases)
-		c.state_dir = or_default(values, "--state", c.state_dir)
-		c.prepare_unit = or_default(values, "--prepare-unit", c.prepare_unit)
-		c.finish_unit = or_default(values, "--finish-unit", c.finish_unit)
+		c.state_dir = or_default(values, "--state", root_state_default)
+		c.prepare_unit = or_default(values, "--prepare-unit", prepare_unit_default)
+		c.finish_unit = or_default(values, "--finish-unit", finish_unit_default)
 		c.profile = or_default(values, "--profile", c.profile)
+		c.pins = or_default(values, "--pins", DEFAULT_PINS_FILE)
+		c.cli_manifest = or_default(values, "--cli-manifest", DEFAULT_CLI_MANIFEST)
+		c.app_manifest = or_default(values, "--app-manifest", DEFAULT_APP_MANIFEST)
 		c.overrides = overrides[:]
 		switch {
 		case !valid_attr_name(c.host):
@@ -415,12 +443,20 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 			return a, fmt.aprintf("--input %q is no input name", c.input, allocator = allocator)
 		case !valid_attr_path(c.package_attr):
 			return a, fmt.aprintf("--package %q is no attribute path", c.package_attr, allocator = allocator)
-		case !valid_version(c.running):
+		case product == .Claude_Code && !valid_version(c.running):
+			return a, fmt.aprintf("--running %q is no version", c.running, allocator = allocator)
+		case product == .Antigravity && c.running != "" && !valid_version(c.running):
 			return a, fmt.aprintf("--running %q is no version", c.running, allocator = allocator)
 		case !strings.has_prefix(c.flake, "/") || !strings.has_prefix(c.candidate, "/") || !strings.has_prefix(c.state_dir, "/") || !strings.has_prefix(c.profile, "/"):
 			return a, "--flake, --candidate, --state and --profile take absolute paths"
 		case !strings.has_prefix(c.releases, "https://"):
 			return a, fmt.aprintf("--releases %q is not an https URL", c.releases, allocator = allocator)
+		case !strings.has_prefix(c.cli_manifest, "https://"):
+			return a, fmt.aprintf("--cli-manifest %q is not an https URL", c.cli_manifest, allocator = allocator)
+		case !strings.has_prefix(c.app_manifest, "https://"):
+			return a, fmt.aprintf("--app-manifest %q is not an https URL", c.app_manifest, allocator = allocator)
+		case !valid_pin_path(c.pins):
+			return a, fmt.aprintf("--pins %q is no plain relative path under the flake root", c.pins, allocator = allocator)
 		case !valid_unit(c.prepare_unit) || !valid_unit(c.finish_unit):
 			return a, "--prepare-unit and --finish-unit take unit names"
 		}
@@ -443,6 +479,10 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 		}
 		repo := or_default(values, "--repo", fmt.aprintf("%s/flake.git", state, allocator = allocator))
 		notify := or_default(values, "--ravnix-notify", "ravnix-notify")
+		pins := or_default(values, "--pins", DEFAULT_PINS_FILE)
+		if !valid_pin_path(pins) {
+			return a, fmt.aprintf("--pins %q is no plain relative path under the flake root", pins, allocator = allocator)
+		}
 		if a.command == .Update_Prepare {
 			if missing := need(values, "--host"); missing != "" {
 				return a, "update-prepare needs --host"
@@ -451,19 +491,32 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 			if !valid_attr_name(input) {
 				return a, fmt.aprintf("--input %q is no input name", input, allocator = allocator)
 			}
+			cli_manifest := or_default(values, "--cli-manifest", DEFAULT_CLI_MANIFEST)
+			app_manifest := or_default(values, "--app-manifest", DEFAULT_APP_MANIFEST)
+			if !strings.has_prefix(cli_manifest, "https://") {
+				return a, fmt.aprintf("--cli-manifest %q is not an https URL", cli_manifest, allocator = allocator)
+			}
+			if !strings.has_prefix(app_manifest, "https://") {
+				return a, fmt.aprintf("--app-manifest %q is not an https URL", app_manifest, allocator = allocator)
+			}
 			a.prepare = {
-				mode      = mode,
-				remote    = remote,
-				branch    = branch,
-				input     = input,
-				state_dir = state,
-				repo      = repo,
-				host      = values["--host"],
-				notify    = notify,
+				product      = product,
+				mode         = mode,
+				remote       = remote,
+				branch       = branch,
+				input        = input,
+				state_dir    = state,
+				repo         = repo,
+				host         = values["--host"],
+				notify       = notify,
+				pins         = pins,
+				cli_manifest = cli_manifest,
+				app_manifest = app_manifest,
 			}
 		} else {
-			result := or_default(values, "--result", DEFAULT_ROOT_STATE + "/" + RESULT_NAME)
+			result := or_default(values, "--result", fmt.aprintf("%s/%s", root_state_default, RESULT_NAME, allocator = allocator))
 			a.finish = {
+				product    = product,
 				mode       = mode,
 				remote     = remote,
 				branch     = branch,
@@ -471,6 +524,7 @@ parse_update_args :: proc(args: []string, env: Environment, allocator: runtime.A
 				repo       = repo,
 				result     = result,
 				notify     = notify,
+				pins       = pins,
 				roll_units = units[:],
 			}
 		}

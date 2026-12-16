@@ -61,6 +61,13 @@ Update_Mode :: enum {
 	Follow,
 }
 
+// The product an update moves: Claude Code's flake input, or Antigravity's
+// pin file and its two manifests (antigravity.odin).
+Product :: enum {
+	Claude_Code,
+	Antigravity,
+}
+
 DEFAULT_RELEASES :: "https://downloads.claude.ai/claude-code-releases"
 DEFAULT_ROOT_STATE :: "/var/lib/ravnix-claude-update"
 DEFAULT_PROFILE :: "/nix/var/nix/profiles/system"
@@ -71,6 +78,10 @@ FINISH_UNIT :: "ravnix-claude-update-finish.service"
 UPDATE_TOPIC :: "updates"
 
 UPDATE_LOCK :: "update.lock"
+// Root's update lock, shared by both products' update flows: one run at a
+// time builds and switches the deployed flake, so neither puts the other's
+// change back.
+SHARED_UPDATE_LOCK :: "/run/ravnix-update.lock"
 RESULT_NAME :: "result.json"
 CANDIDATE_NAME :: "candidate.lock"
 BASE_NAME :: "base"
@@ -100,6 +111,15 @@ UNIT_TIMEOUT :: 60 * time.Second
 GIT_TIMEOUT :: 5 * time.Minute
 FLAKE_UPDATE_TIMEOUT :: 15 * time.Minute
 
+// How long a root update waits for another ravnix update to release the
+// shared update lock, and how often it looks: after a boot both Persistent
+// timers fire together.
+LOCK_WAIT :: 30 * time.Minute
+LOCK_POLL :: 5 * time.Second
+// The owner marker a root update writes into the lock file while it holds
+// the lock, so the other product knows the lock is a peer's and waits.
+UPDATE_LOCK_MARKER :: "ravnix-update "
+
 // claude-code-verify's exit status for a manifest it could not reach.
 VERIFY_UNREACHABLE :: 3
 
@@ -126,6 +146,7 @@ Override :: struct {
 }
 
 Update_Config :: struct {
+	product:      Product,
 	mode:         Update_Mode,
 	// The flake the host was deployed from: a store path, never a checkout.
 	flake:        string,
@@ -141,11 +162,18 @@ Update_Config :: struct {
 	// The Claude Code version the host runs.
 	running:      string,
 	state_dir:    string,
+	// Root's update lock, shared by every product's update flow.
+	lock:         string,
 	// Where the user's side leaves its lock; read as the user.
 	candidate:    string,
 	prepare_unit: string,
 	finish_unit:  string,
 	profile:      string,
+	// Antigravity's pin file, relative to the flake root, and the two
+	// manifests root fetches itself.
+	pins:         string,
+	cli_manifest: string,
+	app_manifest: string,
 	// Inputs to build with as the running system was built, such as the
 	// ravnix it came from: NAME and a path.
 	overrides:    []Override,
@@ -185,6 +213,7 @@ default_update_config :: proc() -> Update_Config {
 		input = DEFAULT_INPUT,
 		releases = DEFAULT_RELEASES,
 		state_dir = DEFAULT_ROOT_STATE,
+		lock = SHARED_UPDATE_LOCK,
 		prepare_unit = PREPARE_UNIT,
 		finish_unit = FINISH_UNIT,
 		profile = DEFAULT_PROFILE,
@@ -210,7 +239,11 @@ update :: proc(cfg: Update_Config) -> (outcome: Update_Outcome, status: int) {
 	context.allocator = virtual.arena_allocator(&arena)
 	context.temp_allocator = context.allocator
 	u := Updater{hooks = cfg.hooks, log = cfg.log, name = "claude-roll update"}
-	outcome, status = run_update(&u, cfg)
+	if cfg.product == .Antigravity {
+		outcome, status = run_antigravity_update(&u, cfg)
+	} else {
+		outcome, status = run_update(&u, cfg)
+	}
 	#partial switch outcome {
 	case .Switched, .Refused, .Not_Moved, .Not_Newer, .Verify_Failed:
 		// The push is handled for good: taken, or refused for what it is.
@@ -222,12 +255,12 @@ update :: proc(cfg: Update_Config) -> (outcome: Update_Outcome, status: int) {
 			}
 		}
 	}
-	if cfg.mode == .Follow && outcome != .Locked {
+	if cfg.mode == .Follow {
 		// The laptop's retry timer runs the update while this marker is
 		// there (modules/workbench/claude-update.nix).
 		pending, _ := filepath.join({cfg.state_dir, PENDING_NAME})
 		#partial switch outcome {
-		case .Waiting, .Unreachable, .Verify_Unreachable, .Build_Failed, .Switch_Failed:
+		case .Locked, .Waiting, .Unreachable, .Verify_Unreachable, .Build_Failed, .Switch_Failed:
 			if !write_atomic(pending, transmute([]byte)fmt.tprintf("%v\n", outcome)) {
 				ulog(&u, "cannot write %s, so no retry runs before the next timer", pending)
 			}
@@ -241,13 +274,24 @@ update :: proc(cfg: Update_Config) -> (outcome: Update_Outcome, status: int) {
 }
 
 @(private = "file")
+write_field :: proc(b: ^strings.Builder, first: ^bool, key, value: string) {
+	if !first^ {
+		strings.write_byte(b, ',')
+	}
+	first^ = false
+	write_json_string(b, key)
+	strings.write_byte(b, ':')
+	write_json_string(b, value)
+}
+
+@(private = "file")
 run_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outcome, int) {
 	if e := os.make_directory_all(cfg.state_dir); e != nil && e != os.General_Error.Exist {
 		ulog(u, "cannot make the state directory %s", cfg.state_dir)
 		return .Failed, EXIT_FAILED
 	}
-	lock_path, _ := filepath.join({cfg.state_dir, UPDATE_LOCK})
-	lock, held := take_lock(lock_path)
+	lock_path := cfg.lock
+	lock, held := take_update_lock(u, lock_path)
 	defer if lock != nil {
 		os.close(lock)
 	}
@@ -543,12 +587,15 @@ Result :: struct {
 	host:      string,
 	from:      string,
 	to:        string,
+	// Antigravity's App versions, beside the CLI's in from and to; empty for
+	// Claude Code, whose result carries neither field.
+	from_app:  string,
+	to_app:    string,
 	// The sha256 of the candidate lock root took the input's nodes from.
 	candidate: string,
 	message:   string,
 }
 
-@(private = "file")
 finish_with :: proc(u: ^Updater, cfg: Update_Config, r: Result, outcome: Update_Outcome) -> (Update_Outcome, int) {
 	r := r
 	if r.message != "" {
@@ -567,24 +614,19 @@ finish_with :: proc(u: ^Updater, cfg: Update_Config, r: Result, outcome: Update_
 	r.id = fmt.tprintf("%d", time.to_unix_nanoseconds(unow(u)))
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
-	fields := [?][2]string {
-		{"id", r.id},
-		{"status", r.status},
-		{"mode", r.mode},
-		{"host", r.host},
-		{"from", r.from},
-		{"to", r.to},
-		{"candidate", r.candidate},
-		{"message", r.message},
+	first := true
+	write_field(&b, &first, "id", r.id)
+	write_field(&b, &first, "status", r.status)
+	write_field(&b, &first, "mode", r.mode)
+	write_field(&b, &first, "host", r.host)
+	write_field(&b, &first, "from", r.from)
+	write_field(&b, &first, "to", r.to)
+	if r.from_app != "" || r.to_app != "" {
+		write_field(&b, &first, "from_app", r.from_app)
+		write_field(&b, &first, "to_app", r.to_app)
 	}
-	for f, i in fields {
-		if i > 0 {
-			strings.write_byte(&b, ',')
-		}
-		write_json_string(&b, f[0])
-		strings.write_byte(&b, ':')
-		write_json_string(&b, f[1])
-	}
+	write_field(&b, &first, "candidate", r.candidate)
+	write_field(&b, &first, "message", r.message)
 	strings.write_string(&b, "}\n")
 	path, _ := filepath.join({cfg.state_dir, RESULT_NAME})
 	status := EXIT_OK if outcome == .Switched || outcome == .Not_Moved else EXIT_FAILED
@@ -621,7 +663,6 @@ fetch_latest :: proc(u: ^Updater, releases: string) -> (version: string, ok: boo
 
 // copy_flake copies the deployed flake, a store path, to a directory root
 // may write.
-@(private = "file")
 copy_flake :: proc(u: ^Updater, flake, work: string) -> bool {
 	if e := os.remove_all(work); e != nil && os.exists(work) {
 		ulog(u, "cannot clear %s", work)
@@ -650,19 +691,24 @@ short_rev :: proc(rev: string) -> string {
 // ---- The user's side: prepare ----
 
 Prepare_Config :: struct {
-	mode:      Update_Mode,
+	product:      Product,
+	mode:         Update_Mode,
 	// The private flake's HTTPS remote: the URL git's token helper answers.
-	remote:    string,
-	branch:    string,
-	input:     string,
+	remote:       string,
+	branch:       string,
+	input:        string,
 	// $XDG_STATE_HOME/ravnix/claude-update: the candidate, the base, the lock.
-	state_dir: string,
+	state_dir:    string,
 	// A bare repository of the update's own; never a checkout of the user's.
-	repo:      string,
-	host:      string,
-	notify:    string,
-	hooks:     Update_Hooks,
-	log:       ^strings.Builder,
+	repo:         string,
+	host:         string,
+	notify:       string,
+	// Antigravity's pin file, relative to the flake root, and the manifests.
+	pins:         string,
+	cli_manifest: string,
+	app_manifest: string,
+	hooks:        Update_Hooks,
+	log:          ^strings.Builder,
 }
 
 // The environment of every git command: no prompt, no askpass, plain
@@ -679,6 +725,9 @@ prepare :: proc(cfg: Prepare_Config) -> int {
 	context.allocator = virtual.arena_allocator(&arena)
 	context.temp_allocator = context.allocator
 	u := Updater{hooks = cfg.hooks, log = cfg.log, notify = cfg.notify, name = "claude-roll update-prepare"}
+	if cfg.product == .Antigravity {
+		return run_antigravity_prepare(&u, cfg)
+	}
 	return run_prepare(&u, cfg)
 }
 
@@ -705,7 +754,7 @@ run_prepare :: proc(u: ^Updater, cfg: Prepare_Config) -> int {
 		}
 	}
 
-	base, ok := fetch_flake(u, cfg.repo, cfg.remote, cfg.branch, cfg.host)
+	base, ok := fetch_flake(u, cfg.repo, cfg.remote, cfg.branch, cfg.host, "Claude Code")
 	if !ok {
 		return EXIT_FAILED
 	}
@@ -789,8 +838,7 @@ run_prepare :: proc(u: ^Updater, cfg: Prepare_Config) -> int {
 
 // fetch_flake fetches the branch of the remote into the update's own bare
 // repository, making it the first time, and returns the commit.
-@(private = "file")
-fetch_flake :: proc(u: ^Updater, repo, remote, branch, host: string) -> (commit: string, ok: bool) {
+fetch_flake :: proc(u: ^Updater, repo, remote, branch, host, noun: string) -> (commit: string, ok: bool) {
 	head, _ := filepath.join({repo, "HEAD"})
 	if !os.exists(head) {
 		res := urun(u, {argv = {"git", "init", "--bare", "--quiet", "--", repo}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
@@ -803,7 +851,7 @@ fetch_flake :: proc(u: ^Updater, repo, remote, branch, host: string) -> (commit:
 	ref := fmt.tprintf("refs/remotes/origin/%s", branch)
 	res := urun(u, {argv = {"git", git_dir, "fetch", "--quiet", "--no-tags", "--", remote, fmt.tprintf("+refs/heads/%s:%s", branch, ref)}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
 	if !succeeded_update(res) {
-		tell_update(u, fmt.tprintf("The update on %s could not fetch %s of %s (%s); Claude Code stays on its version until a run can.", host, branch, remote, tail(describe(res))))
+		tell_update(u, fmt.tprintf("The update on %s could not fetch %s of %s (%s); %s stays on its version until a run can.", host, branch, remote, tail(describe(res)), noun))
 		return "", false
 	}
 	res = urun(u, {argv = {"git", git_dir, "rev-parse", "--verify", "--quiet", fmt.tprintf("%s^{{commit}}", ref)}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
@@ -818,6 +866,7 @@ fetch_flake :: proc(u: ^Updater, repo, remote, branch, host: string) -> (commit:
 // ---- The user's side: finish ----
 
 Finish_Config :: struct {
+	product:    Product,
 	mode:       Update_Mode,
 	remote:     string,
 	branch:     string,
@@ -826,6 +875,8 @@ Finish_Config :: struct {
 	// Root's result.json.
 	result:     string,
 	notify:     string,
+	// Antigravity's pin file, relative to the flake root.
+	pins:       string,
 	// The units that roll the sessions, started after a switch.
 	roll_units: []string,
 	hooks:      Update_Hooks,
@@ -841,6 +892,9 @@ finish :: proc(cfg: Finish_Config) -> int {
 	context.allocator = virtual.arena_allocator(&arena)
 	context.temp_allocator = context.allocator
 	u := Updater{hooks = cfg.hooks, log = cfg.log, notify = cfg.notify, name = "claude-roll update-finish"}
+	if cfg.product == .Antigravity {
+		return run_antigravity_finish(&u, cfg)
+	}
 	return run_finish(&u, cfg)
 }
 
@@ -989,6 +1043,8 @@ parse_result :: proc(data: []byte, allocator := context.allocator) -> (r: Result
 		host      = field(obj, "host"),
 		from      = field(obj, "from"),
 		to        = field(obj, "to"),
+		from_app  = field(obj, "from_app"),
+		to_app    = field(obj, "to_app"),
 		candidate = field(obj, "candidate"),
 		message   = field(obj, "message"),
 	}
@@ -1073,8 +1129,63 @@ sha256_hex :: proc(data: []byte) -> string {
 	return string(hex.encode(digest, context.temp_allocator))
 }
 
-// user_lock takes the user's side's lock, making the state directory.
+// lock_holder_is_update says whether the shared lock at path is held by
+// another ravnix update: its marker names a pid that still exists. An empty
+// or stale marker (a lock held by something else) is not waited for.
 @(private = "file")
+lock_holder_is_update :: proc(path: string) -> bool {
+	data, err := os.read_entire_file(path, context.allocator)
+	if err != nil {
+		return false
+	}
+	text := string(data)
+	if !strings.has_prefix(text, UPDATE_LOCK_MARKER) {
+		return false
+	}
+	pid, ok := strconv.parse_int(strings.trim_space(text[len(UPDATE_LOCK_MARKER):]), 10)
+	if !ok || pid <= 1 {
+		return false
+	}
+	return os.exists(fmt.tprintf("/proc/%d", pid))
+}
+
+// take_update_lock takes the shared update lock, waiting up to LOCK_WAIT
+// while another ravnix update holds it. A lock held by something else is
+// looked at once more after one poll (a peer may just have taken it and not
+// written its marker yet), then not waited for. It returns the open file
+// (nil when the lock cannot be opened) and whether the lock was taken; on
+// timeout the file is returned unheld.
+take_update_lock :: proc(u: ^Updater, path: string) -> (lock: ^os.File, held: bool) {
+	deadline := time.time_add(unow(u), LOCK_WAIT)
+	looked_again := false
+	for {
+		f, ok := take_lock(path)
+		if ok {
+			marker := fmt.tprintf("%s%d\n", UPDATE_LOCK_MARKER, os.get_pid())
+			if os.write_entire_file(path, transmute([]byte)marker) != nil {
+				ulog(u, "cannot write the owner marker into %s", path)
+			}
+			return f, true
+		}
+		if f == nil {
+			return nil, false
+		}
+		if time.diff(unow(u), deadline) <= 0 {
+			return f, false
+		}
+		if lock_holder_is_update(path) {
+			looked_again = false
+		} else if looked_again {
+			return f, false
+		} else {
+			looked_again = true
+		}
+		os.close(f)
+		usleep(u, LOCK_POLL)
+	}
+}
+
+// user_lock takes the user's side's lock, making the state directory.
 user_lock :: proc(u: ^Updater, state: string) -> (lock: ^os.File, status: int) {
 	if e := os.make_directory_all(state); e != nil && e != os.General_Error.Exist {
 		ulog(u, "cannot make the state directory %s", state)

@@ -666,7 +666,7 @@ pkgs.testers.runNixOSTest {
         assert head() == new
 
     with subtest("a second run while one runs does nothing"):
-        muninn.succeed("systemd-run --unit=hold -- ${pkgs.util-linux}/bin/flock /var/lib/ravnix-claude-update/update.lock ${pkgs.coreutils}/bin/sleep 300")
+        muninn.succeed("systemd-run --unit=hold -- ${pkgs.util-linux}/bin/flock /run/ravnix-update.lock ${pkgs.coreutils}/bin/sleep 300")
         muninn.wait_until_succeeds("systemctl is-active hold")
         muninn.sleep(1)
         n = len(switches(muninn))

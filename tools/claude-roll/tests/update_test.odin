@@ -312,7 +312,7 @@ a_second_update_at_once_does_nothing :: proc(t: ^testing.T) {
 	log := strings.builder_make(f.a)
 	cfg := root_config(f, fu, .Bump, &log)
 	_ = os.make_directory_all(cfg.state_dir)
-	held, ok := roll.take_lock(pj(f.a, cfg.state_dir, roll.UPDATE_LOCK))
+	held, ok := roll.take_lock(cfg.lock)
 	testing.expect(t, ok)
 	outcome, status := roll.update(cfg)
 	os.close(held)
@@ -330,6 +330,68 @@ a_second_update_at_once_does_nothing :: proc(t: ^testing.T) {
 		time.sleep(10 * time.Millisecond)
 	}
 	testing.expect_value(t, outcome, roll.Update_Outcome.Current)
+}
+
+@(test)
+a_run_waits_for_another_update_to_release_the_shared_lock :: proc(t: ^testing.T) {
+	// After a boot both Persistent timers fire together: the second run
+	// waits for the first instead of skipping until its next timer.
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := fake_update(f)
+	fu.latest = "2.1.0"
+	log := strings.builder_make(f.a)
+	cfg := root_config(f, fu, .Bump, &log)
+	_ = os.make_directory_all(cfg.state_dir)
+	held, ok := roll.take_lock(cfg.lock)
+	testing.expect(t, ok)
+	write_peer_marker(cfg.lock)
+	fu.release_lock = held
+	fu.release_after = 2
+	outcome, status := roll.update(cfg)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Current)
+	testing.expect_value(t, status, 0)
+	testing.expect_value(t, fu.sleeps, 2)
+	testing.expect(t, fu.release_lock == nil, "the run did not wait for the peer's lock")
+}
+
+@(test)
+a_run_gives_up_after_its_lock_wait :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := fake_update(f)
+	fu.latest = "2.1.0"
+	log := strings.builder_make(f.a)
+	cfg := root_config(f, fu, .Bump, &log)
+	_ = os.make_directory_all(cfg.state_dir)
+	held, ok := roll.take_lock(cfg.lock)
+	testing.expect(t, ok)
+	write_peer_marker(cfg.lock)
+	start := fu.clock
+	outcome, status := roll.update(cfg)
+	os.close(held)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Locked)
+	testing.expect_value(t, status, roll.EXIT_LOCKED)
+	testing.expect(t, time.diff(start, fu.clock) >= 30 * time.Minute, "the wait was not bounded at 30 minutes")
+	testing.expect_value(t, len(fu.calls), 0)
+}
+
+@(test)
+a_root_run_marks_the_shared_lock_with_its_pid :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := fake_update(f)
+	fu.latest = "2.1.0"
+	log := strings.builder_make(f.a)
+	cfg := root_config(f, fu, .Bump, &log)
+	outcome, status := update_retried(cfg)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Current)
+	testing.expect_value(t, status, 0)
+	data, err := os.read_entire_file(cfg.lock, f.a)
+	testing.expect(t, err == nil, "the update left no lock marker")
+	if err == nil {
+		testing.expect_value(t, string(data), peer_marker())
+	}
 }
 
 // A test revision as the lock holds it.

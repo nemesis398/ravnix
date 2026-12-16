@@ -289,6 +289,9 @@ let
   unfreeBase = [
     # The hardware module's: the NVIDIA driver of the RTX 4050.
     "nvidia-x11"
+    # The Antigravity CLI and App, allowed by lib/unfree.nix.
+    "antigravity-cli"
+    "antigravity-app"
     "obsidian"
     "steam"
     "steam-unwrapped"
@@ -353,8 +356,8 @@ let
       lib.optional (allowedBy host != lib.sort lib.lessThan unfree)
         "allowUnfreePackages is ${builtins.toJSON (allowedBy host)}, expected ${builtins.toJSON (lib.sort lib.lessThan unfree)}"
     ++
-      lib.optional (allowedBy withoutPacketTracer != unfreeBase)
-        "without Packet Tracer, allowUnfreePackages is ${builtins.toJSON (allowedBy withoutPacketTracer)}, expected ${builtins.toJSON unfreeBase}"
+      lib.optional (allowedBy withoutPacketTracer != lib.sort lib.lessThan unfreeBase)
+        "without Packet Tracer, allowUnfreePackages is ${builtins.toJSON (allowedBy withoutPacketTracer)}, expected ${builtins.toJSON (lib.sort lib.lessThan unfreeBase)}"
     ++ lib.optional (
       allowedBy withWidevine != lib.sort lib.lessThan (unfreeBase ++ [ "widevine-cdm" ])
     ) "with ravnix.apps.widevine, allowUnfreePackages is ${builtins.toJSON (allowedBy withWidevine)}"
