@@ -106,6 +106,8 @@ expected_minimax=$(
         'CLAUDE_CODE_AUTO_COMPACT_WINDOW=524288' | sort
 )
 expected_minimax_k=${expected_minimax/minimax-secret-1/k}
+expected_minimax_own=${expected_minimax/minimax-secret-1/own-key}
+expected_minimax_env=${expected_minimax/minimax-secret-1/env-secret-4}
 expected_deepseek=$(
     printf '%s\n' \
         'ANTHROPIC_AUTH_TOKEN=deepseek-secret-2' \
@@ -116,6 +118,7 @@ expected_deepseek=$(
         'ANTHROPIC_MODEL=deepseek-flash' | sort
 )
 expected_deepseek_d=${expected_deepseek/deepseek-secret-2/d}
+expected_deepseek_own=${expected_deepseek/deepseek-secret-2/own-deepseek-key}
 
 echo "cm"
 
@@ -137,6 +140,22 @@ run CM_DEEPSEEK_ITEM="Nonexistent item" DEEPSEEK_API_KEY=d -- --deepseek -p x
 check "cm_deepseek_env_key_wins: DEEPSEEK_API_KEY wins over rbw, which is never called" \
     '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek_d" && ! -s $SB/log && -z $log ]]'
 
+run CM_DEEPSEEK_ITEM="DeepSeek item" MINIMAX_API_KEY=k -- --deepseek -p x
+check "cm_deepseek_ignores_minimax_key: --deepseek reads the DeepSeek item, not MINIMAX_API_KEY" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek" ]] && asked "rbw get -- DeepSeek item" && ! env_prefix "MINIMAX_API_KEY="'
+
+run CM_MINIMAX_ITEM="MiniMax item" DEEPSEEK_API_KEY=d --
+check "cm_minimax_ignores_deepseek_key: the MiniMax mode reads the MiniMax item, not DEEPSEEK_API_KEY" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_minimax" ]] && asked "rbw get -- MiniMax item" && ! env_prefix "DEEPSEEK_API_KEY="'
+
+run CM_MINIMAX_ITEM="MiniMax item" MINIMAX_API_KEY= --
+check "cm_empty_env_key_reads_rbw: a set-but-empty MINIMAX_API_KEY falls back to the Bitwarden item" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_minimax" ]] && asked "rbw get -- MiniMax item"'
+
+run CM_DEEPSEEK_ITEM="DeepSeek item" DEEPSEEK_API_KEY= -- --deepseek -p x
+check "cm_empty_deepseek_key_reads_rbw: a set-but-empty DEEPSEEK_API_KEY falls back to the Bitwarden item" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek" ]] && asked "rbw get -- DeepSeek item"'
+
 run CM_MINIMAX_ITEM="-Dash item" --
 check "cm_dash_item: an item whose name starts with a dash is read with rbw get --" \
     '[[ $rc == 0 ]] && claude_vars | grep -qxF "ANTHROPIC_AUTH_TOKEN=dash-secret-3" && asked "rbw get -- -Dash item"'
@@ -145,6 +164,28 @@ check "cm_dash_item: an item whose name starts with a dash is read with rbw get 
 run CM_MINIMAX_ITEM="MiniMax item" ANTHROPIC_API_KEY=x -- -p hi
 check "cm_api_key_unset: an inherited ANTHROPIC_API_KEY is not in the claude environment" \
     '[[ $rc == 0 && $(claude_vars) == "$expected_minimax" ]] && ! env_prefix "ANTHROPIC_API_KEY="'
+
+run CM_MINIMAX_ITEM="Nonexistent item" MINIMAX_API_KEY=own-key DEEPSEEK_API_KEY=other-key \
+    CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1 CLAUDE_CODE_USE_FOUNDRY=1 \
+    ANTHROPIC_CUSTOM_HEADERS='X-Leak: 1' ANTHROPIC_SMALL_FAST_MODEL=stale-model --
+check "cm_env_hygiene: the claude environment has neither API key variable and no provider, header or small-fast override" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_minimax_own" && ! -s $SB/log ]] && ! env_prefix "MINIMAX_API_KEY=" && ! env_prefix "DEEPSEEK_API_KEY=" && ! env_prefix "CLAUDE_CODE_USE_BEDROCK=" && ! env_prefix "CLAUDE_CODE_USE_VERTEX=" && ! env_prefix "CLAUDE_CODE_USE_FOUNDRY=" && ! env_prefix "ANTHROPIC_CUSTOM_HEADERS=" && ! env_prefix "ANTHROPIC_SMALL_FAST_MODEL="'
+
+run CM_DEEPSEEK_ITEM="Nonexistent item" MINIMAX_API_KEY=other-key DEEPSEEK_API_KEY=own-deepseek-key \
+    CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1 CLAUDE_CODE_USE_FOUNDRY=1 \
+    ANTHROPIC_CUSTOM_HEADERS='X-Leak: 1' ANTHROPIC_SMALL_FAST_MODEL=stale-model -- --deepseek -p x
+check "cm_deepseek_env_hygiene: the DeepSeek claude environment has neither API key variable and no provider, header or small-fast override" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek_own" && ! -s $SB/log ]] && ! env_prefix "MINIMAX_API_KEY=" && ! env_prefix "DEEPSEEK_API_KEY=" && ! env_prefix "CLAUDE_CODE_USE_BEDROCK=" && ! env_prefix "CLAUDE_CODE_USE_VERTEX=" && ! env_prefix "CLAUDE_CODE_USE_FOUNDRY=" && ! env_prefix "ANTHROPIC_CUSTOM_HEADERS=" && ! env_prefix "ANTHROPIC_SMALL_FAST_MODEL="'
+
+run CM_MINIMAX_ITEM="MiniMax item" ANTHROPIC_AUTH_TOKEN=stale-token \
+    ANTHROPIC_BASE_URL=https://stale.example/anthropic ANTHROPIC_MODEL=stale-model -- -p hi
+check "cm_inherited_anthropic_overridden: an inherited token, base URL and model are overridden in MiniMax mode" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_minimax" ]]'
+
+run CM_DEEPSEEK_ITEM="DeepSeek item" ANTHROPIC_AUTH_TOKEN=stale-token \
+    ANTHROPIC_BASE_URL=https://stale.example/anthropic ANTHROPIC_MODEL=stale-model -- --deepseek -p x
+check "cm_inherited_anthropic_overridden_deepseek: an inherited token, base URL and model are overridden in DeepSeek mode" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek" ]]'
 
 run CM_MINIMAX_ITEM="MiniMax item" CLAUDE_RC=7 -- -p hi
 check "cm_exit_status: the exit status of claude is the command's" '[[ $rc == 7 ]]'
@@ -164,7 +205,7 @@ check "cm_deepseek_item_missing: with no deepseek item, exit 1 and a message nam
 
 run CM_MINIMAX_ITEM="MiniMax item" RBW_LOCKED=1 --
 check "cm_vault_locked: a locked vault exits 75, names ai-unlock, never calls rbw get and asks for no password" \
-    '[[ $rc == 75 && $err == "cm: the vault is locked; unlock it with ai-unlock" && $log == "rbw unlocked" ]] && ! ran_claude'
+    '[[ $rc == 75 && $err == "cm: the vault is locked or rbw is not logged in; unlock it with ai-unlock" && $log == "rbw unlocked" ]] && ! ran_claude'
 
 run CM_MINIMAX_ITEM="Fail item" --
 check "cm_rbw_fails: a failed rbw get exits 1, says so and does not run claude" \
@@ -193,6 +234,23 @@ check "cm_no_leak: under bash -x the key is in no stderr line, no argv and no rb
 
 check "cm_no_leak: tracing is off before the key is read, and the trace was on at the start" \
     '[[ $err == *"+ set +x +T"* && $err != *"rbw get -- MiniMax item"* ]]'
+
+# The environment path: the key is already in the caller's environment.
+: >"$SB/log"; : >"$SB/rbw.argv"; : >"$SB/seen"; rm -f "$SB"/out.*;
+env -i HOME="$SB/home" PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
+    MINIMAX_API_KEY=env-secret-4 "$BASH_BIN" -x "$SUT" -p hi >"$SB/stdout" 2>"$SB/stderr" </dev/null
+rc=$?
+out=$(<"$SB/stdout") err=$(<"$SB/stderr") log=$(<"$SB/log")
+check "cm_no_leak_env: under bash -x the key from MINIMAX_API_KEY is in no stderr line, no stdout, no argv and no rbw argument" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_minimax_env" && $err == *"+ set +x +T"* ]] && [[ $err != *env-secret-4* && $out != *env-secret-4* ]] && [[ $(child_argv) != *env-secret-4* && $(child_cmdline) != *env-secret-4* ]] && ! grep -qaF env-secret-4 "$SB/log" "$SB/rbw.argv"'
+
+: >"$SB/log"; : >"$SB/rbw.argv"; : >"$SB/seen"; rm -f "$SB"/out.*;
+env -i HOME="$SB/home" PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
+    SHELLOPTS=xtrace MINIMAX_API_KEY=env-secret-4 "$BASH_BIN" "$SUT" -p hi >"$SB/stdout" 2>"$SB/stderr" </dev/null
+rc=$?
+out=$(<"$SB/stdout") err=$(<"$SB/stderr") log=$(<"$SB/log")
+check "cm_no_leak_env_shellopts: with SHELLOPTS=xtrace the key from MINIMAX_API_KEY is in no stderr line, no stdout, no argv and no rbw argument" \
+    '[[ $rc == 0 && $(claude_vars) == "$expected_minimax_env" && $err == *"+ set +x +T"* ]] && [[ $err != *env-secret-4* && $out != *env-secret-4* ]] && [[ $(child_argv) != *env-secret-4* && $(child_cmdline) != *env-secret-4* ]] && ! grep -qaF env-secret-4 "$SB/log" "$SB/rbw.argv"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

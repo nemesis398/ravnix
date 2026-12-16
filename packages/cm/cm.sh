@@ -13,8 +13,9 @@
 # inherited ANTHROPIC_API_KEY is removed so it cannot override the plan's
 # token.
 #
-# The exit status 75 means the vault is locked; cm never prompts for a
-# password, so a headless run fails instead of hanging.
+# The exit status 75 means the vault is locked or rbw is not logged in; cm
+# never prompts for a password itself, so a headless run fails instead of
+# hanging.
 
 # Nothing below may be traced: the key is in a variable here.
 set +x +T
@@ -48,7 +49,7 @@ if [[ -z $key ]]; then
         exit 1
     fi
     if ! rbw unlocked >/dev/null 2>&1 </dev/null; then
-        say "the vault is locked; unlock it with ai-unlock"
+        say "the vault is locked or rbw is not logged in; unlock it with ai-unlock"
         exit 75
     fi
     if ! key=$(rbw get -- "$item" 2>/dev/null </dev/null) || [[ -z $key ]]; then
@@ -58,8 +59,13 @@ if [[ -z $key ]]; then
 fi
 
 # The key is read; only now set the environment. unset clears what the caller
-# had, so no inherited ANTHROPIC_API_KEY overrides the plan's token.
-unset ANTHROPIC_API_KEY
+# had, so no inherited ANTHROPIC_API_KEY overrides the plan's token, the
+# session sees neither mode's key outside ANTHROPIC_AUTH_TOKEN, and nothing
+# sends it to another provider, adds a header or names a model the endpoint
+# lacks.
+unset ANTHROPIC_API_KEY MINIMAX_API_KEY DEEPSEEK_API_KEY
+unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
+unset ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_SMALL_FAST_MODEL
 export ANTHROPIC_AUTH_TOKEN="$key"
 unset key item option
 

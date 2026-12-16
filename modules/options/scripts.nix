@@ -135,7 +135,7 @@ in
       minimaxItem = mkOption {
         type = types.nullOr rbwItem;
         default = null;
-        example = "MiniMax - API key";
+        example = "Model plan - API token";
         description = ''
           The Bitwarden item, by name or id, whose password is the MiniMax API
           key that `cm` uses when `MINIMAX_API_KEY` is not set. Exported as
@@ -146,7 +146,7 @@ in
       deepseekItem = mkOption {
         type = types.nullOr rbwItem;
         default = null;
-        example = "DeepSeek - API key";
+        example = "Fallback model - API token";
         description = ''
           The Bitwarden item, by name or id, whose password is the DeepSeek
           API key that `cm --deepseek` uses when `DEEPSEEK_API_KEY` is not

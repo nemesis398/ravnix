@@ -60,8 +60,8 @@ let
           ];
         };
         cm = {
-          minimaxItem = lib.mkForce "MiniMax - API key";
-          deepseekItem = lib.mkForce "DeepSeek - API key";
+          minimaxItem = lib.mkForce "Model plan - API token";
+          deepseekItem = lib.mkForce "Fallback model - API token";
         };
         ccnaDeck = {
           notesDir = lib.mkForce "Notes/Cards";
@@ -158,8 +158,8 @@ let
     {
       what = "cm's items become session variables";
       ok =
-        (vars common).CM_MINIMAX_ITEM == "MiniMax - API key"
-        && (vars common).CM_DEEPSEEK_ITEM == "DeepSeek - API key"
+        (vars common).CM_MINIMAX_ITEM == "Model plan - API token"
+        && (vars common).CM_DEEPSEEK_ITEM == "Fallback model - API token"
         && !((vars bare) ? CM_MINIMAX_ITEM)
         && !((vars bare) ? CM_DEEPSEEK_ITEM);
     }
