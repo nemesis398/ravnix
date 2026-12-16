@@ -115,7 +115,7 @@ let
       "thunar"
       "bitwarden-menu"
       "webapp-claude"
-      "webapp-apple-music"
+      "webapp-youtube-music"
     ]
     + "\n"
   );

@@ -53,9 +53,7 @@ window of every web app (`modules/desktop/webapps.nix`).
   so a hint that is a symlink is replaced rather than written through: a
   profile copied from another machine held one into `~/.config/chromium`,
   which was not there, and Helium offered no Widevine until the link was
-  gone. Apple Music in a web app streams full tracks only under DRM
-  (30-second previews otherwise), and Sidra, the Electron client it replaces,
-  existed for that reason. `tests/desktop/helium.nix` proves both halves: a
+  gone. `tests/desktop/helium.nix` proves both halves: a
   page asks for `com.widevine.alpha`, the build without the library is refused,
   the build with it is served. The module (`modules/desktop/apps.nix`) passes
   the library in and allows it by name.

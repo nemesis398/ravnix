@@ -79,7 +79,7 @@ set $office        gtk-launch onlyoffice-desktopeditors
 #   otherwise: its bundled Qt ships only the xcb, linuxfb, minimal, offscreen
 #   and vnc platform plugins, with no libqwayland at all. Do not add ozone or
 #   -platform wayland flags expecting the browser fix to transfer.
-set $music         gtk-launch webapp-apple-music
+set $music         gtk-launch webapp-youtube-music
 #   rofi-rbw on the vault rbw holds (sway-passwords); bwm, the old menu, stays on
 #   the key with Ctrl until it can go.
 set $passwords-app sway-passwords
@@ -766,12 +766,12 @@ exec wl-paste --type image --watch cliphist store
 # the notes slot left on top. The name is the folder name of
 # ravnix.link.vault (sway.nix, layoutTab) and is left out when the host has no
 # vault, so no vault is named here.
-# The music webapp is a Helium --app window of https://music.apple.com/, so its
+# The music webapp is a Helium --app window of https://music.youtube.com/, so its
 # app_id follows the rule above.
-set $layout-browser 1  helium                          "$browser"
-set $layout-term    2  com.mitchellh.ghostty           "$work"
-set $layout-notes   3  md.obsidian.Obsidian           "$notes"
-set $layout-music   10 chrome-music.apple.com__-Default "$music"
+set $layout-browser 1  helium                             "$browser"
+set $layout-term    2  com.mitchellh.ghostty              "$work"
+set $layout-notes   3  md.obsidian.Obsidian               "$notes"
+set $layout-music   10 chrome-music.youtube.com__-Default "$music"
 #
 # What stands before sway-session-layout on the next line is nothing, or a
 # wrapper (sway.nix, layoutAfter) that first waits for the user units of

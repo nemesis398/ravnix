@@ -189,7 +189,7 @@ pkgs.runCommand "desktop-helium-devtools"
         case $line in "Exec=helium "*|"Exec=helium") ;; *) echo "FAIL: $(basename "$d") runs $line"; exit 1;; esac
       done || failed=1
     done
-    for d in helium webapp-claude webapp-apple-music; do
+    for d in helium webapp-claude webapp-youtube-music; do
       printf '%s\n' "$launchers" | grep -q "/$d.desktop$" || fail "no launcher $d.desktop runs helium"
     done
     [ "$(grep -h '^Exec=' $launchers | wc -l)" -ge 5 ] || fail "fewer than 5 Exec lines run helium"

@@ -391,8 +391,8 @@
       # Nix store by hand (modules/desktop/apps.nix has the one command).
       packetTracer = false;
 
-      # Helium's Widevine library, for sites with DRM: Apple Music plays full
-      # tracks only with it. Unfree, so it is off unless you say so.
+      # Helium's Widevine library, for sites with DRM, such as streaming
+      # services that encrypt their media. Unfree, so it is off unless you say so.
       widevine = false;
 
       # The language of Helium's interface, which is also where Chromium takes

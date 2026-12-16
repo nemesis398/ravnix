@@ -239,7 +239,7 @@ let
   webapps = [
     "webapp-claude"
     "webapp-element"
-    "webapp-apple-music"
+    "webapp-youtube-music"
   ];
   droppedWebapps = [ "webapp-vaultwarden" ];
 
