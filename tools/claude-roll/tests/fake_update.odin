@@ -72,10 +72,9 @@ Fake_Update :: struct {
 	cli_manifest_body:   string,
 	app_manifest_body:   string,
 	manifest_fails:      bool,
-	// setpriv cat for the user's side: the candidate pin file, its change
-	// range, and the base commit.
+	// setpriv cat for the user's side: the candidate pin file and its change
+	// range.
 	candidate_range:     string,
-	base_text:           string,
 	candidate_empty:     bool,
 	// git: what the candidate changed (diff-tree), the pin file on the
 	// remote branch (show), the parent and tree of a pushed commit.
@@ -245,11 +244,6 @@ fake_setpriv_ag :: proc(fu: ^Fake_Update, cmd: roll.Cmd) -> roll.Run_Result {
 				return fail_res(fu, 1, "cat: candidate.range: No such file or directory")
 			}
 			return ok_res(fu, fu.candidate_range)
-		case "base":
-			if fu.base_text == "" {
-				return ok_res(fu, BASE + "\n")
-			}
-			return ok_res(fu, fu.base_text)
 		}
 		return fail_res(fu, 1, "cat: no such file")
 	case "git":

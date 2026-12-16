@@ -11,16 +11,9 @@
   ...
 }:
 let
-  unfree = import ../../lib/unfree.nix { inherit lib; };
-  # The package is unfree, so this check builds it with a pkgs that allows the
-  # names of lib/unfree.nix, as a VM node does (packages/README.md).
-  pkgs' = import inputs.nixpkgs {
-    inherit system;
-    config.allowUnfreePredicate = unfree.predicate { };
-    overlays = [ self.overlays.default ];
-  };
-  package = pkgs'.ravnix.antigravity-cli;
-  acceptedPrefix = "https://storage.googleapis.com/antigravity-public/";
+  package = self.packages.${system}.antigravity-cli;
+  pinRule = import ../../lib/antigravity-pin.nix { inherit lib; };
+  acceptedPrefix = pinRule.prefix;
   version = package.passthru.pin.version;
 
   failures =

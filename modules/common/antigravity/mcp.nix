@@ -61,7 +61,7 @@ let
 
   projectPrefix = "project-";
   translateProject =
-    dir: servers:
+    servers:
     lib.mapAttrs' (
       name: server:
       lib.nameValuePair "${projectPrefix}${name}" (translate name server)
@@ -70,7 +70,7 @@ let
   claudeServers = config.ravnix.claude.mcpServers or { };
   claudeProjects = config.ravnix.claude.projectMcpServers or { };
   defaultServers = lib.mapAttrs translate claudeServers;
-  defaultProjects = lib.mapAttrs translateProject claudeProjects;
+  defaultProjects = lib.mapAttrs (_: translateProject) claudeProjects;
 
   # A project directory is an absolute path with no slash at its end and no
   # . or .. part, the same rule ravnix.claude.projectMcpServers holds.

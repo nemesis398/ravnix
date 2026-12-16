@@ -63,12 +63,7 @@ let
     };
   evaluates = home: (builtins.tryEval (builtins.deepSeq home.config.home.username true)).success;
 
-  ravnixPackages = import ../../lib/ravnix-packages.nix { inherit lib; } {
-    packagesDir = ../../packages;
-    toolsDir = ../../tools;
-  };
-  ravnix = pkgs.ravnix or (pkgs.extend ravnixPackages.overlay).ravnix;
-  bridge = lib.getExe ravnix.ravnix-mcp-bridge;
+  bridge = lib.getExe self.packages.${system}.ravnix-mcp-bridge;
 
   servers = {
     scrapling = {
@@ -486,7 +481,7 @@ else
       mkdir -p "$proj2/.git/info"
       jq -cn --arg p "$proj2" --argjson s "$expectedProjectsJson" '{($p): $s}' >proj2.json
       offst=$PWD/offproj/ravnix/antigravity-mcp.json
-      "$helper" "$PWD/offproj/none.json" "$offst" empty.json /nix/store proj2.json; rc=$?
+      "$helper" "$PWD/offproj/none.json" "$offst" empty.json /nix/store proj2.json
       jq '.mcpServers.mine = {"serverUrl":"https://mine.example.test/mcp"}' "$proj2/.agents/mcp_config.json" >x && mv x "$proj2/.agents/mcp_config.json"
       run_step ${offActivation} "$PWD/offproj/none.json" "$offst"; rc=$?
       [ "$rc" = 0 ] && [ "$(jq -r '.mcpServers | keys | join(" ")' "$proj2/.agents/mcp_config.json")" = mine ] &&

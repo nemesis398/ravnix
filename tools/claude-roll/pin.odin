@@ -27,19 +27,18 @@ MAX_PINS :: 1 << 20
 // does not bound it itself, so the nesting is scanned before parsing.
 MAX_JSON_NESTING :: 16
 
-// The CLI's pin, as its release manifest gives it.
-CLI_Pin :: struct {
+// A release pin: a version, and the URL and sha512 its manifest gives it.
+Pin :: struct {
 	version: string,
 	url:     string,
 	sha512:  string,
 }
 
+// The CLI's pin, as its release manifest gives it.
+CLI_Pin :: Pin
+
 // The App's pin: the `.deb`'s version, URL and sha512, as its manifest gives it.
-App_Pin :: struct {
-	version: string,
-	url:     string,
-	sha512:  string,
-}
+App_Pin :: Pin
 
 // The live pin file: both pins side by side.
 Pins :: struct {
@@ -51,11 +50,7 @@ Pins :: struct {
 // root, or the `.deb` entry of the App's YAML manifest. The CLI's sha512 is
 // hex and the App's base64, so both are compared as opaque strings and never
 // converted.
-Manifest :: struct {
-	version: string,
-	url:     string,
-	sha512:  string,
-}
+Manifest :: Pin
 
 // parse_pins reads a pin file. Both keys are required, also on a host that
 // runs only one product: a pin file without the App pin is refused.
@@ -137,54 +132,45 @@ validate_pins :: proc(
 	running, candidate: Pins,
 	cli_manifest, app_manifest: Manifest,
 ) -> (ok: bool, reason: string) {
-	cli_changed := candidate.cli.version != running.cli.version ||
-		candidate.cli.url != running.cli.url ||
-		candidate.cli.sha512 != running.cli.sha512
-	app_changed := candidate.app.version != running.app.version ||
-		candidate.app.url != running.app.url ||
-		candidate.app.sha512 != running.app.sha512
+	cli_changed := candidate.cli != running.cli
+	app_changed := candidate.app != running.app
 	if !cli_changed && !app_changed {
 		return false, "nothing to update"
 	}
 	if cli_changed {
-		if !valid_version(candidate.cli.version) {
-			return false, fmt.tprintf("the CLI pin's version %q is not a version", candidate.cli.version)
-		}
-		if compare_versions(candidate.cli.version, running.cli.version) <= 0 {
-			return false, fmt.tprintf("the CLI pin's version %s is not newer than the running %s", candidate.cli.version, running.cli.version)
-		}
-		if !valid_pin_url(candidate.cli.url) {
-			return false, fmt.tprintf("the CLI pin's URL %q is not under %s as a plain path", candidate.cli.url, ACCEPTED_URL_PREFIX)
-		}
-		if candidate.cli.version != cli_manifest.version {
-			return false, fmt.tprintf("the CLI pin's version %s is not the manifest's %s", candidate.cli.version, cli_manifest.version)
-		}
-		if candidate.cli.url != cli_manifest.url {
-			return false, "the CLI pin's URL is not the manifest's"
-		}
-		if candidate.cli.sha512 != cli_manifest.sha512 {
-			return false, "the CLI pin's sha512 is not the manifest's"
+		if valid, why := validate_pin("CLI", running.cli, candidate.cli, cli_manifest); !valid {
+			return false, why
 		}
 	}
 	if app_changed {
-		if !valid_version(candidate.app.version) {
-			return false, fmt.tprintf("the App pin's version %q is not a version", candidate.app.version)
+		if valid, why := validate_pin("App", running.app, candidate.app, app_manifest); !valid {
+			return false, why
 		}
-		if compare_versions(candidate.app.version, running.app.version) <= 0 {
-			return false, fmt.tprintf("the App pin's version %s is not newer than the running %s", candidate.app.version, running.app.version)
-		}
-		if !valid_pin_url(candidate.app.url) {
-			return false, fmt.tprintf("the App pin's URL %q is not under %s as a plain path", candidate.app.url, ACCEPTED_URL_PREFIX)
-		}
-		if candidate.app.version != app_manifest.version {
-			return false, fmt.tprintf("the App pin's version %s is not the manifest's %s", candidate.app.version, app_manifest.version)
-		}
-		if candidate.app.url != app_manifest.url {
-			return false, "the App pin's URL is not the manifest's"
-		}
-		if candidate.app.sha512 != app_manifest.sha512 {
-			return false, "the App pin's sha512 is not the manifest's"
-		}
+	}
+	return true, ""
+}
+
+// validate_pin checks one changed pin against the pin the host runs and the
+// manifest root fetched itself; NOUN names the component in the reason.
+@(private = "file")
+validate_pin :: proc(noun: string, running, candidate, manifest: Pin) -> (ok: bool, reason: string) {
+	if !valid_version(candidate.version) {
+		return false, fmt.tprintf("the %s pin's version %q is not a version", noun, candidate.version)
+	}
+	if compare_versions(candidate.version, running.version) <= 0 {
+		return false, fmt.tprintf("the %s pin's version %s is not newer than the running %s", noun, candidate.version, running.version)
+	}
+	if !valid_pin_url(candidate.url) {
+		return false, fmt.tprintf("the %s pin's URL %q is not under %s as a plain path", noun, candidate.url, ACCEPTED_URL_PREFIX)
+	}
+	if candidate.version != manifest.version {
+		return false, fmt.tprintf("the %s pin's version %s is not the manifest's %s", noun, candidate.version, manifest.version)
+	}
+	if candidate.url != manifest.url {
+		return false, fmt.tprintf("the %s pin's URL is not the manifest's", noun)
+	}
+	if candidate.sha512 != manifest.sha512 {
+		return false, fmt.tprintf("the %s pin's sha512 is not the manifest's", noun)
 	}
 	return true, ""
 }
@@ -198,38 +184,29 @@ pins_older_than_manifests :: proc(
 	running, candidate: Pins,
 	cli_manifest, app_manifest: Manifest,
 ) -> bool {
-	cli_changed := candidate.cli.version != running.cli.version ||
-		candidate.cli.url != running.cli.url ||
-		candidate.cli.sha512 != running.cli.sha512
-	app_changed := candidate.app.version != running.app.version ||
-		candidate.app.url != running.app.url ||
-		candidate.app.sha512 != running.app.sha512
+	cli_changed := candidate.cli != running.cli
+	app_changed := candidate.app != running.app
 	if !cli_changed && !app_changed {
 		return false
 	}
-	if cli_changed {
-		if !valid_version(candidate.cli.version) || compare_versions(candidate.cli.version, running.cli.version) <= 0 {
-			return false
-		}
-		if !valid_pin_url(candidate.cli.url) {
-			return false
-		}
-		if compare_versions(candidate.cli.version, cli_manifest.version) >= 0 {
-			return false
-		}
+	if cli_changed && !pin_older_than_manifest(running.cli, candidate.cli, cli_manifest) {
+		return false
 	}
-	if app_changed {
-		if !valid_version(candidate.app.version) || compare_versions(candidate.app.version, running.app.version) <= 0 {
-			return false
-		}
-		if !valid_pin_url(candidate.app.url) {
-			return false
-		}
-		if compare_versions(candidate.app.version, app_manifest.version) >= 0 {
-			return false
-		}
+	if app_changed && !pin_older_than_manifest(running.app, candidate.app, app_manifest) {
+		return false
 	}
 	return true
+}
+
+@(private = "file")
+pin_older_than_manifest :: proc(running, candidate, manifest: Pin) -> bool {
+	if !valid_version(candidate.version) || compare_versions(candidate.version, running.version) <= 0 {
+		return false
+	}
+	if !valid_pin_url(candidate.url) {
+		return false
+	}
+	return compare_versions(candidate.version, manifest.version) < 0
 }
 @(private = "file")
 valid_pin_url :: proc(url: string) -> bool {

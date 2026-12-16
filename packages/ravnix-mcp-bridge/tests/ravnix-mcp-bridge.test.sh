@@ -28,7 +28,7 @@ mkdir -p "$SB/bin" "$SB/tools" "$SB/home/.config/ravnix" "$SB/xdg/ravnix" "$SB/o
 # The tools the stand-ins need, found once; the PATH of a run is the stand-ins
 # and these.
 TOOLS="$SB/tools"
-for t in env grep cat tr sort; do ln -s "$(type -P "$t")" "$TOOLS/$t"; done
+for t in env grep cat tr; do ln -s "$(type -P "$t")" "$TOOLS/$t"; done
 
 stub() { # stub DIR NAME: the script on stdin, made executable, naming this bash
     cat >"$1/$2"
@@ -60,14 +60,12 @@ case $1 in
 esac
 STUB
 # The proxy: records its argv (NUL-separated and its own command line from
-# /proc), the bearer token it got, and its environment. Its exit code comes
-# from MCP_PROXY_RC.
+# /proc) and the bearer token it got. Its exit code comes from MCP_PROXY_RC.
 stub "$SB/bin" mcp-proxy <<'STUB'
 #!/usr/bin/env bash
 printf '%s\0' "$@" >"$OUT.argv"
 tr '\0' ' ' </proc/$$/cmdline >"$OUT.cmdline"
 printf '%s' "${API_ACCESS_TOKEN-<unset>}" >"$OUT.token"
-env | sort >"$OUT.env"
 exit "${MCP_PROXY_RC:-0}"
 STUB
 ln -s "$SB/bin/mcp-proxy" "$SB/onlymp/mcp-proxy"
@@ -114,7 +112,6 @@ ran_proxy() { [[ -e $SB/out.argv ]]; }
 proxy_argv() { if [[ -r $SB/out.argv ]]; then tr '\0' '|' <"$SB/out.argv"; fi; }
 proxy_cmdline() { if [[ -r $SB/out.cmdline ]]; then cat "$SB/out.cmdline"; fi; }
 proxy_token() { if [[ -r $SB/out.token ]]; then cat "$SB/out.token"; fi; }
-env_prefix() { [[ -r $SB/out.env ]] && grep -qE -- "^$1" "$SB/out.env"; }
 
 echo "ravnix-mcp-bridge"
 

@@ -15,7 +15,8 @@
 let
   package = self.packages.${system}.antigravity-app;
   pin = package.passthru.pin;
-  acceptedPrefix = "https://storage.googleapis.com/antigravity-public/";
+  pinRule = import ../../lib/antigravity-pin.nix { inherit lib; };
+  acceptedPrefix = pinRule.prefix;
   version = pin.version;
 
   failures =

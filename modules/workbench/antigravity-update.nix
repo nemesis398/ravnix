@@ -59,15 +59,18 @@ let
   # The pin file's path inside the private flake (--pins), relative to its
   # root. ravnix.antigravity.pins must be set and lie inside
   # ravnix.claudeUpdate.flake; the assertions below refuse anything else.
+  pinsPath = config.ravnix.antigravity.pins;
+  flakeRoot = toString claude.flake;
   pinFile =
-    let
-      pins = config.ravnix.antigravity.pins;
-      root = toString claude.flake;
-    in
-    if pins == null || claude.flake == null then
+    if pinsPath == null || claude.flake == null then
       ""
     else
-      lib.removePrefix (root + "/") (toString pins);
+      lib.removePrefix (flakeRoot + "/") (toString pinsPath);
+  pinsInsideFlake =
+    pinsPath != null
+    && claude.flake != null
+    && lib.hasPrefix (flakeRoot + "/") (toString pinsPath)
+    && lib.all (p: p != "" && p != "." && p != "..") (lib.splitString "/" pinFile);
   userPath = lib.makeBinPath [
     pkgs.git
     pkgs.openssh
@@ -152,21 +155,11 @@ in
         message = "ravnix.antigravityUpdate needs ravnix.claudeUpdate.flake (the private flake's own source, which holds the Antigravity pin file).";
       }
       {
-        assertion = config.ravnix.antigravity.pins != null;
+        assertion = pinsPath != null;
         message = "ravnix.antigravityUpdate needs ravnix.antigravity.pins, the pin file inside the private flake that ravnix.claudeUpdate.flake names, so the update can take its path relative to the flake root.";
       }
       {
-        assertion =
-          if config.ravnix.antigravity.pins == null || claude.flake == null then
-            true
-          else
-            let
-              root = toString claude.flake;
-              pins = toString config.ravnix.antigravity.pins;
-              rel = lib.removePrefix (root + "/") pins;
-            in
-            lib.hasPrefix (root + "/") pins
-            && lib.all (p: p != "" && p != "." && p != "..") (lib.splitString "/" rel);
+        assertion = pinsPath == null || claude.flake == null || pinsInsideFlake;
         message = "ravnix.antigravity.pins must lie inside the private flake that ravnix.claudeUpdate.flake names, so the update can derive its path relative to the flake root.";
       }
       {
