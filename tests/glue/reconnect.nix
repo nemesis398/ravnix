@@ -192,10 +192,10 @@ pkgs.testers.runNixOSTest {
             Name=Helium
             Exec=true
           '';
-          xdg.dataFile."applications/webapp-apple-music.desktop".text = ''
+          xdg.dataFile."applications/webapp-youtube-music.desktop".text = ''
             [Desktop Entry]
             Type=Application
-            Name=Apple Music
+            Name=YouTube Music
             Exec=true
           '';
           # The test reads what the focused window shows from ghostty: this

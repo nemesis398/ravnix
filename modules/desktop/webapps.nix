@@ -1,6 +1,6 @@
 # The web apps: sites that open in a Helium window of their own, without the
 # browser's address bar and tabs, and are found by the launcher and bound to
-# keys like any other application. Claude, Element and Apple Music are public
+# keys like any other application. Claude, Element and YouTube Music are public
 # sites, so no address of a user is in this repository. The password vault has
 # no web app: the spec drops it, and the browser extension and bitwarden-menu
 # are its clients (tests/desktop/apps.nix checks that none exists).
@@ -18,17 +18,14 @@
 # it. All of them end in -Default, the profile's directory: a rule for them
 # all is `^chrome-.*-Default$`.
 #
-# Apple Music replaces Sidra, an Electron client. A Helium window plays full
-# tracks only when Helium has a Widevine library, which is ravnix.apps.widevine
-# (packages/helium, modules/desktop/apps.nix); without it the site plays
-# 30-second previews. Sidra also answered the media keys through MPRIS under
-# its own name; Helium answers them as a Chromium browser, so playerctl bindings
-# that named `sidra` need `chromium` or the generic player instead.
+# YouTube Music replaced the Apple Music web app, which replaced Sidra, an
+# Electron client. Helium answers the media keys through MPRIS as a Chromium
+# browser, so playerctl bindings need `chromium` or the generic player rather
+# than the name of a music client.
 #
 # Icons are Papirus-Dark's where it has one; Claude has none there, and gets a
 # generic icon of the theme.
 {
-  config,
   lib,
   pkgs,
   ...
@@ -65,21 +62,18 @@ let
         "nachrichten"
       ];
     };
-    apple-music = {
-      url = "https://music.apple.com/";
-      name = "Apple Music";
+    youtube-music = {
+      url = "https://music.youtube.com/";
+      name = "YouTube Music";
       genericName = "Music Player";
-      comment =
-        "Apple Music in a window of its own"
-        + lib.optionalString (!config.ravnix.apps.widevine) " (full tracks need ravnix.apps.widevine)";
-      icon = "apple-music";
+      comment = "YouTube Music in a window of its own";
+      icon = "youtube-music";
       keywords = [
-        "apple"
+        "youtube"
+        "ytmusic"
         "music"
         "musik"
         "player"
-        "itunes"
-        "sidra"
       ];
     };
   };

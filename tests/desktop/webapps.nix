@@ -119,10 +119,10 @@ let
       )
     );
   setFailures = lib.optional (launcherNames host != [
-    "webapp-apple-music.desktop"
     "webapp-claude.desktop"
     "webapp-element.desktop"
-  ]) "the host has the launchers ${toString (launcherNames host)}, not Claude, Element and Apple Music";
+    "webapp-youtube-music.desktop"
+  ]) "the host has the launchers ${toString (launcherNames host)}, not Claude, Element and YouTube Music";
 
   # What each launcher holds: file, address, name and the words fuzzel finds it by.
   expected = {
@@ -136,10 +136,10 @@ let
       name = "Element";
       keywords = "element;matrix;chat;nachrichten";
     };
-    webapp-apple-music = {
-      url = "https://music.apple.com/";
-      name = "Apple Music";
-      keywords = "apple;music;musik;player;itunes;sidra";
+    webapp-youtube-music = {
+      url = "https://music.youtube.com/";
+      name = "YouTube Music";
+      keywords = "youtube;ytmusic;music;musik;player";
     };
   };
   checks = lib.concatStrings (

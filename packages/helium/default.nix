@@ -42,8 +42,7 @@
 # With `language` set, the wrapper sets LANGUAGE: Chromium takes its interface
 # language from the environment on Linux and ignores --lang there.
 #
-# With `widevineCdm` set, Helium plays DRM-protected media (Apple Music in a
-# web app streams full tracks only under DRM). Chromium looks for the library
+# With `widevineCdm` set, Helium plays DRM-protected media. Chromium looks for the library
 # through a hint file in the profile, which the wrapper writes at every start;
 # see README.md. The wrapper runs under `set -e` and the hint is an
 # optimization, not a precondition: a configuration directory that cannot be
