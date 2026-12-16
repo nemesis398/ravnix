@@ -26,6 +26,7 @@ in
     self.nixosModules.common
     ./calendar.nix
     (import ./claude-update.nix { inherit self; })
+    (import ./antigravity-update.nix { inherit self; })
     ./dev.nix
     ./herdr.nix
     ./nextcloud-sync.nix

@@ -63,6 +63,23 @@ Fake_Update :: struct {
 	unit_states:       []string,
 	shows:             int,
 	restart_fails:     bool,
+	// antigravity's pins: the manifests root fetches itself, and whether
+	// curl cannot reach them.
+	ag:                  bool,
+	cli_manifest_body:   string,
+	app_manifest_body:   string,
+	manifest_fails:      bool,
+	// setpriv cat for the user's side: the candidate pin file, its change
+	// range, and the base commit.
+	candidate_range:     string,
+	base_text:           string,
+	candidate_empty:     bool,
+	// git: what the candidate changed (diff-tree), the pin file on the
+	// remote branch (show), the parent and tree of a pushed commit.
+	changed_files:       string,
+	remote_pins:         string,
+	base_parent:         string,
+	base_tree:           string,
 	// the clock
 	clock:             time.Time,
 }
@@ -123,6 +140,19 @@ fake_update_run :: proc(data: rawptr, cmd: roll.Cmd) -> roll.Run_Result {
 	argv := cmd.argv
 	switch {
 	case argv[0] == "curl":
+		if fu.ag {
+			if fu.manifest_fails {
+				return fail_res(fu, 6, "curl: (6) Could not resolve host: forge")
+			}
+			url := argv[len(argv) - 1]
+			if strings.has_suffix(url, "/cli.json") {
+				return ok_res(fu, fu.cli_manifest_body)
+			}
+			if strings.has_suffix(url, "/app.yml") {
+				return ok_res(fu, fu.app_manifest_body)
+			}
+			return fail_res(fu, 22, "curl: (22) The requested URL returned error: 404")
+		}
 		if fu.latest_fails {
 			return fail_res(fu, 6, "curl: (6) Could not resolve host: downloads.claude.ai")
 		}
@@ -130,6 +160,9 @@ fake_update_run :: proc(data: rawptr, cmd: roll.Cmd) -> roll.Run_Result {
 	case argv[0] == "systemctl":
 		return fake_systemctl(fu, argv)
 	case argv[0] == "setpriv":
+		if fu.ag {
+			return fake_setpriv_ag(fu, cmd)
+		}
 		if fu.candidate == "" {
 			return fail_res(fu, 1, "cat: /home/alice/candidate.lock: No such file or directory")
 		}
@@ -170,6 +203,60 @@ fake_update_run :: proc(data: rawptr, cmd: roll.Cmd) -> roll.Run_Result {
 	return {start_error = fmt.aprintf("%s: not found", argv[0], allocator = fu.a)}
 }
 
+// fake_setpriv_ag answers the antigravity update's setpriv calls: cat of the
+// candidate files, and git in the user's repository.
+@(private = "file")
+fake_setpriv_ag :: proc(fu: ^Fake_Update, cmd: roll.Cmd) -> roll.Run_Result {
+	argv := cmd.argv
+	if len(argv) == 0 {
+		return fail_res(fu, 1, "setpriv: no command")
+	}
+	dash := -1
+	for w, i in argv {
+		if w == "--" {
+			dash = i
+			break
+		}
+	}
+	if dash < 0 || dash + 1 >= len(argv) {
+		return fail_res(fu, 1, "setpriv: no -- command")
+	}
+	inner := argv[dash + 1:]
+	switch inner[0] {
+	case "cat":
+		if len(inner) < 2 {
+			return fail_res(fu, 1, "cat: no file")
+		}
+		base := filepath.base(inner[len(inner) - 1])
+		switch base {
+		case "candidate.pins":
+			if fu.candidate_empty {
+				return ok_res(fu, "")
+			}
+			if fu.candidate == "" {
+				return fail_res(fu, 1, "cat: candidate.pins: No such file or directory")
+			}
+			return ok_res(fu, fu.candidate)
+		case "candidate.range":
+			if fu.candidate_range == "" {
+				return fail_res(fu, 1, "cat: candidate.range: No such file or directory")
+			}
+			return ok_res(fu, fu.candidate_range)
+		case "base":
+			if fu.base_text == "" {
+				return ok_res(fu, BASE + "\n")
+			}
+			return ok_res(fu, fu.base_text)
+		}
+		return fail_res(fu, 1, "cat: no such file")
+	case "git":
+		c := cmd
+		c.argv = inner
+		return fake_git(fu, c)
+	}
+	return fail_res(fu, 1, "setpriv: unknown command")
+}
+
 @(private = "file")
 fake_systemctl :: proc(fu: ^Fake_Update, argv: []string) -> roll.Run_Result {
 	has :: proc(argv: []string, word: string) -> bool {
@@ -180,8 +267,14 @@ fake_systemctl :: proc(fu: ^Fake_Update, argv: []string) -> roll.Run_Result {
 		}
 		return false
 	}
+	prepare_unit := roll.PREPARE_UNIT
+	finish_unit := roll.FINISH_UNIT
+	if fu.ag {
+		prepare_unit = roll.ANTIGRAVITY_PREPARE_UNIT
+		finish_unit = roll.ANTIGRAVITY_FINISH_UNIT
+	}
 	switch {
-	case has(argv, "show") && has(argv, roll.PREPARE_UNIT):
+	case has(argv, "show") && has(argv, prepare_unit):
 		if fu.prepare_status == "" {
 			return fail_res(fu, 1, "Failed to connect to bus: No medium found")
 		}
@@ -198,12 +291,12 @@ fake_systemctl :: proc(fu: ^Fake_Update, argv: []string) -> roll.Run_Result {
 			return fail_res(fu, 1, "Job for claude-remote-control.service failed.")
 		}
 		return ok_res(fu, "")
-	case has(argv, roll.PREPARE_UNIT):
+	case has(argv, prepare_unit):
 		if fu.prepare_fails {
 			return fail_res(fu, 1, "Job for ravnix-claude-update-prepare.service failed because the control process exited with error code.")
 		}
 		return ok_res(fu, "")
-	case has(argv, roll.FINISH_UNIT):
+	case has(argv, finish_unit):
 		if fu.finish_fails {
 			return fail_res(fu, 1, "Failed to connect to bus: No medium found")
 		}
@@ -258,7 +351,7 @@ fake_git :: proc(fu: ^Fake_Update, cmd: roll.Cmd) -> roll.Run_Result {
 	argv := cmd.argv
 	verb := ""
 	for w in argv[1:] {
-		if !strings.has_prefix(w, "--git-dir=") && !strings.has_prefix(w, "--work-tree=") {
+		if !strings.has_prefix(w, "-") {
 			verb = w
 			break
 		}
@@ -282,13 +375,32 @@ fake_git :: proc(fu: ^Fake_Update, cmd: roll.Cmd) -> roll.Run_Result {
 		}
 		return ok_res(fu, "")
 	case "rev-parse":
+		if fu.ag && len(argv) > 0 && strings.has_suffix(argv[len(argv) - 1], "^{tree}") && fu.base_tree != "" {
+			return ok_res(fu, strings.concatenate({fu.base_tree, "\n"}, fu.a))
+		}
 		return ok_res(fu, BASE + "\n")
+	case "rev-list":
+		if fu.base_parent == "" {
+			return fail_res(fu, 128, "fatal: bad revision")
+		}
+		return ok_res(fu, fu.base_parent)
+	case "diff-tree":
+		if fu.changed_files == "" {
+			return ok_res(fu, "antigravity-pins.json\n")
+		}
+		return ok_res(fu, fu.changed_files)
 	case "merge-base":
 		if fu.not_ancestor {
 			return fail_res(fu, 1, "")
 		}
 		return ok_res(fu, "")
 	case "show":
+		if fu.ag {
+			if fu.remote_pins == "" {
+				return fail_res(fu, 128, "fatal: path 'antigravity-pins.json' does not exist in '1111111'")
+			}
+			return ok_res(fu, fu.remote_pins)
+		}
 		if fu.remote_lock == "" {
 			return fail_res(fu, 128, "fatal: path 'flake.lock' does not exist in '1111111'")
 		}

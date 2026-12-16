@@ -18,7 +18,10 @@ claude-roll remote-control      # restart Remote Control once no session is open
 ```
 
 The update's three steps and the Remote Control restart are described in
-"The update" below; `modules/workbench/claude-update.nix` runs them.
+"The update" below; `modules/workbench/claude-update.nix` runs them. The
+same three steps take `--product antigravity` for Antigravity's CLI and App;
+`modules/workbench/antigravity-update.nix` runs those. `--product` defaults
+to `claude-code`, whose flow is the one below.
 
 `claude-roll --help` has the options and the exit status: 0 done (sessions
 left on their version included), 1 herdr could not be read or a session did
@@ -233,6 +236,65 @@ what the account wrote.
 The messages go to the `updates` topic of ravnix-notify; the roll's and
 Remote Control's to `sessions`.
 
+### Antigravity (`--product antigravity`)
+
+Antigravity has no flake input: its versions live in one pin file in the
+private flake (`{ "cli": { "version", "url", "sha512" }, "app": { … } }`,
+`--pins`, default `antigravity-pins.json`), and ravnix's packages read it
+through `ravnix.antigravity.pins`. The two releases come from Google's
+manifests, which root fetches itself over HTTPS: the CLI's
+`manifests/linux_amd64.json` (`version`, `url`, `sha512` hex) and the App's
+electron-updater `manifest/latest-x64-linux.yml` (its `version` and the
+`.deb` entry of `files[]`, with `url` and `sha512` base64). A manifest that
+cannot be reached or read ends the root run with 75, as an unreachable
+Claude Code manifest does.
+
+1. `claude-roll update --product antigravity` (root):
+   - It reads the running pins from the deployed flake's pin file. In bump
+     mode it fetches both manifests first and stops when the running pins
+     are current; the CLI manifest and the App's manifest are fetched by
+     root itself.
+   - It starts the user's prepare unit, which fetches the private flake and
+     leaves the candidate. On the server, prepare writes the newer pin into
+     the pin file of the fetched flake and leaves a tree holding only that
+     change; on the laptop, prepare leaves the pin the server pushed and the
+     range of that pushed commit.
+   - Root reads the candidate pin file as the user and takes it only when
+     the candidate's change (`candidate.range`, compared with `git
+     diff-tree`) touches no file other than the pin file, the pin file
+     parses both pins, at least one component changed, and `validate_pins`
+     accepts it: each component is either identical to the running one or
+     newer, with a URL that is a plain path under
+     `https://storage.googleapis.com/antigravity-public/`; a changed CLI
+     pin equals the CLI manifest's version, URL and sha512; a changed App
+     pin equals the `.deb` entry of the App manifest in version, URL and
+     sha512. Anything else is refused, recorded in `result.json` and told.
+     On the laptop the same checks run against the manifests root fetches
+     itself; a push is handled once.
+   - It copies the deployed flake, writes only the candidate pin file into
+     the copy, builds the host's toplevel with it, sets the profile and
+     switches. A build or switch failure leaves the host on the old pins
+     and tells the user.
+2. `claude-roll update-prepare --product antigravity` (the user): fetches
+   the private flake over HTTPS (on the laptop only after `rbw unlocked`, a
+   locked vault being a quiet 75). In bump mode it fetches the manifests and
+   writes each component whose manifest version is newer into the pin file,
+   leaving the candidate pin file, the candidate range, the base commit and
+   the bare repository in its state directory. In follow mode it leaves the
+   pin file of the fetched branch and the range of the branch's last commit
+   (its parent to its tree).
+3. `claude-roll update-finish --product antigravity` (the user): on the
+   server it commits the candidate pin file alone onto the base commit with
+   `git commit-tree -S`, subject `chore: update Antigravity to <cli>/<app>`,
+   pushes it, and tells the user; it publishes only the candidate root
+   built (its sha256). On the laptop it only tells the user what root did.
+
+The units are `ravnix-antigravity-update.{service,timer}`, the user units
+`ravnix-antigravity-update-{prepare,finish}.service`, and the laptop's
+retry `ravnix-antigravity-update-retry.{service,timer}`.
+
+The messages go to the `updates` topic of ravnix-notify.
+
 `claude-roll remote-control` restarts Claude Code's Remote Control unit
 (`--unit`, by default `claude-remote-control.service`) once its control
 group holds its main process alone; each phone session is a process beside
@@ -268,6 +330,15 @@ itself meanwhile is left alone.
   refused), locks that are none, too large or nested 200 000 deep (root
   parses what the user wrote, so the nesting is bounded before the
   parser recurses), and the splice, escapes included.
+- `pin_test.odin`: Antigravity's pin file parser and `validate_pins`.
+- `antigravity_test.odin`: the CLI and App manifests, `format_pins`, root's
+  bump and follow against the fake world (the valid bump, each lying pin:
+  old or equal version, foreign URL, hash or URL the manifest does not
+  give, a change beside the pin file, malformed, empty, missing `app`; an
+  unreachable manifest; build failure; a refusal told once), prepare
+  (bump, follow, locked vault, unreadable pin or manifest) and finish
+  (signed commit of the pin file alone, push failures, same result twice,
+  candidate root did not build), and the command lines.
 - `update_test.odin`: the update against a world in the test
   (`fake_update.odin`) that answers and records every program: an equal or
   older version, an unreachable or garbled `latest`, the whole bump in
@@ -302,7 +373,9 @@ itself meanwhile is left alone.
 `tests/claude/home.nix` both hooks as a home wires them.
 `tests/workbench/claude-update.nix` runs the update in three VMs: the server,
 the laptop, and a forge that stands in for Forgejo and for
-downloads.claude.ai.
+downloads.claude.ai. `tests/workbench/antigravity-update.nix` does the same
+for `--product antigravity`: a stand-in manifest server, the timer's bump,
+build and switch, the laptop's follow, and tampered pins refused.
 
 The bench classifies six screens (`bench/`), a full viewport among them.
 
