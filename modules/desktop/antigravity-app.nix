@@ -17,10 +17,10 @@
 # Style exception (docs/style.md rule 9): the App cannot be made to follow
 # every rule. The stylesheet switches CSS transitions and animations off,
 # but motion the App drives from JavaScript (a WebGL effect, a scripted
-# scroll) cannot be reached from CSS and stays. The App's translucent overlays and illustration
-# variables listed in antigravity-app-theme.nix's skip set keep the App's
-# values: the palette has no translucent color and the illustrations are
-# artwork, each with its one-line reason there.
+# scroll) cannot be reached from CSS and stays. The App's translucent
+# overlays and illustration variables listed in antigravity-app-theme.nix's
+# skip set keep the App's values: the palette has no translucent color and
+# the illustrations are artwork, each with its one-line reason there.
 {
   config,
   lib,
