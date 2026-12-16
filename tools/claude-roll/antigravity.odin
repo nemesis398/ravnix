@@ -422,7 +422,7 @@ run_antigravity_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outco
 		return .Failed, EXIT_FAILED
 	}
 	lock_path := cfg.lock
-	lock, held := take_lock(lock_path)
+	lock, held := take_update_lock(u, lock_path)
 	defer if lock != nil {
 		os.close(lock)
 	}
@@ -504,12 +504,9 @@ run_antigravity_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outco
 		r.message = fmt.tprintf("The update on %s refused the pin candidate, which it cannot read: %s. %s stays on Antigravity %s/%s.", cfg.host, cerr, cfg.host, running.cli.version, running.app.version)
 		return finish_with(u, cfg, r, .Refused)
 	}
-	// Only the six pin fields in the form prepare writes may reach the
-	// build: a key beside them, or any other spelling, is refused here.
-	if string(candidate_bytes) != format_pins(candidate, context.allocator) {
-		r.message = fmt.tprintf("The update on %s refused the pin candidate: it is not in the canonical pin form prepare writes, so a field beside the pins could reach the build. %s stays on Antigravity %s/%s.", cfg.host, cfg.host, running.cli.version, running.app.version)
-		return finish_with(u, cfg, r, .Refused)
-	}
+	// The branch tip can be a merge commit or a commit after the pin
+	// commit: when its pin file equals the deployed pins there is nothing
+	// to follow, whatever the bytes' spelling.
 	if pins_equal(candidate, running) {
 		if cfg.mode == .Follow {
 			ulog(u, "the private flake's pin file has not moved; nothing to follow")
@@ -517,6 +514,12 @@ run_antigravity_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outco
 		}
 		ulog(u, "the pin file has no newer pins yet; the next run tries again")
 		return .Not_Moved, EXIT_OK
+	}
+	// Only the six pin fields in the form prepare writes may reach the
+	// build: a key beside them, or any other spelling, is refused here.
+	if string(candidate_bytes) != format_pins(candidate, context.allocator) {
+		r.message = fmt.tprintf("The update on %s refused the pin candidate: it is not in the canonical pin form prepare writes, so a field beside the pins could reach the build. %s stays on Antigravity %s/%s.", cfg.host, cfg.host, running.cli.version, running.app.version)
+		return finish_with(u, cfg, r, .Refused)
 	}
 	if cfg.mode == .Follow {
 		followed_path := fmt.tprintf("%s/%s", cfg.state_dir, FOLLOWED_NAME)
@@ -734,17 +737,28 @@ run_antigravity_prepare :: proc(u: ^Updater, cfg: Prepare_Config) -> int {
 		}
 		range = fmt.tprintf("%s\n%s\n", base, tree)
 	} else {
-		res = urun(u, {argv = {"git", git_dir, "rev-list", "--parents", "-n", "1", base}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
-		fields := strings.fields(strings.trim_space(string(res.stdout)), context.allocator)
-		if !succeeded_update(res) || len(fields) != 2 || fields[0] != base || !valid_commit(fields[1]) {
-			tell_update(u, fmt.tprintf("The update on %s cannot read the commit %s of %s (%s); Antigravity stays on its version.", cfg.host, base, cfg.remote, tail(describe(res))))
+		// The branch tip may be a merge commit or carry commits after the
+		// pin commit; what matters is the commit that last touched the pin
+		// file, whose change must be the pin file alone.
+		res = urun(u, {argv = {"git", git_dir, "log", "-1", "--format=%H", base, "--", cfg.pins}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
+		pin_commit := strings.trim_space(string(res.stdout))
+		if !succeeded_update(res) || !valid_commit(pin_commit) {
+			tell_update(u, fmt.tprintf("The update on %s cannot find the commit that last touched %s on %s of %s (%s); Antigravity stays on its version.", cfg.host, cfg.pins, cfg.branch, cfg.remote, tail(describe(res))))
 			return EXIT_FAILED
 		}
-		parent := fields[1]
-		res = urun(u, {argv = {"git", git_dir, "rev-parse", "--verify", "--quiet", strings.concatenate({base, "^{tree}"}, context.allocator)}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
+		res = urun(u, {argv = {"git", git_dir, "rev-list", "--parents", "-n", "1", pin_commit}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
+		fields := strings.fields(strings.trim_space(string(res.stdout)), context.allocator)
+		if !succeeded_update(res) || len(fields) == 0 || fields[0] != pin_commit || (len(fields) > 1 && !valid_commit(fields[1])) {
+			tell_update(u, fmt.tprintf("The update on %s cannot read the commit %s of %s (%s); Antigravity stays on its version.", cfg.host, pin_commit, cfg.remote, tail(describe(res))))
+			return EXIT_FAILED
+		}
+		// A root commit that touched the pin file has no parent; comparing
+		// it with itself shows no change.
+		parent := pin_commit if len(fields) == 1 else fields[1]
+		res = urun(u, {argv = {"git", git_dir, "rev-parse", "--verify", "--quiet", strings.concatenate({pin_commit, "^{tree}"}, context.allocator)}, env = GIT_ENV[:], timeout = GIT_TIMEOUT})
 		tree := strings.trim_space(string(res.stdout))
 		if !succeeded_update(res) || !valid_commit(tree) {
-			tell_update(u, fmt.tprintf("The update on %s cannot read the tree of commit %s of %s (%s); Antigravity stays on its version.", cfg.host, base, cfg.remote, tail(describe(res))))
+			tell_update(u, fmt.tprintf("The update on %s cannot read the tree of commit %s of %s (%s); Antigravity stays on its version.", cfg.host, pin_commit, cfg.remote, tail(describe(res))))
 			return EXIT_FAILED
 		}
 		range = fmt.tprintf("%s\n%s\n", parent, tree)

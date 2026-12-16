@@ -19,6 +19,8 @@ AG_CLI_MANIFEST_URL :: "https://forge/antigravity/cli.json"
 AG_APP_MANIFEST_URL :: "https://forge/antigravity/app.yml"
 AG_PINS :: "antigravity-pins.json"
 AG_PARENT :: "5555555555555555555555555555555555555555"
+AG_PIN_COMMIT :: "6666666666666666666666666666666666666666"
+AG_PIN_PARENT :: "7777777777777777777777777777777777777777"
 AG_CLI_STORE_PREFIX :: "/nix/store/0000000000000000000000000000000d-antigravity-cli-"
 AG_APP_STORE_PREFIX :: "/nix/store/0000000000000000000000000000000e-antigravity-app-"
 
@@ -838,23 +840,110 @@ prepare_keeps_a_component_the_manifests_did_not_move :: proc(t: ^testing.T) {
 }
 
 @(test)
-prepare_follow_leaves_the_pushed_pin_and_its_range :: proc(t: ^testing.T) {
+prepare_follow_leaves_the_pushed_pin_and_the_pin_commits_range :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
 	fu := ag_fake(f)
 	fu.remote_pins = ag_pins_json(f)
-	fu.base_parent = BASE + " " + AG_PARENT + "\n"
+	fu.pins_commit = AG_PIN_COMMIT
+	fu.pins_parents = AG_PIN_COMMIT + " " + AG_PIN_PARENT + "\n"
 	fu.base_tree = TREE
 	log := strings.builder_make(f.a)
 	user_git := cat(f, "git --git-dir=", pj(f.a, f.dir, "user", "flake.git"))
 	status := roll.prepare(ag_prepare_config(f, fu, .Follow, &log))
 	testing.expect_value(t, status, 0)
+	testing.expect_value(t, len(fu.notified), 0)
 	testing.expect_value(t, ag_read(f, f.dir, "user", "candidate.pins"), fu.remote_pins)
-	testing.expect_value(t, ag_read(f, f.dir, "user", "candidate.range"), AG_PARENT + "\n" + TREE + "\n")
+	testing.expect_value(t, ag_read(f, f.dir, "user", "candidate.range"), AG_PIN_PARENT + "\n" + TREE + "\n")
 	testing.expect_value(t, ag_read(f, f.dir, "user", "base"), BASE + "\n")
 	testing.expect_value(t, count(fu, "curl "), 0)
-	testing.expect(t, called(fu, cat(f, user_git, " rev-list --parents -n 1 ", BASE)))
-	testing.expect(t, called(fu, cat(f, user_git, " rev-parse --verify --quiet ", BASE, "^{tree}")))
+	testing.expect(t, called(fu, cat(f, user_git, " log -1 --format=%H ", BASE, " -- ", AG_PINS)))
+	testing.expect(t, called(fu, cat(f, user_git, " rev-list --parents -n 1 ", AG_PIN_COMMIT)))
+	testing.expect(t, called(fu, cat(f, user_git, " rev-parse --verify --quiet ", AG_PIN_COMMIT, "^{tree}")))
+}
+
+@(test)
+prepare_follow_stops_quietly_on_a_merge_tip_with_unchanged_pins :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := ag_fake(f)
+	fu.remote_pins = ag_running_json(f)
+	// The branch tip BASE is a merge commit; the last commit that touched
+	// the pin file is an ordinary commit earlier on the branch.
+	fu.base_parent = BASE + " " + AG_PARENT + " " + AG_PIN_PARENT + "\n"
+	fu.pins_commit = AG_PIN_COMMIT
+	fu.pins_parents = AG_PIN_COMMIT + " " + AG_PIN_PARENT + "\n"
+	fu.base_tree = TREE
+	log := strings.builder_make(f.a)
+	status := roll.prepare(ag_prepare_config(f, fu, .Follow, &log))
+	testing.expect_value(t, status, 0)
+	testing.expect_value(t, len(fu.notified), 0)
+	testing.expect_value(t, ag_read(f, f.dir, "user", "candidate.pins"), fu.remote_pins)
+	fu.candidate = fu.remote_pins
+	fu.candidate_range = ag_read(f, f.dir, "user", "candidate.range")
+	outcome, rstatus := roll.update(ag_root_config(f, fu, .Follow, &log))
+	testing.expect_value(t, outcome, roll.Update_Outcome.Not_Moved)
+	testing.expect_value(t, rstatus, 0)
+	testing.expect_value(t, len(fu.notified), 0)
+	testing.expect(t, !os.exists(pj(f.a, f.dir, "root", "pending")))
+	testing.expect_value(t, count(fu, "curl "), 0)
+	testing.expect_value(t, count(fu, "nix "), 0)
+	testing.expect(t, strings.contains(strings.to_string(log), "nothing to follow"), strings.to_string(log))
+}
+
+@(test)
+prepare_follow_follows_a_merge_tip_with_changed_pins :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := ag_fake(f)
+	fu.remote_pins = ag_pins_json(f)
+	fu.base_parent = BASE + " " + AG_PARENT + " " + AG_PIN_PARENT + "\n"
+	// The pin change came in through AG_PARENT, one of the merge's parents.
+	fu.pins_commit = AG_PARENT
+	fu.pins_parents = AG_PARENT + " " + AG_PIN_PARENT + "\n"
+	fu.pin_parent_oid = AG_PIN_PARENT
+	fu.pin_changed_files = AG_PINS + "\n"
+	fu.changed_files = "flake.nix\n"
+	fu.base_tree = TREE
+	log := strings.builder_make(f.a)
+	status := roll.prepare(ag_prepare_config(f, fu, .Follow, &log))
+	testing.expect_value(t, status, 0)
+	testing.expect_value(t, len(fu.notified), 0)
+	testing.expect_value(t, ag_read(f, f.dir, "user", "candidate.range"), AG_PIN_PARENT + "\n" + TREE + "\n")
+	fu.candidate = fu.remote_pins
+	fu.candidate_range = ag_read(f, f.dir, "user", "candidate.range")
+	outcome, rstatus := roll.update(ag_root_config(f, fu, .Follow, &log))
+	testing.expect_value(t, outcome, roll.Update_Outcome.Switched)
+	testing.expect_value(t, rstatus, 0)
+	testing.expect_value(t, count(fu, "curl "), 2)
+	testing.expect(t, called(fu, "nix --extra-experimental-features nix-command flakes build"))
+	testing.expect(t, called(fu, TOPLEVEL + "/bin/switch-to-configuration switch"))
+}
+
+@(test)
+root_follows_a_pin_commit_with_another_commit_on_top :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := ag_fake(f)
+	fu.remote_pins = ag_pins_json(f)
+	// The branch tip BASE is an ordinary commit on top of the pin commit
+	// AG_PIN_COMMIT; the pin commit itself changed only the pin file.
+	fu.base_parent = BASE + " " + AG_PIN_COMMIT + "\n"
+	fu.pins_commit = AG_PIN_COMMIT
+	fu.pins_parents = AG_PIN_COMMIT + " " + AG_PIN_PARENT + "\n"
+	fu.pin_parent_oid = AG_PIN_PARENT
+	fu.pin_changed_files = AG_PINS + "\n"
+	fu.changed_files = "flake.nix\n"
+	fu.base_tree = TREE
+	log := strings.builder_make(f.a)
+	status := roll.prepare(ag_prepare_config(f, fu, .Follow, &log))
+	testing.expect_value(t, status, 0)
+	fu.candidate = fu.remote_pins
+	fu.candidate_range = ag_read(f, f.dir, "user", "candidate.range")
+	outcome, rstatus := roll.update(ag_root_config(f, fu, .Follow, &log))
+	testing.expect_value(t, outcome, roll.Update_Outcome.Switched)
+	testing.expect_value(t, rstatus, 0)
+	testing.expect(t, called(fu, TOPLEVEL + "/bin/switch-to-configuration switch"))
 }
 
 @(test)
@@ -1044,6 +1133,28 @@ the_two_products_share_one_update_lock :: proc(t: ^testing.T) {
 	testing.expect_value(t, outcome, roll.Update_Outcome.Locked)
 	testing.expect_value(t, status, roll.EXIT_LOCKED)
 	testing.expect_value(t, len(fu.calls), 0)
+}
+
+@(test)
+antigravity_waits_for_another_update_to_release_the_shared_lock :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := ag_fake(f)
+	fu.cli_manifest_body = ag_cli_manifest(f, version = "1.5.31", url = AG_CLI_URL_OLD, sha512 = "cli-sha512-1.5.31")
+	fu.app_manifest_body = ag_app_manifest(f, version = "2.38.0", deb_url = AG_APP_URL_OLD, deb_sha512 = "app-sha512-2.38.0")
+	log := strings.builder_make(f.a)
+	cfg := ag_root_config(f, fu, .Bump, &log)
+	_ = os.make_directory_all(cfg.state_dir)
+	held, ok := roll.take_lock(cfg.lock)
+	testing.expect(t, ok)
+	write_peer_marker(cfg.lock)
+	fu.release_lock = held
+	fu.release_after = 2
+	outcome, status := roll.update(cfg)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Current)
+	testing.expect_value(t, status, 0)
+	testing.expect_value(t, fu.sleeps, 2)
+	testing.expect(t, fu.release_lock == nil, "the run did not wait for the peer's lock")
 }
 
 @(test)

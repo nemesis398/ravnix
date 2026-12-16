@@ -285,7 +285,10 @@ let
         overrideInputs = lib.mkForce { };
         notify = "${notifyStub}";
       };
-      ravnix.antigravity.pins = "/var/lib/ravnix-test/deployed/antigravity-pins.json";
+      ravnix.antigravity = {
+        enable = true;
+        pins = "/var/lib/ravnix-test/deployed/antigravity-pins.json";
+      };
       ravnix.antigravityUpdate = {
         enable = true;
         inherit cliManifest appManifest;
@@ -310,6 +313,10 @@ let
         pkgs.util-linux
       ];
       home-manager.users.${user} = {
+        # The pin file lives in the test's deployed flake, written at run
+        # time, so the home module must not read it at evaluation; the
+        # update builds the real packages from its own copy.
+        ravnix.antigravity.package = lib.mkForce pkgs.coreutils;
         ravnix.rbw.pinentry = pinentryStub;
         systemd.user.timers = lib.genAttrs [ "nextcloud-sync" "vdirsyncer" ] (_: {
           Timer = {
@@ -507,7 +514,7 @@ pkgs.testers.runNixOSTest {
     base = head()
     forge.succeed(": > /var/log/forge.log")
 
-    with subtest("both timers run staggered, and catch up after a pause"):
+    with subtest("both timers run staggered at 06:30 and 18:30 and are Persistent"):
         for m in (muninn, huginn):
             out = m.succeed("systemctl show ravnix-antigravity-update.timer -p TimersCalendar -p Persistent")
             assert "OnCalendar=*-*-* 06:30:00" in out and "OnCalendar=*-*-* 18:30:00" in out, out

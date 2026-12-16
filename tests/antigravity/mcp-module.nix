@@ -82,7 +82,6 @@ let
         "--flag"
         "x y"
       ];
-      env.EXAMPLE = "\${EXAMPLE_KEY}";
     };
   };
   expectedGlobal = {
@@ -106,7 +105,7 @@ let
         "--flag"
         "x y"
       ];
-      env.EXAMPLE = "\${EXAMPLE_KEY}";
+      env = { };
     };
   };
 

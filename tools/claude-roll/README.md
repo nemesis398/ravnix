@@ -257,9 +257,11 @@ the lock it reads the same way, at 64).
 
 Antigravity's timer defaults to 06:30 and 18:30, half an hour after Claude
 Code's. Root's update takes the one lock both products' update flows share
-(`/run/ravnix-update.lock`) without waiting: a run that finds it held exits
-75, and on the laptop the follow writes its pending marker so the hourly
-retry takes it again, as for any other 75.
+(`/run/ravnix-update.lock`): while another ravnix update holds it (its pid
+marker is alive) the run waits up to 30 minutes for it to finish, since
+after a boot both Persistent timers fire together; then it exits 75, and on
+the laptop the follow writes its pending marker so the hourly retry takes it
+again, as for any other 75. A lock held by anything else is not waited for.
 
 1. `claude-roll update --product antigravity` (root):
    - It reads the running pins from the deployed flake's pin file. In bump
@@ -283,13 +285,19 @@ retry takes it again, as for any other 75.
      pin equals the CLI manifest's version, URL and sha512; a changed App
      pin equals the `.deb` entry of the App manifest in version, URL and
      sha512. Anything else is refused, recorded in `result.json` and told.
-     On the laptop the same checks run against the manifests root fetches
-     itself, with one difference: when every changed pin is newer than the
-     running one and older than the manifest now names (Google released
-     again since the server's push), the run ends with 75 and tells nobody,
-     without marking the push followed, so the next run takes the newer pin
-     the server pushes then. A changed pin that is neither the manifest's
-     nor older is refused. A push is handled once.
+     On the laptop, when the tip's pin file already equals the deployed
+     pins (a merge commit or a commit after the pin commit can leave them
+     unchanged), the run ends quietly before the range check: nothing to
+     follow. Otherwise the range is the commit that last touched the pin
+     file (not the branch tip), so a merge tip and a commit on top of the
+     pin commit follow as long as that pin commit changed only the pin
+     file. The same checks run against the manifests root fetches itself,
+     with one difference: when every changed pin is newer than the running
+     one and older than the manifest now names (Google released again since
+     the server's push), the run ends with 75 and tells nobody, without
+     marking the push followed, so the next run takes the newer pin the
+     server pushes then. A changed pin that is neither the manifest's nor
+     older is refused. A push is handled once.
    - It copies the deployed flake, writes only the candidate pin file into
      the copy, builds the host's toplevel with it, checks that its closure
      carries `antigravity-cli-<cli version>` (and `antigravity-app-<app
@@ -302,8 +310,10 @@ retry takes it again, as for any other 75.
    writes each component whose manifest version is newer into the pin file,
    leaving the candidate pin file, the candidate range, the base commit and
    the bare repository in its state directory. In follow mode it leaves the
-   pin file of the fetched branch and the range of the branch's last commit
-   (its parent to its tree).
+   pin file of the fetched branch and the range of the commit that last
+   touched the pin file (`git log -1 -- <pins>`: its parent to its tree),
+   not the branch tip's, so a merge tip or a later commit on top still
+   follows.
 3. `claude-roll update-finish --product antigravity` (the user): on the
    server it commits the candidate pin file alone onto the base commit with
    `git commit-tree -S`, subject `chore: update Antigravity to <cli>/<app>`,
@@ -359,9 +369,11 @@ itself meanwhile is left alone.
   give, a non-canonical pin candidate, a change beside the pin file,
   malformed, empty, missing `app`; an unreachable manifest; build failure;
   a build whose closure lacks the candidate version; a refusal told once;
-  the follow waiting quietly on a pin older than the manifest; the two
-  products sharing one lock and a locked follow writing the retry marker),
-  prepare
+  the follow waiting quietly on a pin older than the manifest; a merge tip
+  with unchanged pins stopping quietly, a merge tip with changed pins
+  following, and an ordinary commit on top of the pin commit following; the
+  two products sharing one lock, antigravity waiting for a peer's lock, and
+  a locked follow writing the retry marker), prepare
   (bump, follow, locked vault, unreadable pin or manifest) and finish
   (signed commit of the pin file alone, push failures, same result twice,
   candidate root did not build), and the command lines.
@@ -372,8 +384,9 @@ itself meanwhile is left alone.
   evaluation, build and download, a manifest mismatch and an unreachable
   manifest, a failed profile and switch, claude-code-nix not caught up, a
   lock that points elsewhere or is none or is huge, a failed prepare and a
-  missing candidate, two runs at once (the shared lock path) and a locked
-  follow writing the retry marker, following the pushed revision after
+  missing candidate, two runs at once (the shared lock path), a run waiting
+  for another update's lock and its bound, the lock's owner marker, and a
+  locked follow writing the retry marker, following the pushed revision after
   root's own fetch and ancestry check (each push once), a fork's revision
   refused and told once, a lock that names no revision, root's lock moving
   more, elsewhere or to another revision, a Nix that writes the override

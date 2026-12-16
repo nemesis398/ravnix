@@ -111,6 +111,15 @@ UNIT_TIMEOUT :: 60 * time.Second
 GIT_TIMEOUT :: 5 * time.Minute
 FLAKE_UPDATE_TIMEOUT :: 15 * time.Minute
 
+// How long a root update waits for another ravnix update to release the
+// shared update lock, and how often it looks: after a boot both Persistent
+// timers fire together.
+LOCK_WAIT :: 30 * time.Minute
+LOCK_POLL :: 5 * time.Second
+// The owner marker a root update writes into the lock file while it holds
+// the lock, so the other product knows the lock is a peer's and waits.
+UPDATE_LOCK_MARKER :: "ravnix-update "
+
 // claude-code-verify's exit status for a manifest it could not reach.
 VERIFY_UNREACHABLE :: 3
 
@@ -282,7 +291,7 @@ run_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outcome, int) {
 		return .Failed, EXIT_FAILED
 	}
 	lock_path := cfg.lock
-	lock, held := take_lock(lock_path)
+	lock, held := take_update_lock(u, lock_path)
 	defer if lock != nil {
 		os.close(lock)
 	}
@@ -1118,6 +1127,62 @@ valid_commit :: proc(s: string) -> bool {
 sha256_hex :: proc(data: []byte) -> string {
 	digest := hash.hash_bytes(.SHA256, data, context.temp_allocator)
 	return string(hex.encode(digest, context.temp_allocator))
+}
+
+// lock_holder_is_update says whether the shared lock at path is held by
+// another ravnix update: its marker names a pid that still exists. An empty
+// or stale marker (a lock held by something else) is not waited for.
+@(private = "file")
+lock_holder_is_update :: proc(path: string) -> bool {
+	data, err := os.read_entire_file(path, context.allocator)
+	if err != nil {
+		return false
+	}
+	text := string(data)
+	if !strings.has_prefix(text, UPDATE_LOCK_MARKER) {
+		return false
+	}
+	pid, ok := strconv.parse_int(strings.trim_space(text[len(UPDATE_LOCK_MARKER):]), 10)
+	if !ok || pid <= 1 {
+		return false
+	}
+	return os.exists(fmt.tprintf("/proc/%d", pid))
+}
+
+// take_update_lock takes the shared update lock, waiting up to LOCK_WAIT
+// while another ravnix update holds it. A lock held by something else is
+// looked at once more after one poll (a peer may just have taken it and not
+// written its marker yet), then not waited for. It returns the open file
+// (nil when the lock cannot be opened) and whether the lock was taken; on
+// timeout the file is returned unheld.
+take_update_lock :: proc(u: ^Updater, path: string) -> (lock: ^os.File, held: bool) {
+	deadline := time.time_add(unow(u), LOCK_WAIT)
+	looked_again := false
+	for {
+		f, ok := take_lock(path)
+		if ok {
+			marker := fmt.tprintf("%s%d\n", UPDATE_LOCK_MARKER, os.get_pid())
+			if os.write_entire_file(path, transmute([]byte)marker) != nil {
+				ulog(u, "cannot write the owner marker into %s", path)
+			}
+			return f, true
+		}
+		if f == nil {
+			return nil, false
+		}
+		if time.diff(unow(u), deadline) <= 0 {
+			return f, false
+		}
+		if lock_holder_is_update(path) {
+			looked_again = false
+		} else if looked_again {
+			return f, false
+		} else {
+			looked_again = true
+		}
+		os.close(f)
+		usleep(u, LOCK_POLL)
+	}
 }
 
 // user_lock takes the user's side's lock, making the state directory.

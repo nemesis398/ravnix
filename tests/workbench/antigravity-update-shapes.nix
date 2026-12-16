@@ -39,10 +39,15 @@ let
     ];
   };
   update = {
+    ravnix.antigravity.enable = true;
     ravnix.claudeUpdate = {
       inherit flake remote;
       runningVersion = "2.1.0";
     };
+    ravnix.antigravityUpdate.enable = true;
+  };
+  updateWithoutAntigravity = {
+    ravnix.claudeUpdate = update.ravnix.claudeUpdate;
     ravnix.antigravityUpdate.enable = true;
   };
 
@@ -88,6 +93,11 @@ let
     update
     { ravnix.antigravity.pins = outsidePins; }
   ];
+  disabled = server [
+    token
+    updateWithoutAntigravity
+    { ravnix.antigravity.pins = pins; }
+  ];
 
   checks = [
     [
@@ -129,6 +139,10 @@ let
     [
       (lib.any (lib.hasInfix "must lie inside") (failed outside))
       "a pin file outside the private flake is taken: ${toString (failed outside)}"
+    ]
+    [
+      (lib.any (lib.hasInfix "ravnix.antigravity.enable") (failed disabled))
+      "an update with ravnix.antigravity.enable off is taken: ${toString (failed disabled)}"
     ]
   ];
   failures = map (c: lib.elemAt c 1) (lib.filter (c: !(lib.elemAt c 0)) checks);

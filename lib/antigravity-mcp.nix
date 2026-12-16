@@ -9,8 +9,10 @@
 # a stdio server running ravnix-mcp-bridge, which reads NAME's value from the
 # environment or the Bitwarden vault and hands it to mcp-proxy through
 # API_ACCESS_TOKEN. Its other plain headers go to the bridge as --header KEY
-# VALUE in key order. A header with any other ${...} reference is refused at
-# evaluation, naming the server; the message never repeats the value.
+# VALUE in key order. Any other ${...} reference where Antigravity would pass
+# it literally -- a header, an http server's url, a stdio command, an
+# argument or an env value -- is refused at evaluation, naming the server and
+# the field; the message never repeats the value.
 #
 # Usage:
 #   let inherit (import ../lib/antigravity-mcp.nix { inherit lib; }) toAntigravity;
@@ -35,6 +37,13 @@ let
     if !builtins.isAttrs server then
       fail name "must be a set, the JSON of one Claude Code MCP server"
     else if type == "stdio" then
+      let
+        args = server.args or [ ];
+        env = server.env or { };
+        indexedArgs = lib.imap0 (i: value: { inherit i value; }) args;
+        badArg = lib.findFirst (p: hasReference p.value) null indexedArgs;
+        badEnvKey = lib.findFirst (key: hasReference env.${key}) null (lib.attrNames env);
+      in
       (
         if !(server ? command) || !builtins.isString server.command then
           fail name "a stdio server needs a string command"
@@ -42,11 +51,17 @@ let
           fail name "a stdio server's args must be a list"
         else if (server ? env) && !builtins.isAttrs server.env then
           fail name "a stdio server's env must be a set"
+        else if hasReference server.command then
+          fail name "command holds a reference; Antigravity passes it literally, and ravnix-mcp-bridge handles only an http server's Authorization"
+        else if badArg != null then
+          fail name "args[${toString badArg.i}] holds a reference; Antigravity passes arguments literally"
+        else if badEnvKey != null then
+          fail name "env.${badEnvKey} holds a reference; Antigravity passes environment values literally"
         else
           {
             command = server.command;
-            args = server.args or [ ];
-            env = server.env or { };
+            args = args;
+            env = env;
           }
       )
     else if type == "http" then
@@ -70,6 +85,8 @@ let
       in
       if !builtins.isString url then
         fail name "an http server needs a string url"
+      else if hasReference url then
+        fail name "url holds a reference; Antigravity passes it literally"
       else if !headersAreSet then
         fail name "its headers must be a set of strings"
       else if nonStringHeaders != [ ] then

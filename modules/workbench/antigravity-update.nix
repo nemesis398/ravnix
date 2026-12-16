@@ -13,7 +13,9 @@
 # half an hour after Claude Code's timer, Persistent), root's
 # ravnix-antigravity-update.service runs `claude-roll update --product
 # antigravity`. Root's updates share one lock (/run/ravnix-update.lock): a
-# run that finds it held exits 75 and is retried like any other 75.
+# run that finds another ravnix update holding it waits up to 30 minutes for
+# it to finish (after a boot both Persistent timers fire together), then
+# exits 75; the laptop's retry timer runs it again hourly.
 #
 #   server  asks Google's CLI manifest and App manifest (fetched by root
 #           itself) and stops when the running pins are current. Otherwise
@@ -177,6 +179,10 @@ in
       {
         assertion = !config.boot.isContainer;
         message = "ravnix.antigravityUpdate is on in a container, which updates by image swap only; turn it off.";
+      }
+      {
+        assertion = config.ravnix.antigravity.enable;
+        message = "ravnix.antigravityUpdate needs ravnix.antigravity.enable, so the host installs the Antigravity the update builds and the closure check can pass.";
       }
     ];
 

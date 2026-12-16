@@ -82,6 +82,17 @@ Fake_Update :: struct {
 	remote_pins:         string,
 	base_parent:         string,
 	base_tree:           string,
+	// antigravity's pin history: the commit that last touched the pin file
+	// and its parents and tree.
+	pins_commit:         string,
+	pins_parents:        string,
+	pin_parent_oid:      string,
+	pin_changed_files:   string,
+	// the shared lock: a held lock the fake clock releases after a number of
+	// sleeps, and how many sleeps the run made.
+	release_lock:        ^os.File,
+	release_after:       int,
+	sleeps:              int,
 	// the clock
 	clock:             time.Time,
 }
@@ -106,7 +117,24 @@ fake_update_now :: proc(data: rawptr) -> time.Time {
 
 fake_update_sleep :: proc(data: rawptr, d: time.Duration) {
 	fu := (^Fake_Update)(data)
+	if fu.release_lock != nil {
+		fu.sleeps += 1
+		if fu.sleeps >= fu.release_after {
+			os.close(fu.release_lock)
+			fu.release_lock = nil
+		}
+	}
 	fu.clock = time.time_add(fu.clock, d)
+}
+
+// peer_marker is the owner marker a ravnix update writes into the shared
+// lock file while it holds the lock.
+peer_marker :: proc() -> string {
+	return fmt.aprintf("ravnix-update %d\n", os.get_pid(), allocator = context.temp_allocator)
+}
+
+write_peer_marker :: proc(path: string) {
+	_ = os.write_entire_file(path, transmute([]byte)peer_marker())
 }
 
 // called says whether a call whose words start with the words given was
@@ -381,12 +409,26 @@ fake_git :: proc(fu: ^Fake_Update, cmd: roll.Cmd) -> roll.Run_Result {
 			return ok_res(fu, strings.concatenate({fu.base_tree, "\n"}, fu.a))
 		}
 		return ok_res(fu, BASE + "\n")
+	case "log":
+		if fu.pins_commit == "" {
+			return fail_res(fu, 128, "fatal: bad revision")
+		}
+		return ok_res(fu, fmt.aprintf("%s\n", fu.pins_commit, allocator = fu.a))
 	case "rev-list":
+		if fu.ag && fu.pins_parents != "" && len(argv) > 0 && argv[len(argv) - 1] == fu.pins_commit {
+			return ok_res(fu, fu.pins_parents)
+		}
 		if fu.base_parent == "" {
 			return fail_res(fu, 128, "fatal: bad revision")
 		}
 		return ok_res(fu, fu.base_parent)
 	case "diff-tree":
+		if fu.ag && fu.pin_parent_oid != "" && len(argv) >= 2 && argv[len(argv) - 2] == fu.pin_parent_oid {
+			if fu.pin_changed_files == "" {
+				return ok_res(fu, "antigravity-pins.json\n")
+			}
+			return ok_res(fu, fu.pin_changed_files)
+		}
 		if fu.changed_files == "" {
 			return ok_res(fu, "antigravity-pins.json\n")
 		}
