@@ -964,6 +964,13 @@
         # or was in, so that writes to notes there are counted.
         memoryDirs = [ ];
       };
+      # cm, Claude Code on the MiniMax plan or, with --deepseek, DeepSeek's
+      # API: the Bitwarden items whose passwords are the API keys, by name or
+      # id. Null leaves the option unset, and cm then says which one to set.
+      cm = {
+        minimaxItem = null;
+        deepseekItem = null;
+      };
       # The CCNA deck builder: where your card notes and their diagrams are,
       # as paths below the vault, and the name of the deck in Anki. Null
       # leaves ccna-deck unable to build and it says what to set.
