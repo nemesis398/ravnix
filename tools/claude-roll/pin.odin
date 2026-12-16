@@ -1,13 +1,13 @@
 // Antigravity's pins: the one pin file the private flake holds
 // (`{"cli":{...},"app":{...}}`) and the checks root applies to a candidate
-// before it builds it. The CLI pin is `{version, url, sha512}`, the App pin
-// `{version, url, sha256}`, both hashes hex as the source gives them.
+// before it builds it. Both pins are `{version, url, sha512}`, each hash as
+// its own manifest gives it: hex for the CLI, base64 for the App.
 //
 // Root accepts a candidate when at least one pin changed, and every changed
 // pin has a newer version and a URL that is a plain path under
-// ACCEPTED_URL_PREFIX, the changed CLI pin is the one the manifest root
-// fetched describes, and the changed App pin's sha256 is the hash of the
-// tarball root fetched. A pin identical to the running one in every field
+// ACCEPTED_URL_PREFIX, the changed CLI pin is the one the CLI manifest root
+// fetched describes, and the changed App pin is the `.deb` entry of the App
+// manifest root fetched. A pin identical to the running one in every field
 // stays as it is. Any other candidate is refused with the reason (README.md,
 // "The update").
 package claude_roll
@@ -30,11 +30,11 @@ CLI_Pin :: struct {
 	sha512:  string,
 }
 
-// The App's pin: the tarball's version, URL and sha256.
+// The App's pin: the `.deb`'s version, URL and sha512, as its manifest gives it.
 App_Pin :: struct {
 	version: string,
 	url:     string,
-	sha256:  string,
+	sha512:  string,
 }
 
 // The live pin file: both pins side by side.
@@ -43,7 +43,10 @@ Pins :: struct {
 	app: App_Pin,
 }
 
-// The CLI's release manifest, as root fetches it itself.
+// A release manifest entry, as root fetches it itself: the CLI manifest's
+// root, or the `.deb` entry of the App's YAML manifest. The CLI's sha512 is
+// hex and the App's base64, so both are compared as opaque strings and never
+// converted.
 Manifest :: struct {
 	version: string,
 	url:     string,
@@ -98,8 +101,8 @@ parse_pins :: proc(data: []byte, allocator: runtime.Allocator = context.allocato
 	if p.app.url, err = pin_string(app, "url"); err != "" {
 		return p, "the app pin has no url"
 	}
-	if p.app.sha256, err = pin_string(app, "sha256"); err != "" {
-		return p, "the app pin has no sha256"
+	if p.app.sha512, err = pin_string(app, "sha512"); err != "" {
+		return p, "the app pin has no sha512"
 	}
 	return p, ""
 }
@@ -119,16 +122,20 @@ pin_string :: proc(obj: json.Object, key: string) -> (s: string, err: string) {
 }
 
 // validate_pins applies root's checks to a candidate pin file against the
-// pins the host runs, the CLI manifest root fetched itself, and the sha256
-// of the App tarball root fetched itself. A pin identical to the running one
-// is taken unchanged and not checked further; only a changed one is checked.
-validate_pins :: proc(running, candidate: Pins, manifest: Manifest, app_hash: string) -> (ok: bool, reason: string) {
+// pins the host runs, the CLI manifest root fetched itself, and the `.deb`
+// entry of the App manifest root fetched itself. A pin identical to the
+// running one is taken unchanged and not checked further; only a changed one
+// is checked.
+validate_pins :: proc(
+	running, candidate: Pins,
+	cli_manifest, app_manifest: Manifest,
+) -> (ok: bool, reason: string) {
 	cli_changed := candidate.cli.version != running.cli.version ||
 		candidate.cli.url != running.cli.url ||
 		candidate.cli.sha512 != running.cli.sha512
 	app_changed := candidate.app.version != running.app.version ||
 		candidate.app.url != running.app.url ||
-		candidate.app.sha256 != running.app.sha256
+		candidate.app.sha512 != running.app.sha512
 	if !cli_changed && !app_changed {
 		return false, "nothing to update"
 	}
@@ -142,13 +149,13 @@ validate_pins :: proc(running, candidate: Pins, manifest: Manifest, app_hash: st
 		if !valid_pin_url(candidate.cli.url) {
 			return false, fmt.tprintf("the CLI pin's URL %q is not under %s as a plain path", candidate.cli.url, ACCEPTED_URL_PREFIX)
 		}
-		if candidate.cli.version != manifest.version {
-			return false, fmt.tprintf("the CLI pin's version %s is not the manifest's %s", candidate.cli.version, manifest.version)
+		if candidate.cli.version != cli_manifest.version {
+			return false, fmt.tprintf("the CLI pin's version %s is not the manifest's %s", candidate.cli.version, cli_manifest.version)
 		}
-		if candidate.cli.url != manifest.url {
+		if candidate.cli.url != cli_manifest.url {
 			return false, "the CLI pin's URL is not the manifest's"
 		}
-		if candidate.cli.sha512 != manifest.sha512 {
+		if candidate.cli.sha512 != cli_manifest.sha512 {
 			return false, "the CLI pin's sha512 is not the manifest's"
 		}
 	}
@@ -162,8 +169,14 @@ validate_pins :: proc(running, candidate: Pins, manifest: Manifest, app_hash: st
 		if !valid_pin_url(candidate.app.url) {
 			return false, fmt.tprintf("the App pin's URL %q is not under %s as a plain path", candidate.app.url, ACCEPTED_URL_PREFIX)
 		}
-		if candidate.app.sha256 != app_hash {
-			return false, "the App pin's sha256 is not the hash of the fetched tarball"
+		if candidate.app.version != app_manifest.version {
+			return false, fmt.tprintf("the App pin's version %s is not the manifest's %s", candidate.app.version, app_manifest.version)
+		}
+		if candidate.app.url != app_manifest.url {
+			return false, "the App pin's URL is not the manifest's"
+		}
+		if candidate.app.sha512 != app_manifest.sha512 {
+			return false, "the App pin's sha512 is not the manifest's"
 		}
 	}
 	return true, ""

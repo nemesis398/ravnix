@@ -9,7 +9,7 @@ import roll ".."
 
 PIN_URL_PREFIX :: "https://storage.googleapis.com/antigravity-public/"
 PIN_CLI_URL :: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32/linux_amd64.tar.gz"
-PIN_APP_URL :: "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.39.0-1/linux-x64/Antigravity.tar.gz"
+PIN_APP_URL :: "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.39.0-1/linux-x64/antigravity_amd64.deb"
 
 // pin_json builds a pin file with the fields the caller gives.
 pin_json :: proc(
@@ -19,11 +19,11 @@ pin_json :: proc(
 	cli_sha512 := "cli-sha512-1.5.32",
 	app_version := "2.39.0",
 	app_url := PIN_APP_URL,
-	app_sha256 := "app-sha256-2.39.0",
+	app_sha512 := "app-sha512-2.39.0",
 ) -> string {
 	return fmt.aprintf(
-		`{{"cli":{{"version":"%s","url":"%s","sha512":"%s"}},"app":{{"version":"%s","url":"%s","sha256":"%s"}}}}`,
-		cli_version, cli_url, cli_sha512, app_version, app_url, app_sha256, allocator = f.a)
+		`{{"cli":{{"version":"%s","url":"%s","sha512":"%s"}},"app":{{"version":"%s","url":"%s","sha512":"%s"}}}}`,
+		cli_version, cli_url, cli_sha512, app_version, app_url, app_sha512, allocator = f.a)
 }
 
 // pin_running is the pair of pins the host runs now, one version behind
@@ -37,14 +37,18 @@ pin_running :: proc() -> roll.Pins {
 		},
 		app = {
 			version = "2.38.0",
-			url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.38.0-1/linux-x64/Antigravity.tar.gz",
-			sha256 = "app-sha256-2.38.0",
+			url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.34.0-1/linux-x64/antigravity_amd64.deb",
+			sha512 = "app-sha512-2.38.0",
 		},
 	}
 }
 
 pin_manifest :: proc() -> roll.Manifest {
 	return roll.Manifest{version = "1.5.32", url = PIN_CLI_URL, sha512 = "cli-sha512-1.5.32"}
+}
+
+pin_app_manifest :: proc() -> roll.Manifest {
+	return roll.Manifest{version = "2.39.0", url = PIN_APP_URL, sha512 = "app-sha512-2.39.0"}
 }
 
 // pin_running_json builds the pin file that holds the running pins unchanged.
@@ -57,7 +61,7 @@ pin_running_json :: proc(f: ^Fixture) -> string {
 		cli_sha512 = r.cli.sha512,
 		app_version = r.app.version,
 		app_url = r.app.url,
-		app_sha256 = r.app.sha256,
+		app_sha512 = r.app.sha512,
 	)
 }
 
@@ -83,9 +87,9 @@ takes_a_valid_bump :: proc(t: ^testing.T) {
 	testing.expect_value(t, candidate.cli.sha512, "cli-sha512-1.5.32")
 	testing.expect_value(t, candidate.app.version, "2.39.0")
 	testing.expect_value(t, candidate.app.url, PIN_APP_URL)
-	testing.expect_value(t, candidate.app.sha256, "app-sha256-2.39.0")
+	testing.expect_value(t, candidate.app.sha512, "app-sha512-2.39.0")
 
-	ok, reason := roll.validate_pins(pin_running(), candidate, pin_manifest(), "app-sha256-2.39.0")
+	ok, reason := roll.validate_pins(pin_running(), candidate, pin_manifest(), pin_app_manifest())
 	testing.expectf(t, ok, "the valid bump was refused: %s", reason)
 	testing.expect_value(t, reason, "")
 }
@@ -95,7 +99,7 @@ takes_a_cli_only_bump :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
 	// Only the CLI moves; the App pin stays the running one and is not
-	// checked against the fetched hash.
+	// checked against the App manifest.
 	running := pin_running()
 	candidate := pin_parse(
 		t,
@@ -104,10 +108,11 @@ takes_a_cli_only_bump :: proc(t: ^testing.T) {
 			f,
 			app_version = running.app.version,
 			app_url = running.app.url,
-			app_sha256 = running.app.sha256,
+			app_sha512 = running.app.sha512,
 		),
 	)
-	ok, reason := roll.validate_pins(running, candidate, pin_manifest(), "app-sha256-not-fetched")
+	stale_app := roll.Manifest{version = "2.30.0", url = "https://example.invalid/a.deb", sha512 = "other"}
+	ok, reason := roll.validate_pins(running, candidate, pin_manifest(), stale_app)
 	testing.expectf(t, ok, "the CLI-only bump was refused: %s", reason)
 	testing.expect_value(t, reason, "")
 }
@@ -117,7 +122,7 @@ takes_an_app_only_bump :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
 	// Only the App moves; the CLI pin stays the running one, and the
-	// manifest then describes that running CLI.
+	// CLI manifest then describes that running CLI.
 	running := pin_running()
 	candidate := pin_parse(
 		t,
@@ -129,12 +134,12 @@ takes_an_app_only_bump :: proc(t: ^testing.T) {
 			cli_sha512 = running.cli.sha512,
 		),
 	)
-	ok, reason := roll.validate_pins(running, candidate, pin_running_manifest(), "app-sha256-2.39.0")
+	ok, reason := roll.validate_pins(running, candidate, pin_running_manifest(), pin_app_manifest())
 	testing.expectf(t, ok, "the App-only bump was refused: %s", reason)
 	testing.expect_value(t, reason, "")
-	// The unchanged CLI is not checked against the manifest root fetched.
+	// The unchanged CLI is not checked against the CLI manifest root fetched.
 	stale := roll.Manifest{version = "1.5.30", url = "https://example.invalid/x.tar.gz", sha512 = "other"}
-	ok, reason = roll.validate_pins(running, candidate, stale, "app-sha256-2.39.0")
+	ok, reason = roll.validate_pins(running, candidate, stale, pin_app_manifest())
 	testing.expectf(t, ok, "the App-only bump with a stale manifest was refused: %s", reason)
 }
 
@@ -144,7 +149,7 @@ refuses_an_unchanged_pin_file :: proc(t: ^testing.T) {
 	defer fixture_destroy(f)
 	running := pin_running()
 	candidate := pin_parse(t, f, pin_running_json(f))
-	ok, reason := roll.validate_pins(running, candidate, pin_running_manifest(), running.app.sha256)
+	ok, reason := roll.validate_pins(running, candidate, pin_running_manifest(), pin_app_manifest())
 	testing.expectf(t, !ok, "an unchanged pin file was taken")
 	testing.expectf(t, strings.contains(reason, "nothing to update"), "reason: %q", reason)
 }
@@ -155,10 +160,10 @@ refuses_a_same_version_with_another_hash :: proc(t: ^testing.T) {
 	defer fixture_destroy(f)
 	running := pin_running()
 	cases := []struct {
-		name:     string,
-		text:     string,
-		manifest: roll.Manifest,
-		app_hash: string,
+		name:          string,
+		text:          string,
+		cli_manifest:  roll.Manifest,
+		app_manifest:  roll.Manifest,
 	}{
 		{
 			"CLI",
@@ -169,10 +174,10 @@ refuses_a_same_version_with_another_hash :: proc(t: ^testing.T) {
 				cli_sha512 = "cli-sha512-other",
 				app_version = running.app.version,
 				app_url = running.app.url,
-				app_sha256 = running.app.sha256,
+				app_sha512 = running.app.sha512,
 			),
 			{version = running.cli.version, url = running.cli.url, sha512 = "cli-sha512-other"},
-			running.app.sha256,
+			pin_app_manifest(),
 		},
 		{
 			"App",
@@ -183,15 +188,15 @@ refuses_a_same_version_with_another_hash :: proc(t: ^testing.T) {
 				cli_sha512 = running.cli.sha512,
 				app_version = running.app.version,
 				app_url = running.app.url,
-				app_sha256 = "app-sha256-other",
+				app_sha512 = "app-sha512-other",
 			),
 			pin_running_manifest(),
-			"app-sha256-other",
+			{version = running.app.version, url = running.app.url, sha512 = "app-sha512-other"},
 		},
 	}
 	for c in cases {
 		p := pin_parse(t, f, c.text)
-		ok, reason := roll.validate_pins(running, p, c.manifest, c.app_hash)
+		ok, reason := roll.validate_pins(running, p, c.cli_manifest, c.app_manifest)
 		testing.expectf(t, !ok, "%s with the same version and another hash was taken", c.name)
 		testing.expectf(t, strings.contains(reason, "not newer"), "%s: %q", c.name, reason)
 	}
@@ -202,6 +207,7 @@ refuses_a_version_that_is_not_newer :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
 	manifest := pin_manifest()
+	app_manifest := pin_app_manifest()
 	cases := []struct {
 		name: string,
 		text: string,
@@ -215,7 +221,7 @@ refuses_a_version_that_is_not_newer :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		p := pin_parse(t, f, c.text)
-		ok, reason := roll.validate_pins(pin_running(), p, manifest, "app-sha256-2.39.0")
+		ok, reason := roll.validate_pins(pin_running(), p, manifest, app_manifest)
 		testing.expectf(t, !ok, "%s was taken", c.name)
 		testing.expectf(t, strings.contains(reason, "not newer"), "%s: %q", c.name, reason)
 	}
@@ -226,6 +232,7 @@ refuses_a_url_outside_the_accepted_prefix :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
 	manifest := pin_manifest()
+	app_manifest := pin_app_manifest()
 	cases := []struct {
 		name: string,
 		text: string,
@@ -234,13 +241,13 @@ refuses_a_url_outside_the_accepted_prefix :: proc(t: ^testing.T) {
 		{"cli plain http", pin_json(f, cli_url = "http://storage.googleapis.com/antigravity-public/x.tar.gz")},
 		{"cli lookalike host", pin_json(f, cli_url = "https://storage.googleapis.com/antigravity-public.evil/x.tar.gz")},
 		{"cli path escape", pin_json(f, cli_url = "https://storage.googleapis.com/antigravity-public/../elsewhere/x.tar.gz")},
-		{"app elsewhere", pin_json(f, app_url = "https://example.invalid/Antigravity.tar.gz")},
-		{"app plain http", pin_json(f, app_url = "http://storage.googleapis.com/antigravity-public/x.tar.gz")},
-		{"app lookalike host", pin_json(f, app_url = "https://storage.googleapis.com/antigravity-public.evil/x.tar.gz")},
+		{"app elsewhere", pin_json(f, app_url = "https://example.invalid/Antigravity.deb")},
+		{"app plain http", pin_json(f, app_url = "http://storage.googleapis.com/antigravity-public/x.deb")},
+		{"app lookalike host", pin_json(f, app_url = "https://storage.googleapis.com/antigravity-public.evil/x.deb")},
 	}
 	for c in cases {
 		p := pin_parse(t, f, c.text)
-		ok, reason := roll.validate_pins(pin_running(), p, manifest, "app-sha256-2.39.0")
+		ok, reason := roll.validate_pins(pin_running(), p, manifest, app_manifest)
 		testing.expectf(t, !ok, "%s was taken", c.name)
 		testing.expectf(t, strings.contains(reason, "not under"), "%s: %q", c.name, reason)
 		testing.expectf(t, strings.contains(reason, PIN_URL_PREFIX), "%s: %q", c.name, reason)
@@ -263,7 +270,7 @@ refuses_a_cli_pin_the_manifest_does_not_vouch_for :: proc(t: ^testing.T) {
 		{"another url", {version = "1.5.32", url = "https://storage.googleapis.com/antigravity-public/other.tar.gz", sha512 = "cli-sha512-1.5.32"}, "URL"},
 	}
 	for c in cases {
-		ok, reason := roll.validate_pins(pin_running(), candidate, c.manifest, "app-sha256-2.39.0")
+		ok, reason := roll.validate_pins(pin_running(), candidate, c.manifest, pin_app_manifest())
 		testing.expectf(t, !ok, "%s was taken", c.name)
 		testing.expectf(t, strings.contains(reason, "manifest"), "%s: %q", c.name, reason)
 		testing.expectf(t, strings.contains(reason, c.want), "%s: %q", c.name, reason)
@@ -271,16 +278,25 @@ refuses_a_cli_pin_the_manifest_does_not_vouch_for :: proc(t: ^testing.T) {
 }
 
 @(test)
-refuses_an_app_hash_that_differs_from_the_fetched_tarball :: proc(t: ^testing.T) {
+refuses_an_app_pin_the_manifest_does_not_vouch_for :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
 	candidate := pin_parse(t, f, pin_json(f))
-	manifest := pin_manifest()
-	for app_hash in ([]string{"app-sha256-other", "", "APP-SHA256-2.39.0"}) {
-		ok, reason := roll.validate_pins(pin_running(), candidate, manifest, app_hash)
-		testing.expectf(t, !ok, "app hash %q was taken", app_hash)
-		testing.expectf(t, strings.contains(reason, "sha256"), "app hash %q: %q", app_hash, reason)
-		testing.expectf(t, strings.contains(reason, "tarball"), "app hash %q: %q", app_hash, reason)
+	cases := []struct {
+		name:     string,
+		manifest: roll.Manifest,
+		want:     string,
+	}{
+		{"another sha512", {version = "2.39.0", url = PIN_APP_URL, sha512 = "app-sha512-other"}, "sha512"},
+		{"empty manifest sha512", {version = "2.39.0", url = PIN_APP_URL, sha512 = ""}, "sha512"},
+		{"another version", {version = "2.40.0", url = PIN_APP_URL, sha512 = "app-sha512-2.39.0"}, "version"},
+		{"another url", {version = "2.39.0", url = PIN_URL_PREFIX + "other.deb", sha512 = "app-sha512-2.39.0"}, "URL"},
+	}
+	for c in cases {
+		ok, reason := roll.validate_pins(pin_running(), candidate, pin_manifest(), c.manifest)
+		testing.expectf(t, !ok, "%s was taken", c.name)
+		testing.expectf(t, strings.contains(reason, "manifest"), "%s: %q", c.name, reason)
+		testing.expectf(t, strings.contains(reason, c.want), "%s: %q", c.name, reason)
 	}
 }
 
@@ -293,7 +309,7 @@ refuses_a_pins_file_without_an_app_pin :: proc(t: ^testing.T) {
 	only_cli := `{"cli":{"version":"1.5.32","url":"` + PIN_CLI_URL + `","sha512":"cli-sha512-1.5.32"}}`
 	_, err := roll.parse_pins(transmute([]byte)only_cli, f.a)
 	testing.expect(t, strings.contains(err, "app"), err)
-	only_app := `{"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha256":"app-sha256-2.39.0"}}`
+	only_app := `{"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha512":"app-sha512-2.39.0"}}`
 	_, err = roll.parse_pins(transmute([]byte)only_app, f.a)
 	testing.expect(t, strings.contains(err, "cli"), err)
 	null_app := `{"cli":{"version":"1.5.32","url":"` + PIN_CLI_URL + `","sha512":"cli-sha512-1.5.32"},"app":null}`
@@ -322,11 +338,13 @@ refuses_a_pins_file_it_cannot_read :: proc(t: ^testing.T) {
 		pin_json(f, app_version = ""),
 		pin_json(f, app_version = "2.39.0.1.1"),
 		pin_json(f, app_url = ""),
-		pin_json(f, app_sha256 = ""),
-		`{"cli":{"url":"` + PIN_CLI_URL + `","sha512":"x"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha256":"y"}}`,
-		`{"cli":{"version":1532,"url":"` + PIN_CLI_URL + `","sha512":"x"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha256":"y"}}`,
-		`{"cli":{"version":"1.5.32","url":"` + PIN_CLI_URL + `"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha256":"y"}}`,
+		pin_json(f, app_sha512 = ""),
+		`{"cli":{"url":"` + PIN_CLI_URL + `","sha512":"x"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha512":"y"}}`,
+		`{"cli":{"version":1532,"url":"` + PIN_CLI_URL + `","sha512":"x"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha512":"y"}}`,
+		`{"cli":{"version":"1.5.32","url":"` + PIN_CLI_URL + `"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha512":"y"}}`,
 		`{"cli":{"version":"1.5.32","url":"` + PIN_CLI_URL + `","sha512":"x"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `"}}`,
+		// the App pin still carries the old sha256 field
+		`{"cli":{"version":"1.5.32","url":"` + PIN_CLI_URL + `","sha512":"x"},"app":{"version":"2.39.0","url":"` + PIN_APP_URL + `","sha256":"y"}}`,
 	}
 	for text in bad {
 		_, err := roll.parse_pins(transmute([]byte)text, f.a)
