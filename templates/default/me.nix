@@ -945,12 +945,21 @@
 
       # The MCP servers Antigravity knows in every project, by name in its
       # mcp_config.json shape. The default is a translation of
-      # claude.mcpServers above; set one here to change or add one.
-      mcpServers = { };
+      # claude.mcpServers above; set one here to change or add one. Keep the
+      # override form: a plain { } would replace that translation.
+      mcpServers = {
+        _type = "override";
+        priority = 1000;
+        content = { };
+      };
 
       # The MCP servers Antigravity knows in one project only, by the
       # project's absolute directory and then by server name.
-      projectMcpServers = { };
+      projectMcpServers = {
+        _type = "override";
+        priority = 1000;
+        content = { };
+      };
 
       # Antigravity's permission rules by decision (allow, ask, deny), in its
       # own rule syntax; the default lists live in modules/common/antigravity.
