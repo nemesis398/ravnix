@@ -1,5 +1,6 @@
 # The scripts that both hosts need, as home-manager installs them: the Claude
-# Code tool claude-telemetry, the vault and search tools (vault-check, searx) and the tools that build and
+# Code tools claude-telemetry and cm (Claude Code on the MiniMax plan or
+# DeepSeek's API), the vault and search tools (vault-check, searx) and the tools that build and
 # fetch (ccna-deck and sap-deck, which build Anki decks from the vault, and
 # dl-video). They come from packages/NAME (README.md in each), which this
 # module reads as pkgs.ravnix.NAME. The scripts that need the desktop are
@@ -14,11 +15,11 @@
 #   - vault-check's baseline, written to ~/.config/ravnix/vault-check.baseline;
 #   - the secret table (ravnix.shell.secretEnv), written to
 #     ~/.config/ravnix/secret-env: NAME=item lines, never a value;
-#   - the folders of the Anki deck builders and claude-telemetry's conflict
-#     roots and memory folders, as session
-#     variables (their types refuse the characters a shell would read as
-#     syntax); the telemetry ones, and the place of the skill values, also as
-#     the Environment of the units;
+#   - the folders of the Anki deck builders, cm's Bitwarden item names and
+#     claude-telemetry's conflict roots and memory folders, as session
+#     variables (the folder types and the item type refuse the characters a
+#     shell would read as syntax); the telemetry ones, and the place of the
+#     skill values, also as the Environment of the units;
 #   - claude-telemetry's systemd user units, which need the telemetry folder,
 #     <nextcloud.root>/claude-telemetry of the skill values, and are not
 #     installed without it: the daily extract on every host that has one, and
@@ -56,6 +57,7 @@ let
   scripts = [
     "ccna-deck"
     "claude-telemetry"
+    "cm"
     "dl-video"
     "sap-deck"
     "searx"
@@ -90,6 +92,8 @@ let
   # skill values' own variable is set by claude-skills.nix.
   variables =
     removeAttrs telemetryVariables [ "RAVNIX_SKILL_VALUES" ]
+    // set "CM_MINIMAX_ITEM" cfg.cm.minimaxItem
+    // set "CM_DEEPSEEK_ITEM" cfg.cm.deepseekItem
     // set "CCNA_DECK_NOTES_DIR" cfg.ccnaDeck.notesDir
     // set "CCNA_DECK_MEDIA_DIR" cfg.ccnaDeck.mediaDir
     // set "CCNA_DECK_NAME" cfg.ccnaDeck.deckName

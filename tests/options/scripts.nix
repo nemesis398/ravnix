@@ -31,6 +31,8 @@ let
   dirs = value: scripts { claudeTelemetry.memoryDirs = [ value ]; };
   deck = attrs: scripts { ccnaDeck = attrs; };
   sap = attrs: scripts { sapDeck = attrs; };
+  minimaxItem = value: scripts { cm.minimaxItem = value; };
+  deepseekItem = value: scripts { cm.deepseekItem = value; };
 
   refused = {
     "a note path with a double quote" = note ''/srv/a"b.md'';
@@ -66,6 +68,18 @@ let
     "a transactions base that climbs out of the vault" = sap { transactionsBase = "../Tx.base"; };
     "an empty transactions base" = sap { transactionsBase = ""; };
     "a shortcuts note with a backtick" = sap { shortcutsNote = "Notes/`x`.md"; };
+    "a minimax item with a double quote" = minimaxItem ''Model "plan" - API token'';
+    "a minimax item with a dollar sign" = minimaxItem "Model plan - $HOME";
+    "a minimax item with a backtick" = minimaxItem "Model plan - `id`";
+    "a minimax item with a backslash" = minimaxItem ''Model plan \ token'';
+    "a minimax item with a newline" = minimaxItem "Model plan -\ntoken";
+    "an empty minimax item" = minimaxItem "";
+    "a deepseek item with a double quote" = deepseekItem ''Model "plan" - API token'';
+    "a deepseek item with a dollar sign" = deepseekItem "Model plan - $HOME";
+    "a deepseek item with a backtick" = deepseekItem "Model plan - `id`";
+    "a deepseek item with a backslash" = deepseekItem ''Model plan \ token'';
+    "a deepseek item with a newline" = deepseekItem "Model plan -\ntoken";
+    "an empty deepseek item" = deepseekItem "";
   };
 
   allowed = {
@@ -95,6 +109,14 @@ let
       transactionsBase = null;
       out = null;
     };
+    "a minimax item with spaces, an apostrophe and a percent sign" =
+      minimaxItem "Model plan's 100% token";
+    "a minimax item as a UUID" = minimaxItem "00000000-0000-0000-0000-000000000000";
+    "a minimax item null" = minimaxItem null;
+    "a deepseek item with spaces, an apostrophe and a percent sign" =
+      deepseekItem "Fallback model's 100% token";
+    "a deepseek item as a UUID" = deepseekItem "00000000-0000-0000-0000-000000000000";
+    "a deepseek item null" = deepseekItem null;
   };
 
   defaultPrefix = (eval [ template ]).config.ravnix.scripts.ccnaDeck.notePrefix;

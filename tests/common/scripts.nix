@@ -30,6 +30,7 @@ let
   commonScripts = {
     ccna-deck = [ "ccna-deck" ];
     claude-telemetry = [ "claude-telemetry" ];
+    cm = [ "cm" ];
     dl-video = [ "dl-video" ];
     sap-deck = [ "sap-deck" ];
     searx = [ "searx" ];
@@ -125,6 +126,12 @@ let
     {
       cmd = "claude-telemetry --help";
       says = "usage: claude-telemetry";
+    }
+    {
+      # No item and no key: cm names the option and starts no claude.
+      cmd = "cm -p hello";
+      says = "cm: set ravnix.scripts.cm.minimaxItem";
+      rc = 1;
     }
     {
       cmd = "dl-video --help";

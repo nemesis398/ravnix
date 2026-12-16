@@ -78,6 +78,11 @@ let
     # ravnix-tap-ask askpass: what ssh-agent asks of it (`confirm` alone is a
     # question it may answer; tools/ravnix-tap-ask/askpass.odin).
     "SSH_ASKPASS_PROMPT"
+    # cm's keys, which it takes from the environment before it asks rbw
+    # (packages/cm/cm.sh): a secret under these names would become the key of
+    # every cm that a Claude Code session starts.
+    "MINIMAX_API_KEY"
+    "DEEPSEEK_API_KEY"
   ];
   # A name that starts with BASH or LD_ is one of the families bash and the
   # loader own. The others are the families of ravnix's tools: with-secret-env
@@ -95,6 +100,8 @@ let
     "AGENT_DOCTOR_"
     "CLAUDE_TELEMETRY_"
     "VAULT_CHECK_"
+    # cm's Bitwarden items (CM_MINIMAX_ITEM, CM_DEEPSEEK_ITEM).
+    "CM_"
     # The browser the Chrome DevTools MCP wrapper runs, and where it puts its
     # launch (CHROME_DEVTOOLS_HELIUM, CHROME_DEVTOOLS_HELIUM_FALLBACK_TMP).
     "CHROME_DEVTOOLS_HELIUM"

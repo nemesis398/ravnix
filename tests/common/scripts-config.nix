@@ -59,6 +59,10 @@ let
             "memory"
           ];
         };
+        cm = {
+          minimaxItem = lib.mkForce "Model plan - API token";
+          deepseekItem = lib.mkForce "Fallback model - API token";
+        };
         ccnaDeck = {
           notesDir = lib.mkForce "Notes/Cards";
           mediaDir = lib.mkForce "Media/cards";
@@ -133,6 +137,8 @@ let
       ok = !(lib.any (n: (vars bare) ? ${n}) [
         "CLAUDE_TELEMETRY_CONFLICT_ROOTS"
         "CLAUDE_TELEMETRY_MEMORY_DIRS"
+        "CM_MINIMAX_ITEM"
+        "CM_DEEPSEEK_ITEM"
         "CCNA_DECK_NOTES_DIR"
         "CCNA_DECK_MEDIA_DIR"
         "CCNA_DECK_NAME"
@@ -148,6 +154,14 @@ let
       ok =
         (vars common).CLAUDE_TELEMETRY_CONFLICT_ROOTS == "/srv/notes:/srv/100%/it's here"
         && (vars common).CLAUDE_TELEMETRY_MEMORY_DIRS == "old-memory:memory";
+    }
+    {
+      what = "cm's items become session variables";
+      ok =
+        (vars common).CM_MINIMAX_ITEM == "Model plan - API token"
+        && (vars common).CM_DEEPSEEK_ITEM == "Fallback model - API token"
+        && !((vars bare) ? CM_MINIMAX_ITEM)
+        && !((vars bare) ? CM_DEEPSEEK_ITEM);
     }
     {
       what = "the folders and the name of the deck builders become session variables";
@@ -246,6 +260,8 @@ let
   shellExpected = {
     CLAUDE_TELEMETRY_CONFLICT_ROOTS = (vars common).CLAUDE_TELEMETRY_CONFLICT_ROOTS;
     CLAUDE_TELEMETRY_MEMORY_DIRS = (vars common).CLAUDE_TELEMETRY_MEMORY_DIRS;
+    CM_MINIMAX_ITEM = (vars common).CM_MINIMAX_ITEM;
+    CM_DEEPSEEK_ITEM = (vars common).CM_DEEPSEEK_ITEM;
     CCNA_DECK_NAME = (vars common).CCNA_DECK_NAME;
     CCNA_DECK_NOTES_DIR = (vars common).CCNA_DECK_NOTES_DIR;
     SAP_DECK_SHORTCUTS = (vars common).SAP_DECK_SHORTCUTS;

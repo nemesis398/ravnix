@@ -28,6 +28,10 @@ let
       path: !(lib.elem ".." (lib.splitString "/" path))
     );
   vaultFolder = vaultPath "path below the vault, without .. \" $ ` or \\";
+  # A Bitwarden item, by name or id, as cm reads it from a session variable.
+  rbwItem = types.strMatching "${plain "\n"}+" // {
+    description = "Bitwarden item name or id, without \" $ ` \\ or a newline";
+  };
 in
 {
   options.ravnix.scripts = {
@@ -123,6 +127,31 @@ in
           second deck from the same generator, such as one for a later course,
           uses its own prefix and its own deck name. Exported as
           `CCNA_DECK_NOTE_PREFIX`.
+        '';
+      };
+    };
+
+    cm = {
+      minimaxItem = mkOption {
+        type = types.nullOr rbwItem;
+        default = null;
+        example = "Model plan - API token";
+        description = ''
+          The Bitwarden item, by name or id, whose password is the MiniMax API
+          key that `cm` uses when `MINIMAX_API_KEY` is not set. Exported as
+          `CM_MINIMAX_ITEM`. Null leaves it unset, and `cm` then says which
+          option to set.
+        '';
+      };
+      deepseekItem = mkOption {
+        type = types.nullOr rbwItem;
+        default = null;
+        example = "Fallback model - API token";
+        description = ''
+          The Bitwarden item, by name or id, whose password is the DeepSeek
+          API key that `cm --deepseek` uses when `DEEPSEEK_API_KEY` is not
+          set. Exported as `CM_DEEPSEEK_ITEM`. Null leaves it unset, and `cm`
+          then says which option to set.
         '';
       };
     };
