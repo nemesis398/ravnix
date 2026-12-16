@@ -23,8 +23,11 @@
   autoPatchelfHook,
   makeWrapper,
   writeShellScript,
+  asar,
   jq,
   coreutils,
+  gawk,
+  gnused,
 
   alsa-lib,
   at-spi2-atk,
@@ -65,6 +68,9 @@
   # { version; url; sha512; } of the .deb the App manifest lists;
   # lib.importJSON ./pin.json.
   pin ? lib.importJSON ./pin.json,
+  # A stylesheet path (modules/desktop/antigravity-app-theme.nix) to inject
+  # into the App's UI at build time; null builds the App as it ships.
+  themeCss ? null,
 }:
 let
   pinRule = import ../../lib/antigravity-pin.nix { inherit lib; };
@@ -92,6 +98,89 @@ let
       mv "$tmp" "$storage" || rm -f "$tmp"
     fi
     exit 0
+  '';
+
+  # Rewrites resources/app.asar in place: extracts it, adds ravnix-theme.js
+  # and the stylesheet to dist/, requires ravnix-theme.js on line 2 of
+  # dist/main.js (only when line 1 is the anchor "use strict";, else it fails
+  # naming the anchor), and repacks with the same unpacked files so
+  # app.asar.unpacked keeps working. APP_ASAR and CSS are the arguments.
+  patchAsar = writeShellScript "antigravity-app-patch-asar" ''
+    set -eu
+    export PATH="${lib.makeBinPath [
+      asar
+      coreutils
+      gawk
+      gnused
+    ]}''${PATH:+:$PATH}"
+    if [ "$#" -ne 2 ]; then
+      printf 'usage: %s APP_ASAR CSS\n' "$0" >&2
+      exit 2
+    fi
+    asar_file=$1
+    css=$2
+    js=${./ravnix-theme.js}
+
+    work=""
+    cleanup() {
+      if [ -n "$work" ] && [ -d "$work" ]; then
+        rm -r -- "$work" 2>/dev/null || true
+      fi
+    }
+    trap cleanup EXIT
+
+    unpacked="$(asar list -i "$asar_file" | sed -n 's/^unpack *: //p')"
+
+    work="$(mktemp -d "$PWD/ravnix-theme.XXXXXX")"
+    asar extract "$asar_file" "$work"
+
+    mkdir -p "$work/dist"
+    cp "$js" "$work/dist/ravnix-theme.js"
+    cp "$css" "$work/dist/ravnix-theme.css"
+
+    main="$work/dist/main.js"
+    if [ ! -f "$main" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: dist/main.js is missing (the anchor line is "use strict";)' >&2
+      exit 1
+    fi
+    first="$(head -n 1 "$main")"
+    if [ "$first" != '"use strict";' ]; then
+      printf 'antigravity-app: cannot theme the App: dist/main.js line 1 is %s, not the anchor line "use strict";\n' "$first" >&2
+      exit 1
+    fi
+    awk "NR == 1 { print; print \"require('./ravnix-theme.js');\"; next } { print }" "$main" > "$main.new"
+    mv -- "$main.new" "$main"
+
+    pattern=""
+    if [ -n "$unpacked" ]; then
+      while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        esc="$(printf '%s' "$rel" | sed 's/[][*?{},]/\\&/g')"
+        esc="**$esc"
+        if [ -z "$pattern" ]; then
+          pattern=$esc
+        else
+          pattern="$pattern,$esc"
+        fi
+      done <<< "$unpacked"
+      case $pattern in
+        *,*) pattern="{$pattern}" ;;
+      esac
+    fi
+
+    if [ -e "$asar_file.unpacked" ]; then
+      rm -r -- "$asar_file.unpacked"
+    fi
+
+    if [ -n "$pattern" ]; then
+      asar pack "$work" "$asar_file" --unpack "$pattern"
+    else
+      asar pack "$work" "$asar_file"
+    fi
+  '';
+
+  themeStep = lib.optionalString (themeCss != null) ''
+    ${patchAsar} "$out/lib/antigravity-app/resources/app.asar" "${themeCss}"
   '';
 
   runtimeLibs = [
@@ -183,6 +272,8 @@ stdenv.mkDerivation {
     # electron-updater on its inert AppImage path, which needs no APPIMAGE.
     rm -f "$out/lib/antigravity-app/resources/package-type"
 
+    ${themeStep}
+
     install -Dm644 usr/share/icons/hicolor/512x512/apps/antigravity.png \
       "$out/share/icons/hicolor/512x512/apps/antigravity-app.png"
 
@@ -216,7 +307,7 @@ stdenv.mkDerivation {
   '';
 
   passthru = {
-    inherit pin seedUpdaterOff;
+    inherit pin seedUpdaterOff patchAsar themeCss;
   };
 
   meta = {

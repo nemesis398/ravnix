@@ -45,6 +45,33 @@ shared with `antigravity-cli`).
   at the wrapper. The 512x512 icon is installed from the `.deb` as
   `share/icons/hicolor/512x512/apps/antigravity-app.png`.
 
+### Theme injection (Task 2.8)
+
+- The package takes `themeCss ? null` (a path). Null builds the App unpatched.
+  A non-null stylesheet rewrites `resources/app.asar` in the install phase
+  (`passthru.patchAsar`): `asar extract`, copy `ravnix-theme.js` and the CSS to
+  `dist/ravnix-theme.js` and `dist/ravnix-theme.css`, insert
+  `require('./ravnix-theme.js');` as line 2 of `dist/main.js`, then repack
+  with the original archive's unpacked files still marked unpacked, so
+  `app.asar.unpacked` keeps working. The patch step fails the build, naming
+  the anchor, unless line 1 of `dist/main.js` is exactly `"use strict";`.
+- `ravnix-theme.js` reads `ravnix-theme.css` next to it once, hooks
+  `app.on('web-contents-created', ...)` and on each `dom-ready` calls
+  `contents.insertCSS(css, { cssOrigin: 'user' })` when the URL is `http:` on
+  host `127.0.0.1` (the language server's origin). Every exception is caught
+  and logged, never thrown: the App starts without its theme rather than not
+  at all.
+- `modules/desktop/antigravity-app-theme.nix` generates the stylesheet from
+  `ravnix.theme.{roles,palette}` and `modules/desktop/antigravity-app.nix`
+  passes it as `themeCss`. The App's `~/.gemini/config/config.json` (the file
+  with the login) is never written. Colors become the shadcn and SDK custom
+  properties, every radius variable is `0`, a universal rule squares anything
+  that still sets a literal radius, shadows and backdrop blur are off, and no
+  transition or animation rule is added. `tests/theme/antigravity-app.nix`
+  checks the rendered CSS with the Mauve, Teal and Sky accents;
+  `tests/antigravity/app-theme-hook.nix` checks the patched and unpatched
+  asars.
+
 ## Facts for Tasks 2.7, 2.8 and 2.9
 
 All of these are **read from the files** of the 2.41.1 `.deb` (its

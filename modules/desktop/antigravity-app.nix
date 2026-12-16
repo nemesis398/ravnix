@@ -8,10 +8,11 @@
 # (lib/unfree.nix) and allows it there. The App shares the CLI's config under
 # ~/.gemini (packages/antigravity-app/README.md has the facts).
 #
-# Style (docs/style.md, rule 9): Task 2.9 decides the App's theme — either a
-# theme hook from ravnix.theme in a new modules/desktop/antigravity-app-theme.nix
-# or the closest built-in dark theme with the style exception recorded here.
-# This comment is the placeholder for that decision, naming Task 2.9.
+# Style (docs/style.md): the App is themed at build time from ravnix.theme by
+# modules/desktop/antigravity-app-theme.nix, whose stylesheet is passed to the
+# package as themeCss and injected into the App's windows (ravnix-theme.js,
+# packages/antigravity-app/README.md). Its ~/.gemini/config/config.json is
+# never written.
 {
   config,
   lib,
@@ -27,9 +28,12 @@ let
   ravnix = pkgs.ravnix or (pkgs.extend ravnixPackages.overlay).ravnix;
   appPackage =
     if cfg.pins == null then
-      ravnix.antigravity-app
+      ravnix.antigravity-app.override { inherit (cfg.app) themeCss; }
     else
-      ravnix.antigravity-app.override { pin = (lib.importJSON cfg.pins).app; };
+      ravnix.antigravity-app.override {
+        pin = (lib.importJSON cfg.pins).app;
+        inherit (cfg.app) themeCss;
+      };
 in
 {
   config = lib.mkIf cfg.app.enable {
