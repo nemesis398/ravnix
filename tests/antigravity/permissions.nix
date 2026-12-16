@@ -169,7 +169,7 @@ else
         pkgs.jq
       ];
       inherit activation;
-      wantAllow = builtins.toJSON lists.allow;
+      wantAllow = builtins.toJSON ([ "command(old)" ] ++ lists.allow);
       wantAsk = builtins.toJSON lists.ask;
       wantDeny = builtins.toJSON lists.deny;
     }
@@ -193,13 +193,14 @@ else
         done
       }
       # switch <activation> <target> <name>...: runs those steps with the
-      # settings path pointed at TARGET.
+      # settings path pointed at TARGET and the state file into this build.
       switch() {
         local activate=$1 target=$2 script
         shift 2
         script=$(steps "$activate" "$@")
         [ -n "$script" ] || return 1
         script=''${script//\/home\/alice\/.gemini\/antigravity-cli\/settings.json/$target}
+        script=''${script//\/home\/alice\/.local\/state\/ravnix\/antigravity-settings.json/$PWD/state.json}
         ${lib.getExe pkgs.bash} -eu -o pipefail -c "$script"
       }
 
@@ -220,7 +221,7 @@ else
            and .permissions.allow == $a
            and .permissions.ask == $k
            and .permissions.deny == $d' settings.json >/dev/null
-      check "the merged settings.json holds the three lists and keeps the user's key" $?
+      check "the merged settings.json holds the three lists, keeps the user's key and keeps the user's rule" $?
 
       [ "$fail" = 0 ] || exit 1
       touch "$out"

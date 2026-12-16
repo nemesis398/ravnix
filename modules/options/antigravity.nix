@@ -54,11 +54,15 @@ in
       default = { };
       description = ''
         The keys merged into `~/.gemini/antigravity-cli/settings.json` at
-        every switch, each the JSON value of one setting. A declared key
-        replaces the file's value (whole arrays included), and an undeclared
-        key stays as Antigravity or the user left it. ravnix sets
-        `colorScheme = "terminal"` and `toolPermission = "always-proceed"`
-        as defaults.
+        every switch, each the JSON value of one setting. Objects merge
+        deeply, and each other declared key replaces the file's value (whole
+        arrays included), while an undeclared key stays as Antigravity or
+        the user left it. The three permission lists
+        `permissions.{allow,ask,deny}` merge by rule: ravnix records what it
+        declared last in `$XDG_STATE_HOME/ravnix/antigravity-settings.json`
+        and on a switch replaces its old rules with its new ones, keeping the
+        user's own rules in their order. ravnix sets `colorScheme =
+        "terminal"` and `toolPermission = "always-proceed"` as defaults.
       '';
     };
 

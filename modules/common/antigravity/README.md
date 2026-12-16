@@ -15,9 +15,15 @@ their paths is expanded from `config.home.homeDirectory` by
 `ravnix.antigravity.permissions` are added after the defaults for each
 decision (`allow`, `ask`, `deny`) and are taken verbatim. `permissions.nix`
 puts the three lists into `ravnix.antigravity.settings.permissions`, and the
-settings merge writes them into `~/.gemini/antigravity-cli/settings.json`
-(whole lists replace, so a second switch changes nothing). With
-`ravnix.antigravity.enable = false` no permissions are set.
+settings merge writes them into `~/.gemini/antigravity-cli/settings.json`.
+Antigravity's own "always allow" writes into these lists, so the merge keeps
+the user's rules: ravnix records what it declared last in
+`$XDG_STATE_HOME/ravnix/antigravity-settings.json` (mode 0600), and on a
+switch drops ravnix's old rules from each list, adds ravnix's new ones
+without duplicates, and keeps the user's own rules in their order. With
+`ravnix.antigravity.enable = false` no permissions are set, and the cleanup
+step removes the rules the state file says ravnix added while keeping the
+user's rules and deletes the state file.
 
 ### Rule syntax
 
