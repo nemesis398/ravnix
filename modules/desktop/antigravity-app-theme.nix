@@ -525,6 +525,7 @@ let
     .vscode-dark,
     .vscode-light,
     [data-theme],
+    [data-agy-theme],
     .theme-dark,
     .theme-light,
     .agy-inset-shell,
@@ -537,6 +538,12 @@ let
       box-shadow: none !important;
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
+    }
+
+    /* The App's seasonal decoration: a WebGL frost overlay and a snow ridge
+     * on the composer, animated and translucent. */
+    [data-testid^="holiday-"] {
+      display: none !important;
     }
   '';
 in

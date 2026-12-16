@@ -342,6 +342,7 @@ let
         ".dark,"
         ".dark-theme,"
         "[data-theme],"
+        "[data-agy-theme],"
         ".theme-dark,"
         ".theme-light,"
         ".agy-inset-shell,"
@@ -349,6 +350,11 @@ let
         "[style*=\"--\"]"
       ]
     )
+    # The App's seasonal decoration (a WebGL frost overlay and a snow ridge on
+    # the composer, data-testid holiday-*) is animated and translucent.
+    ++ lib.optional (
+      !(lib.hasInfix "[data-testid^=\"holiday-\"] {\n  display: none !important;" text)
+    ) "the holiday overlays are not hidden"
     ++ lib.optional (lib.hasInfix "transition" text) "the stylesheet has a transition"
     ++ lib.optional (lib.hasInfix "animation" text) "the stylesheet has an animation";
 in
