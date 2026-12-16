@@ -21,7 +21,10 @@ let
     "steam"
     "steam-unwrapped"
   ];
-  antigravity = [ "antigravity-cli" ];
+  antigravity = [
+    "antigravity-cli"
+    "antigravity-app"
+  ];
   packetTracer = [
     "CiscoPacketTracer_901_Ubuntu_64bit.deb"
     "cisco-packet-tracer"

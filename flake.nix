@@ -91,7 +91,8 @@
       inherit (nixpkgs) lib;
       unfree = import ./lib/unfree.nix { inherit lib; };
       # The packages output and the checks evaluate packages/ with this pkgs;
-      # packages/antigravity-cli is unfree and only its name is allowed here.
+      # packages/antigravity-cli and packages/antigravity-app are unfree and
+      # only their names are allowed here.
       pkgs = import nixpkgs {
         inherit system;
         config.allowUnfreePackages = unfree.antigravity;
