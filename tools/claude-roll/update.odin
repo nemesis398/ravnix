@@ -78,6 +78,10 @@ FINISH_UNIT :: "ravnix-claude-update-finish.service"
 UPDATE_TOPIC :: "updates"
 
 UPDATE_LOCK :: "update.lock"
+// Root's update lock, shared by both products' update flows: one run at a
+// time builds and switches the deployed flake, so neither puts the other's
+// change back.
+SHARED_UPDATE_LOCK :: "/run/ravnix-update.lock"
 RESULT_NAME :: "result.json"
 CANDIDATE_NAME :: "candidate.lock"
 BASE_NAME :: "base"
@@ -149,6 +153,8 @@ Update_Config :: struct {
 	// The Claude Code version the host runs.
 	running:      string,
 	state_dir:    string,
+	// Root's update lock, shared by every product's update flow.
+	lock:         string,
 	// Where the user's side leaves its lock; read as the user.
 	candidate:    string,
 	prepare_unit: string,
@@ -198,6 +204,7 @@ default_update_config :: proc() -> Update_Config {
 		input = DEFAULT_INPUT,
 		releases = DEFAULT_RELEASES,
 		state_dir = DEFAULT_ROOT_STATE,
+		lock = SHARED_UPDATE_LOCK,
 		prepare_unit = PREPARE_UNIT,
 		finish_unit = FINISH_UNIT,
 		profile = DEFAULT_PROFILE,
@@ -239,12 +246,12 @@ update :: proc(cfg: Update_Config) -> (outcome: Update_Outcome, status: int) {
 			}
 		}
 	}
-	if cfg.mode == .Follow && outcome != .Locked {
+	if cfg.mode == .Follow {
 		// The laptop's retry timer runs the update while this marker is
 		// there (modules/workbench/claude-update.nix).
 		pending, _ := filepath.join({cfg.state_dir, PENDING_NAME})
 		#partial switch outcome {
-		case .Waiting, .Unreachable, .Verify_Unreachable, .Build_Failed, .Switch_Failed:
+		case .Locked, .Waiting, .Unreachable, .Verify_Unreachable, .Build_Failed, .Switch_Failed:
 			if !write_atomic(pending, transmute([]byte)fmt.tprintf("%v\n", outcome)) {
 				ulog(&u, "cannot write %s, so no retry runs before the next timer", pending)
 			}
@@ -274,7 +281,7 @@ run_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outcome, int) {
 		ulog(u, "cannot make the state directory %s", cfg.state_dir)
 		return .Failed, EXIT_FAILED
 	}
-	lock_path, _ := filepath.join({cfg.state_dir, UPDATE_LOCK})
+	lock_path := cfg.lock
 	lock, held := take_lock(lock_path)
 	defer if lock != nil {
 		os.close(lock)

@@ -356,4 +356,50 @@ refuses_a_pins_file_it_cannot_read :: proc(t: ^testing.T) {
 	testing.expectf(t, err != "", "%q was taken", trailing)
 	_, err = roll.parse_pins(transmute([]byte)strings.repeat(" ", 2 << 20, f.a), f.a)
 	testing.expect(t, strings.contains(err, "1 MiB"), err)
+
+	// The JSON parser has no depth limit: sixteen arrays under the root
+	// exceed the nesting root allows.
+	prefix := fmt.aprintf(
+		`{{"cli":{{"version":"1.5.32","url":"%s","sha512":"cli-sha512-1.5.32"}},"app":{{"version":"2.39.0","url":"%s","sha512":"app-sha512-2.39.0"}},"x":`,
+		PIN_CLI_URL, PIN_APP_URL, allocator = f.a)
+	deep := fmt.aprintf("%s%s%s}}", prefix, strings.repeat("[", 16, f.a), strings.repeat("]", 16, f.a), allocator = f.a)
+	_, err = roll.parse_pins(transmute([]byte)deep, f.a)
+	testing.expect(t, strings.contains(err, "nests deeper"), err)
+	// Fifteen arrays reach depth 16, which is allowed; brackets inside
+	// strings do not count.
+	ok15 := fmt.aprintf("%s%s%s}}", prefix, strings.repeat("[", 15, f.a), strings.repeat("]", 15, f.a), allocator = f.a)
+	_, err = roll.parse_pins(transmute([]byte)ok15, f.a)
+	testing.expect_value(t, err, "")
+	quoted := fmt.aprintf(
+		`{{"cli":{{"version":"1.5.32","url":"%s","sha512":"%s"}},"app":{{"version":"2.39.0","url":"%s","sha512":"app-sha512-2.39.0"}}}}`,
+		PIN_CLI_URL, strings.repeat("[", 100, f.a), PIN_APP_URL, allocator = f.a)
+	_, err = roll.parse_pins(transmute([]byte)quoted, f.a)
+	testing.expect_value(t, err, "")
+}
+
+@(test)
+only_a_changed_pin_older_than_the_manifest_waits :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	running := pin_running()
+	candidate := pin_parse(t, f, pin_json(f))
+	later_cli := roll.Manifest{version = "1.5.33", url = PIN_CLI_URL, sha512 = "other"}
+	later_app := roll.Manifest{version = "2.40.0", url = PIN_APP_URL, sha512 = "other"}
+	testing.expect(t, roll.pins_older_than_manifests(running, candidate, later_cli, later_app))
+	// The manifest's own version is not older: validate_pins checks it.
+	testing.expect(t, !roll.pins_older_than_manifests(running, candidate, pin_manifest(), pin_app_manifest()))
+	// A pin newer than the manifest is not an old honest push either.
+	behind_cli := roll.Manifest{version = "1.5.31", url = PIN_CLI_URL, sha512 = "other"}
+	behind_app := roll.Manifest{version = "2.38.0", url = PIN_APP_URL, sha512 = "other"}
+	testing.expect(t, !roll.pins_older_than_manifests(running, candidate, behind_cli, behind_app))
+	// A foreign URL is refused before the wait.
+	outside := candidate
+	outside.cli.url = "https://example.invalid/x.tar.gz"
+	testing.expect(t, !roll.pins_older_than_manifests(running, outside, later_cli, later_app))
+	// Nothing changed is no wait; nor is a pin that is not newer than running.
+	testing.expect(t, !roll.pins_older_than_manifests(running, running, later_cli, later_app))
+	// Only the changed component's manifest matters.
+	only_cli := candidate
+	only_cli.app = running.app
+	testing.expect(t, roll.pins_older_than_manifests(running, only_cli, later_cli, {}))
 }

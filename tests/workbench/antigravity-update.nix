@@ -11,7 +11,7 @@
 # workbench-rbw: the write token is muninn's, the read token huginn's, and
 # the commit is signed with the vault's SSH key through rbw's agent.
 #
-# What is checked: the timers' times (06:00 and 18:00, Persistent); running
+# What is checked: the timers' times (06:30 and 18:30, half an hour after Claude Code's, Persistent); running
 # pins that are current do nothing; an unreachable manifest exits 75 and
 # switches nothing; new pins are bumped into the fetched private flake's pin
 # file, checked by root against the manifests it fetched itself, built with
@@ -215,25 +215,46 @@ let
   bin = "${pkgs.coreutils}/bin";
   # The private flake: it holds the Antigravity pin file, and its hosts are
   # derivations whose switch-to-configuration writes down what they were
-  # asked to switch to.
+  # asked to switch to. Their closure carries store paths named like the
+  # Antigravity packages of the pin file, so root's closure check sees the
+  # version the build actually has.
   fakePrivate = pkgs.writeTextDir "flake.nix" ''
     {
       outputs = { self }:
         let
           pins = builtins.fromJSON (builtins.readFile ./antigravity-pins.json);
-          host = name: {
-            config.system.build.toplevel = builtins.derivation {
-              name = "fake-system-''${name}";
-              system = "x86_64-linux";
-              builder = "${sh}";
-              line = "''${name} ''${pins.cli.version} ''${pins.app.version} ''${pins.cli.sha512} ''${pins.app.sha512}";
-              args = [ "-c" '''
-                ${bin}/mkdir -p $out/bin
-                printf '#!${sh}\necho "%s $1 %s" >> /var/lib/fake-switch.log\n' "$line" "$out" > $out/bin/switch-to-configuration
-                ${bin}/chmod +x $out/bin/switch-to-configuration
-              ''' ];
-            };
+          cliVersion = if builtins.pathExists ./wrong-cli then "0.0.0" else pins.cli.version;
+          appVersion = if builtins.pathExists ./wrong-app then "0.0.0" else pins.app.version;
+          cli = builtins.derivation {
+            name = "antigravity-cli-''${cliVersion}";
+            system = "x86_64-linux";
+            builder = "${sh}";
+            args = [ "-c" "${bin}/mkdir -p $out" ];
           };
+          app = builtins.derivation {
+            name = "antigravity-app-''${appVersion}";
+            system = "x86_64-linux";
+            builder = "${sh}";
+            args = [ "-c" "${bin}/mkdir -p $out" ];
+          };
+          host = name:
+            let
+              refs = if name == "huginn" then "''${cli} ''${app}" else "''${cli}";
+            in {
+              config.system.build.toplevel = builtins.derivation {
+                name = "fake-system-''${name}";
+                system = "x86_64-linux";
+                builder = "${sh}";
+                line = "''${name} ''${pins.cli.version} ''${pins.app.version} ''${pins.cli.sha512} ''${pins.app.sha512}";
+                refs = refs;
+                args = [ "-c" '''
+                  ${bin}/mkdir -p $out/bin
+                  printf '%s\n' "$refs" > $out/packages
+                  printf '#!${sh}\necho "%s $1 %s" >> /var/lib/fake-switch.log\n' "$line" "$out" > $out/bin/switch-to-configuration
+                  ${bin}/chmod +x $out/bin/switch-to-configuration
+                ''' ];
+              };
+            };
         in {
           nixosConfigurations.muninn = host "muninn";
           nixosConfigurations.huginn = host "huginn";
@@ -257,12 +278,14 @@ let
         }
       ];
       ravnix.claudeUpdate = {
-        enable = lib.mkForce false;
+        enable = true;
         flake = "/var/lib/ravnix-test/deployed";
         inherit remote;
+        runningVersion = "2.1.0";
         overrideInputs = lib.mkForce { };
         notify = "${notifyStub}";
       };
+      ravnix.antigravity.pins = "/var/lib/ravnix-test/deployed/antigravity-pins.json";
       ravnix.antigravityUpdate = {
         enable = true;
         inherit cliManifest appManifest;
@@ -444,12 +467,16 @@ pkgs.testers.runNixOSTest {
         machine.succeed("printf %s " + shlex.quote(json.dumps(pins, indent=2) + "\n") + " > /var/lib/ravnix-test/deployed/" + PINS_FILE)
 
 
+    def canonical_pins(pins):
+        return json.dumps(pins, separators=(",", ":")) + "\n"
+
+
     def push_file_commit(pins, extra=None):
         # A commit pushed to the private flake's branch directly, as a
         # compromised agent or a stray edit could.
         forge.succeed(
             "cd /srv/work/private && git fetch -q origin && git reset -q --hard origin/main"
-            + " && printf %s " + shlex.quote(json.dumps(pins, indent=2) + "\n") + " > " + PINS_FILE
+            + " && printf %s " + shlex.quote(canonical_pins(pins)) + " > " + PINS_FILE
             + ((" && printf '\\n# changed beside the pin file\\n' >> flake.nix") if extra else "")
             + " && git add -A && git commit -qm 'pins' && git push -q origin HEAD:main"
         )
@@ -480,12 +507,16 @@ pkgs.testers.runNixOSTest {
     base = head()
     forge.succeed(": > /var/log/forge.log")
 
-    with subtest("both timers run at 06:00 and 18:00, and catch up after a pause"):
+    with subtest("both timers run staggered, and catch up after a pause"):
         for m in (muninn, huginn):
             out = m.succeed("systemctl show ravnix-antigravity-update.timer -p TimersCalendar -p Persistent")
-            assert "OnCalendar=*-*-* 06:00:00" in out and "OnCalendar=*-*-* 18:00:00" in out, out
+            assert "OnCalendar=*-*-* 06:30:00" in out and "OnCalendar=*-*-* 18:30:00" in out, out
             assert "Persistent=yes" in out, out
             m.succeed("systemctl is-active ravnix-antigravity-update.timer")
+            out = m.succeed("systemctl show ravnix-claude-update.timer -p TimersCalendar -p Persistent")
+            assert "OnCalendar=*-*-* 06:00:00" in out and "OnCalendar=*-*-* 18:00:00" in out, out
+            assert "Persistent=yes" in out, out
+            m.succeed("systemctl is-active ravnix-claude-update.timer")
 
     with subtest("running pins that are current do nothing"):
         muninn.succeed("systemctl start ravnix-antigravity-update.service")
@@ -613,5 +644,38 @@ pkgs.testers.runNixOSTest {
         lines = switches(huginn)
         assert lines[-1].split()[:6] == ["huginn", "1.5.35", "2.40.0", "cli-sha-1.5.35", "app-sha-2.40.0", "switch"], lines
         huginn.wait_until_fails("test -e /var/lib/ravnix-antigravity-update/pending")
+
+    with subtest("a build whose closure lacks the candidate version is refused and switches nothing"):
+        manifests("1.5.36", "cli-sha-1.5.36", "2.41.0", "app-sha-2.41.0")
+        muninn.succeed("touch /var/lib/ravnix-test/deployed/wrong-cli")
+        m = head()
+        n = len(switches(muninn))
+        pushes = forge_log().count("receive-pack")
+        muninn.succeed("systemctl reset-failed ravnix-antigravity-update.service")
+        muninn.fail("systemctl start ravnix-antigravity-update.service")
+        wait_note(muninn, "does not carry antigravity-cli-1.5.36")
+        assert head() == m, "the refused pin was pushed"
+        assert forge_log().count("receive-pack") == pushes, forge_log()
+        assert len(switches(muninn)) == n, switches(muninn)
+        muninn.succeed("rm -f /var/lib/ravnix-test/deployed/wrong-cli")
+
+    with subtest("both timers are on and a run that finds the shared lock held exits 75"):
+        huginn.succeed("systemd-run --unit=hold -- ${pkgs.util-linux}/bin/flock /run/ravnix-update.lock ${pkgs.coreutils}/bin/sleep 300")
+        huginn.wait_until_succeeds("systemctl is-active hold")
+        n = len(switches(huginn))
+        before = notes(huginn)
+        huginn.succeed("systemctl reset-failed ravnix-antigravity-update.service")
+        huginn.succeed("systemctl reset-failed ravnix-claude-update.service || true")
+        huginn.fail("systemctl start ravnix-antigravity-update.service")
+        assert huginn.succeed("systemctl show -p ExecMainStatus --value ravnix-antigravity-update.service").strip() == "75"
+        huginn.succeed("journalctl -u ravnix-antigravity-update.service | grep -q 'another update is running'")
+        huginn.succeed("test -e /var/lib/ravnix-antigravity-update/pending")
+        huginn.fail("systemctl start ravnix-claude-update.service")
+        assert huginn.succeed("systemctl show -p ExecMainStatus --value ravnix-claude-update.service").strip() == "75"
+        huginn.succeed("journalctl -u ravnix-claude-update.service | grep -q 'another update is running'")
+        huginn.succeed("test -e /var/lib/ravnix-claude-update/pending")
+        huginn.succeed("systemctl stop hold")
+        assert len(switches(huginn)) == n, switches(huginn)
+        assert notes(huginn) == before, notes(huginn)
   '';
 }

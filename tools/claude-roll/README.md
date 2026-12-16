@@ -25,7 +25,8 @@ to `claude-code`, whose flow is the one below.
 
 `claude-roll --help` has the options and the exit status: 0 done (sessions
 left on their version included), 1 herdr could not be read or a session did
-not come back, 64 bad usage, 75 another claude-roll runs.
+not come back, 64 bad usage, 75 another claude-roll or update runs, or an
+update could not reach what it needs and tries again at the next run.
 
 ## What it does with each pane
 
@@ -208,9 +209,9 @@ what the account wrote.
      candidate's sha256 and a message) and starts the user's finish unit.
      On the laptop the message of a switch names the revision it took.
    - On the laptop it leaves `STATE/pending` after a run that ended with 75
-     for want of the vault, the user's manager, the input's repository or
-     the manifest, or after a failed build or switch, and removes it after
-     any other run but a locked one.
+     for want of the vault, the user's manager, the input's repository, the
+     manifest or the shared lock (another update running), or after a failed
+     build or switch, and removes it after any other run.
      `ravnix-claude-update-retry.timer` starts the update every hour while
      the file is there.
 2. `claude-roll update-prepare` (the user): fetches `--branch` of
@@ -249,6 +250,17 @@ electron-updater `manifest/latest-x64-linux.yml` (its `version` and the
 cannot be reached or read ends the root run with 75, as an unreachable
 Claude Code manifest does.
 
+core:encoding/json parses without a depth limit of its own, so the pin file
+and the CLI manifest are scanned before parsing for bracket nesting outside
+strings and refused above 16 levels (`parse_lock` in `lockfile.odin` bounds
+the lock it reads the same way, at 64).
+
+Antigravity's timer defaults to 06:30 and 18:30, half an hour after Claude
+Code's. Root's update takes the one lock both products' update flows share
+(`/run/ravnix-update.lock`) without waiting: a run that finds it held exits
+75, and on the laptop the follow writes its pending marker so the hourly
+retry takes it again, as for any other 75.
+
 1. `claude-roll update --product antigravity` (root):
    - It reads the running pins from the deployed flake's pin file. In bump
      mode it fetches both manifests first and stops when the running pins
@@ -261,7 +273,9 @@ Claude Code manifest does.
      range of that pushed commit.
    - Root reads the candidate pin file as the user and takes it only when
      the candidate's change (`candidate.range`, compared with `git
-     diff-tree`) touches no file other than the pin file, the pin file
+     diff-tree`) touches no file other than the pin file, the candidate
+     bytes equal `format_pins` of the parsed pins (the canonical form
+     prepare writes, six fields and no other key or spelling), the pin file
      parses both pins, at least one component changed, and `validate_pins`
      accepts it: each component is either identical to the running one or
      newer, with a URL that is a plain path under
@@ -270,11 +284,18 @@ Claude Code manifest does.
      pin equals the `.deb` entry of the App manifest in version, URL and
      sha512. Anything else is refused, recorded in `result.json` and told.
      On the laptop the same checks run against the manifests root fetches
-     itself; a push is handled once.
+     itself, with one difference: when every changed pin is newer than the
+     running one and older than the manifest now names (Google released
+     again since the server's push), the run ends with 75 and tells nobody,
+     without marking the push followed, so the next run takes the newer pin
+     the server pushes then. A changed pin that is neither the manifest's
+     nor older is refused. A push is handled once.
    - It copies the deployed flake, writes only the candidate pin file into
-     the copy, builds the host's toplevel with it, sets the profile and
-     switches. A build or switch failure leaves the host on the old pins
-     and tells the user.
+     the copy, builds the host's toplevel with it, checks that its closure
+     carries `antigravity-cli-<cli version>` (and `antigravity-app-<app
+     version>` when the closure carries an App path), and only then sets the
+     profile and switches. A build, closure or switch failure leaves the
+     host on the old pins and tells the user.
 2. `claude-roll update-prepare --product antigravity` (the user): fetches
    the private flake over HTTPS (on the laptop only after `rbw unlocked`, a
    locked vault being a quiet 75). In bump mode it fetches the manifests and
@@ -330,12 +351,17 @@ itself meanwhile is left alone.
   refused), locks that are none, too large or nested 200 000 deep (root
   parses what the user wrote, so the nesting is bounded before the
   parser recurses), and the splice, escapes included.
-- `pin_test.odin`: Antigravity's pin file parser and `validate_pins`.
+- `pin_test.odin`: Antigravity's pin file parser (including the JSON
+  nesting bound) and `validate_pins`.
 - `antigravity_test.odin`: the CLI and App manifests, `format_pins`, root's
   bump and follow against the fake world (the valid bump, each lying pin:
   old or equal version, foreign URL, hash or URL the manifest does not
-  give, a change beside the pin file, malformed, empty, missing `app`; an
-  unreachable manifest; build failure; a refusal told once), prepare
+  give, a non-canonical pin candidate, a change beside the pin file,
+  malformed, empty, missing `app`; an unreachable manifest; build failure;
+  a build whose closure lacks the candidate version; a refusal told once;
+  the follow waiting quietly on a pin older than the manifest; the two
+  products sharing one lock and a locked follow writing the retry marker),
+  prepare
   (bump, follow, locked vault, unreadable pin or manifest) and finish
   (signed commit of the pin file alone, push failures, same result twice,
   candidate root did not build), and the command lines.
@@ -346,7 +372,8 @@ itself meanwhile is left alone.
   evaluation, build and download, a manifest mismatch and an unreachable
   manifest, a failed profile and switch, claude-code-nix not caught up, a
   lock that points elsewhere or is none or is huge, a failed prepare and a
-  missing candidate, two runs at once, following the pushed revision after
+  missing candidate, two runs at once (the shared lock path) and a locked
+  follow writing the retry marker, following the pushed revision after
   root's own fetch and ancestry check (each push once), a fork's revision
   refused and told once, a lock that names no revision, root's lock moving
   more, elsewhere or to another revision, a Nix that writes the override

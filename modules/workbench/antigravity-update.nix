@@ -9,9 +9,11 @@
 # host that updates Claude Code can also update Antigravity without naming
 # them twice.
 #
-# At each time in ravnix.antigravityUpdate.times (06:00 and 18:00 by default,
-# Persistent), root's ravnix-antigravity-update.service runs
-# `claude-roll update --product antigravity`:
+# At each time in ravnix.antigravityUpdate.times (06:30 and 18:30 by default,
+# half an hour after Claude Code's timer, Persistent), root's
+# ravnix-antigravity-update.service runs `claude-roll update --product
+# antigravity`. Root's updates share one lock (/run/ravnix-update.lock): a
+# run that finds it held exits 75 and is retried like any other 75.
 #
 #   server  asks Google's CLI manifest and App manifest (fetched by root
 #           itself) and stops when the running pins are current. Otherwise
@@ -54,25 +56,18 @@ let
   userState = "${home.xdg.stateHome}/ravnix/antigravity-update";
   rootState = "/var/lib/ravnix-antigravity-update";
   tokenUrls = map (t: t.url) config.ravnix.secrets.gitTokens;
-  # The pin file's path inside the private flake: ravnix.antigravity.pins is
-  # a path into the private flake's store copy, and the update needs the
-  # path relative to the flake root (--pins). Without the option the default
-  # name at the flake root is used.
+  # The pin file's path inside the private flake (--pins), relative to its
+  # root. ravnix.antigravity.pins must be set and lie inside
+  # ravnix.claudeUpdate.flake; the assertions below refuse anything else.
   pinFile =
     let
-      pins = config.ravnix.antigravity.pins or null;
-      root = if claude.flake == null then "" else toString claude.flake;
+      pins = config.ravnix.antigravity.pins;
+      root = toString claude.flake;
     in
-    if pins == null then
-      "antigravity-pins.json"
+    if pins == null || claude.flake == null then
+      ""
     else
-      let
-        s = toString pins;
-      in
-      if root != "" && lib.hasPrefix (root + "/") s then
-        lib.removePrefix (root + "/") s
-      else
-        baseNameOf s;
+      lib.removePrefix (root + "/") (toString pins);
   userPath = lib.makeBinPath [
     pkgs.git
     pkgs.openssh
@@ -118,8 +113,8 @@ in
     times = mkOption {
       type = types.listOf types.str;
       default = [
-        "06:00"
-        "18:00"
+        "06:30"
+        "18:30"
       ];
       description = ''
         When the timer runs (systemd calendar events). It is Persistent: a
@@ -155,6 +150,24 @@ in
       {
         assertion = claude.flake != null;
         message = "ravnix.antigravityUpdate needs ravnix.claudeUpdate.flake (the private flake's own source, which holds the Antigravity pin file).";
+      }
+      {
+        assertion = config.ravnix.antigravity.pins != null;
+        message = "ravnix.antigravityUpdate needs ravnix.antigravity.pins, the pin file inside the private flake that ravnix.claudeUpdate.flake names, so the update can take its path relative to the flake root.";
+      }
+      {
+        assertion =
+          if config.ravnix.antigravity.pins == null || claude.flake == null then
+            true
+          else
+            let
+              root = toString claude.flake;
+              pins = toString config.ravnix.antigravity.pins;
+              rel = lib.removePrefix (root + "/") pins;
+            in
+            lib.hasPrefix (root + "/") pins
+            && lib.all (p: p != "" && p != "." && p != "..") (lib.splitString "/" rel);
+        message = "ravnix.antigravity.pins must lie inside the private flake that ravnix.claudeUpdate.flake names, so the update can derive its path relative to the flake root.";
       }
       {
         assertion = claude.remote != null;

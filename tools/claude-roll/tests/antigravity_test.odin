@@ -19,6 +19,8 @@ AG_CLI_MANIFEST_URL :: "https://forge/antigravity/cli.json"
 AG_APP_MANIFEST_URL :: "https://forge/antigravity/app.yml"
 AG_PINS :: "antigravity-pins.json"
 AG_PARENT :: "5555555555555555555555555555555555555555"
+AG_CLI_STORE_PREFIX :: "/nix/store/0000000000000000000000000000000d-antigravity-cli-"
+AG_APP_STORE_PREFIX :: "/nix/store/0000000000000000000000000000000e-antigravity-app-"
 
 ag_pins_json :: proc(
 	f: ^Fixture,
@@ -30,8 +32,30 @@ ag_pins_json :: proc(
 	app_sha512 := "app-sha512-2.39.0",
 ) -> string {
 	return fmt.aprintf(
-		`{{"cli":{{"version":"%s","url":"%s","sha512":"%s"}},"app":{{"version":"%s","url":"%s","sha512":"%s"}}}}`,
+		`{{"cli":{{"version":"%s","url":"%s","sha512":"%s"}},"app":{{"version":"%s","url":"%s","sha512":"%s"}}}}` + "\n",
 		cli_version, cli_url, cli_sha512, app_version, app_url, app_sha512, allocator = f.a)
+}
+
+// ag_closure is what `nix path-info --recursive` prints for a built toplevel:
+// the toplevel and the store paths named like the Antigravity packages.
+ag_closure :: proc(
+	f: ^Fixture,
+	cli_version := "1.5.32",
+	app_version := "2.39.0",
+	with_app := true,
+) -> string {
+	b := strings.builder_make(f.a)
+	strings.write_string(&b, TOPLEVEL)
+	strings.write_byte(&b, '\n')
+	strings.write_string(&b, AG_CLI_STORE_PREFIX)
+	strings.write_string(&b, cli_version)
+	strings.write_byte(&b, '\n')
+	if with_app {
+		strings.write_string(&b, AG_APP_STORE_PREFIX)
+		strings.write_string(&b, app_version)
+		strings.write_byte(&b, '\n')
+	}
+	return strings.to_string(b)
 }
 
 ag_running_json :: proc(f: ^Fixture) -> string {
@@ -94,6 +118,7 @@ ag_fake :: proc(f: ^Fixture) -> ^Fake_Update {
 	fu.candidate = ag_pins_json(f)
 	fu.candidate_range = BASE + "\n" + TREE + "\n"
 	fu.changed_files = AG_PINS + "\n"
+	fu.closure = ag_closure(f)
 	return fu
 }
 
@@ -106,6 +131,7 @@ ag_root_config :: proc(f: ^Fixture, fu: ^Fake_Update, mode: roll.Update_Mode, lo
 	c.user = "alice"
 	c.group = "users"
 	c.state_dir = pj(f.a, f.dir, "root")
+	c.lock = pj(f.a, f.dir, "update.lock")
 	c.candidate = "/home/alice/.local/state/ravnix/antigravity-update/candidate.pins"
 	c.pins = AG_PINS
 	c.cli_manifest = AG_CLI_MANIFEST_URL
@@ -204,6 +230,11 @@ parses_the_cli_manifest :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.url, AG_CLI_URL)
 	testing.expect_value(t, m.sha512, "cli-sha512-1.5.32")
 
+	// The JSON parser has no depth limit: sixteen arrays under the root
+	// exceed the nesting root allows.
+	deep := fmt.aprintf(
+		`{{"version":"1.5.32","url":"%s","sha512":"x","x":%s%s}}`,
+		AG_CLI_URL, strings.repeat("[", 16, f.a), strings.repeat("]", 16, f.a), allocator = f.a)
 	bad := []string{
 		"",
 		"   ",
@@ -220,11 +251,22 @@ parses_the_cli_manifest :: proc(t: ^testing.T) {
 		`{"version":"1.5.32","url":"` + AG_CLI_URL + `","sha512":""}`,
 		`{"version":1532,"url":"` + AG_CLI_URL + `","sha512":"x"}`,
 		`{"version":"1.5.32","url":"` + AG_CLI_URL + `","sha512":"x"} {}`,
+		deep,
 	}
 	for text in bad {
 		_, e := roll.parse_cli_manifest(transmute([]byte)text, f.a)
 		testing.expectf(t, e != "", "%q was taken", text)
 	}
+	// Fifteen arrays reach depth 16, which is allowed; brackets inside
+	// strings do not count.
+	ok15 := fmt.aprintf(
+		`{{"version":"1.5.32","url":"%s","sha512":"x","x":%s%s}}`,
+		AG_CLI_URL, strings.repeat("[", 15, f.a), strings.repeat("]", 15, f.a), allocator = f.a)
+	_, e := roll.parse_cli_manifest(transmute([]byte)ok15, f.a)
+	testing.expect_value(t, e, "")
+	deep_string := ag_cli_manifest(f, sha512 = strings.repeat("[", 40, f.a))
+	_, e = roll.parse_cli_manifest(transmute([]byte)deep_string, f.a)
+	testing.expect_value(t, e, "")
 }
 
 @(test)
@@ -314,6 +356,7 @@ root_bumps_builds_and_switches_with_only_the_pin_file_replaced :: proc(t: ^testi
 		"setpriv --reuid=alice --regid=users --clear-groups -- git --git-dir=/home/alice/.local/state/ravnix/antigravity-update/flake.git",
 		"cp ",
 		"nix --extra-experimental-features nix-command flakes build --no-link --print-out-paths --no-write-lock-file ",
+		"nix --extra-experimental-features nix-command flakes path-info --recursive " + TOPLEVEL,
 		"nix-env --profile /nix/var/nix/profiles/system --set " + TOPLEVEL,
 		TOPLEVEL + "/bin/switch-to-configuration switch",
 		"systemctl --machine=alice@.host --user start --no-block -- ravnix-antigravity-update-finish.service",
@@ -331,6 +374,8 @@ root_bumps_builds_and_switches_with_only_the_pin_file_replaced :: proc(t: ^testi
 	testing.expect(t, strings.contains(fu.calls[5], "diff-tree -r --name-only --no-commit-id " + BASE + " " + TREE), fu.calls[5])
 	// Built from the deployed flake with only the pin file replaced.
 	testing.expect(t, strings.contains(fu.calls[7], cat(f, "path:", pj(f.a, f.dir, "root", "work"), "#nixosConfigurations.muninn.config.system.build.toplevel")), fu.calls[7])
+	// The closure was checked before the switch.
+	testing.expect(t, strings.contains(fu.calls[8], "path-info --recursive " + TOPLEVEL), fu.calls[8])
 	testing.expect(t, !called(fu, "nix --extra-experimental-features nix-command flakes eval"), "antigravity builds without an eval")
 	testing.expect_value(t, ag_read(f, f.dir, "root", "work", AG_PINS), fu.candidate)
 
@@ -387,6 +432,8 @@ root_refuses_a_pin_that_lies :: proc(t: ^testing.T) {
 		{"empty pin file", "", "", "", "", "", "", "empty"},
 		{"malformed JSON", "", `{"cli":`, "", "", "", "", "JSON"},
 		{"missing app key", "", `{"cli":{"version":"1.5.32","url":"` + AG_CLI_URL + `","sha512":"cli-sha512-1.5.32"}}`, "", "", "", "", "app"},
+		{"extra key in the candidate", "", `{"cli":{"version":"1.5.32","url":"` + AG_CLI_URL + `","sha512":"cli-sha512-1.5.32"},"app":{"version":"2.39.0","url":"` + AG_APP_URL + `","sha512":"app-sha512-2.39.0"},"extra":1}` + "\n", "", "", "", "", "canonical"},
+		{"candidate not in canonical form", "", "{\n  \"cli\": {\n    \"version\": \"1.5.32\",\n    \"url\": \"" + AG_CLI_URL + "\",\n    \"sha512\": \"cli-sha512-1.5.32\"\n  },\n  \"app\": {\n    \"version\": \"2.39.0\",\n    \"url\": \"" + AG_APP_URL + "\",\n    \"sha512\": \"app-sha512-2.39.0\"\n  }\n}\n", "", "", "", "", "canonical"},
 		{"a second file changed", "", "", "", "", AG_PINS + "\nflake.nix\n", "", "flake.nix"},
 		{"another file instead of the pin file", "", "", "", "", "flake.nix\n", "", "flake.nix"},
 		{"a range that is no range", "", "", "", "", "", "nope\n", "changed"},
@@ -558,6 +605,7 @@ root_follow_fetches_only_the_manifest_of_a_changed_component :: proc(t: ^testing
 	)
 	// The CLI manifest is garbage: it must not even be fetched.
 	fu.cli_manifest_body = "not json"
+	fu.closure = ag_closure(f, cli_version = "1.5.31", app_version = "2.39.0")
 	log := strings.builder_make(f.a)
 	outcome, status := update_retried(ag_root_config(f, fu, .Follow, &log))
 	testing.expect_value(t, outcome, roll.Update_Outcome.Switched)
@@ -603,6 +651,116 @@ root_build_failure_switches_nothing :: proc(t: ^testing.T) {
 	r, perr := roll.parse_result(read_result(f), f.a)
 	testing.expect_value(t, perr, "")
 	testing.expect_value(t, r.status, "build-failed")
+}
+
+@(test)
+root_refuses_a_build_whose_closure_lacks_the_candidate_version :: proc(t: ^testing.T) {
+	// The build's closure must carry the CLI version, and the App version
+	// when the host installs the App (the closure has an App path). Nothing
+	// is switched, and the user is told.
+	Case :: struct {
+		name:    string,
+		closure: string,
+		want:    string,
+	}
+	cases := []Case{
+		{
+			"CLI missing",
+			TOPLEVEL + "\n" + AG_CLI_STORE_PREFIX + "1.5.31\n" + AG_APP_STORE_PREFIX + "2.39.0\n",
+			"antigravity-cli-1.5.32",
+		},
+		{
+			"App missing where the host installs it",
+			TOPLEVEL + "\n" + AG_CLI_STORE_PREFIX + "1.5.32\n" + AG_APP_STORE_PREFIX + "2.38.0\n",
+			"antigravity-app-2.39.0",
+		},
+	}
+	for c in cases {
+		f := fixture(t)
+		fu := ag_fake(f)
+		fu.closure = c.closure
+		log := strings.builder_make(f.a)
+		outcome, status := update_retried(ag_root_config(f, fu, .Bump, &log))
+		text := strings.to_string(log)
+		testing.expectf(t, outcome == roll.Update_Outcome.Verify_Failed, "%s: %v", c.name, outcome)
+		testing.expectf(t, status == 1, "%s: status %d", c.name, status)
+		testing.expectf(t, strings.contains(text, c.want), "%s: log %q lacks %q", c.name, text, c.want)
+		testing.expectf(t, called(fu, "nix --extra-experimental-features nix-command flakes path-info --recursive " + TOPLEVEL), "%s: no closure check", c.name)
+		testing.expectf(t, !called(fu, "nix-env"), "%s: set the profile", c.name)
+		testing.expectf(t, !called(fu, TOPLEVEL), "%s: switched", c.name)
+		r, perr := roll.parse_result(read_result(f), f.a)
+		testing.expectf(t, perr == "", "%s: result: %s", c.name, perr)
+		testing.expect_value(t, r.status, "verify-failed")
+		testing.expectf(t, called(fu, "systemctl --machine=alice@.host --user start --no-block -- ravnix-antigravity-update-finish.service"), "%s: finish not started", c.name)
+		fixture_destroy(f)
+	}
+	// A host without the App (no antigravity-app path in the closure) is not
+	// asked for the App version.
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := ag_fake(f)
+	fu.closure = ag_closure(f, with_app = false)
+	log := strings.builder_make(f.a)
+	outcome, status := update_retried(ag_root_config(f, fu, .Bump, &log))
+	testing.expect_value(t, outcome, roll.Update_Outcome.Switched)
+	testing.expect_value(t, status, 0)
+}
+
+@(test)
+root_follow_waits_quietly_when_the_pin_is_older_than_the_manifest :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := ag_fake(f)
+	// Google's manifests have moved past the pin the server pushed.
+	fu.cli_manifest_body = ag_cli_manifest(
+		f,
+		version = "1.5.33",
+		url = AG_PREFIX + "antigravity-cli/1.5.33/linux_amd64.tar.gz",
+		sha512 = "cli-sha512-1.5.33",
+	)
+	fu.app_manifest_body = ag_app_manifest(
+		f,
+		version = "2.40.0",
+		deb_url = AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb",
+		deb_sha512 = "app-sha512-2.40.0",
+	)
+	log := strings.builder_make(f.a)
+	cfg := ag_root_config(f, fu, .Follow, &log)
+	outcome, status := update_retried(cfg)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Waiting)
+	testing.expect_value(t, status, roll.EXIT_LOCKED)
+	testing.expect_value(t, len(fu.notified), 0)
+	testing.expect(t, !os.exists(pj(f.a, f.dir, "root", "result.json")))
+	testing.expect(t, !os.exists(pj(f.a, f.dir, "root", "followed")))
+	testing.expect(t, os.exists(pj(f.a, f.dir, "root", "pending")))
+	testing.expect(t, !called(fu, "cp "))
+	testing.expect(t, !called(fu, "nix "))
+	testing.expect(t, !called(fu, "systemctl --machine=alice@.host --user start --no-block -- ravnix-antigravity-update-finish.service"))
+
+	// The server's next push names the newer version: the next run takes it.
+	new_cli_url := AG_PREFIX + "antigravity-cli/1.5.33/linux_amd64.tar.gz"
+	new_app_url := AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb"
+	fu.candidate = ag_pins_json(
+		f,
+		cli_version = "1.5.33",
+		cli_url = new_cli_url,
+		cli_sha512 = "cli-sha512-1.5.33",
+		app_version = "2.40.0",
+		app_url = new_app_url,
+		app_sha512 = "app-sha512-2.40.0",
+	)
+	fu.closure = ag_closure(f, cli_version = "1.5.33", app_version = "2.40.0")
+	outcome, status = update_retried(cfg)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Switched)
+	testing.expect_value(t, status, 0)
+	testing.expect(t, !os.exists(pj(f.a, f.dir, "root", "pending")))
+	testing.expect(t, os.exists(pj(f.a, f.dir, "root", "followed")))
+	r, perr := roll.parse_result(read_result(f), f.a)
+	testing.expect_value(t, perr, "")
+	testing.expect_value(t, r.status, "switched")
+	testing.expect_value(t, r.to, "1.5.33")
+	testing.expect_value(t, r.to_app, "2.40.0")
+	testing.expect(t, strings.contains(r.message, "1.5.33/2.40.0"), r.message)
 }
 
 @(test)
@@ -869,6 +1027,44 @@ finish_tells_a_refused_push :: proc(t: ^testing.T) {
 // ---- The command line ----
 
 @(test)
+the_two_products_share_one_update_lock :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := ag_fake(f)
+	log := strings.builder_make(f.a)
+	ccfg := root_config(f, fake_update(f), .Bump, &log)
+	acfg := ag_root_config(f, fu, .Bump, &log)
+	testing.expect_value(t, acfg.lock, ccfg.lock)
+	testing.expect_value(t, roll.default_update_config().lock, roll.SHARED_UPDATE_LOCK)
+	_ = os.make_directory_all(acfg.state_dir)
+	held, ok := roll.take_lock(acfg.lock)
+	testing.expect(t, ok)
+	outcome, status := roll.update(acfg)
+	os.close(held)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Locked)
+	testing.expect_value(t, status, roll.EXIT_LOCKED)
+	testing.expect_value(t, len(fu.calls), 0)
+}
+
+@(test)
+a_follow_that_finds_the_lock_held_writes_the_retry_marker :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	fu := fake_update(f)
+	log := strings.builder_make(f.a)
+	cfg := root_config(f, fu, .Follow, &log)
+	held, ok := roll.take_lock(cfg.lock)
+	testing.expect(t, ok)
+	outcome, status := roll.update(cfg)
+	os.close(held)
+	testing.expect_value(t, outcome, roll.Update_Outcome.Locked)
+	testing.expect_value(t, status, roll.EXIT_LOCKED)
+	testing.expect(t, os.exists(pj(f.a, f.dir, "root", "pending")))
+	testing.expect(t, !os.exists(pj(f.a, f.dir, "root", "result.json")))
+	testing.expect_value(t, len(fu.calls), 0)
+}
+
+@(test)
 parses_antigravity_command_lines :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
@@ -881,6 +1077,7 @@ parses_antigravity_command_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.update.cli_manifest, roll.DEFAULT_CLI_MANIFEST)
 	testing.expect_value(t, a.update.app_manifest, roll.DEFAULT_APP_MANIFEST)
 	testing.expect_value(t, a.update.state_dir, roll.ANTIGRAVITY_ROOT_STATE)
+	testing.expect_value(t, a.update.lock, roll.SHARED_UPDATE_LOCK)
 	testing.expect_value(t, a.update.prepare_unit, roll.ANTIGRAVITY_PREPARE_UNIT)
 	testing.expect_value(t, a.update.finish_unit, roll.ANTIGRAVITY_FINISH_UNIT)
 	testing.expect_value(t, a.update.host, "h")
@@ -898,6 +1095,7 @@ parses_antigravity_command_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, a.update.product, roll.Product.Claude_Code)
 	testing.expect_value(t, a.update.state_dir, roll.DEFAULT_ROOT_STATE)
+	testing.expect_value(t, a.update.lock, roll.SHARED_UPDATE_LOCK)
 	testing.expect_value(t, a.update.prepare_unit, roll.PREPARE_UNIT)
 
 	a, err = roll.parse_args({"update-prepare", "--product", "antigravity", "--mode", "follow", "--remote", REMOTE, "--host", "h"}, env, f.a)

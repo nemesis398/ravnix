@@ -22,6 +22,10 @@ ACCEPTED_URL_PREFIX :: "https://storage.googleapis.com/antigravity-public/"
 
 // A pin file larger than this is no pin file anyone wrote.
 MAX_PINS :: 1 << 20
+// The deepest brackets root lets a pin file or a CLI manifest nest: both
+// are three levels deep. core:encoding/json recurses once per level and
+// does not bound it itself, so the nesting is scanned before parsing.
+MAX_JSON_NESTING :: 16
 
 // The CLI's pin, as its release manifest gives it.
 CLI_Pin :: struct {
@@ -61,6 +65,9 @@ parse_pins :: proc(data: []byte, allocator: runtime.Allocator = context.allocato
 	}
 	if len(data) > MAX_PINS {
 		return p, "the pin file is larger than 1 MiB"
+	}
+	if !nesting_within(data, MAX_JSON_NESTING) {
+		return p, "the pin file nests deeper than 16 levels"
 	}
 	v, e := json.parse(data, .JSON, false, allocator)
 	if e != .None {
@@ -182,9 +189,48 @@ validate_pins :: proc(
 	return true, ""
 }
 
-// valid_pin_url is the URL prefix check, with the rest of the URL kept a
-// plain path: `..` segments and encoded or query forms could leave the
-// prefix once a client resolves them.
+// pins_older_than_manifests says whether every changed pin is a newer,
+// validly addressed pin that is older than the manifest root fetched now
+// names: what an honest server push from an earlier manifest looks like
+// once Google has released again. The next push takes the newer pin, so the
+// follow waits for it quietly instead of refusing this one for good.
+pins_older_than_manifests :: proc(
+	running, candidate: Pins,
+	cli_manifest, app_manifest: Manifest,
+) -> bool {
+	cli_changed := candidate.cli.version != running.cli.version ||
+		candidate.cli.url != running.cli.url ||
+		candidate.cli.sha512 != running.cli.sha512
+	app_changed := candidate.app.version != running.app.version ||
+		candidate.app.url != running.app.url ||
+		candidate.app.sha512 != running.app.sha512
+	if !cli_changed && !app_changed {
+		return false
+	}
+	if cli_changed {
+		if !valid_version(candidate.cli.version) || compare_versions(candidate.cli.version, running.cli.version) <= 0 {
+			return false
+		}
+		if !valid_pin_url(candidate.cli.url) {
+			return false
+		}
+		if compare_versions(candidate.cli.version, cli_manifest.version) >= 0 {
+			return false
+		}
+	}
+	if app_changed {
+		if !valid_version(candidate.app.version) || compare_versions(candidate.app.version, running.app.version) <= 0 {
+			return false
+		}
+		if !valid_pin_url(candidate.app.url) {
+			return false
+		}
+		if compare_versions(candidate.app.version, app_manifest.version) >= 0 {
+			return false
+		}
+	}
+	return true
+}
 @(private = "file")
 valid_pin_url :: proc(url: string) -> bool {
 	if !strings.has_prefix(url, ACCEPTED_URL_PREFIX) {

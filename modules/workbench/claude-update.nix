@@ -387,8 +387,9 @@ in
 
     # The laptop's follow, again, while it waits: claude-roll writes the
     # marker when a run ends with 75 (the vault locked, no user manager,
-    # upstream or the manifest out of reach) or with a failed build or
-    # switch, and removes it when a run gets through.
+    # upstream or the manifest out of reach, or the shared update lock held)
+    # or with a failed build or switch, and removes it when a run gets
+    # through.
     systemd.services.ravnix-claude-update-retry = lib.mkIf (!server) {
       description = "Claude Code update: try the follow again while it waits";
       unitConfig.ConditionPathExists = "${rootState}/pending";

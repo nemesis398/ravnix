@@ -57,7 +57,7 @@ README.md has their options and what each does.
 
 Exit status: 0 done (sessions left on their version included); 1 herdr could
 not be read, or a session did not come back, or an update step failed; 64
-bad usage; 75 another claude-roll is running, or an update could not reach
+bad usage; 75 another claude-roll or update is running, or an update could not reach
 what it needs and tries again at the next run.`
 
 Command :: enum {

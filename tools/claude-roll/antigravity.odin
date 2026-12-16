@@ -39,6 +39,9 @@ parse_cli_manifest :: proc(data: []byte, allocator: runtime.Allocator = context.
 	if len(data) > MAX_MANIFEST {
 		return m, "the CLI manifest is larger than 1 MiB"
 	}
+	if !nesting_within(data, MAX_JSON_NESTING) {
+		return m, "the CLI manifest nests deeper than 16 levels"
+	}
 	v, e := json.parse(data, .JSON, false, allocator)
 	if e != .None {
 		return m, fmt.aprintf("the CLI manifest is not JSON (%v)", e, allocator = allocator)
@@ -224,6 +227,45 @@ pins_equal :: proc(a, b: Pins) -> bool {
 	return a.cli == b.cli && a.app == b.app
 }
 
+// store_name is a store path's name: what follows the 32-character hash
+// and its dash, so `/nix/store/<hash>-antigravity-cli-1.5.32` gives
+// `antigravity-cli-1.5.32`.
+@(private = "file")
+store_name :: proc(path: string) -> string {
+	name := path
+	if i := strings.last_index_byte(name, '/'); i >= 0 {
+		name = name[i + 1:]
+	}
+	if len(name) > 33 && name[32] == '-' {
+		return name[33:]
+	}
+	return name
+}
+
+@(private = "file")
+closure_has_store_name :: proc(closure, want: string) -> bool {
+	rest := closure
+	for raw in strings.split_iterator(&rest, "\n") {
+		line := strings.trim_space(raw)
+		if line != "" && store_name(line) == want {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+closure_has_store_prefix :: proc(closure, prefix: string) -> bool {
+	rest := closure
+	for raw in strings.split_iterator(&rest, "\n") {
+		line := strings.trim_space(raw)
+		if line != "" && strings.has_prefix(store_name(line), prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 valid_pin_path :: proc(s: string) -> bool {
 	if s == "" || len(s) > 200 || s[0] == '/' || s[0] == '-' {
 		return false
@@ -379,7 +421,7 @@ run_antigravity_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outco
 		ulog(u, "cannot make the state directory %s", cfg.state_dir)
 		return .Failed, EXIT_FAILED
 	}
-	lock_path := fmt.tprintf("%s/%s", cfg.state_dir, UPDATE_LOCK)
+	lock_path := cfg.lock
 	lock, held := take_lock(lock_path)
 	defer if lock != nil {
 		os.close(lock)
@@ -462,6 +504,12 @@ run_antigravity_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outco
 		r.message = fmt.tprintf("The update on %s refused the pin candidate, which it cannot read: %s. %s stays on Antigravity %s/%s.", cfg.host, cerr, cfg.host, running.cli.version, running.app.version)
 		return finish_with(u, cfg, r, .Refused)
 	}
+	// Only the six pin fields in the form prepare writes may reach the
+	// build: a key beside them, or any other spelling, is refused here.
+	if string(candidate_bytes) != format_pins(candidate, context.allocator) {
+		r.message = fmt.tprintf("The update on %s refused the pin candidate: it is not in the canonical pin form prepare writes, so a field beside the pins could reach the build. %s stays on Antigravity %s/%s.", cfg.host, cfg.host, running.cli.version, running.app.version)
+		return finish_with(u, cfg, r, .Refused)
+	}
 	if pins_equal(candidate, running) {
 		if cfg.mode == .Follow {
 			ulog(u, "the private flake's pin file has not moved; nothing to follow")
@@ -521,6 +569,10 @@ run_antigravity_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outco
 	}
 	valid, reason := validate_pins(running, candidate, cli_m, app_m)
 	if !valid {
+		if cfg.mode == .Follow && pins_older_than_manifests(running, candidate, cli_m, app_m) {
+			ulog(u, "the Antigravity pins the server pushed, %s/%s, are older than Google's manifests now; nothing was done, and the next run takes the pin the server pushes then", candidate.cli.version, candidate.app.version)
+			return .Waiting, EXIT_LOCKED
+		}
 		r.message = fmt.tprintf("The update on %s refused the pin candidate: %s. %s stays on Antigravity %s/%s.", cfg.host, reason, cfg.host, running.cli.version, running.app.version)
 		return finish_with(u, cfg, r, .Refused)
 	}
@@ -563,6 +615,33 @@ run_antigravity_update :: proc(u: ^Updater, cfg: Update_Config) -> (Update_Outco
 		r.status = "build-failed"
 		r.message = fmt.tprintf("Antigravity %s/%s did not build on %s, which stays on %s/%s; nothing was switched or pushed. %s", candidate.cli.version, candidate.app.version, cfg.host, running.cli.version, running.app.version, nix_error(res))
 		return finish_with(u, cfg, r, .Build_Failed)
+	}
+	// The toplevel must carry the candidate packages, and the App when the
+	// host installs it, before the profile moves.
+	clear(&argv)
+	append(&argv, ..nix[:])
+	append(&argv, "path-info", "--recursive", toplevel)
+	res = urun(u, {argv = argv[:], timeout = EVAL_TIMEOUT})
+	if !succeeded_update(res) {
+		r.status = "verify-failed"
+		r.message = fmt.tprintf("The closure of the toplevel %s built for Antigravity %s/%s on %s could not be read (%s), so %s stays on Antigravity %s/%s; nothing was switched or pushed.", toplevel, candidate.cli.version, candidate.app.version, cfg.host, tail(describe(res)), cfg.host, running.cli.version, running.app.version)
+		return finish_with(u, cfg, r, .Verify_Failed)
+	}
+	closure := string(res.stdout)
+	missing := ""
+	want_cli := fmt.tprintf("antigravity-cli-%s", candidate.cli.version)
+	if !closure_has_store_name(closure, want_cli) {
+		missing = want_cli
+	} else if closure_has_store_prefix(closure, "antigravity-app-") {
+		want_app := fmt.tprintf("antigravity-app-%s", candidate.app.version)
+		if !closure_has_store_name(closure, want_app) {
+			missing = want_app
+		}
+	}
+	if missing != "" {
+		r.status = "verify-failed"
+		r.message = fmt.tprintf("The toplevel %s that built on %s for Antigravity %s/%s does not carry %s, so %s stays on Antigravity %s/%s; nothing was switched or pushed.", toplevel, cfg.host, candidate.cli.version, candidate.app.version, missing, cfg.host, running.cli.version, running.app.version)
+		return finish_with(u, cfg, r, .Verify_Failed)
 	}
 	res = urun(u, {argv = {"nix-env", "--profile", cfg.profile, "--set", toplevel}, timeout = SWITCH_TIMEOUT})
 	if !succeeded_update(res) {

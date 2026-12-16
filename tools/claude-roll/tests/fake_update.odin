@@ -48,6 +48,9 @@ Fake_Update :: struct {
 	verify_exit:       int,
 	nix_env_fails:     bool,
 	switch_fails:      bool,
+	// nix path-info --recursive: the built toplevel's closure, one path
+	// per line; empty fails the query.
+	closure:           string,
 	// the user's side
 	vault_locked:      bool,
 	fetch_fails:       bool,
@@ -342,6 +345,11 @@ fake_nix :: proc(fu: ^Fake_Update, cmd: roll.Cmd) -> roll.Run_Result {
 			return fail_res(fu, 1, "cannot write")
 		}
 		return ok_res(fu, "")
+	case "path-info":
+		if fu.closure == "" {
+			return fail_res(fu, 1, fmt.aprintf("error: path '%s' is not valid", target, allocator = fu.a))
+		}
+		return ok_res(fu, fu.closure)
 	}
 	return fail_res(fu, 1, "unknown nix call")
 }
@@ -495,6 +503,7 @@ root_config :: proc(f: ^Fixture, fu: ^Fake_Update, mode: roll.Update_Mode, log: 
 	c.package_attr = "home-manager.users.alice.programs.claude-code.package"
 	c.running = "2.1.0"
 	c.state_dir = pj(f.a, f.dir, "root")
+	c.lock = pj(f.a, f.dir, "update.lock")
 	c.candidate = "/home/alice/.local/state/ravnix/claude-update/candidate.lock"
 	overrides := make([]roll.Override, 2, f.a)
 	overrides[0] = {"ravnix", "/nix/store/0000000000000000000000000000000c-source"}

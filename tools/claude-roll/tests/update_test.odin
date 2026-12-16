@@ -312,7 +312,7 @@ a_second_update_at_once_does_nothing :: proc(t: ^testing.T) {
 	log := strings.builder_make(f.a)
 	cfg := root_config(f, fu, .Bump, &log)
 	_ = os.make_directory_all(cfg.state_dir)
-	held, ok := roll.take_lock(pj(f.a, cfg.state_dir, roll.UPDATE_LOCK))
+	held, ok := roll.take_lock(cfg.lock)
 	testing.expect(t, ok)
 	outcome, status := roll.update(cfg)
 	os.close(held)
