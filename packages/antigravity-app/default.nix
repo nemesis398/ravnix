@@ -100,11 +100,16 @@ let
     exit 0
   '';
 
-  # Rewrites resources/app.asar in place: extracts it, adds ravnix-theme.js
-  # and the stylesheet to dist/, requires ravnix-theme.js on line 2 of
-  # dist/main.js (only when line 1 is the anchor "use strict";, else it fails
-  # naming the anchor), and repacks with the same unpacked files so
-  # app.asar.unpacked keeps working. APP_ASAR and CSS are the arguments.
+  # Rewrites resources/app.asar in place: extracts it, checks package.json
+  # (main must be dist/main.js and type must not be module, or the require on
+  # line 2 of an ES module would throw before the App starts), adds
+  # ravnix-theme.js and the stylesheet to dist/, requires ravnix-theme.js on
+  # line 2 of dist/main.js (only when line 1 is the anchor "use strict";,
+  # else it fails naming the anchor), packs into a temporary asar, checks its
+  # unpacked set equals the original's, and replaces only app.asar. The
+  # original app.asar.unpacked tree stays untouched (the patch only adds
+  # packed files), so its file modes survive. APP_ASAR and CSS are the
+  # arguments.
   patchAsar = writeShellScript "antigravity-app-patch-asar" ''
     set -eu
     export PATH="${lib.makeBinPath [
@@ -112,6 +117,7 @@ let
       coreutils
       gawk
       gnused
+      jq
     ]}''${PATH:+:$PATH}"
     if [ "$#" -ne 2 ]; then
       printf 'usage: %s APP_ASAR CSS\n' "$0" >&2
@@ -123,9 +129,32 @@ let
 
     unpacked="$(asar list -i "$asar_file" | sed -n 's/^unpack *: //p')"
 
+    new_asar="$asar_file.new"
     work="$(mktemp -d "$PWD/ravnix-theme.XXXXXX")"
-    trap 'rm -r -- "$work" 2>/dev/null || true' EXIT
+    trap 'rm -r -- "$work" "$new_asar" "$new_asar.unpacked" 2>/dev/null || true' EXIT
     asar extract "$asar_file" "$work"
+
+    pkg="$work/package.json"
+    if [ ! -f "$pkg" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json is missing from the asar' >&2
+      exit 1
+    fi
+    if ! main_field="$(jq -r '.main' "$pkg" 2>/dev/null)"; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json is not valid JSON' >&2
+      exit 1
+    fi
+    if [ "$main_field" != "dist/main.js" ]; then
+      printf 'antigravity-app: cannot theme the App: package.json main is %s, not dist/main.js\n' "$main_field" >&2
+      exit 1
+    fi
+    if ! type_field="$(jq -r '.type' "$pkg" 2>/dev/null)"; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json is not valid JSON' >&2
+      exit 1
+    fi
+    if [ "$type_field" = "module" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: package.json type is module; require() on line 2 of dist/main.js would fail' >&2
+      exit 1
+    fi
 
     mkdir -p "$work/dist"
     cp "$js" "$work/dist/ravnix-theme.js"
@@ -154,15 +183,19 @@ let
       esac
     fi
 
-    if [ -e "$asar_file.unpacked" ]; then
-      rm -r -- "$asar_file.unpacked"
+    if [ -n "$pattern" ]; then
+      asar pack "$work" "$new_asar" --unpack "$pattern"
+    else
+      asar pack "$work" "$new_asar"
     fi
 
-    if [ -n "$pattern" ]; then
-      asar pack "$work" "$asar_file" --unpack "$pattern"
-    else
-      asar pack "$work" "$asar_file"
+    new_unpacked="$(asar list -i "$new_asar" | sed -n 's/^unpack *: //p')"
+    if [ "$(printf '%s\n' "$unpacked" | sed '/^$/d' | sort)" != "$(printf '%s\n' "$new_unpacked" | sed '/^$/d' | sort)" ]; then
+      printf '%s\n' 'antigravity-app: cannot theme the App: the repacked asar unpacked set differs from the original' >&2
+      exit 1
     fi
+
+    mv -f -- "$new_asar" "$asar_file"
   '';
 
   runtimeLibs = [

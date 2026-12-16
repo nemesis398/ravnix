@@ -4,7 +4,7 @@
 # Teal and Sky accents, the stylesheet uses only palette colors, the accent
 # slots are the only ones that move, and the accent of each config is
 # --primary. Every radius variable is 0, the universal rule squares the rest,
-# shadows and backdrop blur are off, and nothing transitions or animates.
+# shadows and backdrop blur are off, and transitions and animations are switched off.
 #
 # The two fixtures hold every color and radius variable the App's own
 # stylesheets define (names only). Every color name must be either set by the
@@ -106,6 +106,7 @@ let
     "--session-speaker-accent"
     "--focus-ring-color"
     "--nux-focus-ring"
+    "--sdk-search-focus-border"
     "--sdk-scrollbar-indicator-color"
     "--sdk-scrollbar-indicator-hover-color"
   ];
@@ -206,9 +207,11 @@ let
     "--sdk-action-button-hover-bg" = roles.wash;
     "--sdk-action-button-active-bg" = roles.selected;
 
-    # Text on the accent, muted text and state hues.
+    # Text on the accent, muted text and state hues. The active action button
+    # has a selected (Surface1) background, so its text is Text, not Crust
+    # (Crust is for text on an accent fill, docs/style.md).
     "--cta-foreground" = roles.deepest;
-    "--sdk-action-button-active-color" = roles.deepest;
+    "--sdk-action-button-active-color" = roles.text;
     "--placeholder" = roles.placeholder;
     "--sdk-input-placeholder" = roles.placeholder;
     "--sdk-search-placeholder" = roles.placeholder;
@@ -280,12 +283,13 @@ let
     "--syntax-regex" = palette.green;
     "--syntax-variable" = roles.text;
     "--syntax-default-fg" = roles.text;
-    "--chart-1" = palette.blue;
-    "--chart-2" = palette.yellow;
-    "--chart-3" = palette.green;
-    "--chart-4" = palette.mauve;
-    "--chart-5" = palette.red;
-    "--chart-6" = palette.sky;
+    # Charts take the diagram hues (docs/style.md), never Red or Yellow.
+    "--chart-1" = palette.sky;
+    "--chart-2" = palette.teal;
+    "--chart-3" = palette.lavender;
+    "--chart-4" = palette.pink;
+    "--chart-5" = palette.sapphire;
+    "--chart-6" = palette.flamingo;
   };
   fixedFailures = lib.concatMap (
     k:
@@ -366,8 +370,17 @@ let
     ++ lib.optional (
       !(lib.hasInfix "[data-testid^=\"holiday-\"] {\n  display: none !important;" text)
     ) "the holiday overlays are not hidden"
-    ++ lib.optional (lib.hasInfix "transition" text) "the stylesheet has a transition"
-    ++ lib.optional (lib.hasInfix "animation" text) "the stylesheet has an animation";
+    # Motion is switched off (docs/style.md rule 5; tools/check-style allows
+    # these keys at none), and nothing in the stylesheet switches it on.
+    ++ lib.optional (
+      !(lib.hasInfix "transition: none !important;" text)
+    ) "the universal rule does not switch transitions off"
+    ++ lib.optional (
+      !(lib.hasInfix "animation: none !important;" text)
+    ) "the universal rule does not switch animations off"
+    ++ lib.optional (
+      builtins.match ".*(transition|animation)[a-z-]*: *[^n ][^;]*;.*" (lib.replaceStrings [ "\n" ] [ " " ] text) != null
+    ) "the stylesheet switches motion on somewhere";
 in
 pkgs.runCommand "theme-antigravity-app" { } (
   if extra == [ ] then

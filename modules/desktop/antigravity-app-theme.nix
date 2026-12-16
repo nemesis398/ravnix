@@ -21,14 +21,17 @@
 #     Green success; the Tailwind hue scales and the syntax colors are the
 #     Catppuccin hues from the palette (keyword Mauve, string Green, number
 #     and constant Peach, function Blue, class Yellow, tag and deleted Red,
-#     inserted Green, operator Sky, punctuation and comment overlays);
+#     inserted Green, operator Sky, punctuation and comment overlays); charts
+#     take the diagram hues (Sky, Teal, Lavender, Pink, Sapphire, Flamingo),
+#     never Red or Yellow;
 #   - translucent overlays, editor highlights with alpha, illustrations and
 #     the App's other alpha-only variables are skipped, each with its reason
 #     (the skip set below; the palette has no translucent color);
 #   - square corners: every radius variable is 0, and the universal rule
 #     squares anything that still sets a literal radius (the 9999px pills);
-#   - flat and opaque: every shadow variable is none, no backdrop blur, no
-#     transition, no animation.
+#   - flat, opaque and still: every shadow variable is none, no backdrop
+#     blur, and the universal rule switches CSS transitions and animations
+#     off (docs/style.md rule 5).
 {
   config,
   lib,
@@ -102,7 +105,9 @@ let
 
   sdkColors = {
     "--sdk-action-button-active-bg" = roles.selected;
-    "--sdk-action-button-active-color" = roles.deepest;
+    # Text on the selected (Surface1) background; Crust is for text on an
+    # accent fill (docs/style.md).
+    "--sdk-action-button-active-color" = roles.text;
     "--sdk-action-button-hover-bg" = roles.wash;
     "--sdk-background-base" = roles.dock;
     "--sdk-background-primary" = roles.canvas;
@@ -149,7 +154,7 @@ let
     "--sdk-scrollbar-track-bg" = roles.canvas;
     "--sdk-search-bg" = roles.wash;
     "--sdk-search-focus-bg" = roles.selected;
-    "--sdk-search-focus-border" = roles.line;
+    "--sdk-search-focus-border" = accent;
     "--sdk-search-icon-color" = roles.secondary;
     "--sdk-search-placeholder" = roles.placeholder;
     "--sdk-secondary-active" = roles.selected;
@@ -198,13 +203,15 @@ let
     "--syntax-variable" = roles.text;
   };
 
+  # The diagram hues (docs/style.md), never Red or Yellow and not the accent:
+  # chart data is not focus or place.
   chartColors = {
-    "--chart-1" = palette.blue;
-    "--chart-2" = palette.yellow;
-    "--chart-3" = palette.green;
-    "--chart-4" = palette.mauve;
-    "--chart-5" = palette.red;
-    "--chart-6" = palette.sky;
+    "--chart-1" = palette.sky;
+    "--chart-2" = palette.teal;
+    "--chart-3" = palette.lavender;
+    "--chart-4" = palette.pink;
+    "--chart-5" = palette.sapphire;
+    "--chart-6" = palette.flamingo;
   };
 
   # The Tailwind hue scales: every step of a hue is the one Catppuccin hue.
@@ -569,6 +576,8 @@ let
       box-shadow: none !important;
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
+      transition: none !important;
+      animation: none !important;
     }
 
     /* The App's seasonal decoration: a WebGL frost overlay and a snow ridge
