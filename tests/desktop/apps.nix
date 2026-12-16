@@ -289,6 +289,8 @@ let
   unfreeBase = [
     # The hardware module's: the NVIDIA driver of the RTX 4050.
     "nvidia-x11"
+    # The client of the Antigravity CLI, allowed by lib/unfree.nix.
+    "antigravity-cli"
     "obsidian"
     "steam"
     "steam-unwrapped"

@@ -88,8 +88,14 @@
     { self, nixpkgs, ... }@inputs:
     let
       system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
       inherit (nixpkgs) lib;
+      unfree = import ./lib/unfree.nix { inherit lib; };
+      # The packages output and the checks evaluate packages/ with this pkgs;
+      # packages/antigravity-cli is unfree and only its name is allowed here.
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfreePackages = unfree.antigravity;
+      };
 
       # Checks are found, not listed: every tests/<area>/<name>.nix is the
       # check <area>-<name> (lib/discover-checks.nix). Each such file is a
