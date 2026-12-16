@@ -34,16 +34,15 @@ let
   evaluates = home: (builtins.tryEval (builtins.deepSeq home.config.home.username true)).success;
 
   off = hm [ self.homeModules.antigravity ];
+  on = hm [
+    self.homeModules.antigravity
+    { ravnix.antigravity.enable = true; }
+  ];
   config = off.config;
-  files = lib.attrValues config.home.file;
-  noGemini =
-    lib.all (
-      f:
-      let
-        target = f.target or "";
-      in
-      !(lib.hasPrefix "/home/alice/.gemini" target || lib.hasInfix "/.gemini/" target)
-    ) files;
+  # home-manager's `target` is home-relative (".gemini/GEMINI.md").
+  isGemini = f: lib.hasPrefix ".gemini/" (f.target or "");
+  anyGemini = home: lib.any isGemini (lib.attrValues home.config.home.file);
+  noGemini = !(anyGemini off);
 
   checks = [
     {
@@ -53,6 +52,12 @@ let
     {
       name = "no file under ~/.gemini is in home.file";
       ok = noGemini;
+    }
+    {
+      name = "the ~/.gemini predicate finds the files on an enabled home";
+      ok =
+        anyGemini on
+        && lib.any (f: (f.target or "") == ".gemini/GEMINI.md") (lib.attrValues on.config.home.file);
     }
     {
       name = "the activation steps stay, so a switch from on to off cleans up";

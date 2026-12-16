@@ -111,6 +111,7 @@ let
         lib.elem "write_file(/home/alice/.ssh)" lists.deny
         && lib.elem "write_file(/home/alice/.claude)" lists.deny
         && lib.elem "write_file(/home/alice/.gemini/config)" lists.deny
+        && lib.elem "write_file(/home/alice/.gemini/antigravity-cli)" lists.deny
         && lib.elem "read_file(/home/alice/.gemini/antigravity-cli/jetski_state.pbtxt)" lists.deny
         && lib.elem "read_file(/home/alice/.gemini/config/config.json)" lists.deny;
     }

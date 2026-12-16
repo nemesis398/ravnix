@@ -487,13 +487,31 @@ else
         [ ! -e "''${offst%.json}-projects.json" ]
       check "with enable = false the activation step removes ravnix's servers from the recorded projects too" $?
 
-      # No .git directory: the config is made, no .git appears.
+      # A declared project directory without .git is skipped: nothing is
+      # written in it, it stays out of the manifest, and one stderr line says
+      # so, while a real git checkout beside it is still written.
+      good=$PWD/nogit-good
+      mkdir -p "$good/.git/info"
       nogit=$PWD/nogit
       mkdir -p "$nogit"
-      jq -cn --arg p "$nogit" --argjson s "$expectedProjectsJson" '{($p): $s}' >nogit.json
-      "$helper" "$PWD/none-global.json" "$PWD/nogit-state/antigravity-mcp.json" empty.json /nix/store nogit.json; rc=$?
-      [ "$rc" = 0 ] && [ -f "$nogit/.agents/mcp_config.json" ] && [ ! -e "$nogit/.git" ]
-      check "a project directory without .git gets its config, and no .git is made" $?
+      jq -cn --arg g "$good" --arg n "$nogit" --argjson s "$expectedProjectsJson" '{($g): $s, ($n): $s}' >nogit.json
+      nogitst=$PWD/nogit-state/antigravity-mcp.json
+      "$helper" "$PWD/none-global.json" "$nogitst" empty.json /nix/store nogit.json 2>nogit-err.txt; rc=$?
+      [ "$rc" = 0 ] && [ ! -e "$nogit/.agents" ] && [ ! -e "$nogit/.git" ] &&
+        [ -f "$good/.agents/mcp_config.json" ] &&
+        [ "$(jq -c . "''${nogitst%.json}-projects.json")" = "[\"$good\"]" ] &&
+        [ "$(wc -l <nogit-err.txt)" = 1 ] && grep -qF "$nogit" nogit-err.txt && grep -qF ".git" nogit-err.txt
+      check "a project directory without .git is skipped with one line, unwritten and unrecorded, and does not hide a git one" $?
+
+      # A declared project directory that does not exist is never created.
+      missing=$PWD/no-such-parent/shop
+      jq -cn --arg p "$missing" --argjson s "$expectedProjectsJson" '{($p): $s}' >missing.json
+      mst=$PWD/missing-state/antigravity-mcp.json
+      "$helper" "$PWD/none-global.json" "$mst" empty.json /nix/store missing.json 2>missing-err.txt; rc=$?
+      [ "$rc" = 0 ] && [ ! -e "$PWD/no-such-parent" ] &&
+        [ ! -e "''${mst%.json}-projects.json" ] &&
+        [ "$(wc -l <missing-err.txt)" = 1 ] && grep -qF "$missing" missing-err.txt
+      check "a project directory that does not exist is not created, is not recorded, and one line on stderr says so" $?
 
       # An exclude file that already names the line is left alone.
       withline=$PWD/withline

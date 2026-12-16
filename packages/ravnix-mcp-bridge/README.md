@@ -30,11 +30,10 @@ ravnix-mcp-bridge --token-var NAME --url URL [--header KEY VALUE]...
    mcp-proxy --transport streamablehttp [-H KEY VALUE]... URL
    ```
 
-   `mcp-proxy` 0.13.0 reads `API_ACCESS_TOKEN` and sets
-   `Authorization: Bearer <value>` (`mcp_proxy/__main__.py:319`); the other
-   headers go through `-H KEY VALUE` in the order given. `mcp-proxy` is the
-   nixpkgs package `mcp-proxy`, and it and `rbw` are looked up on the PATH
-   (the user's profile carries both), like `claude` and `rbw` for `cm`.
+   headers go through `-H KEY VALUE` in the order given. `mcp-proxy` and
+   `rbw` are this package's own: `RAVNIX_MCP_PROXY` and `RAVNIX_RBW` default
+   to their store paths, so an MCP client started without the user's profile
+   on its PATH still finds both. Either variable overrides the pinned path.
 
 ## Errors and exit codes
 
@@ -44,10 +43,10 @@ ravnix-mcp-bridge --token-var NAME --url URL [--header KEY VALUE]...
 | --- | --- | --- |
 | no `NAME` in the environment, and no readable table | 1 | `ravnix-mcp-bridge: NAME is not set in the environment and there is no secret table at PATH; set ravnix.shell.secretEnv.NAME in your flake` |
 | no `NAME=` line with a non-empty item in the table | 1 | `ravnix-mcp-bridge: NAME is not set in the environment and not mapped in PATH; set ravnix.shell.secretEnv.NAME in your flake` |
-| `rbw` is not on the PATH | 1 | `ravnix-mcp-bridge: rbw is not installed` |
+| `rbw` is missing (`RAVNIX_RBW` is not an executable path, or no `rbw` on the PATH) | 1 | `ravnix-mcp-bridge: rbw is not installed` |
 | `rbw unlocked` fails | 75 | `ravnix-mcp-bridge: the vault is locked; unlock it with ai-unlock` |
 | `rbw get` fails or prints an empty value | 1 | `ravnix-mcp-bridge: could not read NAME from rbw` or `ravnix-mcp-bridge: NAME is empty in rbw` |
-| `mcp-proxy` is not on the PATH | 127 | the shell's `exec: mcp-proxy: not found` |
+| `RAVNIX_MCP_PROXY` is not executable | 127 | the shell's `exec: …: not found` |
 
 Exit 75 is for a locked vault in a headless run (an MCP server started by an
 agent, a cron job, a worker on the server): the bridge fails at once instead
@@ -80,19 +79,23 @@ and `mcp-proxy` are stand-ins. Covers the environment variable winning over
 the vault, the mapping through `rbw` (the default table,
 `XDG_CONFIG_HOME`, `RAVNIX_SECRET_ENV`), a locked vault as exit 75 with no
 `rbw get` and no prompt, an unmapped name, a missing or messy table, a
-missing `rbw` or `mcp-proxy`, a failed or empty `rbw get` and its stderr, a
-set-but-empty environment variable falling back, an item name that starts
-with a dash, an item with an equals sign, a token with spaces, a dollar sign,
-backticks and a newline reaching `mcp-proxy` byte for byte, extra headers in
-order with empty and dash-leading values, the option order, the exit status of
-`mcp-proxy`, inherited `API_ACCESS_TOKEN`, and that under `bash -x` and
+missing `rbw` or `mcp-proxy`, an absolute `RAVNIX_RBW` used without `rbw` on
+the PATH and a missing absolute `RAVNIX_RBW` that does not fall back, a
+failed or empty `rbw get` and its stderr, a set-but-empty environment
+variable falling back, an item name that starts with a dash, an item with an
+equals sign, a token with spaces, a dollar sign, backticks and a newline
+reaching `mcp-proxy` byte for byte, extra headers in order with empty and
+dash-leading values, the option order, the exit status of `mcp-proxy`,
+inherited `API_ACCESS_TOKEN`, and that under `bash -x` and
 `SHELLOPTS=xtrace`, from the vault and from the environment, the token is in
 no trace line, no output, no argument vector, no `/proc` command line and no
-`rbw` argument.
+`rbw` argument. The check also greps the built script for the pinned
+`mcp-proxy` and `rbw` store paths.
 
 ## Findings not fixed
 
-- `mcp-proxy` is not checked before `exec`: a missing one is the shell's 127.
+- `RAVNIX_MCP_PROXY` is not checked before `exec`: a missing one is the
+  shell's 127. The package's own pinned path exists at build time.
 - The vault can lock between `rbw unlocked` and `rbw get`, the same pattern
   as `with-secret-env` and `cm`: the unlocked check passes and the read that
   follows can still fail or ask for a password there.

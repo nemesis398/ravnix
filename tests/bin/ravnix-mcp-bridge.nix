@@ -24,7 +24,8 @@ pkgs.runCommand "bin-ravnix-mcp-bridge"
     export HOME="$TMPDIR/home"
     mkdir -p "$HOME"
     bash ${../../packages/ravnix-mcp-bridge/tests/ravnix-mcp-bridge.test.sh}
-    # The package carries its own mcp-proxy, not the PATH's.
+    # The package carries its own mcp-proxy and rbw, not the PATH's.
     grep -qF 'RAVNIX_MCP_PROXY:=${pkgs.lib.getExe pkgs.mcp-proxy}' "$RAVNIX_MCP_BRIDGE_UNDER_TEST"
+    grep -qF 'RAVNIX_RBW:=${pkgs.lib.getExe pkgs.rbw}' "$RAVNIX_MCP_BRIDGE_UNDER_TEST"
     touch "$out"
   ''

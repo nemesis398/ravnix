@@ -22,6 +22,7 @@
     "write_file(${HOME}/.ssh)",
     "write_file(${HOME}/.claude)",
     "write_file(${HOME}/.gemini/config)",
+    "write_file(${HOME}/.gemini/antigravity-cli)",
     "read_file(${HOME}/.gemini/antigravity-cli/jetski_state.pbtxt)",
     "read_file(${HOME}/.gemini/config/config.json)"
   ]

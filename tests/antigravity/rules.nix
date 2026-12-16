@@ -64,6 +64,10 @@ let
 
   off = hm [ self.homeModules.antigravity ];
 
+  # home-manager's `target` is home-relative (".gemini/GEMINI.md").
+  isGeminiTarget = f: lib.hasPrefix ".gemini/" (f.target or "");
+  anyGemini = config: lib.any isGeminiTarget (lib.attrValues config.home.file);
+
   skillLib = import ../../lib/claude-skills.nix { inherit lib; };
   skillNames = skillLib.names ../../claude/skills;
   linkedSkills =
@@ -116,9 +120,16 @@ let
       ok =
         !(lib.hasAttr geminiMdPath off.config.home.file)
         && linkedSkills off.config == [ ]
-        && lib.all (
-          f: !(lib.hasPrefix gemini (f.target or ""))
-        ) (lib.attrValues off.config.home.file);
+        && !(anyGemini off.config);
+    }
+    {
+      name = "the ~/.gemini predicate finds GEMINI.md and a skill on an enabled home";
+      ok =
+        anyGemini withClaudeConfig
+        && lib.any (f: (f.target or "") == ".gemini/GEMINI.md") (lib.attrValues withClaudeConfig.home.file)
+        && lib.any (f: lib.hasPrefix ".gemini/config/skills/" (f.target or "")) (
+          lib.attrValues withClaudeConfig.home.file
+        );
     }
     {
       name = "the preamble names the tool mappings and the Antigravity replacements";

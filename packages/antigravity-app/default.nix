@@ -216,7 +216,7 @@ stdenv.mkDerivation {
   '';
 
   passthru = {
-    inherit pin;
+    inherit pin seedUpdaterOff;
   };
 
   meta = {

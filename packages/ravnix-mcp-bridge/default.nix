@@ -1,14 +1,14 @@
 # ravnix-mcp-bridge: runs mcp-proxy's streamable-HTTP client with a bearer
 # token from the environment or the Bitwarden vault, without the token ever
 # reaching an argument list. README.md has the mapping it shares with
-# with-secret-env and what it keeps out of reach. rbw is the user's profile's
-# and is looked up on the PATH, so a missing one is a message and not an error
-# at build time. mcp-proxy is this package's own: RAVNIX_MCP_PROXY defaults to
-# its store path, since nothing else puts it on the PATH of an MCP client.
+# with-secret-env and what it keeps out of reach. mcp-proxy and rbw are this
+# package's own: RAVNIX_MCP_PROXY and RAVNIX_RBW default to their store paths,
+# since nothing else puts them on the PATH of an MCP client.
 {
   lib,
   writeShellApplication,
   mcp-proxy,
+  rbw,
 }:
 writeShellApplication {
   name = "ravnix-mcp-bridge";
@@ -18,6 +18,7 @@ writeShellApplication {
   runtimeInputs = [ ];
   text = ''
     : "''${RAVNIX_MCP_PROXY:=${lib.getExe mcp-proxy}}"
+    : "''${RAVNIX_RBW:=${lib.getExe rbw}}"
   ''
   + lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./ravnix-mcp-bridge.sh);
   meta = {

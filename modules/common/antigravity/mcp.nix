@@ -4,15 +4,19 @@
 # lib/antigravity-mcp.nix, an activation step merges the global set into
 # ~/.gemini/config/mcp_config.json and each project's set into
 # <dir>/.agents/mcp_config.json with claude/settings/sync-mcp.sh, and the
-# project's .git/info/exclude gets one local line for its file.
+# project's .git/info/exclude gets one local line for its file. A project
+# directory that does not exist or is not a git checkout (no .git directory)
+# is skipped with one line on stderr and left out of the manifest, so ravnix
+# never creates a project directory where a later git clone would fail.
 #
 # Why the bridge's store path: lib/antigravity-mcp.nix translates an HTTP
 # server whose Authorization is "Bearer ${NAME}" into a stdio server running
 # ravnix-mcp-bridge. Antigravity starts an MCP server without the user's
 # profile on its PATH, so the module writes the bridge's store path instead
-# of the bare command. The bridge reads the token from the environment or
-# through rbw and hands it to mcp-proxy only as API_ACCESS_TOKEN; neither a
-# token nor a ${NAME} reference stays in the JSON.
+# of the bare command; the bridge in turn runs mcp-proxy and rbw by their
+# own store paths (packages/ravnix-mcp-bridge). The bridge reads the token
+# from the environment or through rbw and hands it to mcp-proxy only as
+# API_ACCESS_TOKEN; neither a token nor a ${NAME} reference stays in the JSON.
 #
 # Why the project names carry the project- prefix: Antigravity loads the
 # global and the workspace servers together and refuses duplicate names, so
@@ -153,6 +157,14 @@ let
         tmp=$(mktemp "$project_states/servers.XXXXXX") || fail "cannot write in $project_states"
         trap 'rm -f -- "$tmp"' EXIT
         while IFS= read -r -d "" dir; do
+          if [[ ! -d $dir ]]; then
+            printf 'ravnix: skipping Antigravity MCP project %s: the directory does not exist\n' "$dir" >&2
+            continue
+          fi
+          if [[ ! -d $dir/.git ]]; then
+            printf 'ravnix: skipping Antigravity MCP project %s: it has no .git directory\n' "$dir" >&2
+            continue
+          fi
           pstate="$project_states/$(printf '%s' "$dir" | sha256sum | cut -d' ' -f1).json"
           if jq -e --arg d "$dir" 'has($d)' "$projects" >/dev/null; then
             servers_for=$(jq -c --arg d "$dir" '.[$d]' "$projects") || fail "cannot read the servers of $dir"

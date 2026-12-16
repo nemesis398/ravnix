@@ -58,6 +58,7 @@ A worked example of `~/.gemini/antigravity-cli/settings.json`:
     "deny": [
       "command(git push --no-verify)",
       "write_file(/home/user/.ssh)",
+      "write_file(/home/user/.gemini/antigravity-cli)",
       "read_file(/home/user/.gemini/antigravity-cli/jetski_state.pbtxt)"
     ]
   }
@@ -84,7 +85,9 @@ because a wildcard domain was not confirmed as valid; for the same reason no
 - `command(sudo)`, `command(pkill)`, `command(killall)`;
 - the disk writers `command(disko)`, `command(nixos-install)`,
   `command(mkfs)`, `command(wipefs)`, `command(sgdisk)`, `command(parted)`;
-- `write_file` of `<home>/.ssh`, `<home>/.claude` and `<home>/.gemini/config`;
+- `write_file` of `<home>/.ssh`, `<home>/.claude`, `<home>/.gemini/config`
+  and `<home>/.gemini/antigravity-cli` (the settings file that holds the
+  rules themselves);
 - `read_file` of `<home>/.gemini/antigravity-cli/jetski_state.pbtxt` and
   `<home>/.gemini/config/config.json`.
 
@@ -120,3 +123,14 @@ command:
 
 Task 2.4 Step 4 (lead) probes each default deny and ask rule live in a
 headless `agy` session and records the result per rule here.
+
+## Known findings
+
+- **Rule 4 of AGENTS.md:** the state-tracked settings merge in `default.nix`
+  and the project handling of the MCP sync in `mcp.nix` are logic in Bash and
+  jq, not thin glue. The maintainer accepted them for now; their port to an
+  Odin tool, behind the existing tests `tests/antigravity/settings.nix` and
+  `tests/antigravity/mcp-module.nix`, is open.
+- **Project server names:** a project's servers are named `project-NAME`, which
+  can collide with a global server of that very name; Antigravity refuses
+  duplicate names.

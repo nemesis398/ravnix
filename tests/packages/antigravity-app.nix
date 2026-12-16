@@ -47,6 +47,7 @@ pkgs.runCommand "packages-antigravity-app"
       pkgs.asar
       pkgs.coreutils
       pkgs.desktop-file-utils
+      pkgs.diffutils
       pkgs.gnugrep
       pkgs.jq
       pkgs.nix
@@ -72,6 +73,54 @@ pkgs.runCommand "packages-antigravity-app"
         test -x "$package/lib/antigravity-app/antigravity" || fail "lib/antigravity-app/antigravity is missing or not executable"
         test -x "$package/lib/antigravity-app/resources/bin/language_server" \
           || fail "resources/bin/language_server is missing or not executable"
+
+        # The wrapper unsets APPIMAGE and runs the updater seed before the App.
+        seed='${package.passthru.seedUpdaterOff}'
+        wrapper="$package/bin/antigravity-app"
+        grep -qxF 'unset APPIMAGE' "$wrapper" \
+          || fail "the wrapper does not unset APPIMAGE"
+        grep -qxF "$seed || true" "$wrapper" \
+          || fail "the wrapper does not run the updater seed"
+        seed_line=$(grep -nFx "$seed || true" "$wrapper" | cut -d: -f1)
+        exec_at=$(grep -n '^exec ' "$wrapper" | cut -d: -f1)
+        [ -n "$seed_line" ] && [ -n "$exec_at" ] && [ "$seed_line" -lt "$exec_at" ] \
+          || fail "the wrapper does not run the updater seed before the App"
+
+        # The updater seed: an existing switch is kept, a corrupt file is left
+        # alone, a fresh file is written with "false", and an existing object
+        # without the key gains it while its other fields stay.
+        seedroot=$PWD/seed
+        seed_run() {
+          env HOME="$seedroot/home" XDG_CONFIG_HOME="$1" "$seed"
+        }
+
+        mkdir -p "$seedroot/kept/Antigravity"
+        printf '{"autoCheckForUpdates":"true","theme":"dark"}\n' >"$seedroot/kept/Antigravity/app_storage.json"
+        cp "$seedroot/kept/Antigravity/app_storage.json" seed-kept-before
+        seed_run "$seedroot/kept" || fail "the updater seed failed on an existing switch"
+        cmp -s "$seedroot/kept/Antigravity/app_storage.json" seed-kept-before \
+          || fail "the updater seed changed an existing autoCheckForUpdates"
+
+        mkdir -p "$seedroot/corrupt/Antigravity"
+        printf '{"autoCheckForUpdates":' >"$seedroot/corrupt/Antigravity/app_storage.json"
+        cp "$seedroot/corrupt/Antigravity/app_storage.json" seed-corrupt-before
+        seed_run "$seedroot/corrupt" || fail "the updater seed failed on a corrupt app_storage.json"
+        cmp -s "$seedroot/corrupt/Antigravity/app_storage.json" seed-corrupt-before \
+          || fail "the updater seed touched a corrupt app_storage.json"
+
+        seed_run "$seedroot/fresh" || fail "the updater seed failed on a fresh home"
+        test -f "$seedroot/fresh/Antigravity/app_storage.json" \
+          || fail "the updater seed wrote no app_storage.json"
+        jq -e '.["autoCheckForUpdates"] == "false" and length == 1' \
+          "$seedroot/fresh/Antigravity/app_storage.json" >/dev/null \
+          || fail "a fresh app_storage.json does not hold autoCheckForUpdates false"
+
+        mkdir -p "$seedroot/add/Antigravity"
+        printf '{"lastCheck":"2026-01-01"}\n' >"$seedroot/add/Antigravity/app_storage.json"
+        seed_run "$seedroot/add" || fail "the updater seed failed on an object without the key"
+        jq -e '.["autoCheckForUpdates"] == "false" and .lastCheck == "2026-01-01"' \
+          "$seedroot/add/Antigravity/app_storage.json" >/dev/null \
+          || fail "the updater seed did not add autoCheckForUpdates to an existing object"
 
         # The .deb's package-type marker is deleted so electron-updater stays
         # on its inert AppImage path.

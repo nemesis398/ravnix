@@ -98,7 +98,7 @@ run() {
     while [[ $1 != -- ]]; do envs+=("$1"); shift; done
     shift
     : >"$SB/log"; : >"$SB/rbw.argv"; : >"$SB/seen"; rm -f "$SB"/out.*
-    env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
+    env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy RAVNIX_RBW=rbw PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
         "${envs[@]}" "$BASH_BIN" "$SUT" "$@" >"$SB/stdout" 2>"$SB/stderr" </dev/null
     rc=$?
     out=$(<"$SB/stdout") err=$(<"$SB/stderr") log=$(<"$SB/log")
@@ -202,6 +202,14 @@ run PATH="$SB/onlymp:$TOOLS" -- --token-var EXAMPLE_TOKEN --url https://mcp.exam
 check "rbw_missing: without rbw the bridge exits 1, says so and starts no mcp-proxy" \
     '[[ $rc == 1 && $err == *"rbw is not installed"* ]] && ! ran_proxy'
 
+run PATH="$SB/onlymp:$TOOLS" RAVNIX_RBW="$SB/bin/rbw" -- --token-var EXAMPLE_TOKEN --url https://mcp.example.test/mcp
+check "rbw_pinned_path: an absolute RAVNIX_RBW is used even when rbw is not on the PATH" \
+    '[[ $rc == 0 && $(proxy_token) == mapped-secret-1 ]] && asked "rbw unlocked" && asked "rbw get -- Mapped item"'
+
+run RAVNIX_RBW="$SB/no-such-rbw" -- --token-var EXAMPLE_TOKEN --url https://mcp.example.test/mcp
+check "rbw_pinned_missing: a missing absolute RAVNIX_RBW exits 1 and does not fall back to the PATH" \
+    '[[ $rc == 1 && $err == *"rbw is not installed"* && -z $log ]] && ! ran_proxy'
+
 run -- --token-var FAIL_TOKEN --url https://mcp.example.test/mcp
 check "rbw_fails: a failed rbw get exits 1, says so and starts no mcp-proxy" \
     '[[ $rc == 1 && $err == *"could not read"* && $err == *FAIL_TOKEN* ]] && asked "rbw get -- Fail item" && ! ran_proxy'
@@ -223,7 +231,7 @@ check "exit_status: the exit status of mcp-proxy is the bridge's" '[[ $rc == 7 ]
 
 # ── no leak of the token ───────────────────────────────────────────────────
 : >"$SB/log"; : >"$SB/rbw.argv"; : >"$SB/seen"; rm -f "$SB"/out.*;
-env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
+env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy RAVNIX_RBW=rbw PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
     "$BASH_BIN" -x "$SUT" --token-var EXAMPLE_TOKEN --url https://mcp.example.test/mcp >"$SB/stdout" 2>"$SB/stderr" </dev/null
 rc=$?
 out=$(<"$SB/stdout") err=$(<"$SB/stderr") log=$(<"$SB/log")
@@ -233,7 +241,7 @@ check "trace_off_before_read: tracing is off first, and the trace was on at the 
     '[[ $err == *"+ set +x +T"* && $err != *"rbw get -- Mapped item"* ]]'
 
 : >"$SB/log"; : >"$SB/rbw.argv"; : >"$SB/seen"; rm -f "$SB"/out.*;
-env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
+env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy RAVNIX_RBW=rbw PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
     EXAMPLE_TOKEN=env-secret-2 "$BASH_BIN" -x "$SUT" --token-var EXAMPLE_TOKEN --url https://mcp.example.test/mcp >"$SB/stdout" 2>"$SB/stderr" </dev/null
 rc=$?
 out=$(<"$SB/stdout") err=$(<"$SB/stderr") log=$(<"$SB/log")
@@ -241,7 +249,7 @@ check "no_leak_env_under_x: under bash -x a token from the environment is in no 
     '[[ $rc == 0 && $(proxy_token) == env-secret-2 && $err != *env-secret-2* && $out != *env-secret-2* && $(proxy_argv) != *env-secret-2* && $(proxy_cmdline) != *env-secret-2* ]] && ! grep -qaF env-secret-2 "$SB/log" "$SB/rbw.argv"'
 
 : >"$SB/log"; : >"$SB/rbw.argv"; : >"$SB/seen"; rm -f "$SB"/out.*;
-env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
+env -i HOME="$SB/home" RAVNIX_MCP_PROXY=mcp-proxy RAVNIX_RBW=rbw PATH="$SB/bin:$TOOLS" LOG="$SB/log" RBW_ARGV="$SB/rbw.argv" SEEN="$SB/seen" OUT="$SB/out" \
     SHELLOPTS=xtrace EXAMPLE_TOKEN=env-secret-2 "$BASH_BIN" "$SUT" --token-var EXAMPLE_TOKEN --url https://mcp.example.test/mcp >"$SB/stdout" 2>"$SB/stderr" </dev/null
 rc=$?
 out=$(<"$SB/stdout") err=$(<"$SB/stderr") log=$(<"$SB/log")

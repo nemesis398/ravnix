@@ -24,6 +24,7 @@
 # Nothing below may be traced: the token is in a variable here.
 set +x +T
 set -uo pipefail
+rbw_bin=${RAVNIX_RBW:-rbw}
 
 say() { printf 'ravnix-mcp-bridge: %s\n' "$1" >&2; }
 usage() { printf 'usage: ravnix-mcp-bridge --token-var NAME --url URL [--header KEY VALUE]...\n'; }
@@ -90,15 +91,20 @@ if [[ -z $token ]]; then
         say "$token_var is not set in the environment and not mapped in $table; set ravnix.shell.secretEnv.$token_var in your flake"
         exit 1
     fi
-    if ! type -P rbw >/dev/null; then
+    if [[ $rbw_bin == */* ]]; then
+        if [[ ! -x $rbw_bin ]]; then
+            say "rbw is not installed"
+            exit 1
+        fi
+    elif ! type -P "$rbw_bin" >/dev/null; then
         say "rbw is not installed"
         exit 1
     fi
-    if ! rbw unlocked >/dev/null 2>&1 </dev/null; then
+    if ! "$rbw_bin" unlocked >/dev/null 2>&1 </dev/null; then
         say "the vault is locked; unlock it with ai-unlock"
         exit 75
     fi
-    if ! token=$(rbw get -- "$item" 2>/dev/null </dev/null); then
+    if ! token=$("$rbw_bin" get -- "$item" 2>/dev/null </dev/null); then
         say "could not read $token_var from rbw"
         exit 1
     fi
@@ -119,6 +125,6 @@ fi
 # so it is on no command line.
 export API_ACCESS_TOKEN="$token"
 unset token
-# The package sets RAVNIX_MCP_PROXY to its own mcp-proxy, so nothing has to
-# put one on PATH; the tests point it at their stand-in.
+# The package sets RAVNIX_MCP_PROXY and RAVNIX_RBW to its own store paths, so
+# nothing has to put them on PATH; the tests point both at their stand-ins.
 exec "${RAVNIX_MCP_PROXY:-mcp-proxy}" --transport streamablehttp "${headers[@]}" "$url"
