@@ -49,7 +49,14 @@ let
     toolsDir = ../../../tools;
   };
   ravnix = pkgs.ravnix or (pkgs.extend ravnixPackages.overlay).ravnix;
-  bridge = lib.getExe ravnix.ravnix-mcp-bridge;
+  # Built with the rbw whose agent runs, when home-manager runs one: an rbw
+  # client of another version stops the agent it meets.
+  bridge = lib.getExe (
+    if config.programs.rbw.enable then
+      ravnix.ravnix-mcp-bridge.override { rbwPackage = config.programs.rbw.package; }
+    else
+      ravnix.ravnix-mcp-bridge
+  );
   inherit (import ../../../lib/antigravity-mcp.nix { inherit lib; }) toAntigravity;
 
   # toAntigravity writes the bare command for a bridged server; the module
@@ -88,11 +95,15 @@ let
   mcpConfig = "${geminiDir}/config/mcp_config.json";
   stateFile = "${config.xdg.stateHome}/ravnix/antigravity-mcp.json";
 
+  # A server of the user's own with the bare ravnix-mcp-bridge command gets
+  # the store path as well, so a private flake never builds the bridge itself.
   servers = json.generate "ravnix-antigravity-mcp-servers.json" (
-    lib.optionalAttrs cfg.enable config.ravnix.antigravity.mcpServers
+    lib.optionalAttrs cfg.enable (lib.mapAttrs (_: withBridge) config.ravnix.antigravity.mcpServers)
   );
   projects = json.generate "ravnix-antigravity-mcp-projects.json" (
-    lib.optionalAttrs cfg.enable config.ravnix.antigravity.projectMcpServers
+    lib.optionalAttrs cfg.enable (
+      lib.mapAttrs (_: lib.mapAttrs (_: withBridge)) config.ravnix.antigravity.projectMcpServers
+    )
   );
 
   # The activation steps and cas.sh, which sync-mcp.sh sources from beside it.

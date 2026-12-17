@@ -192,6 +192,47 @@ let
     self.homeModules.antigravity
     { ravnix.claude.mcpServers = servers; }
   ];
+  # The agent's rbw: with programs.rbw on, the bridge runs that package's rbw,
+  # because an rbw client of another version stops the agent it meets.
+  rbwStandIn = pkgs.writeShellScriptBin "rbw" "exit 0";
+  rbwHome = hmWith [
+    self.homeModules.antigravity
+    {
+      ravnix.antigravity.enable = true;
+      ravnix.claude.mcpServers = servers;
+      programs.rbw.enable = true;
+      programs.rbw.package = rbwStandIn;
+    }
+  ];
+  rbwBridge = rbwHome.config.ravnix.antigravity.mcpServers.scrapling.command;
+  # A server the user writes with the bare bridge command gets the store path
+  # too, in the JSON the activation hands the sync.
+  userBridgeHome = hmWith [
+    self.homeModules.antigravity
+    {
+      ravnix.antigravity.enable = true;
+      ravnix.antigravity.mcpServers = lib.mkDefault {
+        mine = {
+          command = "ravnix-mcp-bridge";
+          args = [
+            "--token-var"
+            "MINE_TOKEN"
+            "--url"
+            "https://mine.example.test/mcp"
+          ];
+          env = { };
+        };
+      };
+      ravnix.antigravity.projectMcpServers = lib.mkDefault {
+        ${projectDir}.minep = {
+          command = "ravnix-mcp-bridge";
+          args = [ ];
+          env = { };
+        };
+      };
+    }
+  ];
+  userBridgeActivation = userBridgeHome.activationPackage;
   badServer = hmWith [
     self.homeModules.antigravity
     {
@@ -231,6 +272,10 @@ let
     {
       name = "the module evaluates and translates Claude's global servers into Antigravity's shape";
       ok = evaluates home && translated == expectedGlobal;
+    }
+    {
+      name = "with programs.rbw on, the bridge is built with programs.rbw.package, not its default rbw";
+      ok = rbwBridge != bridge && lib.hasPrefix "${builtins.storeDir}/" rbwBridge;
     }
     {
       name = "a bridged global server runs the bridge by its store path, never the bare command";
@@ -334,9 +379,12 @@ else
         pkgs.gnugrep
         pkgs.jq
       ];
+      rbwBridgeExe = rbwBridge;
+      rbwStandInExe = "${rbwStandIn}/bin/rbw";
       inherit
         activation
         offActivation
+        userBridgeActivation
         expectedServersJson
         expectedProjectsJson
         bridge
@@ -389,6 +437,16 @@ else
       check "the activation's SERVERS JSON holds the bridge, and no Bearer header for scrapling" $?
       [ "$(jq -cS . "$servers_file")" = "$(printf '%s' "$expectedServersJson" | jq -cS .)" ]
       check "the activation's SERVERS JSON is the translated set" $?
+      grep -qF "RAVNIX_RBW:=$rbwStandInExe" "$rbwBridgeExe"
+      check "with programs.rbw on, the bridge runs programs.rbw.package's rbw" $?
+
+      # A user's own server with the bare bridge command, global and per
+      # project, reaches the sync with the bridge's store path.
+      user_line=$(steps "$userBridgeActivation" ravnixAntigravityMcp | grep -E 'ravnix-antigravity-mcp-sync[[:space:]]' | head -n1)
+      read -r -a user_argv <<<"$user_line"
+      jq -e --arg b "$bridge" '.mine.command == $b' "''${user_argv[3]}" >/dev/null &&
+        jq -e --arg b "$bridge" --arg d "$projectDir" '.[$d].minep.command == $b' "''${user_argv[5]}" >/dev/null
+      check "a user's server with the bare ravnix-mcp-bridge command gets the bridge's store path, global and per project" $?
 
       export HOME=$PWD/home
       mkdir -p "$HOME/.gemini/config"

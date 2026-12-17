@@ -946,7 +946,12 @@
       # The MCP servers Antigravity knows in every project, by name in its
       # mcp_config.json shape. The default is a translation of
       # claude.mcpServers above; set one here to change or add one. Keep the
-      # override form: a plain { } would replace that translation.
+      # override form: a plain { } would replace that translation. A server
+      # that needs a token from the vault runs the bridge, for example
+      #   command = "ravnix-mcp-bridge";
+      #   args = [ "--token-var" "EXAMPLE_TOKEN" "--url" "https://mcp.example.org/mcp" ];
+      #   env = { };
+      # with EXAMPLE_TOKEN mapped in shell.secretEnv.
       mcpServers = {
         _type = "override";
         priority = 1000;
