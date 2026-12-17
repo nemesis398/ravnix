@@ -88,9 +88,12 @@ let
         chmod -R u+w -- "$1" 2>/dev/null || true
       fi
     }
-    # plugin_name PATH: the name from PATH's manifest, or empty with one
-    # line saying why; bad_manifest is set when a manifest exists but cannot
-    # be read.
+    make_plugin_writable() {
+      make_writable "$plugins_dir/$1"
+      make_writable "$plugin_data_dir/$1"
+    }
+    # read_plugin_name PATH: prints the name from PATH's manifest; on failure
+    # prints nothing, leaves one line saying why on stderr, and returns 1.
     read_plugin_name() {
       local path=$1 manifest name
       for manifest in \
@@ -154,8 +157,7 @@ let
       fi
       wanted["$name"]=$path
 
-      make_writable "$plugins_dir/$name"
-      make_writable "$plugin_data_dir/$name"
+      make_plugin_writable "$name"
       if "$agy" plugin install "$path" >/dev/null 2>&1; then
         result=$(jq -cS --arg n "$name" --arg p "$path" '.[$n] = $p' <<<"$result") ||
           fail "cannot record $name in $state"
@@ -171,8 +173,7 @@ let
       if [[ -n ''${wanted["$name"]+x} ]]; then
         continue
       fi
-      make_writable "$plugins_dir/$name"
-      make_writable "$plugin_data_dir/$name"
+      make_plugin_writable "$name"
       if "$agy" plugin uninstall "$name" >/dev/null 2>&1; then
         result=$(jq -cS --arg n "$name" 'del(.[$n])' <<<"$result") ||
           fail "cannot drop $name from $state"
