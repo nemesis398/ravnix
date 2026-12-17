@@ -156,86 +156,172 @@ check_git_env_assignment :: proc(j: ^Judge, word: string) {
 	}
 }
 
-is_protected_path :: proc(path: string, home: string) -> bool {
-	rest := ""
-	ok := false
-	if path == "~" {
-		rest = ""
-		ok = true
-	} else if strings.has_prefix(path, "~/") {
-		rest = path[2:]
-		ok = true
-	} else if path == "$HOME" {
-		rest = ""
-		ok = true
-	} else if strings.has_prefix(path, "$HOME/") {
-		rest = path[len("$HOME/"):]
-		ok = true
-	} else if path == "${HOME}" {
-		rest = ""
-		ok = true
-	} else if strings.has_prefix(path, "${HOME}/") {
-		rest = path[len("${HOME}/"):]
-		ok = true
-	} else if len(home) > 0 {
-		h := home
-		for len(h) > 1 && h[len(h) - 1] == '/' {
-			h = h[:len(h) - 1]
-		}
-		if path == h {
-			rest = ""
-			ok = true
-		} else if strings.has_prefix(path, h) && len(path) > len(h) && path[len(h)] == '/' {
-			rest = path[len(h) + 1:]
-			ok = true
-		}
-	}
-	if !ok {
-		return false
-	}
-	stack: [256]string
-	n := 0
+PATH_STACK_MAX :: 256
+
+// normalize_segments splits path on `/`, drops empty and `.` segments, and
+// resolves `..` within the accumulated stack. With absolute set, `..` at the
+// root is dropped; otherwise it is kept, since the working directory is
+// unknown.
+normalize_segments :: proc(
+	path: string,
+	absolute: bool,
+	stack: ^[PATH_STACK_MAX]string,
+	n: ^int,
+) -> bool {
 	i := 0
-	for i < len(rest) {
-		for i < len(rest) && rest[i] == '/' {
+	for i < len(path) {
+		for i < len(path) && path[i] == '/' {
 			i += 1
 		}
-		if i >= len(rest) {
+		if i >= len(path) {
 			break
 		}
 		start := i
-		for i < len(rest) && rest[i] != '/' {
+		for i < len(path) && path[i] != '/' {
 			i += 1
 		}
-		seg := rest[start:i]
+		seg := path[start:i]
 		if seg == "." {
 			continue
 		}
 		if seg == ".." {
-			if n > 0 {
-				n -= 1
+			if n^ > 0 && stack[n^ - 1] != ".." {
+				n^ -= 1
+			} else if !absolute {
+				if n^ >= len(stack) {
+					return false
+				}
+				stack[n^] = seg
+				n^ += 1
 			}
 			continue
 		}
-		if n < len(stack) {
-			stack[n] = seg
-			n += 1
+		if n^ >= len(stack) {
+			return false
+		}
+		stack[n^] = seg
+		n^ += 1
+	}
+	return true
+}
+
+protected_rest :: proc(rest: []string) -> bool {
+	if len(rest) >= 1 && fnmatch_marked(rest[0], ".ssh") {
+		return true
+	}
+	if len(rest) >= 1 && fnmatch_marked(rest[0], ".claude") {
+		return true
+	}
+	if len(rest) >= 2 && fnmatch_marked(rest[0], ".gemini") &&
+	   (fnmatch_marked(rest[1], "config") || fnmatch_marked(rest[1], "antigravity-cli")) {
+		return true
+	}
+	if len(rest) == 1 && fnmatch_marked(rest[0], ".gitconfig") {
+		return true
+	}
+	if len(rest) == 3 && fnmatch_marked(rest[0], ".config") &&
+	   fnmatch_marked(rest[1], "git") && fnmatch_marked(rest[2], "config") {
+		return true
+	}
+	return false
+}
+
+has_git_meta_path :: proc(comps: []string) -> bool {
+	for i := 0; i < len(comps); i += 1 {
+		if !fnmatch_marked(comps[i], ".git") {
+			continue
+		}
+		if i + 1 >= len(comps) {
+			continue
+		}
+		if fnmatch_marked(comps[i + 1], "hooks") {
+			return true
+		}
+		if i + 2 == len(comps) && fnmatch_marked(comps[i + 1], "config") {
+			return true
 		}
 	}
-	if n >= 1 && stack[0] == ".ssh" {
+	return false
+}
+
+is_protected_path :: proc(path: string, home: string) -> bool {
+	home_stack: [PATH_STACK_MAX]string
+	home_n := 0
+	if !normalize_segments(home, true, &home_stack, &home_n) {
 		return true
 	}
-	if n >= 1 && stack[0] == ".claude" {
-		return true
+	// The home directory is always a home-relative base, even when it is
+	// empty (then `~/.ssh` still resolves to `.ssh` at the root).
+	stack: [PATH_STACK_MAX]string
+	n := 0
+	absolute := false
+	home_relative := false
+	rest := ""
+	if path == "~" {
+		home_relative = true
+		rest = ""
+	} else if strings.has_prefix(path, "~/") {
+		home_relative = true
+		rest = path[1:]
+	} else if path == "$HOME" {
+		home_relative = true
+		rest = ""
+	} else if strings.has_prefix(path, "$HOME/") {
+		home_relative = true
+		rest = path[len("$HOME"):]
+	} else if path == "${HOME}" {
+		home_relative = true
+		rest = ""
+	} else if strings.has_prefix(path, "${HOME}/") {
+		home_relative = true
+		rest = path[len("${HOME}"):]
+	} else if len(path) > 0 && path[0] == '/' {
+		absolute = true
+		rest = path
 	}
-	if n >= 2 && stack[0] == ".gemini" && (stack[1] == "config" || stack[1] == "antigravity-cli") {
+	if home_relative {
+		for i := 0; i < home_n; i += 1 {
+			stack[i] = home_stack[i]
+		}
+		n = home_n
+		absolute = true
+		if !normalize_segments(rest, true, &stack, &n) {
+			return true
+		}
+	} else if absolute {
+		if !normalize_segments(path, true, &stack, &n) {
+			return true
+		}
+	} else {
+		if len(rest) == 0 {
+			rest = path
+		}
+		if !normalize_segments(rest, false, &stack, &n) {
+			return true
+		}
+	}
+	if absolute {
+		under_home := n >= home_n
+		if under_home {
+			for i := 0; i < home_n; i += 1 {
+				if !fnmatch_marked(stack[i], home_stack[i]) {
+					under_home = false
+					break
+				}
+			}
+		}
+		if under_home && protected_rest(stack[home_n:n]) {
+			return true
+		}
+	}
+	if has_git_meta_path(stack[:n]) {
 		return true
 	}
 	return false
 }
 
 judge_command :: proc(j: ^Judge, words: []string, writes: []string) {
-	if j.kind == .Deny || j.parse_failed {
+	if halted(j) {
 		return
 	}
 	for target in writes {
@@ -266,12 +352,61 @@ is_shell_reserved_prefix :: proc(w: string) -> bool {
 	return false
 }
 
+// glob_command_reason matches a command name that holds an unquoted glob
+// against the guarded command names and returns the reason of the match.
+glob_command_reason :: proc(base: string) -> string {
+	DIRECT :: [?]struct {
+		name:   string,
+		reason: string,
+	}{
+		{"sudo", REASON_SUDO},
+		{"doas", REASON_SUDO},
+		{"pkill", REASON_KILL},
+		{"killall", REASON_KILL},
+		{"disko", REASON_DISK},
+		{"nixos-install", REASON_DISK},
+		{"wipefs", REASON_DISK},
+		{"sgdisk", REASON_DISK},
+		{"parted", REASON_DISK},
+		{"fdisk", REASON_DISK},
+		{"dd", REASON_DISK},
+		{"rm", REASON_RM},
+		{"tee", REASON_WRITE},
+		{"cp", REASON_WRITE},
+		{"mv", REASON_WRITE},
+		{"install", REASON_WRITE},
+		{"ln", REASON_WRITE},
+		{"sed", REASON_WRITE},
+	}
+	for d in DIRECT {
+		if fnmatch_marked(base, d.name) {
+			return d.reason
+		}
+	}
+	if fnmatch_marked(base, "mkfs") || fnmatch_marked(base, "mkfs.ext4") {
+		return REASON_DISK
+	}
+	GUARDED :: [?]string{
+		"env", "timeout", "nice", "nohup", "xargs", "command", "exec", "time",
+		"stdbuf", "setsid", "flock", "su", "script", "nix-shell", "bash", "sh",
+		"zsh", "dash", "ksh", "mksh", "ash", "eval", "git", "git-commit",
+		"git-push", "git-merge", "git-pull", "git-am", "git-rebase", "git-config",
+		"git-send-pack", "git-subtree", "builtin", "source", ".", "find",
+	}
+	for name in GUARDED {
+		if fnmatch_marked(base, name) {
+			return REASON_GLOB
+		}
+	}
+	return ""
+}
+
 judge_program :: proc(j: ^Judge, words: []string, depth: int) {
-	if j.kind == .Deny || j.parse_failed {
+	if halted(j) {
 		return
 	}
 	if depth > MAX_WRAPPER_DEPTH {
-		j.parse_failed = true
+		j.limit_hit = true
 		return
 	}
 	idx := 0
@@ -281,7 +416,22 @@ judge_program :: proc(j: ^Judge, words: []string, depth: int) {
 			idx += 1
 			continue
 		}
-		if is_shell_reserved_prefix(words[idx]) {
+		w := words[idx]
+		if w == "function" {
+			idx += 1
+			if idx < len(words) {
+				idx += 1
+			}
+			continue
+		}
+		if w == "coproc" {
+			idx += 1
+			if idx + 1 < len(words) && (words[idx + 1] == "{" || words[idx + 1] == "(") {
+				idx += 1
+			}
+			continue
+		}
+		if is_shell_reserved_prefix(w) {
 			idx += 1
 			continue
 		}
@@ -297,6 +447,13 @@ judge_program :: proc(j: ^Judge, words: []string, depth: int) {
 	args := words[idx + 1:]
 	if len(base) == 0 {
 		return
+	}
+	if has_glob(base) {
+		reason := glob_command_reason(base)
+		if len(reason) > 0 {
+			set_deny(j, reason)
+			return
+		}
 	}
 
 	switch base {
@@ -358,6 +515,18 @@ judge_program :: proc(j: ^Judge, words: []string, depth: int) {
 	case "flock":
 		judge_flock(j, args, depth)
 		return
+	case "export", "declare", "typeset", "readonly", "local":
+		judge_export(j, args)
+		return
+	case "builtin":
+		judge_builtin(j, args, depth)
+		return
+	case "source", ".":
+		judge_source(j, args)
+		return
+	case "find":
+		judge_find(j, args, depth)
+		return
 	case "su":
 		judge_su(j, args)
 		return
@@ -392,6 +561,156 @@ judge_program :: proc(j: ^Judge, words: []string, depth: int) {
 	if strings.has_prefix(base, "git-") && len(base) > 4 {
 		judge_git_sub(j, base[4:], args, depth)
 		return
+	}
+}
+
+judge_export :: proc(j: ^Judge, args: []string) {
+	end_opts := false
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if !end_opts && a == "--" {
+			end_opts = true
+			i += 1
+			continue
+		}
+		if !end_opts && len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		check_git_env_assignment(j, a)
+		if j.kind == .Deny {
+			return
+		}
+		i += 1
+	}
+}
+
+judge_builtin :: proc(j: ^Judge, args: []string, depth: int) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i < len(args) {
+		judge_program(j, args[i:], depth + 1)
+	}
+}
+
+procsub_inner :: proc(word: string) -> (string, bool) {
+	if len(word) >= 2 && word[0] == PROCSUB_OPEN && word[len(word) - 1] == PROCSUB_CLOSE {
+		return word[1:len(word) - 1], true
+	}
+	return "", false
+}
+
+// script_after_first_word approximates what a literal-output command such as
+// echo or printf writes: its arguments with quoting removed. The result is
+// judged as a possible script read by source or `.`.
+script_after_first_word :: proc(inner: string, alloc: runtime.Allocator) -> string {
+	i := 0
+	for i < len(inner) && (inner[i] == ' ' || inner[i] == '\t') {
+		i += 1
+	}
+	for i < len(inner) {
+		c := inner[i]
+		if c == ' ' || c == '\t' {
+			break
+		}
+		if c == '\\' && i + 1 < len(inner) {
+			i += 2
+			continue
+		}
+		if c == '\'' {
+			i += 1
+			for i < len(inner) && inner[i] != '\'' {
+				i += 1
+			}
+			if i < len(inner) {
+				i += 1
+			}
+			continue
+		}
+		if c == '"' {
+			i += 1
+			for i < len(inner) {
+				if inner[i] == '\\' && i + 1 < len(inner) {
+					i += 2
+					continue
+				}
+				if inner[i] == '"' {
+					i += 1
+					break
+				}
+				i += 1
+			}
+			continue
+		}
+		i += 1
+	}
+	for i < len(inner) && (inner[i] == ' ' || inner[i] == '\t') {
+		i += 1
+	}
+	rest := inner[i:]
+	b := strings.builder_make(alloc)
+	for k := 0; k < len(rest); k += 1 {
+		c := rest[k]
+		if c == '\'' || c == '"' || c == '\\' {
+			continue
+		}
+		strings.write_byte(&b, c)
+	}
+	return strings.to_string(b)
+}
+
+judge_source :: proc(j: ^Judge, args: []string) {
+	for a in args {
+		inner, ok := procsub_inner(a)
+		if !ok {
+			continue
+		}
+		enqueue_text(j, inner)
+		if halted(j) {
+			return
+		}
+		script := script_after_first_word(inner, j.alloc)
+		if len(script) > 0 {
+			enqueue_text(j, script)
+		}
+		if halted(j) {
+			return
+		}
+	}
+}
+
+judge_find :: proc(j: ^Judge, args: []string, depth: int) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" {
+			start := i + 1
+			end := start
+			for end < len(args) && args[end] != ";" && args[end] != "+" {
+				end += 1
+			}
+			if end > start {
+				judge_program(j, args[start:end], depth + 1)
+				if halted(j) {
+					return
+				}
+			}
+			i = end + 1
+			continue
+		}
+		i += 1
 	}
 }
 
@@ -492,7 +811,41 @@ judge_env :: proc(j: ^Judge, args: []string, depth: int) {
 			i += 1
 			continue
 		}
+		if strings.has_prefix(a, "--") {
+			i += 1
+			continue
+		}
 		if len(a) > 1 && a[0] == '-' {
+			k := 1
+			consumed_next := false
+			known := true
+			for k < len(a) {
+				switch a[k] {
+				case 'i', '0', 'v':
+					k += 1
+				case 'S':
+					rest := a[k + 1:]
+					if len(rest) > 0 {
+						enqueue_text(j, rest)
+					} else if i + 1 < len(args) {
+						enqueue_text(j, args[i + 1])
+						consumed_next = true
+					}
+					k = len(a)
+				case 'u', 'C':
+					if k + 1 == len(a) {
+						consumed_next = true
+					}
+					k = len(a)
+				case:
+					known = false
+					k = len(a)
+				}
+			}
+			if known {
+				i += 2 if consumed_next else 1
+				continue
+			}
 			i += 1
 			continue
 		}
@@ -949,7 +1302,12 @@ judge_rm :: proc(j: ^Judge, args: []string) {
 contains_hidden_marker :: proc(s: string) -> bool {
 	for i := 0; i < len(s); i += 1 {
 		c := s[i]
-		if c == '$' || c == '`' || c == '*' || c == '?' || c == '[' {
+		if c == MARK_ESC {
+			i += 1
+			continue
+		}
+		if c == '$' || c == '`' || c == '*' || c == '?' || c == '[' ||
+		   c == MARK_STAR || c == MARK_QMARK || c == MARK_LBRACK {
 			return true
 		}
 	}
@@ -975,12 +1333,22 @@ judge_tee :: proc(j: ^Judge, args: []string) {
 	}
 }
 
+stripped_basename :: proc(path: string) -> string {
+	end := len(path)
+	for end > 0 && path[end - 1] == '/' {
+		end -= 1
+	}
+	if end == 0 {
+		return ""
+	}
+	return basename(path[:end])
+}
+
 judge_dest_writer :: proc(j: ^Judge, base: string, args: []string) {
 	target_dir := ""
-	positional_count := 0
-	last_pos := ""
 	install_dir_mode := false
 	end_opts := false
+	pos := make([dynamic]string, j.alloc)
 	i := 0
 	for i < len(args) {
 		a := args[i]
@@ -1022,19 +1390,88 @@ judge_dest_writer :: proc(j: ^Judge, base: string, args: []string) {
 				continue
 			}
 		}
-		positional_count += 1
-		last_pos = a
+		append(&pos, a)
 		i += 1
 	}
 	if len(target_dir) > 0 && is_protected_path(target_dir, j.home) {
 		set_deny(j, REASON_WRITE)
 		return
 	}
-	if positional_count >= 2 || (base == "install" && install_dir_mode && positional_count >= 1) {
-		if is_protected_path(last_pos, j.home) {
+	if base == "install" && install_dir_mode {
+		for p in pos {
+			if is_protected_path(p, j.home) {
+				set_deny(j, REASON_WRITE)
+				return
+			}
+		}
+	}
+	if len(target_dir) > 0 {
+		// With -t, every positional is a source written below the target.
+		for p in pos {
+			if base == "mv" || base == "ln" {
+				if is_protected_path(p, j.home) {
+					set_deny(j, REASON_WRITE)
+					return
+				}
+			}
+			check_written_below(j, target_dir, p)
+			if j.kind == .Deny {
+				return
+			}
+		}
+		return
+	}
+	if len(pos) == 0 {
+		return
+	}
+	if base == "install" && install_dir_mode {
+		return
+	}
+	if len(pos) == 1 {
+		if is_protected_path(pos[0], j.home) && (base == "mv" || base == "ln") {
 			set_deny(j, REASON_WRITE)
 			return
 		}
+		return
+	}
+	sources := pos[:len(pos) - 1]
+	dest := pos[len(pos) - 1]
+	if is_protected_path(dest, j.home) {
+		set_deny(j, REASON_WRITE)
+		return
+	}
+	for src in sources {
+		if (base == "mv" || base == "ln") && is_protected_path(src, j.home) {
+			set_deny(j, REASON_WRITE)
+			return
+		}
+		check_written_below(j, dest, src)
+		if j.kind == .Deny {
+			return
+		}
+	}
+}
+
+// check_written_below checks dest/basename(src), the path a copy, link or
+// move creates when dest is a directory.
+check_written_below :: proc(j: ^Judge, dest, src: string) {
+	name := stripped_basename(src)
+	if len(name) == 0 {
+		return
+	}
+	b := strings.builder_make(j.alloc)
+	strings.write_string(&b, dest)
+	if len(dest) == 0 || dest[len(dest) - 1] != '/' {
+		strings.write_byte(&b, '/')
+	}
+	strings.write_string(&b, name)
+	combined := strings.to_string(b)
+	if names_secret_file(combined) {
+		set_deny(j, REASON_SECRET)
+		return
+	}
+	if is_protected_path(combined, j.home) {
+		set_deny(j, REASON_WRITE)
 	}
 }
 
@@ -1136,6 +1573,32 @@ is_no_verify_option :: proc(opt: string) -> bool {
 	return strings.has_prefix(NO_VERIFY, opt)
 }
 
+set_push_decision :: proc(j: ^Judge) {
+	if j.harness == "antigravity" {
+		set_deny(j, REASON_PUSH_DENY)
+	} else {
+		set_ask(j, REASON_PUSH_ASK)
+	}
+}
+
+is_git_command_key :: proc(name: string) -> bool {
+	return ascii_lower_eq(name, "core.fsmonitor") || ascii_lower_eq(name, "core.sshcommand") ||
+		ascii_lower_eq(name, "core.editor") || ascii_lower_eq(name, "core.pager") ||
+		ascii_lower_eq(name, "sequence.editor") || ascii_lower_eq(name, "diff.external")
+}
+
+judge_git_command_value :: proc(j: ^Judge, name, value: string) {
+	if ascii_lower_eq(name, "credential.helper") {
+		if strings.has_prefix(value, "!") {
+			enqueue_text(j, value[1:])
+		}
+		return
+	}
+	if is_git_command_key(name) && len(value) > 0 {
+		enqueue_text(j, value)
+	}
+}
+
 judge_git_setting :: proc(j: ^Judge, spec: string) {
 	name := spec
 	value := ""
@@ -1149,8 +1612,27 @@ judge_git_setting :: proc(j: ^Judge, spec: string) {
 		set_deny(j, REASON_HOOKS_PATH)
 		return
 	}
-	if eq >= 0 && starts_ignore_case(name, "alias.") {
-		set_alias(j, name[len("alias."):], value)
+	if ascii_lower_eq(name, "help.autocorrect") {
+		enabled := true
+		if eq >= 0 {
+			v := lowercase_clone(value, j.alloc)
+			if v == "false" || v == "no" || v == "off" || v == "0" {
+				enabled = false
+			}
+		}
+		if enabled {
+			set_push_decision(j)
+		}
+	}
+	if eq >= 0 {
+		if starts_ignore_case(name, "alias.") {
+			set_alias(j, name[len("alias."):], value)
+			if strings.has_prefix(value, "!") {
+				enqueue_text(j, value[1:])
+			}
+		} else {
+			judge_git_command_value(j, name, value)
+		}
 	}
 }
 
@@ -1252,12 +1734,24 @@ judge_git_sub :: proc(j: ^Judge, sub: string, rest: []string, depth: int) {
 			return
 		}
 		if ascii_lower_eq(sub, "push") {
-			if j.harness == "antigravity" {
-				set_deny(j, REASON_PUSH_DENY)
-			} else {
-				set_ask(j, REASON_PUSH_ASK)
-			}
+			set_push_decision(j)
 		}
+		return
+	}
+	if ascii_lower_eq(sub, "send-pack") {
+		judge_git_no_verify(j, rest)
+		if j.kind == .Deny {
+			return
+		}
+		set_push_decision(j)
+		return
+	}
+	if ascii_lower_eq(sub, "subtree") {
+		judge_git_subtree(j, rest)
+		return
+	}
+	if ascii_lower_eq(sub, "submodule") {
+		judge_git_submodule(j, rest)
 		return
 	}
 	value, found := find_alias(j, sub)
@@ -1272,6 +1766,75 @@ judge_git_sub :: proc(j: ^Judge, sub: string, rest: []string, depth: int) {
 		for a in rest {
 			strings.write_byte(&b, ' ')
 			strings.write_string(&b, a)
+		}
+		enqueue_text(j, strings.to_string(b))
+	}
+}
+
+judge_git_subtree :: proc(j: ^Judge, args: []string) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if a == "--prefix" || a == "-P" || a == "--onto" || a == "--message" ||
+		   a == "-m" || a == "--branch" || a == "-b" {
+			i += 2
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i < len(args) && ascii_lower_eq(args[i], "push") {
+		rest := args[i + 1:]
+		judge_git_no_verify(j, rest)
+		if j.kind == .Deny {
+			return
+		}
+		set_push_decision(j)
+	}
+}
+
+judge_git_submodule :: proc(j: ^Judge, args: []string) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i >= len(args) || !ascii_lower_eq(args[i], "foreach") {
+		return
+	}
+	i += 1
+	command := make([dynamic]string, j.alloc)
+	for i < len(args) {
+		a := args[i]
+		if len(command) == 0 && (a == "--recursive" || a == "--quiet" || a == "-q" || a == "--") {
+			i += 1
+			continue
+		}
+		append(&command, a)
+		i += 1
+	}
+	if len(command) > 0 {
+		b := strings.builder_make(j.alloc)
+		for w, idx in command {
+			if idx > 0 {
+				strings.write_byte(&b, ' ')
+			}
+			strings.write_string(&b, w)
 		}
 		enqueue_text(j, strings.to_string(b))
 	}
@@ -1363,6 +1926,11 @@ judge_git_no_verify :: proc(j: ^Judge, args: []string) {
 		}
 		if strings.has_prefix(a, "--exec=") {
 			enqueue_text(j, a[len("--exec="):])
+			i += 1
+			continue
+		}
+		if strings.has_prefix(a, "-x") && len(a) > 2 {
+			enqueue_text(j, a[2:])
 			i += 1
 			continue
 		}
@@ -1498,7 +2066,193 @@ judge_git_config :: proc(j: ^Judge, args: []string) {
 		set_deny(j, REASON_HOOKS_PATH)
 		return
 	}
-	if action == "set" && starts_ignore_case(name, "alias.") && len(pos) >= 2 {
-		set_alias(j, name[len("alias."):], pos[1])
+	if action == "set" && len(pos) >= 2 {
+		if starts_ignore_case(name, "alias.") {
+			set_alias(j, name[len("alias."):], pos[1])
+			if strings.has_prefix(pos[1], "!") {
+				enqueue_text(j, pos[1][1:])
+			}
+		} else {
+			judge_git_command_value(j, name, pos[1])
+		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Word expansion markers and glob matching
+
+MARK_ESC    :: u8(0x01)
+MARK_STAR   :: u8(0x02)
+MARK_QMARK  :: u8(0x03)
+MARK_LBRACK :: u8(0x04)
+MARK_LBRACE :: u8(0x05)
+MARK_RBRACE :: u8(0x06)
+MARK_COMMA  :: u8(0x07)
+
+is_marker_byte :: proc(c: u8) -> bool {
+	return c == MARK_ESC || c == MARK_STAR || c == MARK_QMARK || c == MARK_LBRACK ||
+		c == MARK_LBRACE || c == MARK_RBRACE || c == MARK_COMMA
+}
+
+is_expand_char :: proc(c: u8) -> bool {
+	return c == '*' || c == '?' || c == '[' || c == '{' || c == '}' || c == ','
+}
+
+// write_unquoted writes a character read outside quotes: the shell's glob
+// and brace metacharacters become markers.
+write_unquoted :: proc(b: ^strings.Builder, c: u8) {
+	switch c {
+	case '*':
+		strings.write_byte(b, MARK_STAR)
+	case '?':
+		strings.write_byte(b, MARK_QMARK)
+	case '[':
+		strings.write_byte(b, MARK_LBRACK)
+	case '{':
+		strings.write_byte(b, MARK_LBRACE)
+	case '}':
+		strings.write_byte(b, MARK_RBRACE)
+	case ',':
+		strings.write_byte(b, MARK_COMMA)
+	case:
+		if is_marker_byte(c) {
+			strings.write_byte(b, MARK_ESC)
+		}
+		strings.write_byte(b, c)
+	}
+}
+
+has_glob :: proc(s: string) -> bool {
+	for i := 0; i < len(s); i += 1 {
+		c := s[i]
+		if c == MARK_ESC {
+			i += 1
+			continue
+		}
+		if c == MARK_STAR || c == MARK_QMARK || c == MARK_LBRACK {
+			return true
+		}
+	}
+	return false
+}
+
+// match_class matches a bracket expression at pattern[pi^], which points to
+// MARK_LBRACK, against ch. It advances pi past the closing `]`.
+match_class :: proc(pattern: string, pi: ^int, ch: u8) -> bool {
+	start := pi^
+	j := start + 1
+	negate := false
+	if j < len(pattern) && (pattern[j] == '!' || pattern[j] == '^') {
+		negate = true
+		j += 1
+	}
+	matched := false
+	first := true
+	for j < len(pattern) {
+		c := pattern[j]
+		if c == ']' && !first {
+			j += 1
+			pi^ = j
+			return matched != negate
+		}
+		first = false
+		if c == MARK_ESC && j + 1 < len(pattern) {
+			c = pattern[j + 1]
+			j += 2
+		} else if c == MARK_QMARK || c == MARK_STAR || c == MARK_LBRACK {
+			c = '?'
+			if pattern[j] == MARK_STAR {
+				c = '*'
+			} else if pattern[j] == MARK_LBRACK {
+				c = '['
+			}
+			j += 1
+		} else {
+			j += 1
+		}
+		if j + 1 < len(pattern) && pattern[j] == '-' && pattern[j + 1] != ']' {
+			hi := pattern[j + 1]
+			j += 2
+			if ch >= c && ch <= hi {
+				matched = true
+			}
+		} else if ch == c {
+			matched = true
+		}
+	}
+	// No closing bracket: the `[` is a literal.
+	pi^ = start + 1
+	return ch == '['
+}
+
+// fnmatch_marked matches a marked pattern against plain text.
+fnmatch_marked :: proc(pattern: string, text: string) -> bool {
+	pi := 0
+	ti := 0
+	star_pi := -1
+	star_ti := 0
+	for ti < len(text) {
+		if pi < len(pattern) {
+			c := pattern[pi]
+			if c == MARK_STAR {
+				star_pi = pi
+				pi += 1
+				star_ti = ti
+				continue
+			}
+			if c == MARK_QMARK {
+				pi += 1
+				ti += 1
+				continue
+			}
+			if c == MARK_LBRACK {
+				if match_class(pattern, &pi, text[ti]) {
+					ti += 1
+					continue
+				}
+			} else {
+				pc := c
+				step := 1
+				if c == MARK_ESC && pi + 1 < len(pattern) {
+					pc = pattern[pi + 1]
+					step = 2
+				}
+				if pc == text[ti] {
+					pi += step
+					ti += 1
+					continue
+				}
+			}
+		}
+		if star_pi >= 0 {
+			pi = star_pi + 1
+			star_ti += 1
+			ti = star_ti
+			continue
+		}
+		return false
+	}
+	for pi < len(pattern) {
+		if pattern[pi] == MARK_STAR {
+			pi += 1
+		} else {
+			return false
+		}
+	}
+	return true
+}
+
+// split_components splits a marked path into its non-empty components.
+split_components :: proc(path: string, alloc: runtime.Allocator) -> [dynamic]string {
+	parts := make([dynamic]string, alloc)
+	start := 0
+	for i := 0; i <= len(path); i += 1 {
+		if i == len(path) || path[i] == '/' {
+			if i > start {
+				append(&parts, path[start:i])
+			}
+			start = i + 1
+		}
+	}
+	return parts
 }

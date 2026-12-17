@@ -26,7 +26,7 @@ denies_no_verify_on_hook_skipping_subcommands :: proc(t: ^testing.T) {
 		"git rebase -x 'git commit --no-verify -m x' main",
 	}
 	for command in cases {
-		expect_command(t, command, .Deny)
+		expect_command(t, command, .Deny, guard.REASON_NO_VERIFY)
 	}
 }
 
@@ -54,7 +54,7 @@ denies_no_verify_in_every_form :: proc(t: ^testing.T) {
 		`eval 'git commit --no-verify -m x'`,
 	}
 	for command in cases {
-		expect_command(t, command, .Deny)
+		expect_command(t, command, .Deny, guard.REASON_NO_VERIFY)
 	}
 }
 
@@ -108,7 +108,7 @@ denies_core_hooks_path_by_option_and_config :: proc(t: ^testing.T) {
 		`GIT_CONFIG_PARAMETERS="'core.hooksPath=/tmp'" git commit -m x`,
 	}
 	for command in cases {
-		expect_command(t, command, .Deny)
+		expect_command(t, command, .Deny, guard.REASON_HOOKS_PATH)
 	}
 }
 
@@ -133,38 +133,36 @@ allows_reading_and_unrelated_git_config :: proc(t: ^testing.T) {
 @(test)
 denies_sudo_doas_pkill_killall :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	cases := [?]string{
-		`sudo ls`,
-		`doas ls`,
-		`pkill claude`,
-		`killall claude`,
-		`/run/current-system/sw/bin/sudo ls`,
-		`/usr/bin/doas ls`,
-		`/usr/bin/pkill claude`,
-		`/usr/bin/killall claude`,
-		`bash -c 'sudo ls'`,
-		`sh -c 'pkill claude'`,
-		`echo hi && sudo ls`,
-		`sudo ls; echo done`,
-		`echo $(sudo id)`,
-		"echo `sudo id`",
-		`env sudo id`,
-		`env -i /usr/bin/sudo id`,
-		`timeout 5 sudo id`,
-		`nice -n 10 sudo id`,
-		`nohup sudo id`,
-		`command sudo id`,
-		`exec sudo id`,
-		`time sudo id`,
-		`stdbuf -oL sudo id`,
-		`setsid sudo id`,
-		`xargs -n 1 sudo id`,
-		`eval 'sudo id'`,
-		`sudo ls &`,
+	cases := [?]Case{
+		{`sudo ls`, guard.REASON_SUDO},
+		{`doas ls`, guard.REASON_SUDO},
+		{`pkill claude`, guard.REASON_KILL},
+		{`killall claude`, guard.REASON_KILL},
+		{`/run/current-system/sw/bin/sudo ls`, guard.REASON_SUDO},
+		{`/usr/bin/doas ls`, guard.REASON_SUDO},
+		{`/usr/bin/pkill claude`, guard.REASON_KILL},
+		{`/usr/bin/killall claude`, guard.REASON_KILL},
+		{`bash -c 'sudo ls'`, guard.REASON_SUDO},
+		{`sh -c 'pkill claude'`, guard.REASON_KILL},
+		{`echo hi && sudo ls`, guard.REASON_SUDO},
+		{`sudo ls; echo done`, guard.REASON_SUDO},
+		{`echo $(sudo id)`, guard.REASON_SUDO},
+		{"echo `sudo id`", guard.REASON_SUDO},
+		{`env sudo id`, guard.REASON_SUDO},
+		{`env -i /usr/bin/sudo id`, guard.REASON_SUDO},
+		{`timeout 5 sudo id`, guard.REASON_SUDO},
+		{`nice -n 10 sudo id`, guard.REASON_SUDO},
+		{`nohup sudo id`, guard.REASON_SUDO},
+		{`command sudo id`, guard.REASON_SUDO},
+		{`exec sudo id`, guard.REASON_SUDO},
+		{`time sudo id`, guard.REASON_SUDO},
+		{`stdbuf -oL sudo id`, guard.REASON_SUDO},
+		{`setsid sudo id`, guard.REASON_SUDO},
+		{`xargs -n 1 sudo id`, guard.REASON_SUDO},
+		{`eval 'sudo id'`, guard.REASON_SUDO},
+		{`sudo ls &`, guard.REASON_SUDO},
 	}
-	for command in cases {
-		expect_command(t, command, .Deny)
-	}
+	expect_cases(t, cases[:], .Deny)
 }
 
 @(test)
@@ -211,7 +209,11 @@ denies_disk_writers :: proc(t: ^testing.T) {
 		`/run/current-system/sw/bin/disko --mode format`,
 	}
 	for command in cases {
-		expect_command(t, command, .Deny)
+		if command == `sudo nixos-install` {
+			expect_command(t, command, .Deny, guard.REASON_SUDO)
+		} else {
+			expect_command(t, command, .Deny, guard.REASON_DISK)
+		}
 	}
 }
 
@@ -260,7 +262,7 @@ denies_rm_recursive_force_on_hidden_target :: proc(t: ^testing.T) {
 		`xargs rm -rf $DIR`,
 	}
 	for command in cases {
-		expect_command(t, command, .Deny)
+		expect_command(t, command, .Deny, guard.REASON_RM)
 	}
 }
 
@@ -320,7 +322,11 @@ denies_writes_into_protected_directories :: proc(t: ^testing.T) {
 		`echo x > ~/.gemini/config/config.json`,
 	}
 	for command in cases {
-		expect_command(t, command, .Deny)
+		if command == `echo x > ~/.gemini/config/config.json` {
+			expect_command(t, command, .Deny, guard.REASON_SECRET)
+		} else {
+			expect_command(t, command, .Deny, guard.REASON_WRITE)
+		}
 	}
 }
 
@@ -375,7 +381,7 @@ denies_naming_secret_config_files :: proc(t: ^testing.T) {
 		`cat ~/.gemini/config/"config.json"`,
 	}
 	for command in cases {
-		expect_command(t, command, .Deny)
+		expect_command(t, command, .Deny, guard.REASON_SECRET)
 	}
 }
 
@@ -390,6 +396,160 @@ allows_unrelated_gemini_files :: proc(t: ^testing.T) {
 		`bash -c 'echo config.json'`,
 	}
 	for command in cases {
+		expect_command(t, command, .Allow)
+	}
+}
+
+@(test)
+normalizes_paths_and_git_env_export :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	home := "/home/u"
+	cases := [?]Case{
+		{`echo x > /home/u/../u/.ssh/authorized_keys`, guard.REASON_WRITE},
+		{`> /tmp/../home/u/.ssh/x`, guard.REASON_WRITE},
+		{`> //home/u/.ssh/x`, guard.REASON_WRITE},
+		{`mv ~/.ssh /tmp/gone`, guard.REASON_WRITE},
+		{`cp -r /tmp/x/.ssh ~/`, guard.REASON_WRITE},
+		{`ln -s ~/.ssh /tmp/s`, guard.REASON_WRITE},
+	}
+	expect_cases(t, cases[:], .Deny, "", home)
+	export_cases := [?]string{
+		`export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null; git commit -m x`,
+		`declare -x GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x`,
+		`typeset GIT_CONFIG_PARAMETERS="'core.hooksPath=/tmp'"; git commit -m x`,
+		`readonly GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x`,
+		`local GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x`,
+	}
+	for command in export_cases {
+		expect_command(t, command, .Deny, guard.REASON_HOOKS_PATH, "", home)
+	}
+}
+
+@(test)
+sees_through_builtin_and_shell_keywords :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	deny := [?]Case{
+		{`builtin eval 'sudo id'`, guard.REASON_SUDO},
+		{`builtin exec sudo id`, guard.REASON_SUDO},
+		{`function f { sudo id; }`, guard.REASON_SUDO},
+		{`coproc X { sudo id; }`, guard.REASON_SUDO},
+		{`coproc sudo id`, guard.REASON_SUDO},
+	}
+	expect_cases(t, deny[:], .Deny)
+	allow := [?]string{
+		`builtin echo sudo`,
+		`function f { echo hi; }`,
+		`coproc echo sudo`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+}
+
+@(test)
+reads_sources_and_env_clusters_as_commands :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	deny := [?]Case{
+		{`source <(echo sudo id)`, guard.REASON_SUDO},
+		{`. /dev/stdin <<< 'sudo id'`, guard.REASON_SUDO},
+		{". /dev/stdin <<EOF\nsudo id\nEOF", guard.REASON_SUDO},
+		{`env -iS'sudo id'`, guard.REASON_SUDO},
+		{`git rebase -x'sudo id' main`, guard.REASON_SUDO},
+		{`git rebase --exec='sudo id' main`, guard.REASON_SUDO},
+	}
+	expect_cases(t, deny[:], .Deny)
+	expect_command(t, `source <(echo 'git push')`, .Ask, guard.REASON_PUSH_ASK)
+	allow := [?]string{
+		`source script.sh`,
+		`. ./env.sh`,
+		`env -iS 'echo hi'`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+}
+
+@(test)
+judges_find_exec_and_git_holes :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	deny := [?]Case{
+		{`find . -exec sudo id \;`, guard.REASON_SUDO},
+		{`find . -execdir sudo id +`, guard.REASON_SUDO},
+		{`find . -ok sudo id ';'`, guard.REASON_SUDO},
+		{`find . -okdir sudo id +`, guard.REASON_SUDO},
+		{`git -c core.fsmonitor='sudo id' status`, guard.REASON_SUDO},
+		{`git -c core.sshCommand='sudo id' fetch`, guard.REASON_SUDO},
+		{`git -c core.editor='sudo id' commit -m x`, guard.REASON_SUDO},
+		{`git -c core.pager='sudo id' log`, guard.REASON_SUDO},
+		{`git -c sequence.editor='sudo id' rebase -i HEAD~1`, guard.REASON_SUDO},
+		{`git -c diff.external='sudo id' diff`, guard.REASON_SUDO},
+		{`git -c credential.helper='!sudo id' fetch`, guard.REASON_SUDO},
+		{`git -c alias.x='!sudo id' x`, guard.REASON_SUDO},
+		{`git config core.pager 'sudo id'`, guard.REASON_SUDO},
+		{`git submodule foreach 'sudo id'`, guard.REASON_SUDO},
+		{`git submodule foreach --recursive 'git commit --no-verify -m x'`, guard.REASON_NO_VERIFY},
+	}
+	expect_cases(t, deny[:], .Deny)
+	ask := [?]string{
+		`find . -exec git push \;`,
+		`git send-pack origin main`,
+		`/usr/bin/git send-pack origin main`,
+		`git subtree push --prefix=x origin main`,
+		`git submodule foreach git push`,
+		`git -c help.autocorrect=1 stauts`,
+		`git -c help.autocorrect=immediate status`,
+	}
+	for command in ask {
+		expect_command(t, command, .Ask, guard.REASON_PUSH_ASK)
+	}
+	denied_push := [?]string{
+		`git send-pack origin main`,
+		`git subtree push --prefix=x origin main`,
+		`git -c help.autocorrect=1 stauts`,
+	}
+	for command in denied_push {
+		expect_command(t, command, .Deny, guard.REASON_PUSH_DENY, ANTIGRAVITY)
+	}
+	allow := [?]string{
+		`find . -name '*.md'`,
+		`echo "find . -exec sudo id ;"`,
+		`git -c core.pager=cat log`,
+		`git -c alias.y='!echo ok' y`,
+		`git -c help.autocorrect=0 status`,
+		`git -c help.autocorrect=false status`,
+		`git submodule status`,
+		`git subtree split --prefix=x`,
+		`git config core.pager cat`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+}
+
+@(test)
+denies_writes_to_git_config_and_hooks :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	deny := [?]Case{
+		{`echo x > .git/config`, guard.REASON_WRITE},
+		{`echo x > /repo/.git/config`, guard.REASON_WRITE},
+		{`tee .git/config`, guard.REASON_WRITE},
+		{`sed -i 's/a/b/' .git/config`, guard.REASON_WRITE},
+		{`echo x > .git/hooks/pre-commit`, guard.REASON_WRITE},
+		{`echo x > /repo/.git/hooks/pre-commit`, guard.REASON_WRITE},
+		{`tee ~/.gitconfig`, guard.REASON_WRITE},
+		{`echo x >> ~/.config/git/config`, guard.REASON_WRITE},
+		{`sed -i 's/a/b/' ~/.gitconfig`, guard.REASON_WRITE},
+		{`echo x > $HOME/.gitconfig`, guard.REASON_WRITE},
+		{`echo x > /home/alice/.config/git/config`, guard.REASON_WRITE},
+	}
+	expect_cases(t, deny[:], .Deny)
+	allow := [?]string{
+		`cat .git/config`,
+		`cat ~/.gitconfig`,
+		`cat ~/.config/git/config`,
+		`echo x > /tmp/gitconfig`,
+	}
+	for command in allow {
 		expect_command(t, command, .Allow)
 	}
 }

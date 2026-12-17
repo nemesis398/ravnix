@@ -1,6 +1,7 @@
 package ravnix_command_guard_tests
 
 import "core:testing"
+import guard ".."
 
 @(test)
 asks_git_push_in_every_form :: proc(t: ^testing.T) {
@@ -29,7 +30,7 @@ asks_git_push_in_every_form :: proc(t: ^testing.T) {
 		`eval 'git push'`,
 	}
 	for command in cases {
-		expect_command(t, command, .Ask)
+		expect_command(t, command, .Ask, guard.REASON_PUSH_ASK)
 	}
 }
 
@@ -50,20 +51,20 @@ denies_git_push_under_antigravity :: proc(t: ^testing.T) {
 		`echo $(git push)`,
 	}
 	for command in cases {
-		expect_command(t, command, .Deny, ANTIGRAVITY)
+		expect_command(t, command, .Deny, guard.REASON_PUSH_DENY, ANTIGRAVITY)
 	}
 	// Another harness value, and no value, still asks.
-	expect_command(t, `git push`, .Ask, "claude")
-	expect_command(t, `git push`, .Ask, "other")
+	expect_command(t, `git push`, .Ask, guard.REASON_PUSH_ASK, "claude")
+	expect_command(t, `git push`, .Ask, guard.REASON_PUSH_ASK, "other")
 }
 
 @(test)
 denies_no_verify_push_before_asking :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	expect_command(t, `git push --no-verify`, .Deny)
-	expect_command(t, `git push origin main --no-verify`, .Deny)
-	expect_command(t, `git -c core.hooksPath=/tmp push`, .Deny)
-	expect_command(t, `sudo git push`, .Deny)
+	expect_command(t, `git push --no-verify`, .Deny, guard.REASON_NO_VERIFY)
+	expect_command(t, `git push origin main --no-verify`, .Deny, guard.REASON_NO_VERIFY)
+	expect_command(t, `git -c core.hooksPath=/tmp push`, .Deny, guard.REASON_HOOKS_PATH)
+	expect_command(t, `sudo git push`, .Deny, guard.REASON_SUDO)
 }
 
 @(test)
@@ -85,5 +86,5 @@ allows_other_git_commands :: proc(t: ^testing.T) {
 	for command in cases {
 		expect_command(t, command, .Allow)
 	}
-	expect_command(t, `git push --help`, .Ask)
+	expect_command(t, `git push --help`, .Ask, guard.REASON_PUSH_ASK)
 }

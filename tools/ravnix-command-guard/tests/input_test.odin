@@ -22,13 +22,24 @@ reads_claude_pretooluse_json_contract :: proc(t: ^testing.T) {
 	for input in allow {
 		expect_text(t, input, .Allow)
 	}
-	expect_text(t, `{"tool_name":"Bash","tool_input":{"command":"sudo ls"}}`, .Deny)
-	expect_text(t, `{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x"}}`, .Deny)
-	expect_text(t, `{"tool_name":"Bash","tool_input":{"command":"git push"}}`, .Ask)
+	expect_text(t, `{"tool_name":"Bash","tool_input":{"command":"sudo ls"}}`, .Deny, guard.REASON_SUDO)
+	expect_text(
+		t,
+		`{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x"}}`,
+		.Deny,
+		guard.REASON_NO_VERIFY,
+	)
+	expect_text(
+		t,
+		`{"tool_name":"Bash","tool_input":{"command":"git push"}}`,
+		.Ask,
+		guard.REASON_PUSH_ASK,
+	)
 	expect_text(
 		t,
 		`{"tool_name":"Bash","tool_input":{"command":"git push"}}`,
 		.Deny,
+		guard.REASON_PUSH_DENY,
 		ANTIGRAVITY,
 	)
 	// A command string with escaped quotes, backslashes and newlines arrives
@@ -42,6 +53,7 @@ reads_claude_pretooluse_json_contract :: proc(t: ^testing.T) {
 		t,
 		`{"tool_name":"Bash","tool_input":{"command":"echo \"hi\"\nsudo id"}}`,
 		.Deny,
+		guard.REASON_SUDO,
 	)
 }
 
@@ -70,24 +82,26 @@ falls_back_on_unparseable_input :: proc(t: ^testing.T) {
 		`--no-verify`,
 		`sudo`,
 		`cat ~/.gemini/config/config.json`,
+		`s'u'do "unterminated`,
+		`su\do "unterminated`,
 	}
 	for input in deny {
-		expect_text(t, input, .Deny)
+		expect_text(t, input, .Deny, guard.REASON_PARSE)
 	}
-	// A valid JSON document nested far too deep is refused as unparseable
-	// rather than risking the parser's recursion.
+	// A valid JSON document nested past the guard's limit is denied rather
+	// than risking the parser's recursion.
 	b := strings.builder_make(context.temp_allocator)
 	for _ in 0 ..< 2000 {
 		strings.write_byte(&b, '[')
 	}
 	deep := strings.to_string(b)
-	expect_text(t, deep, .Allow)
+	expect_text(t, deep, .Deny, guard.REASON_LIMIT)
 	// Valid JSON with an unclosed shell quote is an unparseable command.
 	expect_command(t, `echo "unterminated`, .Allow)
-	expect_command(t, `sudo "unterminated`, .Deny)
-	expect_command(t, `bash -c 'sudo ls`, .Deny)
-	expect_command(t, `echo $(sudo ls`, .Deny)
-	expect_command(t, "echo `sudo ls", .Deny)
+	expect_command(t, `sudo "unterminated`, .Deny, guard.REASON_PARSE)
+	expect_command(t, `bash -c 'sudo ls`, .Deny, guard.REASON_PARSE)
+	expect_command(t, `echo $(sudo ls`, .Deny, guard.REASON_PARSE)
+	expect_command(t, "echo `sudo ls", .Deny, guard.REASON_PARSE)
 }
 
 @(test)
@@ -97,8 +111,8 @@ handles_huge_and_unicode_commands :: proc(t: ^testing.T) {
 	expect_command(t, `echo "hëllo wörld 你好 😀"`, .Allow)
 	expect_command(t, `git commit -m "Überprüfung der Änderung"`, .Allow)
 	expect_command(t, `echo 'sudo ist nur Text'`, .Allow)
-	expect_command(t, `git commit --no-verify -m "Überprüfung"`, .Deny)
-	expect_command(t, `cp x ~/.ssh/ümlaut`, .Deny)
+	expect_command(t, `git commit --no-verify -m "Überprüfung"`, .Deny, guard.REASON_NO_VERIFY)
+	expect_command(t, `cp x ~/.ssh/ümlaut`, .Deny, guard.REASON_WRITE)
 
 	// A large benign command is allowed in linear time, and a rule at its
 	// end is still found.
@@ -112,7 +126,13 @@ handles_huge_and_unicode_commands :: proc(t: ^testing.T) {
 	strings.write_string(&b, "sudo id")
 	huge_danger := strings.to_string(b)
 	got2 := guard.decide(json_input(huge_danger, "Bash"), TEST_HOME, "")
-	testing.expectf(t, got2.kind == .Deny, "huge command with sudo: got %v", got2.kind)
+	testing.expectf(
+		t,
+		got2.kind == .Deny && got2.reason == guard.REASON_SUDO,
+		"huge command with sudo: got %v (%s)",
+		got2.kind,
+		got2.reason,
+	)
 	// A huge quoted argument that only mentions a rule word stays data.
 	b2 := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b2, `echo "`)
@@ -121,7 +141,13 @@ handles_huge_and_unicode_commands :: proc(t: ^testing.T) {
 	}
 	strings.write_string(&b2, `"`)
 	got3 := guard.decide(json_input(strings.to_string(b2), "Bash"), TEST_HOME, "")
-	testing.expectf(t, got3.kind == .Allow, "huge quoted data: got %v", got3.kind)
+	testing.expectf(
+		t,
+		got3.kind == .Allow,
+		"huge quoted data: got %v (%s)",
+		got3.kind,
+		got3.reason,
+	)
 }
 
 @(test)
@@ -136,10 +162,9 @@ limits_deep_nesting_with_fallback :: proc(t: ^testing.T) {
 		strings.write_byte(&b, ')')
 	}
 	benign := strings.to_string(b)
-	expect_command(t, benign, .Allow)
+	expect_command(t, benign, .Deny, guard.REASON_LIMIT)
 
-	// The rule word in the depth-limited command still denies through the
-	// fallback, which reads the raw text.
+	// Hitting the nesting limit denies even when the text names a rule.
 	b3 := strings.builder_make(context.temp_allocator)
 	for _ in 0 ..< 100 {
 		strings.write_string(&b3, "echo $(")
@@ -148,7 +173,7 @@ limits_deep_nesting_with_fallback :: proc(t: ^testing.T) {
 	for _ in 0 ..< 100 {
 		strings.write_byte(&b3, ')')
 	}
-	expect_command(t, strings.to_string(b3), .Deny)
+	expect_command(t, strings.to_string(b3), .Deny, guard.REASON_LIMIT)
 }
 
 @(test)

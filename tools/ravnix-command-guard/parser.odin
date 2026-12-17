@@ -6,6 +6,7 @@
 // queue and are read the same way.
 package ravnix_command_guard
 
+import "base:runtime"
 import "core:strings"
 
 Scan_Mode :: enum {
@@ -13,6 +14,9 @@ Scan_Mode :: enum {
 	Paren,
 	Backtick,
 }
+
+PROCSUB_OPEN :: u8(0x0e)
+PROCSUB_CLOSE :: u8(0x0f)
 
 Heredoc :: struct {
 	strip:  bool,
@@ -68,7 +72,169 @@ add_word :: proc(words: ^[dynamic]string, word: string, p: ^Parser) {
 			return // the fd number of 2>file or 2>&1, not an argument
 		}
 	}
-	append(words, word)
+	expanded := expand_braces(word, p.judge)
+	for w in expanded {
+		append(words, w)
+	}
+}
+
+append_expanded :: proc(words: ^[dynamic]string, word: string, j: ^Judge) {
+	expanded := expand_braces(word, j)
+	for w in expanded {
+		append(words, w)
+	}
+}
+
+contains_brace_marker :: proc(s: string) -> bool {
+	for i := 0; i < len(s); i += 1 {
+		c := s[i]
+		if c == MARK_ESC {
+			i += 1
+			continue
+		}
+		if c == MARK_LBRACE || c == MARK_RBRACE || c == MARK_COMMA {
+			return true
+		}
+	}
+	return false
+}
+
+BRACE_EXPANSION_LIMIT :: 256
+
+finalize_marked :: proc(s: string, alloc: runtime.Allocator) -> string {
+	b := strings.builder_make(alloc)
+	for i := 0; i < len(s); i += 1 {
+		c := s[i]
+		if c == MARK_ESC && i + 1 < len(s) {
+			i += 1
+			strings.write_byte(&b, s[i])
+		} else if c == MARK_LBRACE {
+			strings.write_byte(&b, '{')
+		} else if c == MARK_RBRACE {
+			strings.write_byte(&b, '}')
+		} else if c == MARK_COMMA {
+			strings.write_byte(&b, ',')
+		} else {
+			strings.write_byte(&b, c)
+		}
+	}
+	return strings.to_string(b)
+}
+
+expand_braces_rec :: proc(s: string, j: ^Judge, out: ^[dynamic]string) {
+	if halted(j) {
+		return
+	}
+	// Find the first brace group that has a comma at its own level.
+	open := -1
+	close := len(s)
+	for i := 0; i < len(s); i += 1 {
+		if s[i] == MARK_ESC {
+			i += 1
+			continue
+		}
+		if s[i] != MARK_LBRACE {
+			continue
+		}
+		depth := 1
+		has_comma := false
+		k := i + 1
+		for k < len(s) {
+			c := s[k]
+			if c == MARK_ESC && k + 1 < len(s) {
+				k += 2
+				continue
+			}
+			if c == MARK_LBRACE {
+				depth += 1
+			} else if c == MARK_RBRACE {
+				depth -= 1
+				if depth == 0 {
+					break
+				}
+			} else if c == MARK_COMMA && depth == 1 {
+				has_comma = true
+			}
+			k += 1
+		}
+		if depth == 0 && k < len(s) && has_comma {
+			open = i
+			close = k
+			break
+		}
+	}
+	if open < 0 {
+		append(out, finalize_marked(s, j.alloc))
+		return
+	}
+	prefix := s[:open]
+	suffix := s[close + 1:]
+	// Expand the suffix once; it is shared by every alternative.
+	suffix_words := make([dynamic]string, j.alloc)
+	expand_braces_rec(suffix, j, &suffix_words)
+	if halted(j) {
+		return
+	}
+	start := open + 1
+	depth := 1
+	append_alt :: proc(prefix, alt: string, suffix_words: []string, j: ^Judge, out: ^[dynamic]string) {
+		b := strings.builder_make(j.alloc)
+		strings.write_string(&b, prefix)
+		strings.write_string(&b, alt)
+		alt_words := make([dynamic]string, j.alloc)
+		expand_braces_rec(strings.to_string(b), j, &alt_words)
+		if halted(j) {
+			return
+		}
+		for a in alt_words {
+			for sw in suffix_words {
+				if len(out^) >= BRACE_EXPANSION_LIMIT {
+					j.limit_hit = true
+					return
+				}
+				cb := strings.builder_make(j.alloc)
+				strings.write_string(&cb, a)
+				strings.write_string(&cb, sw)
+				append(out, strings.to_string(cb))
+			}
+		}
+	}
+	for k := open + 1; k <= close; k += 1 {
+		if halted(j) {
+			return
+		}
+		if k == close {
+			append_alt(prefix, s[start:close], suffix_words[:], j, out)
+			break
+		}
+		c := s[k]
+		if c == MARK_ESC && k + 1 < close {
+			k += 1
+			continue
+		}
+		if c == MARK_LBRACE {
+			depth += 1
+		} else if c == MARK_RBRACE {
+			depth -= 1
+		} else if c == MARK_COMMA && depth == 1 {
+			append_alt(prefix, s[start:k], suffix_words[:], j, out)
+			start = k + 1
+		}
+	}
+}
+
+expand_braces :: proc(word: string, j: ^Judge) -> [dynamic]string {
+	out := make([dynamic]string, j.alloc)
+	if contains_brace_marker(word) {
+		expand_braces_rec(word, j, &out)
+		return out
+	}
+	if strings.index_byte(word, MARK_ESC) >= 0 {
+		append(&out, finalize_marked(word, j.alloc))
+		return out
+	}
+	append(&out, word)
+	return out
 }
 
 // read_word reads one shell word at p.pos, with quote removal and the
@@ -83,7 +249,7 @@ read_word :: proc(p: ^Parser, in_bt: bool, depth: int) -> string {
 			p.pos = k
 			return p.text[start:k]
 		}
-		if is_word_special(c) {
+		if is_word_special(c) || is_expand_char(c) || is_marker_byte(c) {
 			break
 		}
 		k += 1
@@ -96,7 +262,7 @@ read_word :: proc(p: ^Parser, in_bt: bool, depth: int) -> string {
 	b := strings.builder_make(j.alloc)
 	stop := false
 	for p.pos < len(p.text) && !stop {
-		if j.parse_failed || j.kind == .Deny {
+		if halted(j) {
 			break
 		}
 		c := p.text[p.pos]
@@ -133,7 +299,7 @@ read_word :: proc(p: ^Parser, in_bt: bool, depth: int) -> string {
 		case '"':
 			p.pos += 1
 			read_dq(p, &b, depth)
-			if j.parse_failed || j.kind == .Deny {
+			if halted(j) {
 				stop = true
 			}
 		case '`':
@@ -143,17 +309,17 @@ read_word :: proc(p: ^Parser, in_bt: bool, depth: int) -> string {
 				p.pos += 1
 				scan(p, .Backtick, depth + 1)
 				strings.write_string(&b, "`...`")
-				if j.parse_failed || j.kind == .Deny {
+				if halted(j) {
 					stop = true
 				}
 			}
 		case '$':
 			handle_dollar(p, &b, depth)
-			if j.parse_failed || j.kind == .Deny {
+			if halted(j) {
 				stop = true
 			}
 		case:
-			strings.write_byte(&b, c)
+			write_unquoted(&b, c)
 			p.pos += 1
 		}
 	}
@@ -176,7 +342,7 @@ handle_dollar :: proc(p: ^Parser, b: ^strings.Builder, depth: int) {
 		start := p.pos
 		p.pos += 2
 		skip_braces(p)
-		if !j.parse_failed {
+		if !halted(j) {
 			strings.write_string(b, p.text[start:p.pos])
 		}
 	} else if nx == '\'' {
@@ -200,6 +366,41 @@ skip_braces :: proc(p: ^Parser) {
 				p.pos += 2
 			} else {
 				p.pos += 1
+			}
+		} else if c == '\'' {
+			p.pos += 1
+			found := false
+			for p.pos < len(p.text) {
+				if p.text[p.pos] == '\'' {
+					p.pos += 1
+					found = true
+					break
+				}
+				p.pos += 1
+			}
+			if !found {
+				p.judge.parse_failed = true
+				return
+			}
+		} else if c == '"' {
+			p.pos += 1
+			found := false
+			for p.pos < len(p.text) {
+				cc := p.text[p.pos]
+				if cc == '\\' && p.pos + 1 < len(p.text) {
+					p.pos += 2
+					continue
+				}
+				if cc == '"' {
+					p.pos += 1
+					found = true
+					break
+				}
+				p.pos += 1
+			}
+			if !found {
+				p.judge.parse_failed = true
+				return
 			}
 		} else if c == '{' {
 			depth += 1
@@ -247,14 +448,14 @@ read_dq :: proc(p: ^Parser, b: ^strings.Builder, depth: int) {
 			p.pos += 1
 			scan(p, .Backtick, depth + 1)
 			strings.write_string(b, "`...`")
-			if j.parse_failed || j.kind == .Deny {
+			if halted(j) {
 				return
 			}
 			continue
 		}
 		if c == '$' {
 			handle_dollar(p, b, depth)
-			if j.parse_failed || j.kind == .Deny {
+			if halted(j) {
 				return
 			}
 			continue
@@ -273,20 +474,89 @@ read_ansi :: proc(p: ^Parser, b: ^strings.Builder) {
 			return
 		}
 		if c == '\\' {
-			if p.pos + 1 < len(p.text) {
-				nx := p.text[p.pos + 1]
-				if nx == 'n' {
-					strings.write_byte(b, '\n')
-				} else if nx == 't' {
-					strings.write_byte(b, '\t')
-				} else if nx == 'r' {
-					strings.write_byte(b, '\r')
+			if p.pos + 1 >= len(p.text) {
+				p.pos += 1
+				break
+			}
+			nx := p.text[p.pos + 1]
+			p.pos += 2
+			switch nx {
+			case 'a':
+				strings.write_byte(b, 0x07)
+			case 'b':
+				strings.write_byte(b, 0x08)
+			case 'e', 'E':
+				strings.write_byte(b, 0x1b)
+			case 'f':
+				strings.write_byte(b, 0x0c)
+			case 'n':
+				strings.write_byte(b, 0x0a)
+			case 'r':
+				strings.write_byte(b, 0x0d)
+			case 't':
+				strings.write_byte(b, 0x09)
+			case 'v':
+				strings.write_byte(b, 0x0b)
+			case '\\':
+				strings.write_byte(b, '\\')
+			case '\'':
+				strings.write_byte(b, '\'')
+			case '"':
+				strings.write_byte(b, '"')
+			case '?':
+				strings.write_byte(b, '?')
+			case 'c':
+				if p.pos < len(p.text) {
+					cc := p.text[p.pos]
+					p.pos += 1
+					if cc == '?' {
+						strings.write_byte(b, 0x7f)
+					} else if cc >= 'a' && cc <= 'z' {
+						strings.write_byte(b, (cc - 'a' + 1) & 0x1f)
+					} else {
+						strings.write_byte(b, cc & 0x1f)
+					}
+				}
+			case 'x':
+				value: u32 = 0
+				digits := 0
+				for digits < 2 && p.pos < len(p.text) {
+					d := hex_value(p.text[p.pos])
+					if d < 0 {
+						break
+					}
+					value = value * 16 + u32(d)
+					p.pos += 1
+					digits += 1
+				}
+				if digits == 0 {
+					strings.write_byte(b, '\\')
+					strings.write_byte(b, 'x')
 				} else {
+					strings.write_byte(b, u8(value))
+				}
+			case 'u':
+				read_hex_codepoint(p, b, 4, 'u')
+			case 'U':
+				read_hex_codepoint(p, b, 8, 'U')
+			case:
+				if nx >= '0' && nx <= '7' {
+					value: u32 = u32(nx - '0')
+					digits := 1
+					for digits < 3 && p.pos < len(p.text) {
+						d := p.text[p.pos]
+						if d < '0' || d > '7' {
+							break
+						}
+						value = value * 8 + u32(d - '0')
+						p.pos += 1
+						digits += 1
+					}
+					strings.write_byte(b, u8(value))
+				} else {
+					strings.write_byte(b, '\\')
 					strings.write_byte(b, nx)
 				}
-				p.pos += 2
-			} else {
-				p.pos += 1
 			}
 			continue
 		}
@@ -296,13 +566,68 @@ read_ansi :: proc(p: ^Parser, b: ^strings.Builder) {
 	p.judge.parse_failed = true
 }
 
+hex_value :: proc(c: u8) -> int {
+	if c >= '0' && c <= '9' {
+		return int(c - '0')
+	}
+	if c >= 'a' && c <= 'f' {
+		return int(c - 'a') + 10
+	}
+	if c >= 'A' && c <= 'F' {
+		return int(c - 'A') + 10
+	}
+	return -1
+}
+
+write_utf8 :: proc(b: ^strings.Builder, cp: u32) {
+	if cp < 0x80 {
+		strings.write_byte(b, u8(cp))
+	} else if cp < 0x800 {
+		strings.write_byte(b, u8(0xc0 | (cp >> 6)))
+		strings.write_byte(b, u8(0x80 | (cp & 0x3f)))
+	} else if cp < 0x10000 {
+		strings.write_byte(b, u8(0xe0 | (cp >> 12)))
+		strings.write_byte(b, u8(0x80 | ((cp >> 6) & 0x3f)))
+		strings.write_byte(b, u8(0x80 | (cp & 0x3f)))
+	} else if cp <= 0x10ffff {
+		strings.write_byte(b, u8(0xf0 | (cp >> 18)))
+		strings.write_byte(b, u8(0x80 | ((cp >> 12) & 0x3f)))
+		strings.write_byte(b, u8(0x80 | ((cp >> 6) & 0x3f)))
+		strings.write_byte(b, u8(0x80 | (cp & 0x3f)))
+	} else {
+		strings.write_byte(b, 0xef)
+		strings.write_byte(b, 0xbf)
+		strings.write_byte(b, 0xbd)
+	}
+}
+
+read_hex_codepoint :: proc(p: ^Parser, b: ^strings.Builder, max_digits: int, letter: u8) {
+	value: u32 = 0
+	digits := 0
+	for digits < max_digits && p.pos < len(p.text) {
+		d := hex_value(p.text[p.pos])
+		if d < 0 {
+			break
+		}
+		value = value * 16 + u32(d)
+		p.pos += 1
+		digits += 1
+	}
+	if digits == 0 {
+		strings.write_byte(b, '\\')
+		strings.write_byte(b, letter)
+		return
+	}
+	write_utf8(b, value)
+}
+
 feeds_shell :: proc(words: []string) -> bool {
 	for w in words {
 		if len(w) > 256 {
 			continue
 		}
 		switch basename(w) {
-		case "bash", "sh", "dash", "zsh", "ksh", "mksh", "ash":
+		case "bash", "sh", "dash", "zsh", "ksh", "mksh", "ash", "source", ".":
 			return true
 		}
 	}
@@ -368,8 +693,22 @@ handle_less :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]strin
 	j := p.judge
 	if p.pos + 1 < len(p.text) && p.text[p.pos + 1] == '(' {
 		p.pos += 2
+		start := p.pos
 		scan(p, .Paren, depth + 1)
-		append(words, "<(...)")
+		inner_end := p.pos
+		inner := ""
+		if inner_end > start {
+			end := inner_end
+			if p.text[end - 1] == ')' {
+				end -= 1
+			}
+			inner = p.text[start:end]
+		}
+		pb := strings.builder_make(j.alloc)
+		strings.write_byte(&pb, PROCSUB_OPEN)
+		strings.write_string(&pb, inner)
+		strings.write_byte(&pb, PROCSUB_CLOSE)
+		append(words, strings.to_string(pb))
 		return
 	}
 	if p.pos + 1 < len(p.text) && p.text[p.pos + 1] == '<' {
@@ -379,7 +718,19 @@ handle_less :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]strin
 			skip_blanks(p)
 			word := read_word(p, in_bt, depth)
 			if feeds_shell(words^[:]) && len(word) > 0 {
-				enqueue_text(j, word)
+				expanded := expand_braces(word, j)
+				if len(expanded) == 1 {
+					enqueue_text(j, expanded[0])
+				} else if len(expanded) > 1 {
+					sb := strings.builder_make(j.alloc)
+					for w, idx in expanded {
+						if idx > 0 {
+							strings.write_byte(&sb, ' ')
+						}
+						strings.write_string(&sb, w)
+					}
+					enqueue_text(j, strings.to_string(sb))
+				}
 			}
 			return
 		}
@@ -401,7 +752,7 @@ handle_less :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]strin
 		if p.pos < len(p.text) && !is_redirect_end(p.text[p.pos]) {
 			target := read_word(p, in_bt, depth)
 			if len(target) > 0 {
-				append(writes, target)
+				append_expanded(writes, target, j)
 			}
 		}
 		return
@@ -418,6 +769,7 @@ handle_less :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]strin
 }
 
 handle_greater :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]string, in_bt: bool, depth: int) {
+	j := p.judge
 	if p.pos + 1 < len(p.text) && p.text[p.pos + 1] == '(' {
 		p.pos += 2
 		scan(p, .Paren, depth + 1)
@@ -441,7 +793,7 @@ handle_greater :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]st
 		if p.pos < len(p.text) && !is_redirect_end(p.text[p.pos]) {
 			target := read_word(p, in_bt, depth)
 			if len(target) > 0 {
-				append(writes, target)
+				append_expanded(writes, target, j)
 			}
 		}
 		return
@@ -450,7 +802,7 @@ handle_greater :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]st
 	if p.pos < len(p.text) && !is_redirect_end(p.text[p.pos]) {
 		target := read_word(p, in_bt, depth)
 		if len(target) > 0 {
-			append(writes, target)
+			append_expanded(writes, target, j)
 		}
 	}
 }
@@ -458,7 +810,7 @@ handle_greater :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]st
 scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 	j := p.judge
 	if depth > MAX_NESTING {
-		j.parse_failed = true
+		j.limit_hit = true
 		return
 	}
 	words := make([dynamic]string, j.alloc)
@@ -467,7 +819,7 @@ scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 	group_depth := 0
 
 	for p.pos < len(p.text) {
-		if j.parse_failed || j.kind == .Deny {
+		if halted(j) {
 			return
 		}
 		c := p.text[p.pos]
@@ -497,7 +849,7 @@ scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 				if p.pos < len(p.text) && !is_redirect_end(p.text[p.pos]) {
 					target := read_word(p, in_bt, depth)
 					if len(target) > 0 {
-						append(&writes, target)
+						append_expanded(&writes, target, j)
 					}
 				}
 			} else {

@@ -48,10 +48,14 @@ json_input :: proc(command: string, tool := "Bash") -> string {
 	return strings.to_string(b)
 }
 
+// A deny or ask case must name the reason it expects, so a case cannot pass
+// because the parser failed and the raw-text fallback happened to deny. Only
+// a fallback test names REASON_PARSE.
 expect_text :: proc(
 	t: ^testing.T,
 	input: string,
 	want: guard.Decision_Kind,
+	want_reason := "",
 	harness := "",
 	home := TEST_HOME,
 	loc := #caller_location,
@@ -69,19 +73,67 @@ expect_text :: proc(
 	)
 	if want == .Allow {
 		testing.expectf(t, got.reason == "", "allow carries a reason: %s", got.reason, loc = loc)
-	} else {
-		testing.expectf(t, len(got.reason) > 0, "%v carries no reason", want, loc = loc)
+		return
 	}
+	if !testing.expectf(
+		t,
+		len(want_reason) > 0,
+		"%v case must name the reason it expects: %s",
+		want,
+		input,
+		loc = loc,
+	) {
+		return
+	}
+	if want_reason != guard.REASON_PARSE &&
+	   testing.expectf(
+		   t,
+		   got.reason != guard.REASON_PARSE,
+		   "input %s: denied by the parse fallback, want reason containing %q",
+		   input,
+		   want_reason,
+		   loc = loc,
+	   ) == false {
+		return
+	}
+	testing.expectf(
+		t,
+		strings.contains(got.reason, want_reason),
+		"input %s: got reason %q, want it to contain %q",
+		input,
+		got.reason,
+		want_reason,
+		loc = loc,
+	)
 }
 
 expect_command :: proc(
 	t: ^testing.T,
 	command: string,
 	want: guard.Decision_Kind,
+	want_reason := "",
 	harness := "",
 	home := TEST_HOME,
 	loc := #caller_location,
 ) {
 	input := json_input(command, "Bash")
-	expect_text(t, input, want, harness, home, loc = loc)
+	expect_text(t, input, want, want_reason, harness, home, loc = loc)
+}
+
+Case :: struct {
+	command: string,
+	reason:  string,
+}
+
+expect_cases :: proc(
+	t: ^testing.T,
+	cases: []Case,
+	want: guard.Decision_Kind,
+	harness := "",
+	home := TEST_HOME,
+	loc := #caller_location,
+) {
+	for c in cases {
+		expect_command(t, c.command, want, c.reason, harness, home, loc = loc)
+	}
 }

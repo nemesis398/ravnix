@@ -36,6 +36,8 @@ REASON_SECRET :: "the line names jetski_state.pbtxt or .gemini/config/config.jso
 REASON_PUSH_ASK :: "git push touches a remote; confirm the push"
 REASON_PUSH_DENY :: "git push is denied under AGENT_HARNESS=antigravity: agy may not push"
 REASON_PARSE :: "the input could not be parsed and the raw text names a guarded command or setting"
+REASON_LIMIT :: "the command exceeds the guard's nesting, size or expansion limit"
+REASON_GLOB :: "a glob in a command name matches a guarded command"
 
 // The largest hook input the guard reads, and the deepest nesting it accepts
 // in JSON and in shell substitutions. Deeper or larger input is unparseable
@@ -60,7 +62,12 @@ Judge :: struct {
 	queue:        [dynamic]string,
 	queue_head:   int,
 	parse_failed: bool,
+	limit_hit:    bool,
 	aliases:      [dynamic]Alias,
+}
+
+halted :: proc(j: ^Judge) -> bool {
+	return j.kind == .Deny || j.parse_failed || j.limit_hit
 }
 
 set_deny :: proc(j: ^Judge, reason: string) {
@@ -78,11 +85,11 @@ set_ask :: proc(j: ^Judge, reason: string) {
 }
 
 enqueue_text :: proc(j: ^Judge, text: string) {
-	if j.parse_failed || j.kind == .Deny {
+	if halted(j) {
 		return
 	}
 	if len(j.queue) >= MAX_NESTED_TEXTS {
-		j.parse_failed = true
+		j.limit_hit = true
 		return
 	}
 	append(&j.queue, text)
@@ -130,9 +137,6 @@ extract_command :: proc(input: string, alloc: runtime.Allocator) -> (command: st
 	if len(strings.trim_space(input)) == 0 {
 		return "", .Fallback
 	}
-	if !json_nesting_within(input, MAX_JSON_NESTING) {
-		return "", .Fallback
-	}
 	value, err := json.parse(input, allocator = alloc)
 	if err != .None {
 		return "", .Fallback
@@ -171,8 +175,9 @@ extract_command :: proc(input: string, alloc: runtime.Allocator) -> (command: st
 	return string(cmd), .Command
 }
 
-fallback_decision :: proc(raw: string) -> Decision {
-	if raw_mentions_rule(raw) {
+fallback_decision :: proc(raw: string, alloc: runtime.Allocator) -> Decision {
+	clean := strip_quotes_and_backslashes(raw, alloc)
+	if names_secret_file(clean) || raw_mentions_rule(clean) {
 		return Decision{kind = .Deny, reason = REASON_PARSE}
 	}
 	return Decision{kind = .Allow}
@@ -187,7 +192,10 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 	alloc := virtual.arena_allocator(&arena)
 
 	if len(input) > MAX_INPUT {
-		return fallback_decision(input)
+		return Decision{kind = .Deny, reason = REASON_LIMIT}
+	}
+	if !json_nesting_within(input, MAX_JSON_NESTING) {
+		return Decision{kind = .Deny, reason = REASON_LIMIT}
 	}
 
 	command, result := extract_command(input, alloc)
@@ -195,7 +203,7 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 	case .Allow:
 		return Decision{kind = .Allow}
 	case .Fallback:
-		return fallback_decision(input)
+		return fallback_decision(input, alloc)
 	case .Command:
 	}
 	if len(command) == 0 {
@@ -214,7 +222,7 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 	}
 	enqueue_text(&j, command)
 	for j.queue_head < len(j.queue) {
-		if j.kind == .Deny || j.parse_failed {
+		if halted(&j) {
 			break
 		}
 		text := j.queue[j.queue_head]
@@ -224,8 +232,11 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 	if j.kind == .Deny {
 		return Decision{kind = .Deny, reason = j.reason}
 	}
+	if j.limit_hit {
+		return Decision{kind = .Deny, reason = REASON_LIMIT}
+	}
 	if j.parse_failed {
-		return fallback_decision(command)
+		return fallback_decision(command, alloc)
 	}
 	return Decision{kind = j.kind, reason = j.reason}
 }
