@@ -1,5 +1,5 @@
 #!/bin/sh
-# agent-hook-shim v1, canonical: galdr/plugins/galdr/shim
+# agent-hook-shim v2, canonical: galdr/plugins/galdr/shim
 #
 # Runs a Claude Code hook under Antigravity: translates Antigravity's hook
 # input to Claude's, runs <command> [args...] with that JSON on its stdin, and
@@ -263,6 +263,19 @@ hook_denied() {
     return 1
 }
 
+hook_asked() {
+    [ "$event" = PreToolUse ] || return 1
+    if jq -e '
+        def tobj: if type == "object" then . else {} end;
+        (.hookSpecificOutput | tobj) as $hso
+        | (($hso.permissionDecision // .permissionDecision) == "ask")
+          or (.decision == "ask")
+    ' "$out_file" >/dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
 if ! reply=$(jq -c -n \
     --arg event "$event" \
     --argjson status "$exit_code" \
@@ -286,6 +299,7 @@ if ! reply=$(jq -c -n \
     | ($obj.hookSpecificOutput | if type == "object" then . else {} end) as $hso
     | ($hso.permissionDecision // $obj.permissionDecision // null) as $pd
     | ($obj.decision // null) as $decision
+    | ($hso.permissionDecisionReason // $obj.reason // null) as $r
     | ($out | trimnl) as $plain
     | ($errtext | trimnl) as $err
     | if $status == 2 then
@@ -294,8 +308,7 @@ if ! reply=$(jq -c -n \
           elif $plain != "" then $plain
           else "blocked by hook" end)
       elif $pd == "deny" or $decision == "block" then
-        ($hso.permissionDecisionReason // $obj.reason // null) as $r
-        | deny_reply($event;
+        deny_reply($event;
           if ($r | nonempty) then $r
           elif $err != "" then $err
           else "blocked by hook" end)
@@ -305,12 +318,16 @@ if ! reply=$(jq -c -n \
           else "blocked by hook" end)
       elif $event == "PreToolUse"
            and (($hso | has("updatedInput")) or ($obj | has("updatedInput"))) then
-        ($hso.permissionDecisionReason // $obj.reason // null) as $r
-        | deny_reply($event;
+        deny_reply($event;
           if ($r | nonempty) then $r
           else "the hook rewrote the tool input, which Antigravity cannot apply" end)
-      elif $pd == "ask" or $decision == "ask" then
-        {decision: "ask"}
+      elif $event == "PreToolUse" and ($pd == "ask" or $decision == "ask") then
+        {decision: "deny_unless_prior_grant",
+           reason:
+             (if ($r | nonempty) then $r
+              elif $err != "" then $err
+              else "the hook asked for confirmation, which Antigravity cannot ask the user for here"
+              end)}
       elif $event == "SessionStart" or $event == "UserPromptSubmit" then
         if ($hso.additionalContext | nonempty) then
           {injectSteps: [{userMessage: $hso.additionalContext}]}
@@ -332,6 +349,8 @@ if ! reply=$(jq -c -n \
             Stop) printf '%s\n' '{"decision":"continue","reason":"blocked by hook"}' ;;
             *) nonblocking_reply "$event" ;;
         esac
+    elif hook_asked; then
+        printf '%s\n' '{"decision":"deny_unless_prior_grant","reason":"the hook asked for confirmation, which Antigravity cannot ask the user for here"}'
     else
         nonblocking_reply "$event"
     fi
