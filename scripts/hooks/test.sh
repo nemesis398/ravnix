@@ -528,7 +528,7 @@ a_failure_with_exit_2_on_a_repeated_stop_is_let_through() {
 workspace_hooks="$src/.agents/hooks.json"
 
 # Prints the command string for event $1 (PreToolUse or Stop) from the
-# group ravnix of .agents/hooks.json, so the tests run what the file holds.
+# group ravnix-repo of .agents/hooks.json, so the tests run what the file holds.
 # PreToolUse has two entries, run_command and send_command_input; the tests
 # run the run_command one. The repo's no-verify-guard.sh only reads Bash, so
 # the send_command_input entry is enough to route it through the shim, which
@@ -537,11 +537,11 @@ workspace_command() {
 	local event="$1"
 	case "$event" in
 	PreToolUse)
-		jq -er '.ravnix.PreToolUse[] | select(.matcher == "run_command")
+		jq -er '."ravnix-repo".PreToolUse[] | select(.matcher == "run_command")
 			| .hooks[] | select(.type == "command") | .command' "$workspace_hooks"
 		;;
 	Stop)
-		jq -er '.ravnix.Stop[] | .hooks[] | select(.type == "command") | .command' \
+		jq -er '."ravnix-repo".Stop[] | select(.type == "command") | .command' \
 			"$workspace_hooks"
 		;;
 	*) return 1 ;;
@@ -659,6 +659,11 @@ the_workspace_hooks_continue_on_a_failing_gate_through_agy() {
 	expect_file "$markers/red"
 }
 
+# agy 1.5.32 refuses the whole file when a Stop entry has the grouped shape
+# that PreToolUse needs (its log: "Stop[0]: command hook must specify
+# 'command'"), so Stop takes a flat command entry. The group is not named
+# ravnix: that is the user-level group in ~/.gemini/config/hooks.json, and agy
+# counts two groups of one name as one.
 the_workspace_hooks_file_wires_both_hooks_through_the_shim() {
 	local file="$workspace_hooks" shim_timeout deadline kill_after
 	[[ -f "$file" ]] || {
@@ -666,7 +671,7 @@ the_workspace_hooks_file_wires_both_hooks_through_the_shim() {
 		return 1
 	}
 	shim_timeout="$(jq -er '
-		.ravnix.Stop[0].hooks[0].command
+		."ravnix-repo".Stop[0].command
 		| capture("^SHIM_TIMEOUT=(?<s>[0-9]+) ").s
 	' "$file" 2>/dev/null)" || {
 		echo "  the Stop command does not set SHIM_TIMEOUT"
@@ -682,8 +687,9 @@ the_workspace_hooks_file_wires_both_hooks_through_the_shim() {
 	}
 	jq -e --argjson shim "$shim_timeout" --argjson deadline "$deadline" \
 		--argjson kill_after "$kill_after" '
-		.ravnix as $r
-		| ($r | type == "object")
+		."ravnix-repo" as $r
+		| (has("ravnix") | not)
+		and ($r | type == "object")
 		and ($r.PreToolUse | length == 2)
 		and ([$r.PreToolUse[].matcher] | sort == ["run_command", "send_command_input"])
 		and all($r.PreToolUse[];
@@ -693,13 +699,12 @@ the_workspace_hooks_file_wires_both_hooks_through_the_shim() {
 				"../scripts/hooks/shim/agent-hook-shim PreToolUse ../scripts/hooks/no-verify-guard.sh"
 			and .hooks[0].timeout > 55)
 		and ($r.Stop | length == 1)
-		and (($r.Stop[0] | has("matcher")) | not)
-		and ($r.Stop[0].hooks | length == 1)
-		and ($r.Stop[0].hooks[0].type == "command")
-		and ($r.Stop[0].hooks[0].command ==
+		and (($r.Stop[0] | has("matcher") or has("hooks")) | not)
+		and ($r.Stop[0].type == "command")
+		and ($r.Stop[0].command ==
 			"SHIM_TIMEOUT=\($shim) ../scripts/hooks/shim/agent-hook-shim Stop ../scripts/hooks/stop-gate.sh")
 		and ($shim > $deadline + $kill_after)
-		and ($r.Stop[0].hooks[0].timeout > $shim)
+		and ($r.Stop[0].timeout > $shim)
 	' "$file" >/dev/null || {
 		echo "  .agents/hooks.json does not wire both hooks through the shim with fitting timeouts"
 		return 1
