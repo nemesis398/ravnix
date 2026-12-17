@@ -129,6 +129,8 @@
                   ./scripts
                   ./.githooks
                   ./.claude/settings.json
+                  # The Antigravity hooks file that scripts/hooks/test.sh runs.
+                  ./.agents/hooks.json
                   # What check.test.sh holds the style step's key against.
                   ./tools/check-style/default.nix
                 ];

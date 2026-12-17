@@ -93,7 +93,9 @@ Turn the hooks on once per clone with `git config core.hooksPath .githooks`,
 and point `git config ravnix.denyList` at your deny list; without it the gate
 says the boundary check was skipped. The ravnix module sets both for the
 checkout that `ravnix.dev.checkout` names. Before a push, `pre-push` also
-checks every commit and message the push sends.
+checks every commit and message the push sends. Antigravity runs the same two
+hooks, through the shim in `scripts/hooks/shim/`, from `.agents/hooks.json`,
+when agy starts at the repository root and the folder is trusted.
 
 A test is a file, and adding one never touches `flake.nix`. Every
 `tests/AREA/NAME.nix` is the check `AREA-NAME`: a function of
