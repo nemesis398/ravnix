@@ -55,6 +55,14 @@ folders.
   different ones, for the root deck and for each subdeck. The model ids stay
   constants, so every deck shares one set of note types and one look.
   Changing a deck's name makes a new deck, as before;
+- a `### <section>` heading inside the Cards section puts the cards below it
+  into a subdeck of the subject deck (`<deck>::NN <Subject>::<section>`), until
+  the next section or a heading of level 1 or 2, so a course can be reviewed
+  section by section. A section deck's id is a hash of its full name from
+  2^42 on, above the subject ids and above Anki's own millisecond ids. A name
+  with `::` and an empty heading are refused. Anki does not move a card that
+  is already in a deck, so a card that gets a section after its first import
+  has to be moved by hand once;
 - the deck file name has `::` written as ` - ` and any other `:` as `-`;
 - the media are copied into a temporary directory before they are packed.
   A file in the Nix store has the modification time 1 (1970), which a zip cannot
@@ -96,6 +104,11 @@ subdeck, a prefix with glob and regex characters (`[A+B]`) is literal text, the
 same key under two prefixes gives two GUIDs while the default prefix keeps the
 old one, deck ids stay equal for one name and differ for two (root from 2^31,
 subdeck from 2^32), and colons in the deck name are not in the file name.
+Sections: each card sits in its section deck and cards above the first
+section in the subject deck, a level-4 heading starts no section, a level-1 or
+level-2 heading ends it, the same heading in two notes makes two decks,
+section ids stay equal across builds and lie from 2^42 on, and a heading with
+`::` or an empty one stops the build with nothing written.
 
 ## Findings not fixed
 

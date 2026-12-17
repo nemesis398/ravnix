@@ -227,6 +227,98 @@ run VAULT_DIR="$P" CCNA_DECK_NOTE_PREFIX="AB.C" -- --check
 check "a prefix is literal text: a dot does not match any character" \
     '[[ $rc != 0 && $out != *"1 notes"* ]]'
 
+# ── section subdecks ───────────────────────────────────────────────────────
+# A "### <section>" heading inside the Cards section puts the cards below it
+# into a subdeck of the subject deck, until the next section or a heading of
+# level 1 or 2.
+S=$(vault sections)
+cat >"$S/Notes/Cards/CCNA 01 – Networking Today.md" <<'NOTE'
+# Cards
+
+> [!card] sec-top
+> **Q:** Before any section?
+> **A:** Stays in the subject deck.
+> **Src:** s
+
+### 1.2 Network Components
+
+> [!card] sec-a
+> **Q:** In 1.2?
+> **A:** Yes.
+> **Src:** s
+
+#### a sub-heading is no new section
+
+> [!term] sec-b
+> **EN:** end device
+> **DE:** Endgerät
+> **Src:** s
+
+### 1.3 Network Representations
+
+> [!card] sec-c
+> **Q:** In 1.3?
+> **A:** Yes.
+> **Src:** s
+
+# Dropped
+
+### 9.9 Never
+
+> [!card] sec-dropped
+> **Q:** Dropped?
+> **A:** Never built.
+> **Src:** s
+NOTE
+cat >"$S/Notes/Cards/CCNA 02 – Other.md" <<'NOTE'
+# Cards
+
+### 1.2 Network Components
+
+> [!card] sec-d
+> **Q:** The same heading in another note?
+> **A:** Its own deck.
+> **Src:** s
+NOTE
+run VAULT_DIR="$S" -- --check
+check "--check lists a section deck under its subject with its counts" \
+    '[[ $rc == 0 && $out == *"Test Deck::01 Networking Today::1.2 Network Components  2 notes, 3 cards"* && $out == *"Test Deck::01 Networking Today::1.3 Network Representations  1 notes, 1 cards"* ]]'
+check "cards before the first section stay in the subject deck" \
+    '[[ $out == *"Test Deck::01 Networking Today  1 notes, 1 cards"* ]]'
+check "a heading of level 1 or 2 ends the section and the Cards section" \
+    '[[ $out != *"9.9 Never"* && $out == *"OK     check only: 5 notes, 6 cards"* ]]'
+deckcards() { python3 -I -c '
+import json, sys, sqlite3, tempfile, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+d = tempfile.mkdtemp(dir=sys.argv[2])
+z.extract("collection.anki2", d)
+c = sqlite3.connect(d + "/collection.anki2")
+decks = json.loads(c.execute("select decks from col").fetchone()[0])
+rows = c.execute("select did, count(*) from cards group by did").fetchall()
+print(";".join(sorted(decks[str(did)]["name"] + "=" + str(n) for did, n in rows)))
+' "$1" "$SB"; }
+run VAULT_DIR="$S" -- --out "$SB/sec1.apkg"
+check "each card sits in its section deck, and the same heading in two notes makes two decks" \
+    '[[ $rc == 0 && "$(deckcards "$SB/sec1.apkg")" == "Test Deck::01 Networking Today::1.2 Network Components=3;Test Deck::01 Networking Today::1.3 Network Representations=1;Test Deck::01 Networking Today=1;Test Deck::02 Other::1.2 Network Components=1" ]]'
+run VAULT_DIR="$S" -- --out "$SB/sec2.apkg"
+check "two builds keep the section deck ids" \
+    '[[ -n "$(deckinfo "$SB/sec1.apkg")" && "$(deckinfo "$SB/sec1.apkg")" == "$(deckinfo "$SB/sec2.apkg")" ]]'
+secid() { deckinfo "$1" | tr ';' '\n' | grep -F "::1.3 Network Representations=" | cut -d= -f2; }
+check "a section deck id lies from 2^42 on, above the subject ids and Anki's own time-based ids" \
+    '[[ "$(secid "$SB/sec1.apkg")" -ge 4398046511104 ]]'
+
+B=$(vault badsection)
+printf '# Cards\n\n### 1.2::Deeper\n\n> [!card] bad-sec\n> **Q:** Q?\n> **A:** A.\n> **Src:** s\n' \
+    >"$B/Notes/Cards/CCNA 01 – Bad.md"
+run VAULT_DIR="$B" --
+check "a section heading with :: is refused, because it would nest a deck deeper, and nothing is written" \
+    '[[ $rc != 0 && $err == *"::"* && ! -e "$B/Media/cards/Test Deck.apkg" ]]'
+printf '# Cards\n\n###   \n\n> [!card] empty-sec\n> **Q:** Q?\n> **A:** A.\n> **Src:** s\n' \
+    >"$B/Notes/Cards/CCNA 01 – Bad.md"
+run VAULT_DIR="$B" --
+check "an empty section heading is refused" \
+    '[[ $rc != 0 && $err == *"empty section heading"* && ! -e "$B/Media/cards/Test Deck.apkg" ]]'
+
 # The option type refuses these characters, so the script is run with the
 # variable set directly. Both the glob and the pattern read the prefix as text.
 cat >"$P/Notes/Cards/[A+B] 01 – X.md" <<'NOTE'
