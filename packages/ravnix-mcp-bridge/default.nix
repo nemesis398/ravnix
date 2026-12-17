@@ -4,11 +4,19 @@
 # with-secret-env and what it keeps out of reach. mcp-proxy and rbw are this
 # package's own: RAVNIX_MCP_PROXY and RAVNIX_RBW default to their store paths,
 # since nothing else puts them on the PATH of an MCP client.
+#
+# rbwPackage must be the rbw whose agent runs: an rbw client that meets an
+# agent of another version stops it, which locks the vault and takes the SSH
+# agent away. Its default is ravnix's rbw-ng, the default of
+# programs.rbw.package (modules/common/rbw.nix), and the Antigravity module
+# builds the bridge with programs.rbw.package itself. The name is not `rbw`,
+# which callPackage would fill with nixpkgs' rbw whatever the default says.
 {
   lib,
   writeShellApplication,
   mcp-proxy,
-  rbw,
+  ravnix,
+  rbwPackage ? ravnix.rbw-ng,
 }:
 writeShellApplication {
   name = "ravnix-mcp-bridge";
@@ -18,7 +26,7 @@ writeShellApplication {
   runtimeInputs = [ ];
   text = ''
     : "''${RAVNIX_MCP_PROXY:=${lib.getExe mcp-proxy}}"
-    : "''${RAVNIX_RBW:=${lib.getExe rbw}}"
+    : "''${RAVNIX_RBW:=${lib.getExe rbwPackage}}"
   ''
   + lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./ravnix-mcp-bridge.sh);
   meta = {
