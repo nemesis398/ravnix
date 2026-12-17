@@ -173,7 +173,8 @@ headless `agy` session and records the result per rule here.
 - **Rule 4 of AGENTS.md:** the settings merge in `default.nix`, the hooks
   merge in `hooks.nix`, the project handling of the MCP sync in `mcp.nix` and
   the plugin installs in `plugins.nix` are logic in Bash and jq, not thin
-  glue. The maintainer accepted them for now; their port to an Odin tool,
+  glue. The maintainer accepted them for now (the plugin installs on
+  2026-12-17); their port to an Odin tool,
   behind the existing tests `tests/antigravity/settings.nix`,
   `tests/antigravity/hooks.nix`, `tests/antigravity/mcp-module.nix` and
   `tests/antigravity/plugins.nix`, is open.
@@ -185,9 +186,10 @@ headless `agy` session and records the result per rule here.
   can collide with a global server of that very name; Antigravity refuses
   duplicate names.
 - **No busy state for agy panes:** ravnix writes no busy file and no pane
-  record for agy. herdr 0.9.5 has its own agy integration: it reads the
-  pane's state from the screen and reports the pane as agent `agy`, so its
-  sidebar shows agy busy and idle without a hook. The only reader of the busy
+  record for agy. herdr 0.9.5 has its own agy integration, as read from its
+  code: it reads the pane's state from the screen and reports the pane as
+  agent `agy`, so its sidebar should show agy busy and idle without a hook.
+  The end-to-end check confirms this live. The only reader of the busy
   files is `claude-roll`, and the roll leaves panes whose agent is `agy`
   alone. Restarting agy panes after an agy update is open; agy resumes a
   conversation with `--conversation <id>`.
