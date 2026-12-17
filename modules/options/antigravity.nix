@@ -114,6 +114,25 @@ in
       '';
     };
 
+    plugins = mkOption {
+      type = types.listOf types.path;
+      default = [ ];
+      defaultText = lib.literalExpression ''
+        every plugin of ravnix's galdr-marketplace that enabledPlugins turns
+        on for Claude
+      '';
+      description = ''
+        Plugin directories to install into Antigravity from the store, each
+        a store path with a plugin manifest. The default is every plugin of
+        galdr's marketplace that `enabledPlugins` turns on for Claude; an
+        entry added here is installed beside those. At activation each listed
+        plugin is installed with `agy plugin install <path>` over whatever
+        is there, and a plugin ravnix installed that is no longer listed is
+        removed with `agy plugin uninstall <name>`. A plugin neither listed
+        nor recorded in the state file is the user's and stays.
+      '';
+    };
+
     projectMcpServers = mkOption {
       type = types.attrsOf (types.attrsOf json);
       default = { };

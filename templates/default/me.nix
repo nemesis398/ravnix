@@ -961,6 +961,18 @@
         content = { };
       };
 
+      # Plugin directories to install into Antigravity from the store, each a
+      # store path with a plugin manifest. Empty, the default, installs every
+      # galdr marketplace plugin that Claude Code's enabledPlugins turns on;
+      # entries here are installed beside those. A plugin ravnix installed
+      # that is dropped from the list is uninstalled; one ravnix never
+      # installed stays.
+      plugins = {
+        _type = "override";
+        priority = 1000;
+        content = [ ];
+      };
+
       # Antigravity's permission rules by decision (allow, ask, deny), in its
       # own rule syntax; the default lists live in modules/common/antigravity.
       permissions = {

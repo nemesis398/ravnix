@@ -171,11 +171,16 @@ headless `agy` session and records the result per rule here.
 ## Known findings
 
 - **Rule 4 of AGENTS.md:** the settings merge in `default.nix`, the hooks
-  merge in `hooks.nix` and the project handling of the MCP sync in `mcp.nix`
-  are logic in Bash and jq, not thin glue. The maintainer accepted them for
-  now; their port to an Odin tool, behind the existing tests
-  `tests/antigravity/settings.nix`, `tests/antigravity/hooks.nix` and
-  `tests/antigravity/mcp-module.nix`, is open.
+  merge in `hooks.nix`, the project handling of the MCP sync in `mcp.nix` and
+  the plugin installs in `plugins.nix` are logic in Bash and jq, not thin
+  glue. The maintainer accepted them for now; their port to an Odin tool,
+  behind the existing tests `tests/antigravity/settings.nix`,
+  `tests/antigravity/hooks.nix`, `tests/antigravity/mcp-module.nix` and
+  `tests/antigravity/plugins.nix`, is open.
+- **A listed plugin with a broken manifest:** its name cannot be read, so the
+  activation skips it, and a name of it already in the state file is then
+  uninstalled. A store path does not change after its build, so this needs a
+  broken build; no test covers it.
 - **Project server names:** a project's servers are named `project-NAME`, which
   can collide with a global server of that very name; Antigravity refuses
   duplicate names.

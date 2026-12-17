@@ -2,9 +2,10 @@
 # PATH, the auto-updater off, ~/.gemini private, and the CLI's settings file
 # writable through cas.sh. The options are in modules/options/antigravity.nix;
 # the flake's homeModules.antigravity is the way in. This file imports its
-# siblings permissions.nix, mcp.nix, rules.nix and hooks.nix, which own the
-# permissions, the MCP servers, the rules and skills, and the user-level hooks
-# file that installs the command guard.
+# siblings permissions.nix, mcp.nix, rules.nix, hooks.nix and plugins.nix,
+# which own the permissions, the MCP servers, the rules and skills, the
+# user-level hooks file that installs the command guard, and the plugins
+# installed from the store.
 #
 # Why the auto-updater is off: Nix installs agy, and a binary that replaced
 # itself would be one ravnix's checks never saw. AGY_CLI_DISABLE_AUTO_UPDATE
@@ -45,6 +46,7 @@
 # ravnix added are removed from the lists, the user's rules stay, and a key
 # the user changed stays), deletes the state file, and does nothing when
 # there is no settings file (it does not even make the directory).
+{ self }:
 {
   config,
   lib,
@@ -239,6 +241,7 @@ in
     ./mcp.nix
     ./rules.nix
     ./hooks.nix
+    (import ./plugins.nix { inherit self; })
   ];
 
   options.ravnix.antigravity.package = lib.mkOption {

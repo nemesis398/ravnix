@@ -299,7 +299,7 @@
       # MCP servers, the rules and skills.
       homeModules.antigravity = {
         key = "ravnix/homeModules.antigravity";
-        imports = [ ./modules/common/antigravity ];
+        imports = [ (import ./modules/common/antigravity { inherit self; }) ];
       };
 
       # The laptop shape, huginn: the common module, the desktop, the glue,
