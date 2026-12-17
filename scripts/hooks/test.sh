@@ -529,6 +529,10 @@ workspace_hooks="$src/.agents/hooks.json"
 
 # Prints the command string for event $1 (PreToolUse or Stop) from the
 # group ravnix of .agents/hooks.json, so the tests run what the file holds.
+# PreToolUse has two entries, run_command and send_command_input; the tests
+# run the run_command one. The repo's no-verify-guard.sh only reads Bash, so
+# the send_command_input entry is enough to route it through the shim, which
+# passes the non-Bash tool through and the guard allows it.
 workspace_command() {
 	local event="$1"
 	case "$event" in
@@ -680,13 +684,14 @@ the_workspace_hooks_file_wires_both_hooks_through_the_shim() {
 		--argjson kill_after "$kill_after" '
 		.ravnix as $r
 		| ($r | type == "object")
-		and ($r.PreToolUse | length == 1)
-		and ($r.PreToolUse[0].matcher == "run_command")
-		and ($r.PreToolUse[0].hooks | length == 1)
-		and ($r.PreToolUse[0].hooks[0].type == "command")
-		and ($r.PreToolUse[0].hooks[0].command ==
-			"../scripts/hooks/shim/agent-hook-shim PreToolUse ../scripts/hooks/no-verify-guard.sh")
-		and ($r.PreToolUse[0].hooks[0].timeout > 55)
+		and ($r.PreToolUse | length == 2)
+		and ([$r.PreToolUse[].matcher] | sort == ["run_command", "send_command_input"])
+		and all($r.PreToolUse[];
+			(.hooks | length == 1)
+			and .hooks[0].type == "command"
+			and .hooks[0].command ==
+				"../scripts/hooks/shim/agent-hook-shim PreToolUse ../scripts/hooks/no-verify-guard.sh"
+			and .hooks[0].timeout > 55)
 		and ($r.Stop | length == 1)
 		and (($r.Stop[0] | has("matcher")) | not)
 		and ($r.Stop[0].hooks | length == 1)

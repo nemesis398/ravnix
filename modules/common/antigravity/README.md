@@ -14,29 +14,42 @@ path and git global options (see "A deny rule is a first layer, not a guard"
 below). `hooks.nix` installs ravnix's PreToolUse guard through
 Antigravity's user-level hooks file, `~/.gemini/config/hooks.json`, unless
 `ravnix.antigravity.commandGuard.enable = false` (the default follows
-`ravnix.antigravity.enable`). The group `ravnix` holds one PreToolUse entry
-with matcher `run_command` and one command hook:
+`ravnix.antigravity.enable`). The group `ravnix` holds two PreToolUse
+entries, with matchers `run_command` and `send_command_input`, each with one
+command hook:
 
 ```
-<store shim> PreToolUse <store ravnix-command-guard>
+<store shim wrapper> PreToolUse <store guard wrapper>
 ```
 
-with `timeout` 70, above the shim's 55 s. Both are named by store paths
-because Antigravity runs a hook command through `sh -c` without the user's
-profile on PATH. `scripts/hooks/shim/agent-hook-shim` translates Antigravity's
-hook input to Claude's and the answer back; `tools/ravnix-command-guard`
-reads the whole command line and answers allow, ask or deny, denying
-`git push` when the shim sets `AGENT_HARNESS=antigravity`.
+with `timeout` 70, above the shim's 55 s. Both are store wrappers
+(`hook-wrappers.nix`) because Antigravity runs a hook command through `sh -c`
+without the user's profile on PATH. The shim wrapper puts `jq` and coreutils
+from the store on PATH and execs the unchanged
+`scripts/hooks/shim/agent-hook-shim` with the guard wrapper; the guard wrapper
+runs `ravnix-command-guard` and turns a non-zero exit or a signal (exit
+128 + N) into Claude's PreToolUse deny JSON on stdout with exit 0, so a
+crashed or missing guard is a deny. The guard's own exit 0 output passes
+through unchanged. The shim translates Antigravity's hook input to Claude's
+and the answer back; `tools/ravnix-command-guard` reads the whole command line
+and answers allow, ask or deny, denying `git push` when the shim sets
+`AGENT_HARNESS=antigravity`.
+
+`send_command_input` feeds text into a running shell. The shim maps only
+`run_command` to Bash and passes the other tool through as itself, and the
+guard allows non-Bash tools, so the second entry keeps it routed through the
+same hook. It has not been seen in a hook capture yet; Task 5.5 checks it
+live.
 
 The merge works like the settings merge: an activation step uses
 `claude/settings/cas.sh`, sets only the top-level group `ravnix`, and leaves
 every other group as the user left it. A missing file is created with mode
 600 in `~/.gemini/config`, made 700 when missing. A file that is not a JSON
-object is left untouched with one warning line on stderr. The step records
-the group ravnix wrote in `$XDG_STATE_HOME/ravnix/antigravity-hooks.json`
-(mode 0600), and a second switch changes nothing. With the command guard or
-the module off, only the group `ravnix` is removed, the user's groups stay,
-and the state file is deleted. `DRY_RUN` writes nothing.
+object, or a symlink into the Nix store, is left untouched with one warning
+line on stderr naming the file and why. The group `ravnix` belongs to ravnix:
+there is no state file, a switch sets it, and a second switch changes
+nothing. With the command guard or the module off, only the group `ravnix` is
+removed and the user's groups stay. `DRY_RUN` writes nothing.
 
 ## Permissions
 
@@ -157,10 +170,10 @@ headless `agy` session and records the result per rule here.
 
 ## Known findings
 
-- **Rule 4 of AGENTS.md:** the state-tracked settings merge in `default.nix`,
-  the hooks merge in `hooks.nix` and the project handling of the MCP sync in
-  `mcp.nix` are logic in Bash and jq, not thin glue. The maintainer accepted
-  them for now; their port to an Odin tool, behind the existing tests
+- **Rule 4 of AGENTS.md:** the settings merge in `default.nix`, the hooks
+  merge in `hooks.nix` and the project handling of the MCP sync in `mcp.nix`
+  are logic in Bash and jq, not thin glue. The maintainer accepted them for
+  now; their port to an Odin tool, behind the existing tests
   `tests/antigravity/settings.nix`, `tests/antigravity/hooks.nix` and
   `tests/antigravity/mcp-module.nix`, is open.
 - **Project server names:** a project's servers are named `project-NAME`, which

@@ -10,6 +10,16 @@
             "timeout": 70
           }
         ]
+      },
+      {
+        "matcher": "send_command_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "../scripts/hooks/shim/agent-hook-shim PreToolUse ../scripts/hooks/no-verify-guard.sh",
+            "timeout": 70
+          }
+        ]
       }
     ],
     "Stop": [
