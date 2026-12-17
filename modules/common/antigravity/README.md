@@ -179,3 +179,10 @@ headless `agy` session and records the result per rule here.
 - **Project server names:** a project's servers are named `project-NAME`, which
   can collide with a global server of that very name; Antigravity refuses
   duplicate names.
+- **No busy state for agy panes:** ravnix writes no busy file and no pane
+  record for agy. herdr 0.9.5 has its own agy integration: it reads the
+  pane's state from the screen and reports the pane as agent `agy`, so its
+  sidebar shows agy busy and idle without a hook. The only reader of the busy
+  files is `claude-roll`, and the roll leaves panes whose agent is `agy`
+  alone. Restarting agy panes after an agy update is open; agy resumes a
+  conversation with `--conversation <id>`.
