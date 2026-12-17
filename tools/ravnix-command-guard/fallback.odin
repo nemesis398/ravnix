@@ -34,7 +34,6 @@ component_has_literal :: proc(comp: string) -> bool {
 	for i := 0; i < len(comp); i += 1 {
 		c := comp[i]
 		if c == MARK_ESC {
-			i += 1
 			return true
 		}
 		if c == MARK_STAR || c == MARK_QMARK || c == MARK_LBRACK || c == ']' {
