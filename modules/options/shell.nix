@@ -78,6 +78,10 @@ let
     # ravnix-tap-ask askpass: what ssh-agent asks of it (`confirm` alone is a
     # question it may answer; tools/ravnix-tap-ask/askpass.odin).
     "SSH_ASKPASS_PROMPT"
+    # ravnix-command-guard: which agent runs it, set by the hook shim. A
+    # secret under this name could turn the guard's deny of a git push in
+    # Antigravity back into an ask, which agy runs without asking.
+    "AGENT_HARNESS"
     # cm's keys, which it takes from the environment before it asks rbw
     # (packages/cm/cm.sh): a secret under these names would become the key of
     # every cm that a Claude Code session starts.
