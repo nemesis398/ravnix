@@ -26,6 +26,13 @@ Optional lines in any block: `**Note:**` (shown on the back), `![[x.svg]]`
 side, fact cards only). `**Src:**` is required, because a card nobody can
 check is a card nobody can fix.
 
+A `### <section>` heading inside the Cards section puts the cards below it
+into a subdeck of the subject deck, <deck name>::NN <Subject>::<section>, until
+the next section heading or a heading of level 1 or 2. Cards above the first
+one stay in the subject deck. A section name may not contain `::`, which would
+nest it one level deeper. Anki does not move a card that is already in a deck,
+so a card given a section after its first import stays where it was.
+
 The key after the callout type is the note GUID. Rewording a card updates it
 and keeps its FSRS history; changing the key mints a new card and orphans the
 old one. Keys are therefore permanent.
@@ -91,6 +98,15 @@ def deck_ids(name):
     root = (1 << 31) + h % (1 << 30)
     base = (1 << 32) + ((h >> 30) % (1 << 30)) * 128
     return root, base
+
+
+def section_deck_id(name):
+    """The id of the section deck called `name` (the full name, from the deck
+    on down): stable across builds, from 2^42 on, so above the subject bases
+    and above the millisecond timestamps Anki gives its own decks until about
+    2109."""
+    h = int.from_bytes(hashlib.sha256(name.encode("utf-8")).digest()[:8], "big")
+    return (1 << 42) + h % (1 << 40)
 
 
 # The deck's name (Anki matches decks by name), the prefix of the note names,
@@ -343,6 +359,7 @@ EMBED = re.compile(r"!\[\[([^\[\]|#]+)(?:\|[^\[\]]*)?\]\]")
 WIKILINK = re.compile(r"\[\[([^\[\]|#]+)(?:#[^\[\]|]*)?(?:\|([^\[\]]+))?\]\]")
 MDLINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 KEY_OK = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SECTION = re.compile(r"^###\s+(.*?)\s*$")
 
 
 def inline(text):
@@ -389,17 +406,31 @@ def img_tag(name):
     return f'<img src="{html.escape(name, quote=True)}">'
 
 
-def read_blocks(path, warn):
-    """Yield (kind, key, lines) for every card callout in the note's Cards
-    section. Only that section: a block moved under Dropped, or quoted in the
-    verification log, must never reach the deck."""
-    lines, inside = [], False
-    for line in path.read_text(encoding="utf-8").splitlines():
+def read_blocks(path, warn, error):
+    """Yield (kind, key, lines, section) for every card callout in the note's
+    Cards section. Only that section: a block moved under Dropped, or quoted in
+    the verification log, must never reach the deck. `section` is the name of
+    the `### ` heading above the block, or None above the first one."""
+    lines, secs, inside, section = [], [], False, None
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if re.match(r"^#{1,2} ", line):
             inside = bool(re.match(r"^#{1,2} Cards\s*$", line))
+            section = None
             lines.append("")
+            secs.append(None)
+            continue
+        m = SECTION.match(line) if inside else None
+        if m:
+            section = m.group(1)
+            if not section:
+                error(f"{path.name}:{n}: an empty section heading")
+            elif "::" in section:
+                error(f"{path.name}:{n}: a section heading may not contain '::'")
+            lines.append("")
+            secs.append(None)
             continue
         lines.append(line if inside else "")
+        secs.append(section if inside else None)
     if not any(lines):
         warn(f"{path.name}: no '# Cards' section, no cards")
     i = 0
@@ -411,12 +442,13 @@ def read_blocks(path, warn):
             i += 1
             continue
         kind, key = m.groups()
+        section = secs[i]
         body = []
         i += 1
         while i < len(lines) and lines[i].startswith(">"):
             body.append(lines[i][1:].strip())
             i += 1
-        yield kind, key, [b for b in body if b]
+        yield kind, key, [b for b in body if b], section
 
 
 def parse_block(kind, key, body, where, warn):
@@ -513,7 +545,7 @@ def main():
             warn(f"{path.name}: contains an em dash")
 
         rows = []
-        for kind, key, body in read_blocks(path, warn):
+        for kind, key, body, section in read_blocks(path, warn, error):
             where = path.name
             if key in seen:
                 error(f"{where}: key '{key}' already used in {seen[key]}")
@@ -534,6 +566,7 @@ def main():
                 error(f"{where} [{key}]: a cloze needs at least one {{{{cN::…}}}}")
             if kind != "card" and rec["qimages"]:
                 warn(f"{where} [{key}]: **Shows:** only works on fact cards, ignored")
+            rec["section"] = section
             rows.append(rec)
         notes_by_subject[(num, subject)] = rows
 
@@ -544,9 +577,17 @@ def main():
 
     subject_decks, cards, expected, total_notes = [], 0, 0, 0
     for (num, subject), rows in sorted(notes_by_subject.items()):
-        deck = genanki.Deck(subject_base + num, f"{DECK_TOP}::{subject}")
-        subject_decks.append(deck)
+        subject_deck = genanki.Deck(subject_base + num, f"{DECK_TOP}::{subject}")
+        subject_decks.append(subject_deck)
+        section_decks = {}
         for r in rows:
+            deck = subject_deck
+            if r["section"]:
+                name = f"{DECK_TOP}::{subject}::{r['section']}"
+                if name not in section_decks:
+                    section_decks[name] = genanki.Deck(section_deck_id(name), name)
+                    subject_decks.append(section_decks[name])
+                deck = section_decks[name]
             imgs = "".join(img_tag(i) for i in r["images"])
             src = inline(r.get("Src", ""))
             note_txt = inline(r.get("Note", ""))
@@ -585,10 +626,19 @@ def main():
         sys.exit(f"ccna-deck: {cards} cards, expected {expected}, nothing written")
 
     for (num, subject), rows in sorted(notes_by_subject.items()):
-        n = sum({"card": 1, "term": 2}.get(r["kind"], 0) for r in rows)
-        n += sum(len(set(re.findall(r"\{\{c(\d+)::", " ".join(r["text"]))))
-                 for r in rows if r["kind"] == "cloze")
-        print(f"       {DECK_TOP}::{subject}  {len(rows)} notes, {n} cards")
+        # The subject deck first, then its sections in the note's order; a
+        # subject whose cards all sit in sections gets no line of its own.
+        groups = {None: []}
+        for r in rows:
+            groups.setdefault(r["section"], []).append(r)
+        for section, group in groups.items():
+            if section is None and not group and len(groups) > 1:
+                continue
+            n = sum({"card": 1, "term": 2}.get(r["kind"], 0) for r in group)
+            n += sum(len(set(re.findall(r"\{\{c(\d+)::", " ".join(r["text"]))))
+                     for r in group if r["kind"] == "cloze")
+            name = f"{DECK_TOP}::{subject}" + (f"::{section}" if section else "")
+            print(f"       {name}  {len(group)} notes, {n} cards")
 
     if args.check:
         print(f"OK     check only: {total_notes} notes, {cards} cards, "
