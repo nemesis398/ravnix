@@ -1,0 +1,6 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd /tmp/work && echo \"git commit --no-verify -m x\"\ngit -C /tmp/work --no-pager commit -m \"safe\"\ngit -C /tmp/work config --get core.hooksPath\nenv FOO=bar sh -c 'echo safe; git status'\necho $(printf '%s' hello) && echo `echo backtick`\ntimeout 5 nice -n 10 echo done\ncp /tmp/a /tmp/b && mv /tmp/b /tmp/c && install -m 644 /tmp/c /tmp/d && ln -s /tmp/d /tmp/e\nsed -i 's/a/b/' /tmp/f && tee -a /tmp/g\nrm -rf /tmp/build && dd if=/dev/zero of=/tmp/out.img bs=1M count=1\nbash -c 'echo \"nested\"; git commit -m \"message\"'\ndiff <(cat ~/.ssh/config) <(cat ~/.ssh/id_rsa)\ncat ~/.gemini/config/other.json\ncat <<'EOF'\nsudo ls\n--no-verify\nEOF"
+  }
+}

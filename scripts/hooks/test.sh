@@ -6,7 +6,9 @@
 # repository in a temporary directory, copies the hook into it and feeds it
 # the JSON document Claude Code sends on stdin; a fake gate, named by
 # RAVNIX_GATE_CMD, stands in for scripts/check.sh. Each guard test feeds the
-# guard one command. Run it with:
+# guard one command. The Antigravity workspace hook tests run the command
+# strings in .agents/hooks.json through the vendored shim with Antigravity's
+# JSON on stdin, in a copy of that layout whose cwd is .agents. Run it with:
 #
 #   bash scripts/hooks/test.sh
 #
@@ -520,6 +522,226 @@ a_failure_with_exit_2_on_a_repeated_stop_is_let_through() {
 	expect_calls 0
 }
 
+# The Antigravity workspace hooks.
+
+# The hooks file lives at the repository root.
+workspace_hooks="$src/.agents/hooks.json"
+
+# Prints the command string for event $1 (PreToolUse or Stop) from the
+# group ravnix of .agents/hooks.json, so the tests run what the file holds.
+# PreToolUse has two entries, run_command and send_command_input; the tests
+# run the run_command one. The repo's no-verify-guard.sh only reads Bash, so
+# the send_command_input entry is enough to route it through the shim, which
+# passes the non-Bash tool through and the guard allows it.
+workspace_command() {
+	local event="$1"
+	case "$event" in
+	PreToolUse)
+		jq -er '.ravnix.PreToolUse[] | select(.matcher == "run_command")
+			| .hooks[] | select(.type == "command") | .command' "$workspace_hooks"
+		;;
+	Stop)
+		jq -er '.ravnix.Stop[] | .hooks[] | select(.type == "command") | .command' \
+			"$workspace_hooks"
+		;;
+	*) return 1 ;;
+	esac
+}
+
+# Copies the workspace layout into the scratch repository: .agents/hooks.json
+# and the guard, Stop gate and shim under scripts/hooks/.
+new_workspace_repo() {
+	new_repo
+	mkdir -p "$repo/.agents" "$repo/scripts/hooks/shim"
+	cp -p "$workspace_hooks" "$repo/.agents/"
+	cp -p "$hooks_dir/no-verify-guard.sh" "$repo/scripts/hooks/"
+	cp -p "$hooks_dir/shim/agent-hook-shim" "$repo/scripts/hooks/shim/"
+}
+
+# Runs the workspace hook for event $1 with Antigravity's JSON $2 on stdin,
+# through sh -c with cwd $repo/.agents as agy does. RAVNIX_GATE_CMD points
+# stop-gate at the fake gate.
+run_workspace_hook() {
+	local event="$1" input="$2" command
+	command="$(workspace_command "$event")" || return 1
+	printf '%s\n' "$input" >"$scratch/.workspace-input"
+	capture env -C "$repo/.agents" RAVNIX_GATE_CMD="$gate" \
+		sh -c "$command" <"$scratch/.workspace-input"
+}
+
+# Antigravity's PreToolUse input for run_command with CommandLine $1, in the
+# workspace $2, in the shape of galdr's PreToolUse-run_command.json fixture.
+agy_pretooluse_input() {
+	local command="$1" root="$2"
+	jq -nc --arg cmd "$command" --arg root "$root" '
+	{
+		artifactDirectoryPath: ($root + "/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000"),
+		conversationId: "00000000-0000-0000-0000-000000000000",
+		cwd: $root,
+		hookEventName: "PreToolUse",
+		lastUserInput: "(the user prompt)",
+		modelName: "gemini-4-neon-high",
+		stepIdx: 12,
+		toolCall: {
+			args: {
+				CommandLine: $cmd,
+				WaitMsBeforeAsync: 5000,
+				toolSummary: "Run a command"
+			},
+			id: "call_0",
+			name: "run_command"
+		},
+		transcriptPath: ($root + "/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl"),
+		workspacePaths: [$root]
+	}'
+}
+
+# Antigravity's Stop input for the workspace $1, in the shape of galdr's
+# Stop.json fixture.
+agy_stop_input() {
+	local root="$1"
+	jq -nc --arg root "$root" '
+	{
+		artifactDirectoryPath: ($root + "/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000"),
+		continuationActive: false,
+		conversationId: "00000000-0000-0000-0000-000000000000",
+		cwd: $root,
+		error: "",
+		executionNum: 0,
+		fullyIdle: true,
+		hookEventName: "Stop",
+		lastUserInput: "(the user prompt)",
+		modelName: "gemini-4-neon-high",
+		terminationReason: "NO_TOOL_CALL",
+		transcriptPath: ($root + "/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl"),
+		workspacePaths: [$root]
+	}'
+}
+
+expect_decision() {
+	jq -e --arg d "$1" '.decision == $d' <<<"$out" >/dev/null 2>&1 || {
+		echo "  expected decision '$1', got: $out"
+		return 1
+	}
+}
+
+the_workspace_hooks_deny_no_verify_through_agy() {
+	new_workspace_repo
+	run_workspace_hook PreToolUse \
+		"$(agy_pretooluse_input 'git commit --no-verify -m x' "$repo")"
+	expect_status 0
+	expect_decision deny
+	jq -e '(.reason | type == "string" and length > 0)' <<<"$out" >/dev/null 2>&1 || {
+		echo "  expected a reason in the deny reply, got: $out"
+		return 1
+	}
+}
+
+the_workspace_hooks_allow_a_plain_commit_through_agy() {
+	new_workspace_repo
+	run_workspace_hook PreToolUse \
+		"$(agy_pretooluse_input 'git commit -m x' "$repo")"
+	expect_status 0
+	expect_decision allow
+}
+
+the_workspace_hooks_continue_on_a_failing_gate_through_agy() {
+	new_workspace_repo
+	gate_fails
+	run_workspace_hook Stop "$(agy_stop_input "$repo")"
+	expect_status 0
+	expect_decision continue
+	jq -e '(.reason | type == "string" and contains("boom"))' <<<"$out" \
+		>/dev/null 2>&1 || {
+		echo "  expected the gate's output in the continue reason, got: $out"
+		return 1
+	}
+	expect_file "$markers/red"
+}
+
+the_workspace_hooks_file_wires_both_hooks_through_the_shim() {
+	local file="$workspace_hooks" shim_timeout deadline kill_after
+	[[ -f "$file" ]] || {
+		echo "  $file is missing"
+		return 1
+	}
+	shim_timeout="$(jq -er '
+		.ravnix.Stop[0].hooks[0].command
+		| capture("^SHIM_TIMEOUT=(?<s>[0-9]+) ").s
+	' "$file" 2>/dev/null)" || {
+		echo "  the Stop command does not set SHIM_TIMEOUT"
+		return 1
+	}
+	# shellcheck disable=SC2016 # the pattern matches a literal ${...}
+	deadline="$(sed -n 's/^deadline="\${RAVNIX_GATE_TIMEOUT:-\([0-9][0-9]*\)}"$/\1/p' \
+		"$hooks_dir/stop-gate.sh")"
+	kill_after="$(sed -n 's/^kill_after=\([0-9][0-9]*\)$/\1/p' "$hooks_dir/stop-gate.sh")"
+	[[ -n "$deadline" && -n "$kill_after" ]] || {
+		echo "  found no default deadline or kill_after in stop-gate.sh"
+		return 1
+	}
+	jq -e --argjson shim "$shim_timeout" --argjson deadline "$deadline" \
+		--argjson kill_after "$kill_after" '
+		.ravnix as $r
+		| ($r | type == "object")
+		and ($r.PreToolUse | length == 2)
+		and ([$r.PreToolUse[].matcher] | sort == ["run_command", "send_command_input"])
+		and all($r.PreToolUse[];
+			(.hooks | length == 1)
+			and .hooks[0].type == "command"
+			and .hooks[0].command ==
+				"../scripts/hooks/shim/agent-hook-shim PreToolUse ../scripts/hooks/no-verify-guard.sh"
+			and .hooks[0].timeout > 55)
+		and ($r.Stop | length == 1)
+		and (($r.Stop[0] | has("matcher")) | not)
+		and ($r.Stop[0].hooks | length == 1)
+		and ($r.Stop[0].hooks[0].type == "command")
+		and ($r.Stop[0].hooks[0].command ==
+			"SHIM_TIMEOUT=\($shim) ../scripts/hooks/shim/agent-hook-shim Stop ../scripts/hooks/stop-gate.sh")
+		and ($shim > $deadline + $kill_after)
+		and ($r.Stop[0].hooks[0].timeout > $shim)
+	' "$file" >/dev/null || {
+		echo "  .agents/hooks.json does not wire both hooks through the shim with fitting timeouts"
+		return 1
+	}
+}
+
+the_vendored_shim_matches_its_canonical_hash() {
+	local shim="$hooks_dir/shim/agent-hook-shim" version expected actual
+	[[ -f "$shim" ]] || {
+		echo "  $shim is missing"
+		return 1
+	}
+	[[ -x "$shim" ]] || {
+		echo "  $shim is not executable"
+		return 1
+	}
+	version="$(sed -n '1,5s/^# agent-hook-shim v\([0-9][0-9]*\), canonical: galdr\/plugins\/galdr\/shim$/\1/p' \
+		"$shim" | sed -n '1p')"
+	case "$version" in
+	1) expected=d115763664e707327b86a129defdbdd30649ca0fbe99f215d9dfcb9e83c5b899 ;;
+	*)
+		echo "  the shim has no known version header (got '${version:-none}')"
+		return 1
+		;;
+	esac
+	# The scripts-tests check runs patchShebangs over the tree, which turns
+	# the first line into a store path; hash the file with its canonical
+	# first line, so only a change below the shebang counts.
+	actual="$({
+		printf '#!/bin/sh\n'
+		tail -n +2 "$shim"
+	} | sha256sum | awk '{ print $1 }')"
+	[[ "$(head -n 1 "$shim")" == '#!'*'/sh' ]] || {
+		echo "  the vendored shim's first line is no sh shebang: $(head -n 1 "$shim")"
+		return 1
+	}
+	[[ "$actual" == "$expected" ]] || {
+		echo "  the vendored shim differs from canonical v$version: expected $expected, got $actual"
+		return 1
+	}
+}
+
 # The settings that wire both hooks.
 
 the_settings_wire_both_hooks_and_the_plugin() {
@@ -933,6 +1155,11 @@ tests=(
 	a_failure_with_exit_2_blocks_the_first_stop
 	a_failure_with_exit_2_on_a_repeated_stop_is_let_through
 	the_settings_wire_both_hooks_and_the_plugin
+	the_workspace_hooks_deny_no_verify_through_agy
+	the_workspace_hooks_allow_a_plain_commit_through_agy
+	the_workspace_hooks_continue_on_a_failing_gate_through_agy
+	the_workspace_hooks_file_wires_both_hooks_through_the_shim
+	the_vendored_shim_matches_its_canonical_hash
 	the_guard_refuses_commands_that_skip_the_hooks
 	the_guard_lets_ordinary_commands_through
 	a_refusal_says_why_and_what_to_do

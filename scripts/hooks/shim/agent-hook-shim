@@ -1,0 +1,342 @@
+#!/bin/sh
+# agent-hook-shim v1, canonical: galdr/plugins/galdr/shim
+#
+# Runs a Claude Code hook under Antigravity: translates Antigravity's hook
+# input to Claude's, runs <command> [args...] with that JSON on its stdin, and
+# translates the script's reply back to Antigravity's. POSIX sh and jq only;
+# the contract and the tool map are in README.md beside this file.
+#
+# Usage: agent-hook-shim <ClaudeEvent> <command> [args...]
+# <ClaudeEvent> is SessionStart, UserPromptSubmit, PreToolUse, PostToolUse or
+# Stop. Reads Antigravity's JSON on stdin. Always exits 0 with one JSON object
+# on stdout; a crash or a timeout of the script is non-blocking.
+
+set -u
+
+errline() {
+    printf 'agent-hook-shim: %s\n' "$*" >&2
+}
+
+nonblocking_reply() {
+    case ${1:-} in
+        PreToolUse) printf '%s\n' '{"decision":"allow"}' ;;
+        *) printf '%s\n' '{}' ;;
+    esac
+}
+
+event=${1:-}
+if [ $# -gt 0 ]; then
+    shift
+fi
+
+if ! command -v jq >/dev/null 2>&1; then
+    errline "jq is not on PATH"
+    nonblocking_reply "$event"
+    exit 0
+fi
+
+case $event in
+    SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|Stop) ;;
+    *)
+        errline "unknown event: $event"
+        nonblocking_reply "$event"
+        exit 0
+        ;;
+esac
+
+if [ $# -eq 0 ]; then
+    errline "missing command"
+    nonblocking_reply "$event"
+    exit 0
+fi
+
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/agent-hook-shim.XXXXXX" 2>/dev/null) || {
+    errline "cannot create a temporary directory"
+    nonblocking_reply "$event"
+    exit 0
+}
+in_file=$tmpdir/in
+claude_file=$tmpdir/claude
+out_file=$tmpdir/out
+err_file=$tmpdir/err
+timedout_file=$tmpdir/timedout
+
+# shellcheck disable=SC2329
+cleanup() {
+    rm -f "$in_file" "$claude_file" "$out_file" "$err_file" "$timedout_file" 2>/dev/null
+    rmdir "$tmpdir" 2>/dev/null
+    :
+}
+
+# shellcheck disable=SC2329
+on_signal() {
+    if [ -n "${watch_pid:-}" ]; then
+        kill "$watch_pid" 2>/dev/null || :
+        wait "$watch_pid" 2>/dev/null || :
+    fi
+    if [ -n "${cmd_pid:-}" ]; then
+        kill "$cmd_pid" 2>/dev/null || :
+        wait "$cmd_pid" 2>/dev/null || :
+    fi
+    exit "$1"
+}
+
+trap cleanup 0
+trap 'on_signal 129' HUP
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
+cat >"$in_file" 2>/dev/null
+
+if ! jq -e 'type == "object"' "$in_file" >/dev/null 2>&1; then
+    errline "input is not a JSON object"
+    nonblocking_reply "$event"
+    exit 0
+fi
+
+if [ "$event" = PreToolUse ] || [ "$event" = PostToolUse ]; then
+    if jq -e '(.toolCall | if type == "object" then .name else null end) == "update_steps"' \
+        "$in_file" >/dev/null 2>&1; then
+        nonblocking_reply "$event"
+        exit 0
+    fi
+fi
+
+if [ "$event" = UserPromptSubmit ]; then
+    if jq -e '(.invocationNum | if type == "number" then . else 0 end) > 0' \
+        "$in_file" >/dev/null 2>&1; then
+        printf '%s\n' '{}'
+        exit 0
+    fi
+fi
+
+project_dir=$(jq -r '
+    def nonblank:
+      type == "string"
+      and ([explode[] | select(. != 32 and . != 9 and . != 10 and . != 13 and . != 11 and . != 12)] | length > 0);
+    def first_ws:
+      if type == "array" and length > 0 and (.[0] | nonblank) then .[0]
+      else null end;
+    ((.workspacePaths | first_ws) // (.cwd | if type == "string" then . else "" end))
+' "$in_file" 2>/dev/null)
+
+if ! jq -c --arg event "$event" '
+    def tobj: if type == "object" then . else {} end;
+    def tostr: if . == null then "" else tostring end;
+    . as $root
+    | ($root.toolCall | tobj) as $t
+    | ($t.args | tobj) as $a
+    | ($t.name | tostr) as $tn
+    | (if $tn == "run_command" then "Bash"
+       elif $tn == "read_file" then "Read"
+       elif $tn == "edit_file" then "Edit"
+       elif $tn == "write_file" then "Write"
+       elif $tn == "search_web" then "WebSearch"
+       elif $tn == "call_mcp_tool" then
+         "mcp__" + ($a.ServerName | tostr) + "__" + ($a.ToolName | tostr)
+       else $tn end) as $cname
+    | (if $tn == "run_command" then {command: $a.CommandLine}
+       elif $tn == "read_file" then {file_path: $a.Path}
+       elif $tn == "edit_file" then
+         {file_path: $a.Path, old_string: $a.Target, new_string: $a.Replacement}
+       elif $tn == "write_file" then {file_path: $a.Path, content: $a.Content}
+       elif $tn == "search_web" then {query: $a.query}
+       elif $tn == "call_mcp_tool" then ($a.Arguments // {})
+       else $a end) as $cinput
+    | {
+        hook_event_name: $event,
+        session_id: $root.conversationId,
+        cwd: $root.cwd,
+        transcript_path: $root.transcriptPath
+      }
+    + (if $event == "UserPromptSubmit" then
+         {prompt: ($root.lastUserInput // "")}
+       else {} end)
+    + (if ($event == "PreToolUse" or $event == "PostToolUse") and $tn != "" then
+         {tool_name: $cname, tool_input: $cinput}
+       else {} end)
+    + (if $event == "PostToolUse" then {tool_response: {}} else {} end)
+    + (if $event == "SessionStart" then {source: "startup"} else {} end)
+    + (if $event == "Stop" then
+         {stop_hook_active: ($root.continuationActive | if type == "boolean" then . else false end)}
+       else {} end)
+' "$in_file" >"$claude_file" 2>/dev/null; then
+    errline "could not build the hook input"
+    nonblocking_reply "$event"
+    exit 0
+fi
+
+case ${SHIM_TIMEOUT:-} in
+    ''|*[!0-9]*) timeout_secs=55 ;;
+    *) timeout_secs=$SHIM_TIMEOUT ;;
+esac
+if ! [ "$timeout_secs" -gt 0 ] 2>/dev/null || ! [ "$timeout_secs" -le 86400 ] 2>/dev/null; then
+    timeout_secs=55
+fi
+
+plugin_root=${PLUGIN_ROOT:-}
+if [ -z "$plugin_root" ]; then
+    plugin_root=$PWD
+fi
+
+: >"$out_file"
+: >"$err_file"
+
+CLAUDE_PLUGIN_ROOT=$plugin_root \
+CLAUDE_PROJECT_DIR=$project_dir \
+AGENT_HARNESS=antigravity \
+"$@" <"$claude_file" >"$out_file" 2>"$err_file" &
+cmd_pid=$!
+
+(
+    sleeper_pid=
+    stop=0
+    trap 'stop=1; if [ -n "${sleeper_pid:-}" ]; then kill -KILL "$sleeper_pid" 2>/dev/null; fi' TERM INT HUP
+    elapsed=0
+    while [ "$stop" -eq 0 ] && [ "$elapsed" -lt "$timeout_secs" ]; do
+        if ! kill -0 "$cmd_pid" 2>/dev/null; then
+            exit 0
+        fi
+        sleep 1 &
+        sleeper_pid=$!
+        if [ "$stop" -ne 0 ]; then
+            kill -KILL "$sleeper_pid" 2>/dev/null || :
+            wait "$sleeper_pid" 2>/dev/null || :
+            exit 0
+        fi
+        wait "$sleeper_pid" 2>/dev/null || :
+        sleeper_pid=
+        elapsed=$((elapsed + 1))
+    done
+    if [ "$stop" -ne 0 ]; then
+        exit 0
+    fi
+    if kill -0 "$cmd_pid" 2>/dev/null; then
+        if kill -TERM "$cmd_pid" 2>/dev/null; then
+            : >"$timedout_file"
+            sleep 1 &
+            sleeper_pid=$!
+            if [ "$stop" -ne 0 ]; then
+                kill -KILL "$sleeper_pid" 2>/dev/null || :
+                exit 0
+            fi
+            wait "$sleeper_pid" 2>/dev/null || :
+            sleeper_pid=
+            if [ "$stop" -ne 0 ]; then
+                exit 0
+            fi
+            kill -KILL "$cmd_pid" 2>/dev/null || :
+        fi
+    fi
+) </dev/null >/dev/null 2>&1 &
+watch_pid=$!
+
+wait "$cmd_pid" 2>/dev/null
+exit_code=$?
+kill "$watch_pid" 2>/dev/null || :
+wait "$watch_pid" 2>/dev/null || :
+
+if [ -f "$timedout_file" ]; then
+    errline "hook timed out after ${timeout_secs}s"
+    nonblocking_reply "$event"
+    exit 0
+fi
+
+if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 2 ]; then
+    errline "hook exited $exit_code"
+    nonblocking_reply "$event"
+    exit 0
+fi
+
+hook_denied() {
+    [ "$exit_code" -eq 2 ] && return 0
+    if jq -e --arg event "$event" '
+        def tobj: if type == "object" then . else {} end;
+        (.hookSpecificOutput | tobj) as $hso
+        | (($hso.permissionDecision // .permissionDecision) == "deny")
+          or (.decision == "block")
+          or ($event == "PreToolUse" and .continue == false)
+          or ($event == "PreToolUse" and (($hso | has("updatedInput")) or has("updatedInput")))
+    ' "$out_file" >/dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
+if ! reply=$(jq -c -n \
+    --arg event "$event" \
+    --argjson status "$exit_code" \
+    --rawfile out "$out_file" \
+    --rawfile errtext "$err_file" '
+    def trimnl:
+      if type != "string" then ""
+      elif endswith("\n") or endswith("\r") then
+        (explode) as $c
+        | (reduce range(0; ($c | length)) as $i (0;
+             if $c[$i] != 10 and $c[$i] != 13 then $i + 1 else . end)) as $len
+        | ($c[0:$len] | implode)
+      else . end;
+    def nonempty: if type == "string" then length > 0 else false end;
+    def deny_reply($ev; $reason):
+      if $ev == "PreToolUse" then {decision: "deny", reason: $reason}
+      elif $ev == "Stop" then {decision: "continue", reason: $reason}
+      else {} end;
+    ($out | (try fromjson catch null)) as $parsed
+    | (if ($parsed | type) == "object" then $parsed else {} end) as $obj
+    | ($obj.hookSpecificOutput | if type == "object" then . else {} end) as $hso
+    | ($hso.permissionDecision // $obj.permissionDecision // null) as $pd
+    | ($obj.decision // null) as $decision
+    | ($out | trimnl) as $plain
+    | ($errtext | trimnl) as $err
+    | if $status == 2 then
+        deny_reply($event;
+          if $err != "" then $err
+          elif $plain != "" then $plain
+          else "blocked by hook" end)
+      elif $pd == "deny" or $decision == "block" then
+        ($hso.permissionDecisionReason // $obj.reason // null) as $r
+        | deny_reply($event;
+          if ($r | nonempty) then $r
+          elif $err != "" then $err
+          else "blocked by hook" end)
+      elif $event == "PreToolUse" and $obj.continue == false then
+        deny_reply($event;
+          if ($obj.stopReason | nonempty) then $obj.stopReason
+          else "blocked by hook" end)
+      elif $event == "PreToolUse"
+           and (($hso | has("updatedInput")) or ($obj | has("updatedInput"))) then
+        ($hso.permissionDecisionReason // $obj.reason // null) as $r
+        | deny_reply($event;
+          if ($r | nonempty) then $r
+          else "the hook rewrote the tool input, which Antigravity cannot apply" end)
+      elif $pd == "ask" or $decision == "ask" then
+        {decision: "ask"}
+      elif $event == "SessionStart" or $event == "UserPromptSubmit" then
+        if ($hso.additionalContext | nonempty) then
+          {injectSteps: [{userMessage: $hso.additionalContext}]}
+        elif ($parsed | type) != "object" and $plain != "" then
+          {injectSteps: [{userMessage: $plain}]}
+        else
+          {}
+        end
+      elif $event == "PreToolUse" then
+        {decision: "allow"}
+      else
+        {}
+      end
+' 2>/dev/null); then
+    errline "could not build the reply"
+    if hook_denied; then
+        case $event in
+            PreToolUse) printf '%s\n' '{"decision":"deny","reason":"blocked by hook"}' ;;
+            Stop) printf '%s\n' '{"decision":"continue","reason":"blocked by hook"}' ;;
+            *) nonblocking_reply "$event" ;;
+        esac
+    else
+        nonblocking_reply "$event"
+    fi
+    exit 0
+fi
+
+printf '%s\n' "$reply"
+exit 0
