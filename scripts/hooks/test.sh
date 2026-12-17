@@ -725,6 +725,7 @@ the_vendored_shim_matches_its_canonical_hash() {
 		"$shim" | sed -n '1p')"
 	case "$version" in
 	1) expected=d115763664e707327b86a129defdbdd30649ca0fbe99f215d9dfcb9e83c5b899 ;;
+	2) expected=708007fc92b8c9930839690108a106f46cda286a6e68ff823c9054dfc1b470f8 ;;
 	*)
 		echo "  the shim has no known version header (got '${version:-none}')"
 		return 1
