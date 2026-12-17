@@ -240,6 +240,31 @@ let
     }
   ];
   activationExtra = homeExtra.activationPackage;
+
+  # A package without meta.mainProgram, as tests/workbench/antigravity-update
+  # sets: the step must still evaluate and name the package's bin/agy, which
+  # the step's own check then finds missing and skips.
+  homeNoMain = hmWith [
+    self.homeModules.antigravity
+    {
+      ravnix.antigravity.enable = true;
+      ravnix.antigravity.package = pkgs.coreutils;
+    }
+  ];
+  noMainStep = builtins.tryEval (
+    builtins.deepSeq homeNoMain.config.home.activation.ravnixAntigravityPlugins.data
+      homeNoMain.config.home.activation.ravnixAntigravityPlugins.data
+  );
+  noMainOk =
+    if
+      noMainStep.success
+      && lib.hasInfix (builtins.unsafeDiscardStringContext "${pkgs.coreutils}/bin/agy") (
+        builtins.unsafeDiscardStringContext noMainStep.value
+      )
+    then
+      "1"
+    else
+      "0";
   store = self.packages.${system}.galdr-marketplace;
   defaultNames = [
     "galdr"
@@ -325,6 +350,7 @@ pkgs.runCommand "antigravity-plugins"
       extraSetPluginsJson
       defaultNamesJson
       offHostOk
+      noMainOk
       standInBin
       ;
     alpha1Path = "${alpha1}";
@@ -386,6 +412,8 @@ pkgs.runCommand "antigravity-plugins"
     check "setting extraPlugins leaves the default ravnix.antigravity.plugins list" $?
     [ "$offHostOk" = 1 ]
     check "with Antigravity off beside nixosModules.server the activation step evaluates with pkgs refusing unfree" $?
+    [ "$noMainOk" = 1 ]
+    check "a package without meta.mainProgram evaluates and the step names its bin/agy" $?
 
     # 0. extraPlugins installs gamma beside every default galdr plugin.
     extra_home=$PWD/work/extra/home

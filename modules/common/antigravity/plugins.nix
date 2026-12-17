@@ -64,7 +64,9 @@ let
   stateFile = "${config.xdg.stateHome}/ravnix/antigravity-plugins.json";
   # Off passes an empty argument: the unfree CLI package is never evaluated on
   # a host that does not allow it, and the step finds agy on PATH instead.
-  agy = if cfg.enable then lib.getExe cfg.package else "";
+  # getExe' rather than getExe, so a stand-in package without meta.mainProgram
+  # still evaluates; the step skips a bin/agy that is not there.
+  agy = if cfg.enable then lib.getExe' cfg.package "agy" else "";
 
   store = self.packages.${pkgs.stdenv.hostPlatform.system}.galdr-marketplace;
   enabledPlugins = lib.attrByPath [ "programs" "claude-code" "settings" "enabledPlugins" ] { } config;
