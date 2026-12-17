@@ -112,7 +112,8 @@ in
         Antigravity's `mcp_config.json` shape. The MCP module sets the
         default to a translation of `ravnix.claude.mcpServers`. A stdio
         server whose command is the bare `ravnix-mcp-bridge` runs the
-        bridge by its store path, built with `programs.rbw.package`, so a
+        bridge by its store path, built with `programs.rbw.package` when
+        `programs.rbw` is enabled and with ravnix's rbw-ng otherwise, so a
         server that needs a token from the vault can be added here as
         `--token-var NAME --url URL [--header KEY VALUE]...`. Define an
         addition at the default's priority (`lib.mkDefault`) to merge it with
@@ -159,7 +160,10 @@ in
         The MCP servers Antigravity knows in one project only, by the
         project's absolute directory and then by server name. The MCP module
         sets the default to a translation of `ravnix.claude.projectMcpServers`
-        and writes them to the project's `.agents/mcp_config.json`.
+        and writes them to the project's `.agents/mcp_config.json`. A bare
+        `ravnix-mcp-bridge` command gets the bridge's store path here as in
+        `mcpServers`, and an addition defined with `lib.mkDefault` merges with
+        the translation; a plain definition replaces it.
       '';
     };
 
