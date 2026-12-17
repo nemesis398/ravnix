@@ -361,6 +361,11 @@ glob_command_reason :: proc(base: string) -> string {
 	}{
 		{"sudo", REASON_SUDO},
 		{"doas", REASON_SUDO},
+		{"su", REASON_SUDO},
+		{"pkexec", REASON_SUDO},
+		{"run0", REASON_SUDO},
+		{"sudoedit", REASON_SUDO},
+		{"machinectl", REASON_SUDO},
 		{"pkill", REASON_KILL},
 		{"killall", REASON_KILL},
 		{"disko", REASON_DISK},
@@ -388,10 +393,12 @@ glob_command_reason :: proc(base: string) -> string {
 	}
 	GUARDED :: [?]string{
 		"env", "timeout", "nice", "nohup", "xargs", "command", "exec", "time",
-		"stdbuf", "setsid", "flock", "su", "script", "nix-shell", "bash", "sh",
-		"zsh", "dash", "ksh", "mksh", "ash", "eval", "git", "git-commit",
-		"git-push", "git-merge", "git-pull", "git-am", "git-rebase", "git-config",
-		"git-send-pack", "git-subtree", "builtin", "source", ".", "find",
+		"stdbuf", "setsid", "flock", "script", "nix-shell", "nix",
+		"bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "eval", "git",
+		"git-commit", "git-push", "git-merge", "git-pull", "git-am", "git-rebase",
+		"git-config", "git-send-pack", "git-subtree", "builtin", "source", ".",
+		"find", "direnv", "watch", "strace", "ltrace", "systemd-run", "trap",
+		"jj",
 	}
 	for name in GUARDED {
 		if fnmatch_marked(base, name) {
@@ -457,8 +464,11 @@ judge_program :: proc(j: ^Judge, words: []string, depth: int) {
 	}
 
 	switch base {
-	case "sudo", "doas":
+	case "sudo", "doas", "su", "pkexec", "run0", "sudoedit":
 		set_deny(j, REASON_SUDO)
+		return
+	case "machinectl":
+		judge_machinectl(j, args)
 		return
 	case "pkill", "killall":
 		set_deny(j, REASON_KILL)
@@ -527,14 +537,35 @@ judge_program :: proc(j: ^Judge, words: []string, depth: int) {
 	case "find":
 		judge_find(j, args, depth)
 		return
-	case "su":
-		judge_su(j, args)
-		return
 	case "script":
 		judge_script(j, args)
 		return
 	case "nix-shell":
 		judge_nix_shell(j, args)
+		return
+	case "nix":
+		judge_nix(j, args, depth)
+		return
+	case "direnv":
+		judge_direnv(j, args, depth)
+		return
+	case "watch":
+		judge_watch(j, args, depth)
+		return
+	case "strace":
+		judge_tracer(j, args, depth, false)
+		return
+	case "ltrace":
+		judge_tracer(j, args, depth, true)
+		return
+	case "systemd-run":
+		judge_systemd_run(j, args, depth)
+		return
+	case "trap":
+		judge_trap(j, args)
+		return
+	case "jj":
+		judge_jj(j, args)
 		return
 	case "bash", "sh", "zsh", "dash", "ksh", "mksh", "ash":
 		judge_shell(j, args)
@@ -1169,37 +1200,390 @@ judge_flock :: proc(j: ^Judge, args: []string, depth: int) {
 	}
 }
 
-judge_su :: proc(j: ^Judge, args: []string) {
+judge_machinectl :: proc(j: ^Judge, args: []string) {
 	i := 0
 	for i < len(args) {
 		a := args[i]
 		if a == "--" {
 			i += 1
+			break
+		}
+		if a == "-H" || a == "--host" || a == "-M" || a == "--machine" ||
+		   a == "-p" || a == "--property" || a == "--signal" {
+			i += 2
 			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i < len(args) && args[i] == "shell" {
+		set_deny(j, REASON_SUDO)
+	}
+}
+
+judge_nix :: proc(j: ^Judge, args: []string, depth: int) {
+	if len(args) == 0 {
+		return
+	}
+	switch args[0] {
+	case "develop", "shell":
+		judge_nix_command(j, args[1:], depth)
+	case "run":
+		judge_nix_run(j, args[1:], depth)
+	}
+}
+
+nix_skip_option_values :: proc(a: string) -> int {
+	switch a {
+	case "--arg", "--argstr", "--override-input", "--option":
+		return 3
+	case "--apply", "-I", "--include", "--expr", "--file", "-f",
+	     "--inputs-from", "--max-jobs", "--builders", "--store",
+	     "--output-lock-file":
+		return 2
+	}
+	return 0
+}
+
+judge_nix_command :: proc(j: ^Judge, args: []string, depth: int) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			return
 		}
 		if a == "-c" || a == "--command" {
 			if i + 1 < len(args) {
-				enqueue_text(j, args[i + 1])
+				judge_program(j, args[i + 1:], depth + 1)
 			}
-			i += 2
-			continue
+			return
 		}
 		if strings.has_prefix(a, "--command=") {
 			enqueue_text(j, a[len("--command="):])
-			i += 1
+			return
+		}
+		if skip := nix_skip_option_values(a); skip > 0 {
+			i += skip
 			continue
 		}
-		if strings.has_prefix(a, "-c") && len(a) > 2 {
-			enqueue_text(j, a[2:])
+		if len(a) > 1 && a[0] == '-' {
 			i += 1
-			continue
-		}
-		if a == "-s" || a == "--shell" || a == "-g" || a == "-G" || a == "-w" ||
-		   a == "--whitelist-environment" {
-			i += 2
 			continue
 		}
 		i += 1
+	}
+}
+
+nix_installable_program :: proc(installable: string) -> string {
+	hash := strings.last_index_byte(installable, '#')
+	if hash < 0 {
+		return ""
+	}
+	attr := installable[hash + 1:]
+	if len(attr) == 0 {
+		return ""
+	}
+	dot := strings.last_index_byte(attr, '.')
+	if dot >= 0 {
+		attr = attr[dot + 1:]
+	}
+	return attr
+}
+
+judge_nix_run :: proc(j: ^Judge, args: []string, depth: int) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if skip := nix_skip_option_values(a); skip > 0 {
+			i += skip
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i >= len(args) {
+		return
+	}
+	installable := args[i]
+	i += 1
+	rest := args[i:]
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	program := nix_installable_program(installable)
+	if len(program) == 0 {
+		return
+	}
+	words := make([dynamic]string, j.alloc)
+	append(&words, program)
+	for a in rest {
+		append(&words, a)
+	}
+	judge_program(j, words[:], depth + 1)
+}
+
+judge_direnv :: proc(j: ^Judge, args: []string, depth: int) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "exec" {
+			i += 1
+			for i < len(args) && len(args[i]) > 1 && args[i][0] == '-' {
+				if args[i] == "--" {
+					i += 1
+					break
+				}
+				i += 1
+			}
+			if i < len(args) {
+				i += 1 // the DIR
+			}
+			if i < len(args) {
+				judge_program(j, args[i:], depth + 1)
+			}
+			return
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		return
+	}
+}
+
+judge_watch :: proc(j: ^Judge, args: []string, depth: int) {
+	i := 0
+	exec_mode := false
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if a == "-x" || a == "--exec" {
+			exec_mode = true
+			i += 1
+			continue
+		}
+		if a == "-n" || a == "--interval" || a == "-q" || a == "--equexit" {
+			i += 2
+			continue
+		}
+		if strings.has_prefix(a, "--interval=") || strings.has_prefix(a, "--equexit=") ||
+		   (strings.has_prefix(a, "-n") && len(a) > 2) {
+			i += 1
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i >= len(args) {
+		return
+	}
+	if exec_mode {
+		judge_program(j, args[i:], depth + 1)
+		return
+	}
+	b := strings.builder_make(j.alloc)
+	for a, k in args[i:] {
+		if k > 0 {
+			strings.write_byte(&b, ' ')
+		}
+		strings.write_string(&b, a)
+	}
+	enqueue_text(j, strings.to_string(b))
+}
+
+tracer_short_takes_value :: proc(a: string, is_ltrace: bool) -> bool {
+	if is_ltrace {
+		switch a {
+		case "-e", "-o", "-p", "-s", "-n", "-u", "-a", "-F", "-D", "-l":
+			return true
+		}
+	} else {
+		switch a {
+		case "-e", "-o", "-p", "-s", "-a", "-P", "-u", "-I", "-E", "-U", "-X", "-b":
+			return true
+		}
+	}
+	return false
+}
+
+tracer_long_takes_value :: proc(a: string, is_ltrace: bool) -> bool {
+	if is_ltrace {
+		switch a {
+		case "--expr", "--output", "--export":
+			return true
+		}
+	} else {
+		switch a {
+		case "--trace", "--output", "--attach", "--string-limit", "--columns",
+		     "--user", "--interruptible", "--env", "--decode-fds", "--syscall-times",
+		     "--sortby", "--status", "--read", "--write", "--signal", "--abi":
+			return true
+		}
+	}
+	return false
+}
+
+judge_tracer :: proc(j: ^Judge, args: []string, depth: int, is_ltrace: bool) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if strings.has_prefix(a, "--") {
+			if strings.index_byte(a, '=') < 0 && tracer_long_takes_value(a, is_ltrace) {
+				i += 2
+				continue
+			}
+			i += 1
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			if tracer_short_takes_value(a, is_ltrace) {
+				i += 2
+			} else {
+				i += 1
+			}
+			continue
+		}
+		break
+	}
+	if i < len(args) {
+		judge_program(j, args[i:], depth + 1)
+	}
+}
+
+judge_systemd_run :: proc(j: ^Judge, args: []string, depth: int) {
+	VALUE_LONG :: [?]string{
+		"--property", "--setenv", "--unit", "--machine", "--host", "--description",
+		"--slice", "--service-type", "--uid", "--gid", "--working-directory", "--nice",
+		"--timer-property", "--path-property", "--socket-property", "--on-active",
+		"--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive",
+		"--on-calendar", "--on-timezone", "--random-delay", "--triggered-by",
+		"--extra-services",
+	}
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if a == "-p" || a == "-E" || a == "-u" || a == "-M" || a == "-H" {
+			i += 2
+			continue
+		}
+		if strings.has_prefix(a, "--") {
+			eq := strings.index_byte(a, '=')
+			if eq < 0 {
+				takes := false
+				for o in VALUE_LONG {
+					if a == o {
+						takes = true
+						break
+					}
+				}
+				if takes {
+					i += 2
+					continue
+				}
+			}
+			i += 1
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i < len(args) {
+		judge_program(j, args[i:], depth + 1)
+	}
+}
+
+judge_trap :: proc(j: ^Judge, args: []string) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			break
+		}
+		if a == "-l" || a == "-p" || a == "-lp" || a == "-pl" {
+			i += 1
+			continue
+		}
+		break
+	}
+	if i >= len(args) {
+		return
+	}
+	arg := args[i]
+	if len(arg) == 0 || arg == "-" {
+		return
+	}
+	enqueue_text(j, arg)
+}
+
+judge_jj :: proc(j: ^Judge, args: []string) {
+	first, second := "", ""
+	got := 0
+	i := 0
+	for i < len(args) && got < 2 {
+		a := args[i]
+		if a == "--" {
+			i += 1
+			for i < len(args) && got < 2 {
+				if got == 0 {
+					first = args[i]
+				} else {
+					second = args[i]
+				}
+				got += 1
+				i += 1
+			}
+			break
+		}
+		if a == "-R" || a == "--repository" || a == "--config-toml" || a == "-C" || a == "--cwd" {
+			i += 2
+			continue
+		}
+		if strings.has_prefix(a, "--") {
+			i += 1
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			i += 1
+			continue
+		}
+		if got == 0 {
+			first = a
+		} else {
+			second = a
+		}
+		got += 1
+		i += 1
+	}
+	if first == "git" && second == "push" {
+		set_push_decision(j)
 	}
 }
 

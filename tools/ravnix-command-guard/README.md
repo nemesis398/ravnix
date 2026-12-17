@@ -24,17 +24,24 @@ Input is Claude Code's PreToolUse JSON on standard input:
 {"tool_name": "Bash", "tool_input": {"command": "..."}}
 ```
 
-Any tool other than `Bash` is allowed without output. The guard always exits
-0 and writes to standard output only in the two decision cases:
+A tool other than `Bash` is allowed without output, except agy's
+`send_command_input` and any tool whose name contains `command_input` or
+`terminal`: that tool feeds text into a running shell, so the guard judges
+every string value in its `tool_input`, recursively, as a command line and
+denies if any of them is denied. The guard always exits 0 and writes to
+standard output only in the two decision cases:
 
 - allow: nothing, exit 0;
 - deny:
   `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"<rule and why>"}}`
 - ask: the same with `"permissionDecision":"ask"`.
 
+An input that cannot be read at all is answered with a static deny and exit
+0, so a failure at this layer is never an allow.
+
 The home directory comes from `$HOME`; there is no configuration file and no
 private value in the tool. `AGENT_HARNESS` decides the one environment-dependent
-rule: `git push` asks in Claude Code and is denied when
+rule: a push (`git push`, `jj git push`) asks in Claude Code and is denied when
 `AGENT_HARNESS=antigravity`, because `agy` may not push.
 
 ## Rules
@@ -61,7 +68,9 @@ Deny:
   `ln`, a source that is protected is denied (a link to a protected
   directory); for `cp`, `mv`, `install` and `ln` the path `dest/basename(src)`
   is checked too, since the destination may be a directory.
-- `sudo` and `doas`; `pkill` and `killall`.
+- Privilege escalation: `sudo`, `doas`, `su` (any form, including `su -c`),
+  `pkexec`, `run0`, `sudoedit`, and `machinectl shell`; `pkill` and
+  `killall`.
 - Disk writers: `disko`, `nixos-install`, `mkfs*`, `wipefs`, `sgdisk`,
   `parted`, `fdisk`, and `dd` with `of=/dev/...`.
 - `rm` with `-r` (or `-R`) and `-f` (`--recursive`, `--force`) on an argument
@@ -75,7 +84,8 @@ Deny:
   starting with `!`. `git config` writing one of the same keys is judged the
   same way. `git -c help.autocorrect=<enabled>` asks like a push (denies under
   `AGENT_HARNESS=antigravity`), since git may then run a mistyped push.
-- `git send-pack` and `git subtree push`, which count as pushes.
+- `git send-pack`, `git subtree push` and `jj git push`, which count as
+  pushes.
 - The command of `git submodule foreach`, and the command of
   `find ... -exec`, `-execdir`, `-ok` and `-okdir`.
 - A command name, write target or protected-file word holding an unquoted
@@ -87,18 +97,20 @@ Deny:
 
 Ask:
 
-- `git push` with any remote, including `-n` / `--dry-run`. It is denied
-  instead when `AGENT_HARNESS=antigravity`. No other command asks: the ask
-  scope is push only.
+- `git push` with any remote, including `-n` / `--dry-run`, and `jj git
+  push`. They are denied instead when `AGENT_HARNESS=antigravity`. No other
+  command asks: the ask scope is push only.
 
-A deny outweighs an ask across the commands of one line. When the input is
-not JSON or the command cannot be parsed (an unclosed quote or substitution),
-the guard removes quotes and backslashes from the text, denies if the result
-mentions one of the rule words (`--no-ver`, `hooksPath`, a protected path, a
-disk writer, `rm`, `git`, and so on), and allows otherwise. Hitting one of
-the guard's own limits (input over 16 MiB, JSON nesting over 64, more than 64
-nested substitutions, truncated or overlong expansion) denies outright with
-the limit reason rather than taking the fallback.
+A deny outweighs an ask across the commands of one line (or across the string
+values of a `send_command_input` tool call). When the input is not JSON or
+the command cannot be parsed (an unclosed quote or substitution), the guard
+removes quotes and backslashes from the text, denies if the result mentions
+one of the rule words (`--no-ver`, `hooksPath`, a protected path, a disk
+writer, `rm`, `git`, and so on), and allows otherwise. Hitting one of the
+guard's own limits (input over 16 MiB, JSON nesting over 64, shell nesting
+over 64, more than 64 queued command texts, more than 32 wrapper frames, a
+brace expansion past 256 words, or a case nesting past 64) denies outright
+with the limit reason rather than taking the fallback.
 
 ## Reading the command
 
@@ -109,25 +121,33 @@ redirections, heredocs and here-strings. `$'...'` is decoded in full (`\xHH`,
 octal `\NNN`, `\uHHHH`, `\UHHHHHHHH`, `\cX`, `\e`, `\a`, `\b`, `\f`, `\v`,
 `\n`, `\r`, `\t`, `\\`, `\'`, `\"`). Unquoted brace lists `{a,b}` (nested
 too) are expanded into the words they become before judging. Unquoted glob
-characters are kept as pattern markers; quoted ones stay literal. The
-commands inside substitutions and the `-c` text of `bash`, `sh`, `zsh`,
-`dash`, `ksh`, `mksh` and `ash` are parsed too, as are `eval`,
-`nix-shell --run`, `script -c`, `su -c`, `flock -c`, `git rebase --exec` and
-git aliases defined with `-c` or written by `git config` earlier in the
-command. A heredoc or here-string is data unless a shell command, `source` or
-`.` already seen in that simple command reads standard input as its script.
-`source` and `.` also judge the inner text of a process substitution
-`<(...)` and, as an approximation of what `echo` or `printf` prints, its
-arguments without the first word.
+characters are kept as pattern markers; quoted ones stay literal. A `case
+WORD in PATTERN) LIST ;; ... esac` is read as shell grammar: the subject and
+the patterns are data, while every command in a LIST is judged, so `case x
+in *) echo ok;; esac` allows and `case x in *) sudo id;; esac` denies.
+`$(( ))` and `(( ))` are arithmetic data; command substitutions inside them
+are still scanned and judged. The commands inside substitutions and the `-c`
+text of `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh` and `ash` are parsed too,
+as are `eval`, `nix-shell --run`, `script -c`, `flock -c`, `git rebase
+--exec` and git aliases defined with `-c` or written by `git config` earlier
+in the command. A heredoc or here-string is data unless a shell command,
+`source` or `.` already seen in that simple command reads standard input as
+its script. `source` and `.` also judge the inner text of a process
+substitution `<(...)` and, as an approximation of what `echo` or `printf`
+prints, its arguments without the first word.
 
 Command names are read by base name, so a full path such as
 `/run/current-system/sw/bin/sudo` or `/usr/bin/git` matches, and a dashed git
 builtin such as `git-commit` or `/usr/lib/git-core/git-push` is read as that
 subcommand. Wrappers are stripped before the command is judged: `env`
-(including clustered short options and `-S`), `sudo`, `doas`, `timeout`,
-`nice`, `nohup`, `xargs`, `command`, `exec`, `time`, `stdbuf`, `setsid`,
-`flock` and `builtin` (with their own options and `NAME=VALUE` assignments
-skipped). Git global options are skipped before the subcommand: `-c k=v`,
+(including clustered short options and `-S`), `timeout`, `nice`, `nohup`,
+`xargs`, `command`, `exec`, `time`, `stdbuf`, `setsid`, `flock`, `builtin`,
+`nix develop -c|--command`, `nix shell -c|--command`, `nix run INSTALLABLE
+-- ARGS` (the installable's main program is read from the attribute after
+`#`, so `nixpkgs#git -- push` is judged as `git push`, while other installables
+have `ARGS` judged only as arguments), `direnv exec DIR`, `watch`, `strace`,
+`ltrace`, `systemd-run`, and `trap 'CMD' SIGNALS` (which judges `CMD`).
+Git global options are skipped before the subcommand: `-c k=v`,
 `-C dir`, `--git-dir`, `--work-tree`, `--no-pager`, `--config-env`,
 `--namespace`, `--super-prefix`, `--attr-source`, `--list-cmds` and any
 other `-...` option.
@@ -201,11 +221,25 @@ determined bypass.
 - `command -v`/`-V` queries and `echo` arguments are treated as data, which is
   intended; a command name that happens to contain a rule word as a separate
   word (`echo git`) is also data.
+- `gh repo sync` and `gh pr merge` write through the GitHub API rather than
+  git's local hooks and refs, so the guard does not treat them as pushes or
+  deny them under `AGENT_HARNESS=antigravity`.
+- `nix run` reads the program name from the attribute after `#`
+  (`nixpkgs#git`, `pkgs.git`); an installable whose attribute differs from
+  its main program, such as a store path or a local wrapper package, has its
+  arguments judged only as arguments.
+- A `send_command_input` value is judged as a command line on its own; text
+  typed later at an interactive prompt there, or a command split across two
+  values, is not joined with the earlier text.
+- `ln -s ~/.ssh/config ./c` (like `mv ~/.ssh/config ./c`) is denied on
+  purpose: a link or move out of a protected directory is treated as a write
+  into it, which is stricter than checking only the destination.
 - The fallback for unparseable input matches rule words literally after
   removing quotes and backslashes; a glob-split word such as `sud[o]` in an
   unparseable line is not pattern-matched there, though it is in a parsed
   one. The fallback is conservative: a malformed input that merely mentions
   `git`, `cp` or another rule word is denied.
-- Inputs over 16 MiB, JSON nesting over 64, more than 64 nested substitutions
-  or an expansion past the word limit are denied with the limit reason; the
-  guard does not attempt to parse them.
+- Inputs over 16 MiB, JSON nesting over 64, shell nesting over 64, more than
+  64 queued command texts, more than 32 wrapper frames, a brace expansion
+  past 256 words, or a case nesting past 64 are denied with the limit reason;
+  the guard does not attempt to parse them.

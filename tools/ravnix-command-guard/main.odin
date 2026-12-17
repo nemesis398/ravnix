@@ -27,7 +27,7 @@ Decision :: struct {
 REASON_NO_MEMORY :: "the command guard has no memory to run"
 REASON_NO_VERIFY :: "git --no-verify (or commit -n) skips the repository's git hooks; remove it"
 REASON_HOOKS_PATH :: "core.hooksPath may not be overridden or written; the repository hooks stay at .githooks"
-REASON_SUDO :: "privilege escalation with sudo or doas is denied by the command guard"
+REASON_SUDO :: "privilege escalation (sudo, doas, su, pkexec, run0, machinectl shell, sudoedit) is denied by the command guard"
 REASON_KILL :: "killing by process name (pkill or killall) is denied; kill the PID instead"
 REASON_DISK :: "disk writers (disko, nixos-install, mkfs, wipefs, sgdisk, parted, fdisk, dd to a device) are denied"
 REASON_RM :: "rm with -r and -f on a variable, backtick or glob can hide or widen its target"
@@ -38,6 +38,7 @@ REASON_PUSH_DENY :: "git push is denied under AGENT_HARNESS=antigravity: agy may
 REASON_PARSE :: "the input could not be parsed and the raw text names a guarded command or setting"
 REASON_LIMIT :: "the command exceeds the guard's nesting, size or expansion limit"
 REASON_GLOB :: "a glob in a command name matches a guarded command"
+REASON_READ_OUTPUT :: `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"the command guard could not read its input"}}`
 
 // The largest hook input the guard reads, and the deepest nesting it accepts
 // in JSON and in shell substitutions. Deeper or larger input is unparseable
@@ -133,52 +134,98 @@ json_nesting_within :: proc(data: string, max: int) -> bool {
 	return true
 }
 
-extract_command :: proc(input: string, alloc: runtime.Allocator) -> (command: string, result: Command_Result) {
+is_command_input_tool :: proc(tool: string) -> bool {
+	return contains_ignore_case(tool, "command_input") ||
+		contains_ignore_case(tool, "terminal")
+}
+
+collect_tool_strings :: proc(value: json.Value, out: ^[dynamic]string) {
+	#partial switch v in value {
+	case json.String:
+		append(out, string(v))
+	case json.Array:
+		for elem in v {
+			collect_tool_strings(elem, out)
+		}
+	case json.Object:
+		for _, elem in v {
+			collect_tool_strings(elem, out)
+		}
+	}
+}
+
+extract_commands :: proc(
+	input: string,
+	alloc: runtime.Allocator,
+) -> (
+	commands: [dynamic]string,
+	result: Command_Result,
+) {
+	commands = make([dynamic]string, alloc)
 	if len(strings.trim_space(input)) == 0 {
-		return "", .Fallback
+		return commands, .Fallback
 	}
 	value, err := json.parse(input, allocator = alloc)
 	if err != .None {
-		return "", .Fallback
+		return commands, .Fallback
 	}
 	obj, is_obj := value.(json.Object)
 	if !is_obj {
-		return "", .Fallback
+		return commands, .Fallback
 	}
 	tool_val, has_tool := obj["tool_name"]
 	if !has_tool {
-		return "", .Allow
+		return commands, .Allow
 	}
 	tool, is_tool := tool_val.(json.String)
 	if !is_tool {
-		return "", .Allow
+		return commands, .Allow
 	}
-	if string(tool) != "Bash" {
-		return "", .Allow
+	if string(tool) == "Bash" {
+		ti_val, has_ti := obj["tool_input"]
+		if !has_ti {
+			return commands, .Allow
+		}
+		ti, is_ti := ti_val.(json.Object)
+		if !is_ti {
+			return commands, .Fallback
+		}
+		cmd_val, has_cmd := ti["command"]
+		if !has_cmd {
+			return commands, .Allow
+		}
+		cmd, is_cmd := cmd_val.(json.String)
+		if !is_cmd {
+			return commands, .Fallback
+		}
+		append(&commands, string(cmd))
+		return commands, .Command
 	}
-	ti_val, has_ti := obj["tool_input"]
-	if !has_ti {
-		return "", .Allow
+	if is_command_input_tool(string(tool)) {
+		ti_val, has_ti := obj["tool_input"]
+		if !has_ti {
+			return commands, .Allow
+		}
+		collect_tool_strings(ti_val, &commands)
+		return commands, .Command
 	}
-	ti, is_ti := ti_val.(json.Object)
-	if !is_ti {
-		return "", .Fallback
-	}
-	cmd_val, has_cmd := ti["command"]
-	if !has_cmd {
-		return "", .Allow
-	}
-	cmd, is_cmd := cmd_val.(json.String)
-	if !is_cmd {
-		return "", .Fallback
-	}
-	return string(cmd), .Command
+	return commands, .Allow
 }
 
 fallback_decision :: proc(raw: string, alloc: runtime.Allocator) -> Decision {
 	clean := strip_quotes_and_backslashes(raw, alloc)
 	if names_secret_file(clean) || raw_mentions_rule(clean) {
 		return Decision{kind = .Deny, reason = REASON_PARSE}
+	}
+	return Decision{kind = .Allow}
+}
+
+fallback_decision_commands :: proc(commands: []string, alloc: runtime.Allocator) -> Decision {
+	for c in commands {
+		d := fallback_decision(c, alloc)
+		if d.kind == .Deny {
+			return d
+		}
 	}
 	return Decision{kind = .Allow}
 }
@@ -198,7 +245,7 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 		return Decision{kind = .Deny, reason = REASON_LIMIT}
 	}
 
-	command, result := extract_command(input, alloc)
+	commands, result := extract_commands(input, alloc)
 	switch result {
 	case .Allow:
 		return Decision{kind = .Allow}
@@ -206,11 +253,21 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 		return fallback_decision(input, alloc)
 	case .Command:
 	}
-	if len(command) == 0 {
+	if len(commands) == 0 {
 		return Decision{kind = .Allow}
 	}
-	if names_secret_file(command) {
-		return Decision{kind = .Deny, reason = REASON_SECRET}
+	any_command := false
+	for command in commands {
+		if len(command) == 0 {
+			continue
+		}
+		any_command = true
+		if names_secret_file(command) {
+			return Decision{kind = .Deny, reason = REASON_SECRET}
+		}
+	}
+	if !any_command {
+		return Decision{kind = .Allow}
 	}
 
 	j := Judge{
@@ -220,7 +277,11 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 		queue   = make([dynamic]string, alloc),
 		aliases = make([dynamic]Alias, alloc),
 	}
-	enqueue_text(&j, command)
+	for command in commands {
+		if len(command) > 0 {
+			enqueue_text(&j, command)
+		}
+	}
 	for j.queue_head < len(j.queue) {
 		if halted(&j) {
 			break
@@ -236,7 +297,7 @@ decide :: proc(input: string, home: string, harness: string) -> Decision {
 		return Decision{kind = .Deny, reason = REASON_LIMIT}
 	}
 	if j.parse_failed {
-		return fallback_decision(command, alloc)
+		return fallback_decision_commands(commands[:], alloc)
 	}
 	return Decision{kind = j.kind, reason = j.reason}
 }
@@ -284,17 +345,35 @@ render_decision :: proc(d: Decision, allocator := context.allocator) -> string {
 	return strings.to_string(b)
 }
 
+// run_hook is the whole hook contract: one decision for one input, written
+// to out, and exit 0 in every case. main wraps it with stdin and stdout, and
+// the tests call it so a limit or malformed input is proven to answer with a
+// deny and exit 0 rather than a crash.
+run_hook :: proc(
+	input, home, harness: string,
+	allocator: runtime.Allocator,
+	out: ^strings.Builder,
+) -> int {
+	d := decide(input, home, harness)
+	text := render_decision(d, allocator)
+	if len(text) > 0 {
+		strings.write_string(out, text)
+	}
+	return 0
+}
+
 main :: proc() {
 	home := os.get_env("HOME", context.allocator)
 	harness := os.get_env("AGENT_HARNESS", context.allocator)
 	data, err := os.read_entire_file(os.stdin, context.allocator)
 	if err != nil {
+		fmt.print(REASON_READ_OUTPUT)
 		os.exit(0)
 	}
-	d := decide(string(data), home, harness)
-	out := render_decision(d, context.allocator)
-	if len(out) > 0 {
-		fmt.print(out)
+	out := strings.builder_make(context.allocator)
+	code := run_hook(string(data), home, harness, context.allocator, &out)
+	if strings.builder_len(out) > 0 {
+		fmt.print(strings.to_string(out))
 	}
-	os.exit(0)
+	os.exit(code)
 }

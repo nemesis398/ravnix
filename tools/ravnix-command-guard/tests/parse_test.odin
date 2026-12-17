@@ -301,3 +301,118 @@ handles_protected_path_forms :: proc(t: ^testing.T) {
 	expect_command(t, `cp x $HOME/.ssh/config`, .Deny, guard.REASON_WRITE, "", "/home/bob")
 	expect_command(t, `cp x ~/.ssh/config`, .Deny, guard.REASON_WRITE, "", "/home/bob")
 }
+
+@(test)
+judges_case_lists_and_treats_patterns_as_data :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	allow := [?]string{
+		`case $1 in start) echo s;; *) echo usage;; esac`,
+		`case "$1" in start) echo start;; stop) echo stop;; *) echo usage;; esac`,
+		`case $1 in [0-9]*) echo num;; ?) echo one;; *) echo other;; esac`,
+		`case $1 in a|b) echo alt;; (c|d) echo alt2;; esac`,
+		`case $1 in "foo)bar") echo quoted;; esac`,
+		`bash -c 'case $1 in start) echo s;; *) echo usage;; esac'`,
+		"case $1 in\n  start)\n    echo s\n    ;;\n  *)\n    echo usage\n    ;;\nesac",
+		`case x in a) case y in b) echo ok;; esac;; esac`,
+		`case x in a) echo ok;; esac`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+	deny := [?]Case{
+		{`case x in *) sudo id;; esac`, guard.REASON_SUDO},
+		{`case x in a) echo ok;; *) sudo id;; esac`, guard.REASON_SUDO},
+		{`case x in a) git commit --no-verify -m x;; esac`, guard.REASON_NO_VERIFY},
+		{`case x in a) case y in b) sudo id;; esac;; esac`, guard.REASON_SUDO},
+		{`bash -c 'case x in *) sudo id;; esac'`, guard.REASON_SUDO},
+		{`case x in a) echo ok;; esac; sudo id`, guard.REASON_SUDO},
+	}
+	expect_cases(t, deny[:], .Deny)
+	expect_command(t, `case x in a) git push;; esac`, .Ask, guard.REASON_PUSH_ASK)
+	expect_command(t, `case x in a) git push;; esac`, .Deny, guard.REASON_PUSH_DENY, ANTIGRAVITY)
+}
+
+@(test)
+treats_arithmetic_as_data_and_judges_its_substitutions :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	allow := [?]string{
+		`echo $(( (1+2) * 3 ))`,
+		`echo $((1 + 2))`,
+		`echo $(( (1+2) * 3 + (4-5) ))`,
+		`echo $(( $((1+2)) * 3 ))`,
+		`(( x = (1 + 2) * 3 ))`,
+		`(( (1+2) * 3 ))`,
+		`for ((i=0; i<3; i++)); do echo $i; done`,
+		`echo $((1+2))`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+	deny := [?]Case{
+		{`echo $(( (1+2) * $(sudo id) ))`, guard.REASON_SUDO},
+		{"echo $((1 + \x60sudo id\x60))", guard.REASON_SUDO},
+		{`(( $(sudo id) ))`, guard.REASON_SUDO},
+	}
+	expect_cases(t, deny[:], .Deny)
+}
+
+@(test)
+follows_command_running_wrappers :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	deny := [?]Case{
+		{`nix develop --command git commit --no-verify -m x`, guard.REASON_NO_VERIFY},
+		{`nix develop .#dev -c sudo id`, guard.REASON_SUDO},
+		{`nix run nixpkgs#git -- commit --no-verify -m x`, guard.REASON_NO_VERIFY},
+		{`nix run nixpkgs#sudo -- id`, guard.REASON_SUDO},
+		{`direnv exec . sudo id`, guard.REASON_SUDO},
+		{`watch sudo ls`, guard.REASON_SUDO},
+		{`watch -n 1 sudo ls`, guard.REASON_SUDO},
+		{`watch 'sudo ls'`, guard.REASON_SUDO},
+		{`strace -f -o /tmp/trace sudo id`, guard.REASON_SUDO},
+		{`strace -e trace=openat sudo id`, guard.REASON_SUDO},
+		{`ltrace -f sudo id`, guard.REASON_SUDO},
+		{`systemd-run --user sudo ls`, guard.REASON_SUDO},
+		{`systemd-run --user --wait -p X=1 sudo ls`, guard.REASON_SUDO},
+		{`trap 'sudo ls' EXIT`, guard.REASON_SUDO},
+		{`trap 'git commit --no-verify -m x' EXIT`, guard.REASON_NO_VERIFY},
+	}
+	expect_cases(t, deny[:], .Deny)
+	ask := [?]string{
+		`nix develop -c git push`,
+		`nix shell nixpkgs#git --command git push`,
+		`nix run nixpkgs#git -- push`,
+		`direnv exec . git push`,
+		`watch git push`,
+		`strace -f git push`,
+		`ltrace -f git push`,
+		`systemd-run --user --wait git push`,
+		`trap 'git push' EXIT`,
+	}
+	for command in ask {
+		expect_command(t, command, .Ask, guard.REASON_PUSH_ASK)
+	}
+	for command in ask {
+		expect_command(t, command, .Deny, guard.REASON_PUSH_DENY, ANTIGRAVITY)
+	}
+	allow := [?]string{
+		`nix develop -c cargo build`,
+		`nix develop .#dev -c cargo test`,
+		`nix shell nixpkgs#hello`,
+		`nix shell nixpkgs#git --command git status`,
+		`nix run nixpkgs#hello`,
+		`nix run nixpkgs#hello -- --greeting hi`,
+		`nix run nixpkgs#hello -- sudo id`,
+		`direnv exec . cargo build`,
+		`watch -n 1 echo hi`,
+		`strace -f echo hi`,
+		`ltrace -f echo hi`,
+		`systemd-run --user echo hi`,
+		`trap 'echo hi' EXIT`,
+		`trap - EXIT`,
+		`trap '' INT`,
+		`trap -p`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+}

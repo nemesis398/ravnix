@@ -88,3 +88,29 @@ allows_other_git_commands :: proc(t: ^testing.T) {
 	}
 	expect_command(t, `git push --help`, .Ask, guard.REASON_PUSH_ASK)
 }
+
+@(test)
+treats_jj_git_push_as_push :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	ask := [?]string{
+		`jj git push`,
+		`jj git push --remote origin`,
+		`jj -R repo git push`,
+		`env jj git push`,
+		`/usr/bin/jj git push`,
+	}
+	for command in ask {
+		expect_command(t, command, .Ask, guard.REASON_PUSH_ASK)
+	}
+	for command in ask {
+		expect_command(t, command, .Deny, guard.REASON_PUSH_DENY, ANTIGRAVITY)
+	}
+	allow := [?]string{
+		`jj status`,
+		`jj git fetch`,
+		`jj git log`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+}

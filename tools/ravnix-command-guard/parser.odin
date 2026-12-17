@@ -336,6 +336,14 @@ handle_dollar :: proc(p: ^Parser, b: ^strings.Builder, depth: int) {
 	nx := p.text[p.pos + 1]
 	if nx == '(' {
 		p.pos += 2
+		if p.pos < len(p.text) && p.text[p.pos] == '(' {
+			p.pos += 1
+			if !consume_arithmetic(p, 2, depth + 1) {
+				return
+			}
+			strings.write_string(b, "$((...))")
+			return
+		}
 		scan(p, .Paren, depth + 1)
 		strings.write_string(b, "$(...)")
 	} else if nx == '{' {
@@ -355,6 +363,75 @@ handle_dollar :: proc(p: ^Parser, b: ^strings.Builder, depth: int) {
 		strings.write_byte(b, '$')
 		p.pos += 1
 	}
+}
+
+// consume_arithmetic reads the body of an arithmetic expansion `$(( ))` or
+// command `(( ))` as data, starting after the opening parens with `depth`
+// parenthesis levels already open. Command and process substitutions inside
+// it are still scanned, because the shell runs them before the arithmetic.
+consume_arithmetic :: proc(p: ^Parser, start_depth: int, depth: int) -> bool {
+	j := p.judge
+	pdepth := start_depth
+	dummy := strings.builder_make(j.alloc)
+	for p.pos < len(p.text) {
+		if halted(j) {
+			return false
+		}
+		c := p.text[p.pos]
+		switch c {
+		case '\\':
+			if p.pos + 1 < len(p.text) {
+				p.pos += 2
+			} else {
+				p.pos += 1
+			}
+		case '\'':
+			p.pos += 1
+			found := false
+			for p.pos < len(p.text) {
+				if p.text[p.pos] == '\'' {
+					p.pos += 1
+					found = true
+					break
+				}
+				p.pos += 1
+			}
+			if !found {
+				j.parse_failed = true
+				return false
+			}
+		case '"':
+			p.pos += 1
+			read_dq(p, &dummy, depth + 1)
+			if halted(j) {
+				return false
+			}
+		case '`':
+			p.pos += 1
+			scan(p, .Backtick, depth + 1)
+			if halted(j) {
+				return false
+			}
+		case '$':
+			handle_dollar(p, &dummy, depth + 1)
+			if halted(j) {
+				return false
+			}
+		case '(':
+			pdepth += 1
+			p.pos += 1
+		case ')':
+			pdepth -= 1
+			p.pos += 1
+			if pdepth == 0 {
+				return true
+			}
+		case:
+			p.pos += 1
+		}
+	}
+	j.parse_failed = true
+	return false
 }
 
 skip_braces :: proc(p: ^Parser) {
@@ -807,6 +884,95 @@ handle_greater :: proc(p: ^Parser, words: ^[dynamic]string, writes: ^[dynamic]st
 	}
 }
 
+Case_Phase :: enum u8 {
+	Word,
+	In,
+	Pattern,
+	List,
+}
+
+words_at_command_start :: proc(words: []string) -> bool {
+	for w in words {
+		if !is_shell_reserved_prefix(w) {
+			return false
+		}
+	}
+	return true
+}
+
+next_nonspace_is_rparen :: proc(p: ^Parser) -> bool {
+	k := p.pos
+	for k < len(p.text) && (p.text[k] == ' ' || p.text[k] == '\t') {
+		k += 1
+	}
+	return k < len(p.text) && p.text[k] == ')'
+}
+
+// handle_scanned_word reads one word and feeds it to the case grammar:
+// `case WORD in PATTERN) LIST ;; ... esac`. The case subject, `in` and the
+// patterns are data and discarded; the LIST stays in words and is judged.
+handle_scanned_word :: #force_inline proc(
+	p: ^Parser,
+	words: ^[dynamic]string,
+	in_bt: bool,
+	depth: int,
+	cases: ^[MAX_NESTING]Case_Phase,
+	case_depth: ^int,
+) {
+	j := p.judge
+	start := p.pos
+	word := read_word(p, in_bt, depth)
+	if halted(j) {
+		return
+	}
+	raw := p.text[start:p.pos]
+	if case_depth^ > 0 {
+		phase := cases[case_depth^ - 1]
+		switch phase {
+		case .Word:
+			cases[case_depth^ - 1] = .In
+			return
+		case .In:
+			if raw == "in" {
+				cases[case_depth^ - 1] = .Pattern
+			} else {
+				j.parse_failed = true
+			}
+			return
+		case .Pattern:
+			if raw == "esac" && !next_nonspace_is_rparen(p) {
+				case_depth^ -= 1
+			}
+			return
+		case .List:
+			if raw == "esac" && words_at_command_start(words^[:]) {
+				case_depth^ -= 1
+				return
+			}
+			if raw == "case" && words_at_command_start(words^[:]) {
+				if case_depth^ >= MAX_NESTING {
+					j.limit_hit = true
+					return
+				}
+				clear(words)
+				cases[case_depth^] = .Word
+				case_depth^ += 1
+				return
+			}
+		}
+	} else if raw == "case" && words_at_command_start(words^[:]) {
+		if case_depth^ >= MAX_NESTING {
+			j.limit_hit = true
+			return
+		}
+		clear(words)
+		cases[case_depth^] = .Word
+		case_depth^ += 1
+		return
+	}
+	add_word(words, word, p)
+}
+
 scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 	j := p.judge
 	if depth > MAX_NESTING {
@@ -817,29 +983,58 @@ scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 	writes := make([dynamic]string, j.alloc)
 	in_bt := mode == .Backtick
 	group_depth := 0
+	cases: [MAX_NESTING]Case_Phase
+	case_depth := 0
 
 	for p.pos < len(p.text) {
 		if halted(j) {
 			return
 		}
 		c := p.text[p.pos]
+		// Inside a case pattern everything up to `)` is data.
+		in_pattern := case_depth > 0 && cases[case_depth - 1] == .Pattern
 		switch c {
 		case ' ', '\t':
 			p.pos += 1
 		case '\n':
 			p.pos += 1
+			if in_pattern {
+				continue
+			}
 			flush_command(j, &words, &writes)
 			consume_heredocs(p)
 		case ';':
+			if in_pattern {
+				p.pos += 1
+				continue
+			}
+			if case_depth > 0 && cases[case_depth - 1] == .List &&
+			   p.pos + 1 < len(p.text) &&
+			   (p.text[p.pos + 1] == ';' || p.text[p.pos + 1] == '&') {
+				p.pos += 2
+				if p.text[p.pos - 1] == ';' && p.pos < len(p.text) && p.text[p.pos] == '&' {
+					p.pos += 1
+				}
+				flush_command(j, &words, &writes)
+				cases[case_depth - 1] = .Pattern
+				continue
+			}
 			p.pos += 1
 			flush_command(j, &words, &writes)
 		case '|':
 			p.pos += 1
+			if in_pattern {
+				continue
+			}
 			if p.pos < len(p.text) && p.text[p.pos] == '|' {
 				p.pos += 1
 			}
 			flush_command(j, &words, &writes)
 		case '&':
+			if in_pattern {
+				p.pos += 1
+				continue
+			}
 			if p.pos + 1 < len(p.text) && p.text[p.pos + 1] == '>' {
 				p.pos += 2
 				if p.pos < len(p.text) && p.text[p.pos] == '>' {
@@ -860,10 +1055,27 @@ scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 				flush_command(j, &words, &writes)
 			}
 		case '(':
+			if in_pattern {
+				p.pos += 1
+				continue
+			}
+			if p.pos + 1 < len(p.text) && p.text[p.pos + 1] == '(' {
+				flush_command(j, &words, &writes)
+				p.pos += 2
+				if !consume_arithmetic(p, 2, depth + 1) {
+					return
+				}
+				continue
+			}
 			p.pos += 1
 			flush_command(j, &words, &writes)
 			group_depth += 1
 		case ')':
+			if in_pattern {
+				cases[case_depth - 1] = .List
+				p.pos += 1
+				continue
+			}
 			p.pos += 1
 			flush_command(j, &words, &writes)
 			if group_depth > 0 {
@@ -872,8 +1084,16 @@ scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 				return
 			}
 		case '<':
+			if in_pattern {
+				p.pos += 1
+				continue
+			}
 			handle_less(p, &words, &writes, in_bt, depth)
 		case '>':
+			if in_pattern {
+				p.pos += 1
+				continue
+			}
 			handle_greater(p, &words, &writes, in_bt, depth)
 		case '#':
 			for p.pos < len(p.text) && p.text[p.pos] != '\n' {
@@ -883,8 +1103,7 @@ scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 			if p.pos + 1 < len(p.text) && p.text[p.pos + 1] == '\n' {
 				p.pos += 2
 			} else {
-				word := read_word(p, in_bt, depth)
-				add_word(&words, word, p)
+				handle_scanned_word(p, &words, in_bt, depth, &cases, &case_depth)
 			}
 		case '`':
 			if in_bt {
@@ -892,12 +1111,14 @@ scan :: proc(p: ^Parser, mode: Scan_Mode, depth: int) {
 				flush_command(j, &words, &writes)
 				return
 			}
-			word := read_word(p, in_bt, depth)
-			add_word(&words, word, p)
+			handle_scanned_word(p, &words, in_bt, depth, &cases, &case_depth)
 		case:
-			word := read_word(p, in_bt, depth)
-			add_word(&words, word, p)
+			handle_scanned_word(p, &words, in_bt, depth, &cases, &case_depth)
 		}
+	}
+	if case_depth > 0 {
+		j.parse_failed = true
+		return
 	}
 	if mode == .Backtick || mode == .Paren {
 		j.parse_failed = true

@@ -556,3 +556,43 @@ denies_writes_to_git_config_and_hooks :: proc(t: ^testing.T) {
 
 // guard keeps the import used when a test file is filtered out of the build.
 _ :: guard.Decision_Kind.Allow
+
+@(test)
+denies_privilege_escalation_beyond_sudo :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	deny := [?]string{
+		`su`,
+		`su root`,
+		`su -`,
+		`su -l root`,
+		`su -c id`,
+		`su -c 'sudo id'`,
+		`/bin/su -c id`,
+		`su --command id`,
+		`pkexec id`,
+		`/usr/bin/pkexec sh`,
+		`run0 id`,
+		`/usr/bin/run0 --unit=x id`,
+		`machinectl shell`,
+		`machinectl shell root@ /bin/sh`,
+		`/usr/bin/machinectl shell root@`,
+		`sudoedit /etc/hosts`,
+		`/usr/bin/sudoedit ~/.ssh/config`,
+		`bash -c 'su -c id'`,
+		`echo hi && pkexec id`,
+	}
+	for command in deny {
+		expect_command(t, command, .Deny, guard.REASON_SUDO)
+	}
+	allow := [?]string{
+		`machinectl list`,
+		`machinectl status`,
+		`echo su`,
+		`grep pkexec /etc/passwd`,
+		`echo run0`,
+		`cat sudoedit`,
+	}
+	for command in allow {
+		expect_command(t, command, .Allow)
+	}
+}

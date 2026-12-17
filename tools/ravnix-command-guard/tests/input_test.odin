@@ -228,3 +228,162 @@ renders_hook_specific_output :: proc(t: ^testing.T) {
 		),
 	)
 }
+
+@(test)
+judges_send_command_input_tool_values :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	allow := [?]string{
+		`{"tool_name":"send_command_input","tool_input":{"Input":"ls\n"}}`,
+		`{"tool_name":"send_command_input","tool_input":{"Input":"echo hi"}}`,
+		`{"tool_name":"send_command_input","tool_input":{}}`,
+		`{"tool_name":"send_command_input","tool_input":{"count":3,"ok":true}}`,
+		`{"tool_name":"send_command_input","tool_input":{"nested":{"text":"echo ok"},"list":["ls","pwd"]}}`,
+		`{"tool_name":"send_command_input"}`,
+	}
+	for input in allow {
+		expect_text(t, input, .Allow)
+	}
+	deny := [?]Case{
+		{`{"tool_name":"send_command_input","tool_input":{"Input":"sudo ls"}}`, guard.REASON_SUDO},
+		{`{"tool_name":"send_command_input","tool_input":{"text":"sudo ls"}}`, guard.REASON_SUDO},
+		{`{"tool_name":"send_command_input","tool_input":"sudo ls"}`, guard.REASON_SUDO},
+		{`{"tool_name":"send_command_input","tool_input":["ls","sudo id"]}`, guard.REASON_SUDO},
+		{`{"tool_name":"send_command_input","tool_input":{"Input":"git commit --no-verify -m x\n"}}`, guard.REASON_NO_VERIFY},
+		{`{"tool_name":"send_command_input","tool_input":{"nested":{"text":"pkill claude"}}}`, guard.REASON_KILL},
+		{`{"tool_name":"send_command_input","tool_input":{"list":["echo hi","sudo id"]}}`, guard.REASON_SUDO},
+		{`{"tool_name":"send_command_input","tool_input":{"command":"echo ok","Input":"sudo ls"}}`, guard.REASON_SUDO},
+		{`{"tool_name":"some_command_input_tool","tool_input":{"text":"sudo ls"}}`, guard.REASON_SUDO},
+		{`{"tool_name":"terminal","tool_input":{"text":"sudo ls"}}`, guard.REASON_SUDO},
+		{`{"tool_name":"run_in_terminal","tool_input":{"command":"sudo ls"}}`, guard.REASON_SUDO},
+	}
+	for c in deny {
+		expect_text(t, c.command, .Deny, c.reason)
+	}
+	expect_text(
+		t,
+		`{"tool_name":"send_command_input","tool_input":{"Input":"git push\n"}}`,
+		.Ask,
+		guard.REASON_PUSH_ASK,
+	)
+	expect_text(
+		t,
+		`{"tool_name":"send_command_input","tool_input":{"Input":"git push\n"}}`,
+		.Deny,
+		guard.REASON_PUSH_DENY,
+		ANTIGRAVITY,
+	)
+	expect_text(
+		t,
+		`{"tool_name":"send_command_input","tool_input":{"Input":"sudo ls"`,
+		.Deny,
+		guard.REASON_PARSE,
+	)
+}
+
+@(test)
+exits_zero_with_deny_on_every_limit_and_malformed_input :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	check_deny :: proc(
+		t: ^testing.T,
+		input: string,
+		want_reason: string,
+		loc := #caller_location,
+	) {
+		out := strings.builder_make(context.temp_allocator)
+		code := guard.run_hook(input, TEST_HOME, "", context.temp_allocator, &out)
+		testing.expectf(t, code == 0, "exit code %d, want 0 for %s", code, want_reason, loc = loc)
+		text := strings.to_string(out)
+		value, err := json.parse(text, allocator = context.temp_allocator)
+		if !testing.expectf(t, err == .None, "output is not JSON: %s", text, loc = loc) {
+			return
+		}
+		hook, ok := value.(json.Object)["hookSpecificOutput"].(json.Object)
+		if !testing.expectf(t, ok, "output has no hookSpecificOutput: %s", text, loc = loc) {
+			return
+		}
+		testing.expect_value(t, string(hook["permissionDecision"].(json.String)), "deny")
+		reason := string(hook["permissionDecisionReason"].(json.String))
+		testing.expectf(
+			t,
+			strings.contains(reason, want_reason),
+			"reason %q does not contain %q",
+			reason,
+			want_reason,
+			loc = loc,
+		)
+	}
+
+	// Each of the guard's limits.
+	big := strings.repeat("a", guard.MAX_INPUT + 1, context.temp_allocator)
+	check_deny(t, big, guard.REASON_LIMIT)
+
+	deep_json := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 2000 {
+		strings.write_byte(&deep_json, '[')
+	}
+	check_deny(t, strings.to_string(deep_json), guard.REASON_LIMIT)
+
+	deep_shell := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 100 {
+		strings.write_string(&deep_shell, "echo $(")
+	}
+	strings.write_string(&deep_shell, "echo ok")
+	for _ in 0 ..< 100 {
+		strings.write_byte(&deep_shell, ')')
+	}
+	check_deny(t, json_input(strings.to_string(deep_shell), "Bash"), guard.REASON_LIMIT)
+
+	nested_texts := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 65 {
+		strings.write_string(&nested_texts, "eval :; ")
+	}
+	strings.write_string(&nested_texts, "echo ok")
+	check_deny(t, json_input(strings.to_string(nested_texts), "Bash"), guard.REASON_LIMIT)
+
+	braces := strings.builder_make(context.temp_allocator)
+	strings.write_string(&braces, "echo ")
+	for _ in 0 ..< 10 {
+		strings.write_string(&braces, "{a,b}")
+	}
+	check_deny(t, json_input(strings.to_string(braces), "Bash"), guard.REASON_LIMIT)
+
+	wrapped := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 33 {
+		strings.write_string(&wrapped, "env ")
+	}
+	strings.write_string(&wrapped, "echo hi")
+	check_deny(t, json_input(strings.to_string(wrapped), "Bash"), guard.REASON_LIMIT)
+
+	nested_case := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 65 {
+		strings.write_string(&nested_case, "case x in a) ")
+	}
+	strings.write_string(&nested_case, "echo ok")
+	for _ in 0 ..< 65 {
+		strings.write_string(&nested_case, ";; esac")
+	}
+	check_deny(t, json_input(strings.to_string(nested_case), "Bash"), guard.REASON_LIMIT)
+
+	// Malformed input: a rule word in raw text denies, benign text allows,
+	// and every case exits 0 through the hook runner.
+	for bad in ([?]string{
+		`{"tool_name":"Bash","tool_input":{"command":"sudo id"`,
+		`--no-verify`,
+		`sudo "unterminated`,
+	}) {
+		check_deny(t, bad, guard.REASON_PARSE)
+	}
+	for benign in ([?]string{
+		`not json at all`,
+		`{`,
+		`{not json`,
+		``,
+	}) {
+		out := strings.builder_make(context.temp_allocator)
+		code := guard.run_hook(benign, TEST_HOME, "", context.temp_allocator, &out)
+		testing.expect_value(t, code, 0)
+		testing.expect_value(t, strings.to_string(out), "")
+	}
+	unclosed := json_input(`sudo "unterminated`, "Bash")
+	check_deny(t, unclosed, guard.REASON_PARSE)
+}

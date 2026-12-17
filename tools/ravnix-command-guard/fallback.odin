@@ -112,9 +112,12 @@ raw_mentions_rule :: proc(clean: string) -> bool {
 		return true
 	}
 	RULE_WORDS :: [?]string{
-		"sudo", "doas", "pkill", "killall",
+		"sudo", "doas", "su", "pkexec", "run0", "sudoedit", "machinectl",
+		"pkill", "killall",
 		"disko", "nixos-install", "mkfs", "wipefs", "sgdisk", "parted", "fdisk", "dd",
 		"rm", "tee", "cp", "mv", "install", "ln", "sed", "git",
+		"nix", "nix-shell", "direnv", "watch", "strace", "ltrace", "systemd-run",
+		"trap", "jj",
 	}
 	for w in RULE_WORDS {
 		if contains_word(clean, w) {
