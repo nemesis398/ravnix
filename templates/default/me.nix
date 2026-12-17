@@ -962,12 +962,21 @@
       };
 
       # Plugin directories to install into Antigravity from the store, each a
-      # store path with a plugin manifest. Empty, the default, installs every
-      # galdr marketplace plugin that Claude Code's enabledPlugins turns on;
-      # entries here are installed beside those. A plugin ravnix installed
-      # that is dropped from the list is uninstalled; one ravnix never
-      # installed stays.
+      # store path with a plugin manifest. This is the full list: empty, the
+      # default, installs every galdr marketplace plugin that Claude Code's
+      # enabledPlugins turns on; a list here replaces those. A plugin ravnix
+      # installed that is dropped from the list is uninstalled; one ravnix
+      # never installed stays. Use extraPlugins below to add directories
+      # beside the default list.
       plugins = {
+        _type = "override";
+        priority = 1000;
+        content = [ ];
+      };
+
+      # Plugin directories to install into Antigravity beside the plugins
+      # above, each a store path with a plugin manifest; empty installs none.
+      extraPlugins = {
         _type = "override";
         priority = 1000;
         content = [ ];

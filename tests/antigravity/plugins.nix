@@ -1,16 +1,23 @@
 # The Antigravity plugins activation (modules/common/antigravity/plugins.nix):
-# ravnix.antigravity.plugins lists the plugin directories ravnix installs into
-# Antigravity with `agy plugin install <path>`. The activation keeps
+# ravnix.antigravity.plugins is the full list of plugin directories ravnix
+# installs into Antigravity with `agy plugin install <path>`, and
+# ravnix.antigravity.extraPlugins is installed beside it. The activation keeps
 # $XDG_STATE_HOME/ravnix/antigravity-plugins.json (name -> path, mode 0600) of
-# what ravnix installed: a listed name is installed over whatever is there
-# (a user's GitHub install included), a name in the state that is no longer
-# listed is uninstalled with `agy plugin uninstall <name>`, and a plugin in
-# neither stays the user's. Installed copies from the read-only store are made
-# writable before a reinstall or an uninstall. A failing or missing agy never
-# fails the activation and leaves one line on stderr (the journal). The
-# default list is every galdr marketplace plugin that enabledPlugins turns on
-# for Claude. A stand-in agy logs its arguments and mimics agy's copy of the
-# read-only tree and its refusal to touch a read-only installed copy.
+# what ravnix installed: a listed name is installed over whatever is there (a
+# user's GitHub install included) unless the state already maps it to the same
+# path and the installed directory exists; a name in the state that is no
+# longer listed is uninstalled with `agy plugin uninstall <name>`, or dropped
+# without calling agy when its installed directory is already gone; and a
+# plugin in neither stays the user's. Installed copies from the read-only store
+# are made writable before a reinstall or an uninstall. Every agy call runs
+# under a timeout with AGY_CLI_DISABLE_AUTO_UPDATE=1. A failing, hanging or
+# missing agy never fails the activation and leaves one line on stderr (the
+# journal), carrying agy's last stderr line when there is one. A malformed,
+# concatenated or unreadable state file leaves one line and is moved aside to
+# <state>.bad. The default list is every galdr marketplace plugin that
+# enabledPlugins turns on for Claude. A stand-in agy logs its arguments and
+# mimics agy's copy of the read-only tree and its refusal to touch a read-only
+# installed copy.
 {
   self,
   inputs,
@@ -74,8 +81,15 @@ let
     set -u
     log=''${AGY_STANDIN_LOG:?}
     printf '%s\n' "$*" >>"$log"
+    if [[ ''${AGY_CLI_DISABLE_AUTO_UPDATE:-} != 1 ]]; then
+      printf 'AGY_CLI_DISABLE_AUTO_UPDATE is not 1\n' >&2
+      exit 77
+    fi
+    if [[ ''${AGY_STANDIN_HANG:-0} == 1 ]]; then
+      exec sleep 300
+    fi
     if [[ ''${AGY_STANDIN_FAIL_ALL:-0} == 1 ]]; then
-      printf 'simulated failure\n' >&2
+      printf 'simulated failure: first line\nsimulated failure: last line\n' >&2
       exit 7
     fi
     if [[ ''${1:-} != plugin ]]; then
@@ -98,7 +112,7 @@ let
           exit 8
         fi
         if [[ ''${AGY_STANDIN_FAIL_NAME:-} == "$name" ]]; then
-          printf 'simulated failure for %s\n' "$name" >&2
+          printf 'simulated failure for %s: first line\nsimulated failure for %s: last line\n' "$name" "$name" >&2
           exit 9
         fi
         dest=''${AGY_STANDIN_PLUGINS_DIR:?}/$name
@@ -162,11 +176,14 @@ let
     "${beta}"
   ] standIn;
   homeC = mkHome [ "${alpha2}" ] standIn;
+  homeAlpha = mkHome [ "${alpha1}" ] standIn;
+  homeEmpty = mkHome [ ] standIn;
   homeOff = hmWith [
     self.homeModules.antigravity
     {
       ravnix.antigravity.enable = false;
-      ravnix.antigravity.package = standIn;
+      # Off must not use the configured package; the step finds agy on PATH.
+      ravnix.antigravity.package = missingAgy;
     }
   ];
   homeBad = mkHome [
@@ -184,6 +201,8 @@ let
   activationA = homeA.activationPackage;
   activationB = homeB.activationPackage;
   activationC = homeC.activationPackage;
+  activationAlpha = homeAlpha.activationPackage;
+  activationEmpty = homeEmpty.activationPackage;
   activationOff = homeOff.activationPackage;
   activationBad = homeBad.activationPackage;
   activationDup = homeDup.activationPackage;
@@ -210,6 +229,17 @@ let
       ravnix.antigravity.plugins = [ "${gamma}" ];
     }
   ];
+  homeExtra = hmWith [
+    self.homeModules.claude-code
+    self.homeModules.antigravity
+    {
+      ravnix.claude.galdr.enable = true;
+      ravnix.antigravity.enable = true;
+      ravnix.antigravity.package = standIn;
+      ravnix.antigravity.extraPlugins = [ "${gamma}" ];
+    }
+  ];
+  activationExtra = homeExtra.activationPackage;
   store = self.packages.${system}.galdr-marketplace;
   defaultNames = [
     "galdr"
@@ -224,13 +254,39 @@ let
     "conscience"
     "obsidian"
   ];
-  expectedDefault = map (name: "${store}/plugins/${name}") (
-    lib.filter (name: lib.elem name defaultNames) store.plugins
-  );
+  effectiveDefaultNames = lib.filter (name: lib.elem name defaultNames) store.plugins;
+  expectedDefault = map (name: "${store}/plugins/${name}") effectiveDefaultNames;
   defaultPluginsJson = builtins.toJSON homeDefault.config.ravnix.antigravity.plugins;
   expectedDefaultJson = builtins.toJSON expectedDefault;
   customPluginsJson = builtins.toJSON homeCustom.config.ravnix.antigravity.plugins;
   expectedCustomJson = builtins.toJSON [ "${gamma}" ];
+  extraPluginsJson = builtins.toJSON homeExtra.config.ravnix.antigravity.extraPlugins;
+  extraSetPluginsJson = builtins.toJSON homeExtra.config.ravnix.antigravity.plugins;
+  defaultNamesJson = builtins.toJSON effectiveDefaultNames;
+
+  # The off case beside a host shape whose pkgs refuses unfree packages:
+  # evaluating the plugins activation step must not force the cli package.
+  hostModules = import ../flake/helpers/host-modules.nix { inherit lib; };
+  hostOff = inputs.nixpkgs.lib.nixosSystem {
+    inherit system;
+    modules = hostModules ++ [ self.nixosModules.server ];
+  };
+  hostOffUser = hostOff.config.ravnix.user.username;
+  hostOffHome = hostOff.config.home-manager.users.${hostOffUser};
+  hostOffStep = hostOffHome.home.activation.ravnixAntigravityPlugins or { data = ""; };
+  hostOffStepEval = builtins.tryEval (builtins.deepSeq hostOffStep.data true);
+  refusesCli = !(builtins.tryEval (
+    builtins.deepSeq hostOff.pkgs.ravnix.antigravity-cli.drvPath true
+  )).success;
+  offHostOk =
+    if
+      hostOff.config.ravnix.antigravity.enable == false
+      && hostOffStepEval.success
+      && refusesCli
+    then
+      "1"
+    else
+      "0";
 
   pluginsPath = "/home/alice/.gemini/config/plugins";
   pluginDataPath = "/home/alice/.gemini/config/plugin_data";
@@ -238,6 +294,7 @@ let
   pluginsPattern = lib.replaceStrings [ "/" ] [ "\\/" ] pluginsPath;
   pluginDataPattern = lib.replaceStrings [ "/" ] [ "\\/" ] pluginDataPath;
   statePattern = lib.replaceStrings [ "/" ] [ "\\/" ] statePath;
+  standInBin = "${standIn}/bin";
 in
 pkgs.runCommand "antigravity-plugins"
   {
@@ -253,19 +310,28 @@ pkgs.runCommand "antigravity-plugins"
       activationA
       activationB
       activationC
+      activationAlpha
+      activationEmpty
       activationOff
       activationBad
       activationDup
       activationMissing
+      activationExtra
       defaultPluginsJson
       expectedDefaultJson
       customPluginsJson
       expectedCustomJson
+      extraPluginsJson
+      extraSetPluginsJson
+      defaultNamesJson
+      offHostOk
+      standInBin
       ;
     alpha1Path = "${alpha1}";
     alpha2Path = "${alpha2}";
     betaPath = "${beta}";
     gammaPath = "${gamma}";
+    storePath = "${store}";
   }
   ''
     set +e
@@ -298,7 +364,7 @@ pkgs.runCommand "antigravity-plugins"
       script=''${script//${pluginsPattern}/$targethome/.gemini/config/plugins}
       script=''${script//${pluginDataPattern}/$targethome/.gemini/config/plugin_data}
       script=''${script//${statePattern}/$statefile}
-      ${lib.getExe pkgs.bash} -eu -o pipefail -c "$script"
+      timeout "''${SWITCH_TIMEOUT:-120}" ${lib.getExe pkgs.bash} -eu -o pipefail -c "$script"
     }
     # writable_tree <dir>: the tree has no entry the owner cannot write.
     writable_tree() {
@@ -310,11 +376,39 @@ pkgs.runCommand "antigravity-plugins"
       [ -z "$(find "$1" \( -type f -perm -u+w -o -type d -perm -u+w \) -print -quit)" ]
     }
 
-    rcs=()
     [ "$defaultPluginsJson" = "$expectedDefaultJson" ]
     check "the default list is every galdr plugin that enabledPlugins turns on for Claude" $?
     [ "$customPluginsJson" = "$expectedCustomJson" ]
     check "an explicit ravnix.antigravity.plugins list replaces the default list" $?
+    [ "$extraPluginsJson" = "$expectedCustomJson" ]
+    check "ravnix.antigravity.extraPlugins holds the extra paths" $?
+    [ "$extraSetPluginsJson" = "$expectedDefaultJson" ]
+    check "setting extraPlugins leaves the default ravnix.antigravity.plugins list" $?
+    [ "$offHostOk" = 1 ]
+    check "with Antigravity off beside nixosModules.server the activation step evaluates with pkgs refusing unfree" $?
+
+    # 0. extraPlugins installs gamma beside every default galdr plugin.
+    extra_home=$PWD/work/extra/home
+    extra_state=$PWD/work/extra/state.json
+    extra_log=$PWD/work/extra/agy.log
+    mkdir -p "$extra_home" "$PWD/work/extra"
+    : >"$extra_log"
+    AGY_STANDIN_LOG=$extra_log AGY_STANDIN_PLUGINS_DIR=$extra_home/.gemini/config/plugins \
+      switch ${activationExtra} "$extra_home" "$extra_state" ravnixAntigravityPlugins 2>work/extra.err
+    rc=$?
+    ok=0
+    if [ "$rc" = 0 ] && [ ! -s work/extra.err ] &&
+      [ "$(cat "$extra_home/.gemini/config/plugins/gamma/marker")" = 1 ] &&
+      jq -e --arg g "$gammaPath" --arg store "$storePath" --argjson names "$defaultNamesJson" '
+        . as $s
+        | $s.gamma == $g
+          and (($s | keys | length) == (($names | length) + 1))
+          and ([ $names[] as $n | $s[$n] == "\($store)/plugins/\($n)" ] | all)
+      ' "$extra_state" >/dev/null; then
+      ok=1
+    fi
+    [ "$ok" = 1 ]
+    check "an extraPlugins entry is installed beside every default galdr plugin" $?
 
     mkdir -p work/home/.gemini/config/plugins work/home/.gemini/config/plugin_data work/state
     home_dir=$PWD/work/home
@@ -333,7 +427,7 @@ pkgs.runCommand "antigravity-plugins"
 
     export AGY_STANDIN_LOG=$agy_log
     export AGY_STANDIN_PLUGINS_DIR=$plugins_dir
-    unset AGY_STANDIN_FAIL_ALL AGY_STANDIN_FAIL_NAME
+    unset AGY_STANDIN_FAIL_ALL AGY_STANDIN_FAIL_NAME AGY_STANDIN_HANG
 
     # 1. First switch: install alpha and beta over the GitHub copy of alpha;
     # keep the user's plugin.
@@ -361,24 +455,25 @@ plugin install $betaPath" ]
     writable_tree "$home_dir/.gemini/config/plugin_data/alpha"
     check "the installed plugin_data tree is made writable too" $?
 
-    # 2. A second switch reinstalls over the read-only installed copy.
+    # 2. A second switch with the same list installs nothing, so agy panes
+    # keep the trees they loaded.
     cp "$state_file" work/state-before.json
     : >"$agy_log"
     switch ${activationA} "$home_dir" "$state_file" ravnixAntigravityPlugins 2>work/err
     rc=$?
-    [ "$rc" = 0 ] && [ "$(wc -l <"$agy_log")" = 2 ] && grep -q "plugin install $alpha1Path" "$agy_log" &&
-      grep -q "plugin install $betaPath" "$agy_log"
-    check "a second switch reinstalls over the read-only installed copies without failing" $?
+    [ "$rc" = 0 ] && [ ! -s "$agy_log" ] && [ ! -s work/err ] &&
+      [ "$(cat "$plugins_dir/alpha/marker")" = 1 ]
+    check "a second switch with the same list calls no agy plugin install" $?
     cmp -s "$state_file" work/state-before.json
     check "a second switch with the same list leaves the state file unchanged" $?
 
-    # 3. A changed store path reinstalls that plugin.
+    # 3. A changed store path reinstalls that plugin; the unchanged one stays.
     : >"$agy_log"
     switch ${activationB} "$home_dir" "$state_file" ravnixAntigravityPlugins 2>work/err
     rc=$?
-    [ "$rc" = 0 ] && [ "$(cat "$plugins_dir/alpha/marker")" = 2 ] &&
-      grep -q "plugin install $alpha2Path" "$agy_log"
-    check "a changed store path is installed over the old read-only copy" $?
+    [ "$rc" = 0 ] && [ "$(cat "$agy_log")" = "plugin install $alpha2Path" ] &&
+      [ "$(cat "$plugins_dir/alpha/marker")" = 2 ]
+    check "a changed store path is installed over the old read-only copy and the unchanged one is skipped" $?
     jq -e --arg a "$alpha2Path" --arg b "$betaPath" '
       length == 2 and .alpha == $a and .beta == $b' "$state_file" >/dev/null
     check "the state file records the new store path" $?
@@ -388,26 +483,45 @@ plugin install $betaPath" ]
     : >"$agy_log"
     switch ${activationC} "$home_dir" "$state_file" ravnixAntigravityPlugins 2>work/err
     rc=$?
-    [ "$rc" = 0 ] && [ ! -e "$plugins_dir/beta" ] && grep -q '^plugin uninstall beta$' "$agy_log"
+    [ "$rc" = 0 ] && [ ! -e "$plugins_dir/beta" ] &&
+      [ "$(cat "$agy_log")" = "plugin uninstall beta" ]
     check "a plugin dropped from the list is uninstalled through agy" $?
     [ "$(cat "$plugins_dir/alpha/marker")" = 2 ] && [ "$(cat "$plugins_dir/mine/marker")" = mine ]
     check "the remaining listed plugin and the user's plugin stay" $?
     jq -e --arg a "$alpha2Path" 'length == 1 and .alpha == $a' "$state_file" >/dev/null
     check "the state file drops the uninstalled name" $?
 
-    # 5. With Antigravity off, what ravnix installed is uninstalled and the
-    # state file is removed; the user's plugin stays.
+    # 5. With Antigravity off, the step finds agy on PATH, uninstalls what
+    # ravnix installed and removes the state file; the user's plugin stays.
     : >"$agy_log"
+    saved_path=$PATH
+    PATH=${standInBin}:$PATH
     switch ${activationOff} "$home_dir" "$state_file" ravnixAntigravityPlugins 2>work/err
     rc=$?
-    [ "$rc" = 0 ] && [ ! -e "$plugins_dir/alpha" ] && grep -q '^plugin uninstall alpha$' "$agy_log" &&
+    PATH=$saved_path
+    [ "$rc" = 0 ] && [ ! -e "$plugins_dir/alpha" ] &&
+      [ "$(cat "$agy_log")" = "plugin uninstall alpha" ] &&
       [ ! -e "$state_file" ]
-    check "with Antigravity off ravnix's remaining plugin is uninstalled and the state file removed" $?
+    check "with Antigravity off ravnix's remaining plugin is found on PATH, uninstalled and the state file removed" $?
     [ -d "$plugins_dir/mine" ] && [ "$(cat "$plugins_dir/mine/marker")" = mine ]
     check "with Antigravity off a plugin ravnix never owned stays" $?
 
+    # 5b. With Antigravity off and no agy on PATH, the step does nothing.
+    off_home=$PWD/work/offnone/home
+    off_state=$PWD/work/offnone/state.json
+    mkdir -p "$off_home/.gemini/config/plugins/alpha" "$PWD/work/offnone"
+    printf '{"alpha":"%s"}\n' "$alpha1Path" >"$off_state"
+    printf 'kept\n' >"$off_home/.gemini/config/plugins/alpha/marker"
+    switch ${activationOff} "$off_home" "$off_state" ravnixAntigravityPlugins 2>work/offnone.err
+    rc=$?
+    [ "$rc" = 0 ] && [ ! -s work/offnone.err ] &&
+      grep -q "\"alpha\":\"$alpha1Path\"" "$off_state" &&
+      [ "$(cat "$off_home/.gemini/config/plugins/alpha/marker")" = kept ]
+    check "with Antigravity off and no agy on PATH the step does nothing" $?
+
     # 6. A failing agy for one plugin does not fail the activation: one line
-    # on stderr, the other plugin is still installed and recorded.
+    # on stderr with agy's last stderr line, the other plugin is installed and
+    # recorded.
     fail_home=$PWD/work/fail/home
     fail_state=$PWD/work/fail/state.json
     fail_log=$PWD/work/fail/agy.log
@@ -419,8 +533,10 @@ plugin install $betaPath" ]
     rc=$?
     [ "$rc" = 0 ]
     check "a failing agy plugin install does not fail the activation" $?
-    [ "$(wc -l <work/fail.err)" = 1 ] && grep -q 'alpha' work/fail.err
-    check "a failed install leaves one line on stderr naming the plugin" $?
+    [ "$(wc -l <work/fail.err)" = 1 ] && grep -q 'alpha' work/fail.err &&
+      grep -q 'simulated failure for alpha: last line' work/fail.err &&
+      ! grep -q 'first line' work/fail.err
+    check "a failed install leaves one line on stderr naming the plugin and agy's last stderr line" $?
     [ -d "$fail_home/.gemini/config/plugins/beta" ] && [ ! -e "$fail_home/.gemini/config/plugins/alpha" ]
     check "the other plugin is installed and the failed one is not" $?
     jq -e --arg b "$betaPath" 'length == 1 and .beta == $b' "$fail_state" >/dev/null
@@ -471,21 +587,126 @@ plugin install $betaPath" ]
     jq -e --arg a "$alpha1Path" 'length == 1 and .alpha == $a' "$dup_state" >/dev/null
     check "the duplicate name is recorded with the first path" $?
 
-    # 10. A malformed state file counts as empty and is replaced.
-    mal_home=$PWD/work/mal/home
-    mal_state=$PWD/work/mal/state.json
-    mal_log=$PWD/work/mal/agy.log
-    mkdir -p "$mal_home" "$PWD/work/mal"
-    printf 'not json\n' >"$mal_state"
-    : >"$mal_log"
-    AGY_STANDIN_LOG=$mal_log AGY_STANDIN_PLUGINS_DIR=$mal_home/.gemini/config/plugins \
-      switch ${activationC} "$mal_home" "$mal_state" ravnixAntigravityPlugins 2>work/mal.err
-    rc=$?
-    [ "$rc" = 0 ] && [ "$(cat "$mal_log")" = "plugin install $alpha2Path" ] &&
-      jq -e --arg a "$alpha2Path" 'length == 1 and .alpha == $a' "$mal_state" >/dev/null
-    check "a malformed state file is treated as empty and replaced" $?
+    # 10. A malformed, concatenated or unreadable state file leaves one line
+    # and is moved aside to .bad, then a fresh state file is written.
+    for kind in malformed concatenated unreadable; do
+      sh_home=$PWD/work/state-$kind/home
+      sh_state=$PWD/work/state-$kind/state.json
+      sh_log=$PWD/work/state-$kind/agy.log
+      mkdir -p "$sh_home" "$PWD/work/state-$kind"
+      case $kind in
+        malformed) printf 'not json\n' >"$sh_state" ;;
+        concatenated)
+          printf '{"alpha":"%s"}\n{"beta":"%s"}\n' "$alpha1Path" "$betaPath" >"$sh_state"
+          ;;
+        unreadable)
+          printf '{"alpha":"%s"}\n' "$alpha1Path" >"$sh_state"
+          cp "$sh_state" "work/state-$kind.orig"
+          chmod 000 "$sh_state"
+          ;;
+      esac
+      if [ "$kind" != unreadable ]; then cp "$sh_state" "work/state-$kind.orig"; fi
+      : >"$sh_log"
+      AGY_STANDIN_LOG=$sh_log AGY_STANDIN_PLUGINS_DIR=$sh_home/.gemini/config/plugins \
+        switch ${activationC} "$sh_home" "$sh_state" ravnixAntigravityPlugins 2>"work/state-$kind.err"
+      rc=$?
+      bad_same=1
+      if [ "$kind" = unreadable ]; then
+        chmod 600 "$sh_state.bad" 2>/dev/null || bad_same=0
+      fi
+      cmp -s "$sh_state.bad" "work/state-$kind.orig" || bad_same=0
+      [ "$rc" = 0 ] && [ "$(wc -l <"work/state-$kind.err")" = 1 ] &&
+        grep -qi 'state' "work/state-$kind.err" &&
+        [ "$bad_same" = 1 ] &&
+        [ "$(cat "$sh_log")" = "plugin install $alpha2Path" ] &&
+        jq -e --arg a "$alpha2Path" 'length == 1 and .alpha == $a' "$sh_state" >/dev/null
+      check "a $kind state file leaves one line and is moved aside to .bad" $?
+    done
 
-    # 11. DRY_RUN writes nothing and calls no agy.
+    # 11. An uninstall of a recorded name whose installed directory is absent
+    # drops the entry without calling agy.
+    abs_home=$PWD/work/absent/home
+    abs_state=$PWD/work/absent/state.json
+    abs_log=$PWD/work/absent/agy.log
+    mkdir -p "$abs_home" "$PWD/work/absent"
+    printf '{"ghost":"/nix/store/ravnix-ghost-plugin"}\n' >"$abs_state"
+    : >"$abs_log"
+    AGY_STANDIN_LOG=$abs_log AGY_STANDIN_PLUGINS_DIR=$abs_home/.gemini/config/plugins \
+      switch ${activationEmpty} "$abs_home" "$abs_state" ravnixAntigravityPlugins 2>work/absent.err
+    rc=$?
+    [ "$rc" = 0 ] && [ ! -s work/absent.err ] && [ ! -s "$abs_log" ] && [ ! -e "$abs_state" ]
+    check "an absent installed directory drops the recorded entry without calling agy" $?
+
+    # 12. A failed uninstall of a recorded name keeps its entry and reports
+    # agy's last stderr line.
+    unfail_home=$PWD/work/unfail/home
+    unfail_state=$PWD/work/unfail/state.json
+    unfail_log=$PWD/work/unfail/agy.log
+    mkdir -p "$unfail_home" "$PWD/work/unfail"
+    : >"$unfail_log"
+    AGY_STANDIN_LOG=$unfail_log AGY_STANDIN_PLUGINS_DIR=$unfail_home/.gemini/config/plugins \
+      switch ${activationAlpha} "$unfail_home" "$unfail_state" ravnixAntigravityPlugins 2>work/unfail0.err
+    rc=$?
+    [ "$rc" = 0 ] && [ -f "$unfail_state" ]
+    check "the setup switch installs alpha before the failed uninstall" $?
+    : >"$unfail_log"
+    AGY_STANDIN_LOG=$unfail_log AGY_STANDIN_PLUGINS_DIR=$unfail_home/.gemini/config/plugins \
+      AGY_STANDIN_FAIL_ALL=1 \
+      switch ${activationEmpty} "$unfail_home" "$unfail_state" ravnixAntigravityPlugins 2>work/unfail.err
+    rc=$?
+    [ "$rc" = 0 ] && [ "$(wc -l <work/unfail.err)" = 1 ] &&
+      grep -q 'uninstall alpha' work/unfail.err &&
+      grep -q 'simulated failure: last line' work/unfail.err &&
+      ! grep -q 'first line' work/unfail.err &&
+      [ "$(cat "$unfail_log")" = "plugin uninstall alpha" ] &&
+      jq -e --arg a "$alpha1Path" 'length == 1 and .alpha == $a' "$unfail_state" >/dev/null &&
+      [ -d "$unfail_home/.gemini/config/plugins/alpha" ]
+    check "a failed uninstall keeps the entry, leaves the plugin and reports agy's last stderr line" $?
+
+    # 13. A failed reinstall of a recorded name keeps its entry and reports
+    # agy's last stderr line.
+    refail_home=$PWD/work/refail/home
+    refail_state=$PWD/work/refail/state.json
+    refail_log=$PWD/work/refail/agy.log
+    mkdir -p "$refail_home" "$PWD/work/refail"
+    : >"$refail_log"
+    AGY_STANDIN_LOG=$refail_log AGY_STANDIN_PLUGINS_DIR=$refail_home/.gemini/config/plugins \
+      switch ${activationAlpha} "$refail_home" "$refail_state" ravnixAntigravityPlugins 2>work/refail0.err
+    rc=$?
+    [ "$rc" = 0 ] && [ -f "$refail_state" ]
+    check "the setup switch installs alpha before the failed reinstall" $?
+    : >"$refail_log"
+    AGY_STANDIN_LOG=$refail_log AGY_STANDIN_PLUGINS_DIR=$refail_home/.gemini/config/plugins \
+      AGY_STANDIN_FAIL_ALL=1 \
+      switch ${activationC} "$refail_home" "$refail_state" ravnixAntigravityPlugins 2>work/refail.err
+    rc=$?
+    [ "$rc" = 0 ] && [ "$(wc -l <work/refail.err)" = 1 ] &&
+      grep -q 'install alpha' work/refail.err &&
+      grep -q 'simulated failure: last line' work/refail.err &&
+      ! grep -q 'first line' work/refail.err &&
+      [ "$(cat "$refail_log")" = "plugin install $alpha2Path" ] &&
+      jq -e --arg a "$alpha1Path" 'length == 1 and .alpha == $a' "$refail_state" >/dev/null &&
+      [ "$(cat "$refail_home/.gemini/config/plugins/alpha/marker")" = 1 ]
+    check "a failed reinstall keeps the entry, the installed copy and reports agy's last stderr line" $?
+
+    # 14. A hanging agy is cut by the timeout, the switch finishes and leaves
+    # one line.
+    hang_home=$PWD/work/hang/home
+    hang_state=$PWD/work/hang/state.json
+    hang_log=$PWD/work/hang/agy.log
+    mkdir -p "$hang_home" "$PWD/work/hang"
+    : >"$hang_log"
+    AGY_STANDIN_LOG=$hang_log AGY_STANDIN_PLUGINS_DIR=$hang_home/.gemini/config/plugins \
+      AGY_STANDIN_HANG=1 SWITCH_TIMEOUT=45 \
+      switch ${activationAlpha} "$hang_home" "$hang_state" ravnixAntigravityPlugins 2>work/hang.err
+    rc=$?
+    [ "$rc" = 0 ] && [ "$(wc -l <work/hang.err)" = 1 ] && grep -q 'alpha' work/hang.err &&
+      grep -q 'timed out' work/hang.err &&
+      [ ! -e "$hang_state" ] &&
+      [ ! -e "$hang_home/.gemini/config/plugins/alpha" ]
+    check "a hanging agy is cut by the timeout, the switch finishes and leaves one line" $?
+
+    # 15. DRY_RUN writes nothing and calls no agy.
     dry_home=$PWD/work/dry/home
     dry_state=$PWD/work/dry/state.json
     dry_log=$PWD/work/dry/agy.log
