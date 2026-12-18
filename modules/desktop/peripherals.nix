@@ -42,8 +42,10 @@
 # XP-Pen Deco 01 V2, a drawing tablet: the kernel's hid_uclogic drives it, and
 # Sway takes the pen as it comes. Its eight buttons are BTN_0 to BTN_7 on a
 # node of their own, which udev gives no type, so libinput skips it and no
-# binding sees it. The hwdb entry makes them the keys F17 to F24 and the node a
-# keyboard, and sway/config binds them for that device alone (sway-tablet).
+# binding sees it. The hwdb entry makes the node a keyboard and the buttons
+# eight keys that no keyboard here sends and nothing else binds, and sway/config
+# binds them to sway-tablet. Their names mean nothing (msdos, hp, shop and so
+# on); sway/config says why it is not F17 to F24.
 # It matches the node's name and not the USB id: the pen and the mouse node
 # share the id, and the mouse node the scancodes, so its clicks would become
 # keys. Tagging the node ID_INPUT_TABLET_PAD, as libwacom's rules would, is not
@@ -127,14 +129,14 @@ in
   services.udev.extraHwdb = ''
     evdev:name:UGTABLET 10 inch PenTablet Pad:*
      ID_INPUT_KEY=1
-     KEYBOARD_KEY_90001=f17
-     KEYBOARD_KEY_90002=f18
-     KEYBOARD_KEY_90003=f19
-     KEYBOARD_KEY_90004=f20
-     KEYBOARD_KEY_90005=f21
-     KEYBOARD_KEY_90006=f22
-     KEYBOARD_KEY_90007=f23
-     KEYBOARD_KEY_90008=f24
+     KEYBOARD_KEY_90001=msdos
+     KEYBOARD_KEY_90002=hp
+     KEYBOARD_KEY_90003=sound
+     KEYBOARD_KEY_90004=question
+     KEYBOARD_KEY_90005=chat
+     KEYBOARD_KEY_90006=connect
+     KEYBOARD_KEY_90007=sport
+     KEYBOARD_KEY_90008=shop
   '';
 
   services.udev.packages = [

@@ -1,7 +1,8 @@
 # The buttons of the XP-Pen Deco 01 V2, from the kernel's scancode to the
 # helper: the hwdb of huginn's configuration turns the pad's eight scancodes
-# into F17 to F24 and marks the pad as a keyboard, and the Sway config binds
-# the keycodes of those keys, for the pad only, to `sway-tablet button 1` to 8.
+# into keys and marks the pad as a keyboard, and the Sway config binds the
+# keycode of each key once, to `sway-tablet button 1` to 8. That one press runs
+# nothing else, whatever binds the key's keysym, is the VM test of desktop-sway.
 #
 # The tablet's pen and mouse nodes share its USB id, and the mouse node its
 # scancodes too, so both are asked as well and must get nothing.
@@ -39,11 +40,14 @@ pkgs.runCommand "desktop-tablet-hwdb" { nativeBuildInputs = [ pkgs.systemd ]; } 
   pad=$(query '${device "Pad"}')
   echo "Pad: $pad"
   grep -qxF ID_INPUT_KEY=1 <<<"$pad" || bad "libinput does not take the pad for a keyboard (ID_INPUT_KEY)"
-  for n in 1 2 3 4 5 6 7 8; do
-    # KEY_F17 is evdev 187 and XKB's keycode is 8 more, so button 1 is 195.
-    grep -qxF "KEYBOARD_KEY_9000$n=f$((16 + n))" <<<"$pad" || bad "button $n is not F$((16 + n))"
-    line="bindcode --input-device=\"10429:2309:UGTABLET_10_inch_PenTablet_Pad\" $((194 + n)) exec sway-tablet button $n"
-    grep -qxF -- "$line" ${swayConfig} || bad "the Sway config lacks: $line"
+  n=0
+  # The key's name and its evdev code (input-event-codes.h); XKB's is 8 more.
+  for key in msdos:151 hp:211 sound:213 question:214 chat:216 connect:218 sport:220 shop:221; do
+    n=$((n + 1))
+    code=$((''${key#*:} + 8))
+    grep -qxF "KEYBOARD_KEY_9000$n=''${key%:*}" <<<"$pad" || bad "button $n is not the key ''${key%:*}"
+    bound=$(grep -E "^ *bindcode (.* )?([^ ]*[+])?$code " ${swayConfig})
+    [ "$bound" = "bindcode --no-repeat $code exec sway-tablet button $n" ] || bad "keycode $code of button $n is bound to: $bound"
   done
   for node in '${device "Pen"}' '${device "Mouse"}'; do
     got=$(query "$node")

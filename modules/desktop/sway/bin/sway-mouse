@@ -48,7 +48,7 @@
 # individual slots. An app that overrides nothing behaves globally; an app that
 # overrides one direction keeps the global meaning of the other four.
 #
-#   slot   global             helium         obsidian
+#   slot   global             helium         md.obsidian.Obsidian
 #   press  radial menu        .              .
 #   left   workspace next     .              .
 #   right  workspace prev     .              .

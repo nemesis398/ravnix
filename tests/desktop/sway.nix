@@ -909,6 +909,8 @@ let
           pkgs.grim
           # swaymsg without its 3 s limit on a reply (helpers/sway-ipc.py).
           (pkgs.writers.writePython3Bin "sway-ipc" { } ./helpers/sway-ipc.py)
+          # The drawing tablet's eight buttons, as a HID device.
+          (pkgs.writers.writePython3Bin "fake-tablet" { flakeIgnore = [ "E128" "E131" ]; } ./helpers/fake-tablet.py)
         ];
       };
 

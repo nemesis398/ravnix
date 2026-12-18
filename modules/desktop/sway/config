@@ -464,18 +464,23 @@ bindcode 195 exec sway-mouse left
 bindcode 196 exec sway-mouse right
 
 ### ─── Drawing tablet (XP-Pen Deco 01 V2) — buttons ───────────────────────────
-# The hwdb (peripherals.nix) makes the eight buttons F17 to F24, from the top,
-# which are XKB keycodes 195 to 202. --input-device keeps them apart from the
-# mouse's F17 and F18 above: for the tablet's pad, its own binding wins.
+# The hwdb (peripherals.nix) makes the eight buttons, from the top, keys that
+# no keyboard here sends and nothing else in this config binds, by code or by
+# keysym. That is the point of the odd choice: --input-device would not keep a
+# shared key apart. Sway groups the keyboards (keyboard_grouping smart), so a
+# key of the pad also runs the generic binding of the same key, and without one
+# it reaches the focused window. F17, F18 and F20 switched the workspace and
+# muted the microphone this way. The VM test presses all eight.
 # What each one does is sway-tablet's business, and only in an Excalidraw drawing.
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 195 exec sway-tablet button 1
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 196 exec sway-tablet button 2
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 197 exec sway-tablet button 3
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 198 exec sway-tablet button 4
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 199 exec sway-tablet button 5
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 200 exec sway-tablet button 6
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 201 exec sway-tablet button 7
-bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 202 exec sway-tablet button 8
+# No repeat: a button held for a second would undo thirty strokes.
+bindcode --no-repeat 159 exec sway-tablet button 1
+bindcode --no-repeat 219 exec sway-tablet button 2
+bindcode --no-repeat 221 exec sway-tablet button 3
+bindcode --no-repeat 222 exec sway-tablet button 4
+bindcode --no-repeat 224 exec sway-tablet button 5
+bindcode --no-repeat 226 exec sway-tablet button 6
+bindcode --no-repeat 228 exec sway-tablet button 7
+bindcode --no-repeat 229 exec sway-tablet button 8
 
 ### ─── Key bindings — scratchpad ───────────────────────────────────────────────
 bindsym $mod+s     scratchpad show

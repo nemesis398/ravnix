@@ -2,9 +2,9 @@
 # sway-tablet: the XP-Pen Deco 01 V2 drawing tablet, for Excalidraw in Obsidian.
 #
 # The kernel's hid_uclogic drives the tablet, and no vendor program runs. An
-# hwdb entry (modules/desktop/peripherals.nix) turns the eight buttons into F17
-# to F24, Sway binds those for the tablet's pad only, and the binding runs
-# `sway-tablet button N`. As with sway-mouse, all policy is here.
+# hwdb entry (modules/desktop/peripherals.nix) turns the eight buttons into keys
+# that nothing else uses, and Sway binds each to `sway-tablet button N`. As with
+# sway-mouse, all policy is here.
 #
 #   button  action      sent
 #   1       undo        Ctrl+Z

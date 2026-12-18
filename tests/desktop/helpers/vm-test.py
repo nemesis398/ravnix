@@ -526,6 +526,24 @@ assert machine.execute(f"kill -0 {app_pid}")[0] == 0, "the app of the ring did n
 assert machine.succeed(f"tr '\\0' ' ' < /proc/{app_pid}/cmdline").strip().endswith("sleep 4711")
 machine.succeed(f"pkill -u {USER} -f '/sleep 4711$'; rm -f /home/{USER}/.local/share/applications/radial-probe.desktop")
 
+# ── the drawing tablet's buttons ──────────────────────────────────────────────
+# Real presses, because the config's text does not show what one press sets off:
+# Sway groups the keyboards, so a key of the pad also runs the bindings that
+# are there for the same key on any keyboard. The first choice of keys switched
+# the workspace and muted the microphone beside the button's own action.
+machine.succeed("modprobe uhid")
+as_user(f"swaymsg -s {sway_socket()} -r -m -t subscribe '[\"binding\"]' > /tmp/bindings.json 2>/dev/null & sleep 1")
+machine.succeed("fake-tablet")
+bindings, text = [], as_user("cat /tmp/bindings.json").strip()
+while text:
+    entry, end = json.JSONDecoder().raw_decode(text)
+    text = text[end:].strip()
+    if "binding" in entry:
+        bindings.append(entry["binding"]["command"])
+as_user("pkill -f 'subscribe .*binding'", check=False)
+expected = [f"exec sway-tablet button {n}" for n in range(1, 9)]
+assert bindings == expected, f"the tablet's eight buttons ran {bindings}, each button once expected"
+
 # ── the locked screen ─────────────────────────────────────────────────────────
 swaymsg("exec", "swaylock -f")
 # (swaylock is a wrapper too: the process is called .swaylock-wrapped)
