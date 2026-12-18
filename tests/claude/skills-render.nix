@@ -259,7 +259,9 @@ else
 
       rg -q 'set `user.name` in your ravnix skill values' ${emptyTree}/laptop/SKILL.md
       check "without values the laptop skill says to set user.name" $?
-      awk '/^---$/ { n++; next } n == 2' ${emptyTree}/laptop/SKILL.md | head -n 3 | rg -q 'Stop: this skill is not set up'
+      # In awk alone: `| head | rg -q` ends the pipe early, and under
+      # pipefail the writer's SIGPIPE (141) stops the whole check.
+      awk '/^---$/ { n++; next } n == 2 && ++k <= 3 && /Stop: this skill is not set up/ { f = 1 } END { exit !f }' ${emptyTree}/laptop/SKILL.md
       check "the stop notice is right below the frontmatter" $?
 
       # The laptop skill's build-and-switch block, as an agent would run it,
