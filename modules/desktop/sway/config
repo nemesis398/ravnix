@@ -463,6 +463,20 @@ bindcode 194 exec sway-mouse down
 bindcode 195 exec sway-mouse left
 bindcode 196 exec sway-mouse right
 
+### ─── Drawing tablet (XP-Pen Deco 01 V2) — buttons ───────────────────────────
+# The hwdb (peripherals.nix) makes the eight buttons F17 to F24, from the top,
+# which are XKB keycodes 195 to 202. --input-device keeps them apart from the
+# mouse's F17 and F18 above: for the tablet's pad, its own binding wins.
+# What each one does is sway-tablet's business, and only in an Excalidraw drawing.
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 195 exec sway-tablet button 1
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 196 exec sway-tablet button 2
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 197 exec sway-tablet button 3
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 198 exec sway-tablet button 4
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 199 exec sway-tablet button 5
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 200 exec sway-tablet button 6
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 201 exec sway-tablet button 7
+bindcode --input-device="10429:2309:UGTABLET_10_inch_PenTablet_Pad" 202 exec sway-tablet button 8
+
 ### ─── Key bindings — scratchpad ───────────────────────────────────────────────
 bindsym $mod+s     scratchpad show
 bindsym $mod+Alt+s move scratchpad

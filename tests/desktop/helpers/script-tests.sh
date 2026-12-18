@@ -1136,6 +1136,68 @@ ss_run 3 lid frobnicate
 [ $ss_rc = 2 ] || bad "sway-settings lid with an unknown word exits $ss_rc, not 2"
 ok "sway-settings lid"
 
+# ── sway-tablet button: the drawing tablet's eight buttons ───────────────────
+# They send a key only while an Excalidraw drawing of Obsidian has the focus: the
+# tools are single letters, which would be typed into a note or a terminal.
+stfakes=$work/tablet-fakes
+stlog=$work/tablet.log
+mkdir -p "$stfakes" "$work/tablet-bare"
+# shellcheck disable=SC2016 # the fakes expand these when they run, not here
+printf '#!/bin/sh\ncase "$*" in\n*get_tree*) cat "$FAKE_TREE" ;;\n*get_outputs*) cat "$FAKE_OUTPUTS" ;;\n*get_inputs*) cat "$FAKE_INPUTS" ;;\n*) echo "swaymsg $*" >>"$FAKE_LOG" ;;\nesac\n' >"$stfakes/swaymsg"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "wtype $*" >>"$FAKE_LOG"\n' >"$stfakes/wtype"
+chmod +x "$stfakes/swaymsg" "$stfakes/wtype"
+st=$work/tablet-bare/sway-tablet
+real=$(script sway-tablet)
+if [ -n "$real" ]; then sed '/^export PATH=/d' "$real" >"$st"; else printf '#!/bin/sh\nexit 127\n' >"$st"; fi
+chmod +x "$st"
+focus() { # focus APP_ID TITLE: the tree with that window focused beside another
+  jq -n --arg a "$1" --arg t "$2" '{focused: false, nodes: [
+    {focused: false, app_id: "md.obsidian.Obsidian", name: "Other.excalidraw - Vault - Obsidian 1.15.1"},
+    {focused: true, app_id: $a, name: $t}]}' >"$work/tree.json"
+}
+st_run() { # st_run ARGS...: sets st_rc, fills $stlog
+  : >"$stlog"
+  FAKE_LOG=$stlog FAKE_TREE=$work/tree.json PATH=$stfakes:$PATH "$st" "$@" </dev/null >/dev/null 2>&1
+  st_rc=$?
+}
+sent() { # sent BUTTON WTYPE_ARGS
+  st_run button "$1"
+  [ $st_rc = 0 ] && [ "$(cat "$stlog")" = "wtype $2" ] || bad "sway-tablet button $1 exits $st_rc and sent [$(cat "$stlog")], not [wtype $2]"
+}
+silent() { # silent WHAT: the buttons 1 and 4 send nothing and exit 0
+  local b
+  for b in 1 4; do
+    st_run button "$b"
+    [ $st_rc = 0 ] && [ ! -s "$stlog" ] || bad "sway-tablet button $b on $1 exits $st_rc and sent [$(cat "$stlog")]"
+  done
+}
+focus md.obsidian.Obsidian "Sketch.excalidraw - Vault - Obsidian 1.15.1"
+sent 1 "-M ctrl -k z -m ctrl"
+sent 2 "-M ctrl -M shift -k z -m shift -m ctrl"
+# Escape closes an open text box first, which would take the letter as text.
+sent 3 "-k Escape -s 30 -k p"
+sent 4 "-k Escape -s 30 -k e"
+sent 5 "-k Escape -s 30 -k v"
+sent 6 "-k Escape -s 30 -k r"
+sent 7 "-k Escape -s 30 -k a"
+sent 8 "-k Escape -s 30 -k t"
+for wrong in 0 9 x 11 ""; do
+  st_run button "$wrong"
+  [ $st_rc = 2 ] && [ ! -s "$stlog" ] || bad "sway-tablet button [$wrong] exits $st_rc, not 2, or sent a key"
+done
+st_run button
+[ $st_rc = 2 ] || bad "sway-tablet button without a number exits $st_rc, not 2"
+focus md.obsidian.Obsidian "Note - Vault - Obsidian 1.15.1"
+silent "a plain note"
+focus com.mitchellh.ghostty "Sketch.excalidraw - Vault - Obsidian 1.15.1"
+silent "a terminal with a drawing's name in its title"
+echo '{"focused": false, "nodes": []}' >"$work/tree.json"
+silent "an empty tree"
+: >"$work/tree.json"
+silent "no answer from Sway"
+ok "sway-tablet button"
+
 # The decoys, called waybar and swaylock like the real programs, were in reach of
 # every kill and signal above and must have survived them all.
 kill -0 "$decoy_waybar" 2>/dev/null || bad "a process called waybar was killed or signalled: the scripts do not stay with WAYBAR_MATCH"

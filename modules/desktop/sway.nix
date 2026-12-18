@@ -224,6 +224,11 @@ let
         coreutils
         gnused
       ] { };
+      sway-tablet = bash "sway-tablet" [
+        swayPackage
+        jq
+        coreutils
+      ] { };
       sway-volume = bash "sway-volume" [
         pulseaudio
         libnotify
