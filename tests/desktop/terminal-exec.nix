@@ -43,7 +43,7 @@ pkgs.runCommand "desktop-terminal-exec"
     export HOME=$PWD/home OUT_FILE=$PWD/got XDG_CONFIG_DIRS=$PWD/xdg
     export XDG_DATA_DIRS=${hm.programs.ghostty.package}/share:${pkgs.neovim}/share
     mkdir -p "$HOME" xdg
-    entry=${pkgs.neovim}/share/applications/nvim.desktop
+    entry=${pkgs.neovim}/share/applications/org.neovim.nvim.desktop
     grep -q '^Terminal=true' "$entry" || fail "Neovim's entry asks for no terminal, so this checks nothing"
     open() { # FILE: launch, then wait for the stand-in
       rm -f got
