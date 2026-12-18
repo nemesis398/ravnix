@@ -3,7 +3,7 @@
 # start Helium with it and which does not, and how DevTools then look in a
 # running Helium.
 #
-#   - The frontend is Helium's own: 859 files read from the unpatched binary
+#   - The frontend is Helium's own: 860 files read from the unpatched binary
 #     and resources.pak of Helium's tarball, the two theme files, both linked
 #     into all 8 HTML entry points (the script before DevTools' own module
 #     script, the stylesheet before <body>), and .complete. The stylesheet
@@ -107,10 +107,10 @@ pkgs.runCommand "desktop-helium-devtools"
     mkdir -p "$HOME"
 
     echo "==> the frontend"
-    [ "$(cat "$frontend/.complete")" = "859 files, 8 entry points themed" ] \
+    [ "$(cat "$frontend/.complete")" = "860 files, 8 entry points themed" ] \
       || fail ".complete says: $(cat "$frontend/.complete" 2>&1)"
     files=$(find "$frontend" -type f ! -name .complete | wc -l)
-    [ "$files" = 859 ] || fail "the frontend holds $files files, not 859"
+    [ "$files" = 860 ] || fail "the frontend holds $files files, not 860"
     for f in catppuccin-mocha.css square-shadow-roots.js; do
       [ -e "$frontend/$f" ] || fail "the frontend has no $f"
     done
@@ -139,7 +139,7 @@ pkgs.runCommand "desktop-helium-devtools"
     : > tool/square-shadow-roots.js
     build() { python3 -I tool/build-frontend.py "$@"; }
     build tar/helium tar/resources.pak "$PWD/ok" > ok.log || fail "the parser fails on Helium's own files: $(cat ok.log)"
-    grep -q '859 files, 8 entry points themed' ok.log || fail "the parser says: $(cat ok.log)"
+    grep -q '860 files, 8 entry points themed' ok.log || fail "the parser says: $(cat ok.log)"
 
     head -c 100000000 tar/helium > bad/half
     head -c 1000 tar/helium > bad/head

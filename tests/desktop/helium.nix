@@ -1,10 +1,14 @@
 # Helium (packages/helium): the tarball's Chromium starts on this system's
 # libraries, answers with the version of the package, and, built with the
 # Widevine library, offers the Widevine key system to a page; built without
-# it, it does not. The browser runs headless, with its sandbox off (the build
-# sandbox has no user namespaces) and a profile of its own in a scratch
-# directory. The page is a file: URL, which is a secure context, as
-# requestMediaKeySystemAccess needs.
+# it, it does not. Since 0.23.1 Helium asks the user before a site may use
+# Widevine, so the library alone offers nothing until the profile holds both
+# answers: the browser-wide consent and the site's permission. The browser runs
+# headless, with its sandbox off (the build sandbox has no user namespaces) and
+# a profile of its own in a scratch directory. The page is read over the debug
+# port in real time: under --virtual-time-budget the answer about the key
+# system came after the page was over in some runs. The page is a file: URL,
+# which is a secure context, as requestMediaKeySystemAccess needs.
 #
 # widevine-cdm is the one unfree package this check builds, and is allowed by
 # name and nothing else.
@@ -43,13 +47,16 @@ pkgs.runCommand "desktop-helium"
     nativeBuildInputs = [
       pkgs.gnugrep
       pkgs.gnused
+      self.packages.${system}.cdp-drive
     ];
+    # Chromium aborts at the first text it draws when there is no font.
+    FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
   }
   ''
     failed=0
     fail() { printf 'FAIL: %s\n' "$*"; failed=1; }
 
-    ${plain}/bin/helium --version | grep -qx 'Helium ${plain.version} (Chromium 157[.].*)' \
+    ${plain}/bin/helium --version | grep -qx 'Helium ${plain.version} (Chromium 159[.].*)' \
       || fail "helium --version is not ${plain.version}: $(${plain}/bin/helium --version 2>&1 | head -1)"
 
     # What the wrapper passes: the ozone hint is conditional, and there is
@@ -66,20 +73,39 @@ pkgs.runCommand "desktop-helium"
     grep -q '^MimeType=.*application/pdf;' "$d" || fail "the menu entry does not take PDFs"
     [ -e ${plain}/share/icons/hicolor/256x256/apps/helium.png ] || fail "no icon"
 
-    run() { # run PACKAGE -> the page's text
+    port=9450
+    run() { # run NAME PACKAGE [allowed] -> the page's text
       export HOME=$TMPDIR/home-$1 XDG_CONFIG_HOME=$TMPDIR/config-$1
-      mkdir -p "$HOME" "$XDG_CONFIG_HOME"
       # Headless uses a temporary profile unless it is told one; the browser's
       # own default, which the wrapper writes the hint to, is this directory
       # (the Fedora profile of the same browser is ~/.config/net.imput.helium).
-      "$2/bin/helium" --headless=new --no-sandbox --disable-gpu --virtual-time-budget=8000 \
-        --user-data-dir="$XDG_CONFIG_HOME/net.imput.helium" \
-        --dump-dom file://${page} 2>/dev/null | grep -o 'WIDEVINE-[A-Z]* *[A-Za-z.]*' || true
+      local profile=$XDG_CONFIG_HOME/net.imput.helium
+      mkdir -p "$HOME" "$profile/Default"
+      if [ "''${3:-}" = allowed ]; then
+        # What the user's two answers leave behind.
+        echo '{"helium":{"widevine_consent":true}}' > "$profile/Local State"
+        echo '{"profile":{"default_content_setting_values":{"helium_drm":1}}}' > "$profile/Default/Preferences"
+      fi
+      "$2/bin/helium" --headless=new --no-sandbox --disable-gpu --remote-debugging-port=$port \
+        --user-data-dir="$profile" file://${page} > "$TMPDIR/$1.log" 2>&1 &
+      local browser=$!
+      for _ in $(seq 60); do
+        CDP_PORT=$port cdp-drive wait 'document.body.textContent.startsWith("WIDEVINE-")' 1000 \
+          > /dev/null 2>&1 && break
+        sleep 0.5
+      done
+      CDP_PORT=$port cdp-drive text 2>> "$TMPDIR/$1.log" | grep -o 'WIDEVINE-[A-Z]* *[A-Za-z.]*' || true
+      kill $browser 2>/dev/null || true
+      wait $browser 2>/dev/null || true
     }
-    got=$(run plain ${plain})
-    case $got in WIDEVINE-NO*) ;; *) fail "Helium without the library offers Widevine, or does not answer: '$got'";; esac
-    got=$(run drm ${withDrm})
-    case $got in WIDEVINE-YES*) ;; *) fail "Helium with the library does not offer Widevine: '$got'";; esac
+    got=$(run plain ${plain} allowed)
+    case $got in "WIDEVINE-NO "*) ;; *) fail "Helium without the library offers Widevine, or does not answer: '$got'";; esac
+    port=9451
+    got=$(run unasked ${withDrm})
+    case $got in "WIDEVINE-NO "*) ;; *) fail "Helium offers Widevine before the user allowed it, or does not answer: '$got'";; esac
+    port=9452
+    got=$(run drm ${withDrm} allowed)
+    case $got in "WIDEVINE-YES com.widevine.alpha"*) ;; *) fail "Helium with the library does not offer Widevine once allowed: '$got'";; esac
 
     # The hint is written to the profile the browser really uses, and a second
     # start rewrites it without complaint.
@@ -122,5 +148,6 @@ pkgs.runCommand "desktop-helium"
         || fail "the wrapper left a stray file beside the hint: $(ls -A "$cfg/net.imput.helium/WidevineCdm")"
     done
 
+    [ "$failed" = 0 ] || tail -n 20 "$TMPDIR"/{plain,unasked,drm}.log
     [ "$failed" = 0 ] && touch $out || exit 1
   ''
