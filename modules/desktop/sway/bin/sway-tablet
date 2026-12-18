@@ -56,23 +56,20 @@ drawing_focused() {
 }
 
 button() {
-  local tool=""
+  local keys tool=(-k Escape -s 30 -k)
   case "$1" in
-    1 | 2) ;;
-    3) tool=p ;;
-    4) tool=e ;;
-    5) tool=v ;;
-    6) tool=r ;;
-    7) tool=a ;;
-    8) tool=t ;;
+    1) keys=(-M ctrl -k z -m ctrl) ;;
+    2) keys=(-M ctrl -M shift -k z -m shift -m ctrl) ;;
+    3) keys=("${tool[@]}" p) ;;
+    4) keys=("${tool[@]}" e) ;;
+    5) keys=("${tool[@]}" v) ;;
+    6) keys=("${tool[@]}" r) ;;
+    7) keys=("${tool[@]}" a) ;;
+    8) keys=("${tool[@]}" t) ;;
     *) usage ;;
   esac
   drawing_focused || return 0
-  case "$1" in
-    1) wtype -M ctrl -k z -m ctrl ;;
-    2) wtype -M ctrl -M shift -k z -m shift -m ctrl ;;
-    *) wtype -k Escape -s 30 -k "$tool" ;;
-  esac
+  wtype "${keys[@]}"
 }
 
 # ── the monitor ──────────────────────────────────────────────────────────────
