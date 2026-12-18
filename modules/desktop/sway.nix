@@ -151,16 +151,16 @@ let
         findutils
         gnugrep
       ] { };
-      # rofi-rbw's rbw is the one of the vault's agent (rbw-ng, which the
-      # common module installs by default): nixpkgs' own would come first on
-      # its PATH and speak to an agent of another version. The unlock check
-      # and rofi-rbw run that same rbw.
+      # rofi-rbw's rbw is the one of the vault's agent (nixpkgs' rbw, which
+      # the common module installs by default): an rbw of another version
+      # would speak to that agent and stop it. The unlock check and rofi-rbw
+      # run that same rbw.
       sway-passwords = bash "sway-passwords" [
         (rofi-rbw.override {
           waylandSupport = true;
-          rbw = pkgs.ravnix.rbw-ng;
+          inherit (pkgs) rbw;
         })
-        pkgs.ravnix.rbw-ng
+        pkgs.rbw
         fuzzel
         wl-clipboard
         wtype

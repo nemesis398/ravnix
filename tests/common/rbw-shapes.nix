@@ -110,12 +110,15 @@ let
       (h.home.sessionVariables.RBW_AGENT or null) != null
       && h.home.sessionVariables.RBW_AGENT == h.systemd.user.sessionVariables.RBW_AGENT or null
     ) "${name}: rbw is not told to start the unit's agent, in the shell and the user manager alike"
+    # The version modules/common/rbw.md reviewed: a nixpkgs bump to another
+    # one fails here until its diff is read and recorded there.
     ++ check (
       h.programs.rbw.package.version or "" == "1.20.0"
-    ) "${name}: programs.rbw.package is not rbw-ng 1.20.0 by default"
-    ++ check (
-      (h.programs.rbw.package.passthru.upstreamName or "") == "rbw-ng"
-    ) "${name}: programs.rbw.package is not the rbw-ng package"
+    ) "${name}: programs.rbw.package is not rbw 1.20.0, the version modules/common/rbw.md reviewed"
+    # Built from the fork, not from upstream rbw (doy/rbw#385).
+    ++ check (lib.hasInfix "TimotheFCN/rbw-ng" (
+      h.programs.rbw.package.src.url or ""
+    )) "${name}: programs.rbw.package is not built from the rbw-ng fork"
     # rbw-ng closes an unanswered unlock prompt after 120 s unless told 0.
     ++ check (
       h.programs.rbw.settings.pinentry_timeout or null == 0

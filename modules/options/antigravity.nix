@@ -113,7 +113,7 @@ in
         default to a translation of `ravnix.claude.mcpServers`. A stdio
         server whose command is the bare `ravnix-mcp-bridge` runs the
         bridge by its store path, built with `programs.rbw.package` when
-        `programs.rbw` is enabled and with ravnix's rbw-ng otherwise, so a
+        `programs.rbw` is enabled and with nixpkgs' rbw otherwise, so a
         server that needs a token from the vault can be added here as
         `--token-var NAME --url URL [--header KEY VALUE]...`. Define an
         addition at the default's priority (`lib.mkDefault`) to merge it with

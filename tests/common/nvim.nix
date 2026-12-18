@@ -251,9 +251,15 @@ lib.throwIf (warnings != [ ])
             machine.fail("getent hosts github.com")
             machine.fail("timeout 5 bash -c '</dev/tcp/1.1.1.1/443'")
 
+        # Neovim 0.13 runs :checkhealth as a task and fills its buffer later;
+        # the task sets the filetype checkhealth when the last check is in,
+        # so the report is written only then, and a run that never gets
+        # there exits 3.
+        health = "'+checkhealth lazy' '+lua if not vim.wait(60000, function() return vim.bo.filetype == [[checkhealth]] end, 50) then vim.cmd.cquit(3) end'"
+
         with subtest("the health check of lazy.nvim passes without network"):
             for user in ["alice", "bob"]:
-                status, out = run(user, f"nvim --headless '+checkhealth lazy' '+w! /tmp/health-{user}.txt' +qa")
+                status, out = run(user, f"nvim --headless {health} '+w! /tmp/health-{user}.txt' +qa")
                 assert status == 0, f"{user}: nvim exited {status}:\n{out}"
                 report = machine.succeed(f"cat /tmp/health-{user}.txt")
                 print(report)
@@ -261,7 +267,7 @@ lib.throwIf (warnings != [ ])
                 assert "lazy.nvim" in report, report
 
         with subtest("four editors at once do not trip over each other"):
-            status, out = run("alice", "pids=; for i in 1 2 3 4; do nvim --headless '+checkhealth lazy' \"+w! /tmp/parallel-$i.txt\" +qa & pids=\"$pids $!\"; done; rc=0; for pid in $pids; do wait $pid || rc=1; done; exit $rc")
+            status, out = run("alice", "pids=; for i in 1 2 3 4; do nvim --headless " + health + " \"+w! /tmp/parallel-$i.txt\" +qa & pids=\"$pids $!\"; done; rc=0; for pid in $pids; do wait $pid || rc=1; done; exit $rc")
             assert status == 0, out
             for i in range(1, 5):
                 report = machine.succeed(f"cat /tmp/parallel-{i}.txt")

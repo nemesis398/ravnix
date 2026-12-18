@@ -1,9 +1,11 @@
-# rbw-ng
+# rbw
 
-rbw, the Bitwarden client behind `modules/common/rbw.nix`, built from the
-rbw-ng fork (github.com/TimotheFCN/rbw-ng) at a pinned tag. It is a drop-in:
-the commands are still `rbw` and `rbw-agent`, and the config and the local
-database are the same files.
+rbw, the Bitwarden client behind `modules/common/rbw.nix`, is nixpkgs' `rbw`,
+which since 1.20.0 builds the rbw-ng fork (github.com/TimotheFCN/rbw-ng). It
+is a drop-in: the commands are still `rbw` and `rbw-agent`, and the config and
+the local database are the same files. Until nixpkgs carried the fork, ravnix
+built it itself in `packages/rbw-ng`, from the very tree nixpkgs now builds
+(the same store path, no patches on either side).
 
 ## Why
 
@@ -15,9 +17,8 @@ rbw 1.15.0 never sends it (doy/rbw#385, fix PR #386, unmerged). Upstream has
 no maintainer since then (doy/rbw#338). rbw-ng carries that fix and the other
 open upstream pull requests, each under its author's name.
 
-Drop this package, and the default in `modules/common/rbw.nix`, once nixpkgs'
-own `rbw` is rbw-ng at this version or later: the check
-`common-rbw-ng-upstream` fails the gate when that happens.
+`common-rbw-shapes` fails the gate when nixpkgs' `rbw` is built from
+anything but the fork, or moves to a version that this file has not reviewed.
 
 ## Review of 1.15.0 to 1.20.0 (2026-12-03)
 
@@ -77,15 +78,8 @@ pinentry is a convention that no check enforces. The upgrade of a 1.15.0
 database is not tested either: its first decrypt needs the server, which
 the stand-in vault of `tests/workbench/rbw/make-vault.py` avoids by carrying
 a reprompt MAC. `tests/common/rbw-vaultwarden.nix` runs this
-package against Vaultwarden 1.37.5 in a VM: `rbw add`, `rbw edit`,
+rbw against Vaultwarden 1.37.5 in a VM: `rbw add`, `rbw edit`,
 `rbw generate` and `ssh-add -l` on the agent's socket.
-
-## Files
-
-- `default.nix`: nixpkgs' `rbw`, overridden with the source, the vendored
-  crates and `passthru.upstreamName = "rbw-ng"`.
-- `src.nix`: the pinned source, shared with the VM test, which reads
-  `tools/scripting-check` from it to register its throwaway account.
 
 ## Known, not fixed
 
@@ -93,13 +87,13 @@ package against Vaultwarden 1.37.5 in a VM: `rbw add`, `rbw edit`,
   pinentry call with an rbw waiting on a terminal. A master-password reprompt
   for a protected entry is such a call while the vault is already unlocked,
   so it moves the 12 h cap forward. rbw 1.15.0 did the same
-  (`actions.rs:625`), and `rbw register` opens pinentry too; this package did
+  (`actions.rs:625`), and `rbw register` opens pinentry too; rbw-ng did
   not introduce it (whole-branch review, 2026-12-03).
 
-## Bumping the tag
+## When nixpkgs moves to another version
 
-Read the diff between the pinned and the new tag with the five questions
-above, record the answers here, then change the tag and both hashes in
-`src.nix` (the source) and `default.nix` (the vendored crates, and the
-version), build, and run `common-rbw-vaultwarden` and `common-rbw-shapes`
-(it pins the version).
+`common-rbw-shapes` fails with the version it found. Read the diff between
+the reviewed and the new tag with the five questions above, record the
+answers here, then change the version in `tests/common/rbw-shapes.nix` and
+run `common-rbw-vaultwarden` and `common-rbw-shapes`. If the review says no,
+build the reviewed tag again in `packages/` until the fork is fixed.

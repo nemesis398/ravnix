@@ -9,8 +9,10 @@
 #     ravnix-notify: a failure is told once, at once on the desktop, and in
 #     the room when the vault is open; a backup that is too old is told once
 #     a day; a shutdown and a held lock are not told;
-#   - ravnix-backup-local-gaps with what a real restic says about files that
-#     vanish while it runs, that nobody may read, and both;
+#   - ravnix-backup-local-gaps with what restic says about a file that
+#     vanished while it ran (recorded from the real restic by the VM test
+#     common-backup-local, which also runs it against files that nobody may
+#     read), and with lines of every other kind;
 #   - the evaluated host: no unit without ravnix.backup.local, the unit, the
 #     timer and what is left out with it, and the values that are refused.
 {
@@ -112,7 +114,6 @@ pkgs.runCommand "common-backup-local-scripts"
       scripts.watch
       scripts.gaps
       pkgs.jq
-      pkgs.restic
     ];
     runScript =
       lib.getExe
@@ -305,51 +306,10 @@ pkgs.runCommand "common-backup-local-scripts"
     told 7 6
     tail -n 1 room | grep -qF "there is no snapshot yet" || die "the room: $(cat room)"
 
-    # Files that vanish while restic runs. Its two readers are busy with two
-    # huge files, so it has opened the third one and waits with it.
-    export RESTIC_REPOSITORY=${build}/repository RESTIC_PASSWORD=x RESTIC_CACHE_DIR=${build}/cache
-    restic init >/dev/null
-    tree=${build}/tree
-    # backup [COMMAND ARGUMENTS]: one run over a new tree, with the command
-    # while it stands still. It sets rc to restic's status and gaps to the
-    # program's, and writes what they said to errors and said.
-    backup() {
-      local i
-      rm -rf "$tree"
-      mkdir -p "$tree"/5
-      for i in 3 4 5/file 6; do echo "$i" >"$tree/$i"; done
-      truncate -s 8G "$tree"/{1,2}
-      restic backup --json --quiet -- "$tree" >/dev/null 2>errors &
-      for ((i = 0; ; i++)); do
-        if [ -n "$(find "/proc/$!/fd" -lname "$tree/3" 2>/dev/null)" ]; then break; fi
-        [ "$i" -lt 3000 ] || die "restic never waited with the third file"
-        sleep 0.01
-      done
-      kill -STOP $!
-      "$@"
-      truncate -s 0 "$tree"/{1,2}
-      kill -CONT $!
-      rc=0 gaps=0
-      wait $! || rc=$?
-      ravnix-backup-local-gaps errors 2>said || gaps=$?
-    }
-    ended() { [ "$rc $gaps" = "$1" ] || die "line ''${BASH_LINENO[0]}: restic and gaps ended with $rc $gaps, not $1: $(cat errors)"; }
-    # Gone before restic came to them: not even a message.
-    backup rm -r "$tree"/{4,5,6}
-    ended "0 1"
-    [ ! -s errors ] || die "restic said something: $(cat errors)"
-    # Gone while it waited.
-    backup rm "$tree"/{3,4}
-    ended "3 0"
-    grep -qF "$tree/3: no such file or directory" said || die "gaps does not name the file: $(cat said)"
-    cp errors vanished
-    # Nobody may read it.
-    backup chmod 000 "$tree/4"
-    ended "3 1"
-    grep -qxF "open $tree/4: permission denied" said || die "gaps does not name the file: $(cat said)"
-    both() { rm "$tree/3"; chmod 000 "$tree/6"; }
-    backup both
-    ended "3 1"
+    # What restic says about a file that vanished while it ran, as the VM test
+    # common-backup-local records it from the real restic: in this sandbox,
+    # listxattr answers ENOTSUP, and restic notices no vanished file.
+    sed "s|@tree@|${build}/tree|g" ${./helpers/backup-local/vanished.jsonl} >vanished
 
     # gaps STATUS: what it makes of the vanished file and the lines on stdin.
     gaps() {

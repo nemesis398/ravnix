@@ -65,9 +65,7 @@ let
         nixpkgs.overlays = lib.mkAfter [
           (final: prev: {
             fuzzel = fakeFuzzel;
-            ravnix = prev.ravnix // {
-              rbw-ng = fakeRbw;
-            };
+            rbw = fakeRbw;
           })
         ];
       }

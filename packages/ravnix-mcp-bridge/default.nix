@@ -7,16 +7,15 @@
 #
 # rbwPackage must be the rbw whose agent runs: an rbw client that meets an
 # agent of another version stops it, which locks the vault and takes the SSH
-# agent away. Its default is ravnix's rbw-ng, the default of
+# agent away. Its default is nixpkgs' rbw, the default of
 # programs.rbw.package (modules/common/rbw.nix), and the Antigravity module
-# builds the bridge with programs.rbw.package itself. The name is not `rbw`,
-# which callPackage would fill with nixpkgs' rbw whatever the default says.
+# builds the bridge with programs.rbw.package itself.
 {
   lib,
   writeShellApplication,
   mcp-proxy,
-  ravnix,
-  rbwPackage ? ravnix.rbw-ng,
+  rbw,
+  rbwPackage ? rbw,
 }:
 writeShellApplication {
   name = "ravnix-mcp-bridge";
