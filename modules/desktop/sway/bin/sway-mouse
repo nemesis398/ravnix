@@ -105,8 +105,8 @@ app_specific() {
         # --- Obsidian -----------------------------------------------------
         # The side buttons already walk note history, so the two vertical
         # directions go to the things otherwise worth a keyboard reach.
-        obsidian:up)   key -M ctrl -k p -m ctrl ;;   # command palette
-        obsidian:down) key -M ctrl -k o -m ctrl ;;   # quick switcher
+        md.obsidian.Obsidian:up)   key -M ctrl -k p -m ctrl ;;   # command palette
+        md.obsidian.Obsidian:down) key -M ctrl -k o -m ctrl ;;   # quick switcher
 
         # --- ONLYOFFICE ---------------------------------------------------
         # The one app here that cannot do Wayland (its bundled Qt ships no

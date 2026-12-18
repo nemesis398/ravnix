@@ -1296,6 +1296,25 @@ menu_run "" DP-2
 ! grep -q 'Drawing tablet' "$rows" || bad "the settings menu shows the tablet row without a tablet"
 ok "sway-settings tablet row"
 
+# ── sway-mouse in Obsidian: the gestures up and down ─────────────────────────
+# nixpkgs' Obsidian has the app id of its Flatpak. The script looked for
+# "obsidian", so both gestures did the global action (fullscreen, floating).
+sm=$work/tablet-bare/sway-mouse
+sed '/^export PATH=/d' "$(script sway-mouse)" >"$sm"
+chmod +x "$sm"
+gesture() { # gesture SLOT EXPECTED
+  : >"$stlog"
+  FAKE_LOG=$stlog FAKE_TREE=$work/tree.json PATH=$stfakes:$PATH "$sm" "$1" </dev/null >/dev/null 2>&1
+  [ "$(cat "$stlog")" = "$2" ] || bad "sway-mouse $1 ran [$(cat "$stlog")], not [$2]"
+}
+focus md.obsidian.Obsidian "Note - Vault - Obsidian 1.15.1"
+gesture up "wtype -M ctrl -k p -m ctrl"
+gesture down "wtype -M ctrl -k o -m ctrl"
+gesture left "swaymsg workspace next"
+focus com.mitchellh.ghostty "ghostty"
+gesture up "swaymsg fullscreen toggle"
+ok "sway-mouse in Obsidian"
+
 # The decoys, called waybar and swaylock like the real programs, were in reach of
 # every kill and signal above and must have survived them all.
 kill -0 "$decoy_waybar" 2>/dev/null || bad "a process called waybar was killed or signalled: the scripts do not stay with WAYBAR_MATCH"
