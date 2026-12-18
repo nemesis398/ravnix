@@ -350,7 +350,7 @@ bindsym $mod+Escape exec sway-powermenu
 # Keybindings cheatsheet — searchable list via fuzzel
 bindsym $mod+k exec sway-keybindings
 # Quick settings (fuzzel): display sharp/readable, mirror, audio output, do not
-# disturb, touchpad, night light, energy. See sway-settings.
+# disturb, touchpad, drawing tablet, night light, energy. See sway-settings.
 bindsym $mod+Shift+space exec sway-settings
 
 ### ─── Key bindings — window management ────────────────────────────────────────
@@ -749,6 +749,9 @@ exec_always sh -c 'pkill -x kanshi; exec kanshi'
 # A reload resets every input to this file, so a touchpad switched off in
 # sway-settings would come back on; reapply puts "off" back (no-op otherwise).
 exec_always sway-settings reapply
+# The drawing tablet's pen back on its monitor. kanshi runs the same after every
+# change of the outputs; this one is for a session whose outputs stay.
+exec_always sway-tablet reapply
 
 # Clipboard history (cliphist): one watcher per kind.
 exec wl-paste --type text  --watch cliphist store

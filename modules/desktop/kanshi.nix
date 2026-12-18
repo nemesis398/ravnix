@@ -11,9 +11,9 @@
 #
 # After a profile applied, kanshi runs one command line: ravnix.desktop.kanshi.exec
 # in order (the panel back on the CRTC the console uses, the refresh rate of
-# the power profile, the wallpaper redrawn at the new size). kanshi starts each
-# exec without waiting, and the three depend on each other's order, so they are
-# one script. A command that is not installed is skipped.
+# the power profile, the wallpaper redrawn at the new size, the drawing tablet
+# on its monitor). kanshi starts each exec without waiting, and they depend on
+# each other's order, so they are one script. A command that is not installed is skipped.
 #
 # The last profile is a fallback the user does not write: any set of outputs no
 # profile names (a borrowed projector) is enabled as it comes, and the commands

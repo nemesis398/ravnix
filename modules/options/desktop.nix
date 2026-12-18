@@ -234,15 +234,17 @@ in
         "panel-crtc --fix"
         "energy refresh"
         "backdrop wallpaper"
+        "sway-tablet reapply"
       ];
       internal = true;
       description = ''
         What every kanshi profile runs once its outputs are set, in order,
         each as `command arguments`. A command that is not installed is
         skipped, so a module that provides one does not have to be there for
-        the profile to apply. The defaults are the three that settle a layout:
+        the profile to apply. The defaults are the four that settle a layout:
         the panel back on the CRTC the console uses, the refresh rate of the
-        power profile, and the wallpaper redrawn at the new size.
+        power profile, the wallpaper redrawn at the new size, and the
+        drawing tablet's pen back on its monitor.
       '';
     };
   };

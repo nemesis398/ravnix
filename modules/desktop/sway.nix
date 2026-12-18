@@ -212,6 +212,7 @@ let
       ] { };
       sway-settings = bash "sway-settings" [
         swayPackage
+        scripts.sway-tablet
         systemd
         jq
         fuzzel
@@ -227,6 +228,7 @@ let
       sway-tablet = bash "sway-tablet" [
         swayPackage
         jq
+        gawk
         coreutils
       ] { };
       sway-volume = bash "sway-volume" [
