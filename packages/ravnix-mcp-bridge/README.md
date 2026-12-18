@@ -36,7 +36,7 @@ ravnix-mcp-bridge --token-var NAME --url URL [--header KEY VALUE]...
    on its PATH still finds both. Either variable overrides the pinned path.
    The `rbw` must be the one whose agent runs: an `rbw` client that meets an
    agent of another version stops it, which locks the vault and takes the SSH
-   agent away. The package's `rbwPackage` defaults to ravnix's `rbw-ng`, and
+   agent away. The package's `rbwPackage` defaults to nixpkgs' `rbw`, and
    the Antigravity module builds the bridge with `programs.rbw.package`.
 
 ## Errors and exit codes

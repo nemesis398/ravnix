@@ -7,11 +7,10 @@
 #
 # rbw 1.15.0 fails at `rbw add` with `api request returned error: 422`:
 # Vaultwarden 1.37.5 refuses the cipher it posts, which lacks the field
-# `encryptedFor` (doy/rbw#385). rbw-ng fixes that, and is what the check
-# runs. `test` below takes the rbw to run, so setting it back to pkgs.rbw
-# shows the 422.
+# `encryptedFor` (doy/rbw#385). rbw-ng fixes that, and nixpkgs' rbw is
+# rbw-ng since 1.20.0, which the check runs. `test` below takes the rbw to
+# run, so an upstream rbw 1.15.0 there shows the 422.
 {
-  self,
   lib,
   pkgs,
   ...
@@ -22,8 +21,8 @@ let
   password = "throwaway-master-password";
   server = "http://127.0.0.1:8000";
 
-  # rbw-ng, the package the modules default to (packages/rbw-ng).
-  rbwNg = (pkgs.extend self.overlays.default).ravnix.rbw-ng;
+  # nixpkgs' rbw, the rbw-ng fork, which the modules default to.
+  rbwNg = pkgs.rbw;
   rbwNgSrc = rbwNg.src;
   python = pkgs.python3.withPackages (p: [ p.cryptography ]);
 

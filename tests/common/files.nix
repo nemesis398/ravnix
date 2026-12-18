@@ -203,7 +203,7 @@ let
     "lazygit"
     "tldr"
     "jq"
-    # rbw by the package programs.rbw installs: rbw-ng (packages/rbw-ng).
+    # rbw by the package programs.rbw installs: nixpkgs' rbw.
     (lib.getName base.programs.rbw.package)
     "chafa"
     "file"

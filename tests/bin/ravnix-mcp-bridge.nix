@@ -25,9 +25,9 @@ pkgs.runCommand "bin-ravnix-mcp-bridge"
     mkdir -p "$HOME"
     bash ${../../packages/ravnix-mcp-bridge/tests/ravnix-mcp-bridge.test.sh}
     # The package carries its own mcp-proxy and rbw, not the PATH's. Its rbw
-    # is ravnix's rbw-ng, the agent's default: an rbw client of another
+    # is nixpkgs' rbw, the agent's default: an rbw client of another
     # version stops the agent it meets.
     grep -qF 'RAVNIX_MCP_PROXY:=${pkgs.lib.getExe pkgs.mcp-proxy}' "$RAVNIX_MCP_BRIDGE_UNDER_TEST"
-    grep -qF 'RAVNIX_RBW:=${pkgs.lib.getExe self.packages.${system}.rbw-ng}' "$RAVNIX_MCP_BRIDGE_UNDER_TEST"
+    grep -qF 'RAVNIX_RBW:=${pkgs.lib.getExe pkgs.rbw}' "$RAVNIX_MCP_BRIDGE_UNDER_TEST"
     touch "$out"
   ''

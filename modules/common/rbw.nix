@@ -83,14 +83,6 @@
 }:
 let
   inherit (config.ravnix) secrets;
-  ravnixPackages = import ../../lib/ravnix-packages.nix { inherit lib; } {
-    packagesDir = ../../packages;
-    toolsDir = ../../tools;
-  };
-  # pkgs.ravnix comes from the overlay that nixosModules.common applies; a
-  # home-manager configuration without it (the tests') gets rbw-ng from the
-  # same overlay here, as modules/common/scripts.nix does.
-  ravnix = pkgs.ravnix or (pkgs.extend ravnixPackages.overlay).ravnix;
   cfg = config.ravnix.rbw;
   rbw = config.programs.rbw.package;
 
@@ -269,12 +261,11 @@ in
     # The server and the account are the user's. A host can say otherwise.
     programs.rbw = {
       enable = true;
-      # rbw-ng, not nixpkgs' rbw 1.15.0: that one gets a 422 from
+      # The package is home-manager's default, nixpkgs' rbw, which is the
+      # rbw-ng fork since 1.20.0: upstream rbw 1.15.0 gets a 422 from
       # Vaultwarden 1.37 at every `rbw add`, `edit` and `generate`
-      # (doy/rbw#385), and upstream has had no maintainer since
-      # (doy/rbw#338). Until nixpkgs carries rbw-ng itself (the check
-      # common-rbw-ng-upstream says when); a host may set its own package.
-      package = lib.mkDefault ravnix.rbw-ng;
+      # (doy/rbw#385). rbw.md has the review of the version, and
+      # common-rbw-shapes fails when nixpkgs moves to one nobody reviewed.
       settings = {
         # 0 waits for the master password forever, as 1.15.0 did; rbw-ng
         # would close an unanswered unlock prompt after 120 s.

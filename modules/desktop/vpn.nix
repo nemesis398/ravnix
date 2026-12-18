@@ -9,7 +9,7 @@
 # Both commands take the user's own rbw (programs.rbw.package of home-manager)
 # and not nixpkgs': an rbw of another version refuses the agent that runs and
 # starts its own, with the vault locked. A host without home-manager gets
-# ravnix's rbw-ng, which is what programs.rbw.package is by default.
+# nixpkgs' rbw, which is what programs.rbw.package is by default.
 #
 # NordVPN is a NetworkManager WireGuard profile that `nord setup` builds once.
 # That needs NetworkManager, and systemd-resolved to route DNS: the profile's
@@ -25,7 +25,7 @@
 let
   cfg = config.ravnix.vpn;
   user = config.ravnix.user.username;
-  rbw = config.home-manager.users.${user}.programs.rbw.package or pkgs.ravnix.rbw-ng;
+  rbw = config.home-manager.users.${user}.programs.rbw.package or pkgs.rbw;
 in
 {
   config = lib.mkMerge [
