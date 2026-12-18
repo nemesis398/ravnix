@@ -22,6 +22,11 @@
 #     which like one that could not read every file prunes nothing;
 #   - a file that vanishes while restic waits to read it fails nothing, and a
 #     FUSE mount that root may not enter fails each run until it is left out;
+#   - ravnix-backup-local-gaps with what the real restic says about files
+#     that vanish while it runs, that nobody may read, and both, and restic's
+#     words about the vanished file are those that common-backup-local-scripts
+#     feeds to it (helpers/backup-local/). That needs the VM: the Nix sandbox
+#     answers listxattr with ENOTSUP, and restic then notices no vanished file;
 #   - a snapshot from a clock that ran ahead is not the newest one;
 #   - on battery nothing runs until the newest snapshot is a day old, and a
 #     week later the repository is checked again;
@@ -76,7 +81,7 @@ pkgs.testers.runNixOSTest {
   );
 
   nodes.machine =
-    { options, ... }:
+    { config, options, ... }:
     let
       description =
         (options.ravnix.backup.local.type.nestedTypes.elemType.getSubOptions [ ]).passwordFile.description;
@@ -119,6 +124,11 @@ pkgs.testers.runNixOSTest {
         pkgs.gptfdisk
         pkgs.jq
         pkgs.restic
+        (import ../../modules/common/backup-local-scripts.nix { inherit lib pkgs; } {
+          cfg = config.ravnix.backup.local;
+          inherit home;
+          host = config.networking.hostName;
+        }).gaps
       ];
 
       virtualisation = {
@@ -424,6 +434,17 @@ pkgs.testers.runNixOSTest {
         # What restic had read of the huge files counts as the home's size.
         start()
         works()
+
+    with subtest("gaps reads restic's words about files that vanish or may not be read"):
+        # As the user, since root reads a file of mode 000 all the same, and
+        # outside the home, which the subtests after this one back up.
+        machine.succeed(
+            as_user(
+                "mkdir /tmp/vanish-cases && cd /tmp/vanish-cases"
+                " && bash ${./helpers/backup-local/vanish-cases.sh} ${./helpers/backup-local/vanished.jsonl}"
+            ),
+            timeout=600,
+        )
 
     with subtest("a mount of the user that root may not enter fails the run, unless it is left out"):
         machine.succeed(as_user("mkdir mount left-out && bindfs --no-allow-other Git left-out"))

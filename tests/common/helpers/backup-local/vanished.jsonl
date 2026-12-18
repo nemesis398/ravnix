@@ -1,0 +1,2 @@
+{"message_type":"error","error":{"message":"incomplete metadata for @tree@/3: xattr.list @tree@/3: no such file or directory"},"during":"archival","item":"@tree@/3"}
+{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}
