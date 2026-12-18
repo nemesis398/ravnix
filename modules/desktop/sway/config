@@ -777,7 +777,10 @@ set $layout-music   10 chrome-music.youtube.com__-Default "$music"
 # wrapper (sway.nix, layoutAfter) that first waits for the user units of
 # ravnix.desktop.sessionLayout.after: the login keyring's unlock, so that
 # Helium finds its cookie key without a prompt (modules/desktop/keyring.nix).
-exec @layoutAfter@sway-session-layout --focus 2 @layoutTab@$layout-browser $layout-term $layout-notes $layout-music
+# --after: the music web app is a window of Helium, and two starts of Helium in
+# the same moment can open its profile twice, so the app waits for the browser's
+# window (sway-session-layout).
+exec @layoutAfter@sway-session-layout --focus 2 @layoutTab@--after chrome-music.youtube.com__-Default helium $layout-browser $layout-term $layout-notes $layout-music
 
 ### ─── Per-machine and per-module fragments ────────────────────────────────────
 # ~/.config/sway/config.d/*.conf, in the order of their names. A module adds one

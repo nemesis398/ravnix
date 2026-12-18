@@ -27,6 +27,17 @@ survive intact and re-parse correctly under `sh -c`.
     --tab N SUBSTRING    if workspace N ends up holding more than one window,
                          make it a tabbed group and leave the window whose
                          title contains SUBSTRING active
+    --after APP FIRST    launch the app with the app_id APP only once FIRST has
+                         a window, or at the deadline when it never has one
+
+TWO APPS CAN BE ONE PROGRAM, AND THEN THEY MUST NOT START TOGETHER. A web app is
+a Helium window, and two starts of Helium in the same moment can each miss the
+other's lock: both open the one profile, the second shows a row of "Profile
+error occurred" dialogs and an empty page, and when it is closed it takes the
+first one's lock away, so the next start breaks in the same way. Measured
+2026-12-18, with Helium 0.21.3.1 and 0.23.4.1: a few starts in a hundred, and
+one real login. A browser that has a window has its lock, so --after waits for
+that.
 
 ORDER ON A SHARED WORKSPACE IS THE ARGUMENT ORDER. Two apps named for the same
 workspace are placed in the order they are written, however fast each starts,
@@ -174,7 +185,7 @@ def tree_windows():
 
 
 def parse_argv(argv):
-    focus, tab, apps = None, None, []
+    focus, tab, after, apps = None, None, {}, []
     i = 0
     while i < len(argv):
         if argv[i] == "--focus" and i + 1 < len(argv):
@@ -182,6 +193,9 @@ def parse_argv(argv):
             i += 2
         elif argv[i] == "--tab" and i + 2 < len(argv):
             tab = (argv[i + 1], argv[i + 2])
+            i += 3
+        elif argv[i] == "--after" and i + 2 < len(argv):
+            after[argv[i + 1]] = argv[i + 2]
             i += 3
         elif i + 2 < len(argv):
             apps.append(
@@ -191,16 +205,24 @@ def parse_argv(argv):
         else:
             sys.exit(
                 "usage: sway-session-layout [--focus N] [--tab N SUBSTRING] "
-                "WS APP_ID CMD [WS APP_ID CMD ...]"
+                "[--after APP_ID FIRST_APP_ID] WS APP_ID CMD [WS APP_ID CMD ...]"
             )
+    for app in apps:
+        app["after"] = after.get(app["app_id"])
     return focus, tab, apps
 
 
-def launch(apps):
+def launch(apps, everything=False):
+    """Launch the apps and return those held back: their `after` app has no
+    window yet. With everything, hold none back."""
     running = {app_id for _, app_id, _, _ in windows()}
+    held = []
     for app in apps:
         if app["app_id"] in running:
             log(f"{app['app_id']}: already open, not launched")
+            continue
+        if app["after"] and app["after"] not in running and not everything:
+            held.append(app)
             continue
         # setsid -f detaches immediately, so the app does not die with this
         # script and does not sit in its process group. assign-cgroups.py still
@@ -213,6 +235,7 @@ def launch(apps):
             check=False,
         )
         log(f"{app['app_id']}: launched - {app['cmd']}")
+    return held
 
 
 def place_pass(apps, placed, enforce_order):
@@ -434,15 +457,18 @@ def place_late(apps, placed, stream):
     log(f"late watch over: {ended}")
 
 
-def place(apps):
-    """Place the apps' windows until all are settled or DEADLINE. Returns the
-    placed con_ids, and a window event stream when an app is still missing."""
+def place(apps, held):
+    """Place the apps' windows until all are settled or DEADLINE, and launch
+    the held ones as soon as they may. Returns the placed con_ids, and a window
+    event stream when an app is still missing."""
     placed = set()
     started = time.monotonic()
     last_move = started
     while True:
         if place_pass(apps, placed, enforce_order=True):
             last_move = time.monotonic()
+        if held:
+            held = launch(held)
         settled = all(app["placed"] for app in apps) and (
             time.monotonic() - last_move >= SETTLE
         )
@@ -459,6 +485,8 @@ def place(apps):
     # last pass is in its events once Sway has registered it. One that maps
     # before the registration is found by the late watch's pass LIVE later.
     stream = subscribe()
+    if held:
+        launch(held, everything=True)
     place_pass(apps, placed, enforce_order=False)
     missing = [app["app_id"] for app in apps if not app["placed"]]
     if not missing:
@@ -504,8 +532,8 @@ def main():
         pass
     log(f"placing {len(apps)} app(s)")
 
-    launch(apps)
-    placed, stream = place(apps)
+    held = launch(apps)
+    placed, stream = place(apps, held)
     if tab:
         group(tab)
     if focus:
