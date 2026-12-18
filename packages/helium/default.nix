@@ -3,8 +3,8 @@
 # nixpkgs has no Helium. See README.md for the update steps and what was checked.
 #
 # The tarball holds a Chromium build: patchelf'd like nixpkgs' google-chrome,
-# which is the same Chromium major at the time of writing (Helium 0.21.3.1 is
-# 157.0.8103.78, google-chrome 157.0.8103.38), so its list of libraries is the
+# which is the same Chromium major at the time of writing (Helium 0.23.4.1 is
+# 159.0.8154.112, google-chrome 159.0.8154.107), so its list of libraries is the
 # one to start from. Helium's own
 # `helium-wrapper` is replaced by one that sets what NixOS needs.
 #
@@ -234,11 +234,11 @@ let
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "helium";
-  version = "0.21.3.1";
+  version = "0.23.4.1";
 
   src = fetchurl {
     url = "https://github.com/imputnet/helium-linux/releases/download/${finalAttrs.version}/helium-${finalAttrs.version}-x86_64_linux.tar.xz";
-    hash = "sha256-iPPFOiNxguhyrDBhzIwSnnWuy86Erq2DQiXYEDCWwlQ=";
+    hash = "sha256-Bez6BMWjKXBGFWr8y3LDli0hCPpG2VZjmeA6dj0/0/o=";
   };
 
   # Some shebangs are not patched correctly with strictDeps on.

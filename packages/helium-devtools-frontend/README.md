@@ -23,8 +23,8 @@ there with Helium 0.21.3.1 (Chromium 157).
 
 The build reads the binary and the pak from Helium's tarball as it is
 (`ravnix.helium.src`), not from the package, which runs patchelf on the binary.
-The frontend of Helium 0.21.3.1 is 859 files with 8 HTML entry points, as it
-was on 0.21.1.1; on 0.21.1.1 the table read the same from the patched binary
+The frontend of Helium 0.23.4.1 is 860 files with 8 HTML entry points (859 on
+0.21.1.1 and 0.21.3.1); on 0.21.1.1 the table read the same from the patched binary
 too (checked once by hand).
 
 ## What changed from Fedora
@@ -55,7 +55,7 @@ too (checked once by hand).
   hex color, the six corner tokens 0, the font, the style check finding only
   the three translucent tokens; Teal gives another stylesheet whose accent
   tokens are Teal and whose purple ramp is still Mauve.
-- `tests/desktop/helium-devtools.nix`: the frontend of a host (859 files, both
+- `tests/desktop/helium-devtools.nix`: the frontend of a host (860 files, both
   theme files, all 8 entry points, `.complete`, every stock corner token
   overridden); the parser on a truncated, empty, missing or foreign binary and
   on an empty, truncated or cut pak fails and leaves nothing behind; the Helium

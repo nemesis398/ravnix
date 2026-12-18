@@ -9,7 +9,8 @@
 # and finds a window that mapped in the gap in the tree. A window that maps
 # after the subscription started but before Sway registered it is found by a
 # second look at the tree once the subscription is surely live. When Sway is
-# gone, the watch ends.
+# gone, the watch ends. An app named with --after is launched once the other
+# app has a window, or at the deadline.
 {
   pkgs,
   ...
@@ -81,8 +82,8 @@ pkgs.runCommand "desktop-session-layout-late"
   }
   ''
     export HOME=$PWD/home XDG_RUNTIME_DIR=$PWD/run FONTCONFIG_FILE=${fontsConf}
-    mkdir -p $HOME $XDG_RUNTIME_DIR /build/fontconfig-cache
-    chmod 700 $XDG_RUNTIME_DIR
+    mkdir -p $HOME $XDG_RUNTIME_DIR $PWD/run2 /build/fontconfig-cache
+    chmod 700 $XDG_RUNTIME_DIR $PWD/run2
     export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
     export WAYLAND_DISPLAY=wayland-1 DBUS_SESSION_BUS_ADDRESS=/dev/null
     echo 'output HEADLESS-1 resolution 800x600' > sway.conf
@@ -134,6 +135,33 @@ pkgs.runCommand "desktop-session-layout-late"
     foot --app-id holder sleep 600 &
     wait_until 10 has_window holder || bad "the holder window never appeared"
 
+    # --after: an app that shares its program with another one (Helium and a
+    # Helium web app) is launched only once that one has a window. Two starts
+    # of Helium in the same moment can both miss the other's lock and open one
+    # profile twice (packages/helium/README.md).
+    python3 $LAYOUT --after second.app first.app \
+      3 first.app "sleep 2; touch $PWD/first-started; exec foot --app-id first.app sleep 600" \
+      4 second.app "ls $PWD/first-started > $PWD/second-saw 2>&1; exec foot --app-id second.app sleep 600" \
+      > after.out 2>&1 &
+    layout=$!
+    wait_until 15 has_window second.app || bad "the app held back by --after was never launched: $(cat after.out)"
+    [ "$(cat second-saw 2>/dev/null)" = "$PWD/first-started" ] \
+      && pass "--after launches the second app once the first has a window" \
+      || bad "--after did not hold the second app back: $(cat second-saw 2>&1)"
+    wait_until 5 on_workspace first.app 3 && wait_until 5 on_workspace second.app 4 \
+      && pass "both apps of --after are placed" \
+      || bad "--after: first.app is on '$(workspace_of first.app)', second.app on '$(workspace_of second.app)', not 3 and 4"
+    wait_until 20 layout_gone || bad "the --after layout did not exit"
+    swaymsg '[app_id=holder] focus' > /dev/null
+    rm -f $XDG_RUNTIME_DIR/sway-session-layout.log
+
+    # The first app never maps: the second is launched at the deadline, so a
+    # browser that does not start does not take the other app with it.
+    WAYLAND_DISPLAY=$PWD/run/wayland-1 XDG_RUNTIME_DIR=$PWD/run2 python3 $LAYOUT --after held.app silent.app \
+      7 silent.app "sleep 600" 9 held.app "exec foot --app-id held.app sleep 600" \
+      > held.out 2>&1 &
+    held=$!
+
     # A layout app that maps its window only after DEADLINE (30 s).
     python3 $LAYOUT 5 late.app "sleep 36; exec foot --app-id late.app sleep 600" \
       > layout.out 2>&1 &
@@ -143,6 +171,12 @@ pkgs.runCommand "desktop-session-layout-late"
       && pass "the deadline still reports what is missing" \
       || bad "the deadline report changed: $(cat $XDG_RUNTIME_DIR/sway-session-layout.log)"
 
+    wait_until 5 has_window held.app \
+      && pass "--after launches the second app at the deadline without the first" \
+      || bad "the held app was not launched at the deadline: $(cat held.out)"
+    wait_until 5 on_workspace held.app 9 \
+      && pass "the app launched at the deadline goes home" \
+      || bad "the held window is on workspace '$(workspace_of held.app)', not 9"
     wait_until 30 has_window late.app || bad "the late window never appeared"
     if wait_until 5 on_workspace late.app 5; then
       pass "the late window went to its own workspace"
@@ -239,7 +273,7 @@ pkgs.runCommand "desktop-session-layout-late"
       echo "--- $f" >&2
       cat $f >&2
     done
-    kill $layout $never $sway 2>/dev/null || true
-    [ "$(grep -c '^PASS' $out)" -ge 14 ] || { echo "too few cases passed" >&2; fail=1; }
+    kill $layout $never $held $sway 2>/dev/null || true
+    [ "$(grep -c '^PASS' $out)" -ge 18 ] || { echo "too few cases passed" >&2; fail=1; }
     exit $fail
   ''

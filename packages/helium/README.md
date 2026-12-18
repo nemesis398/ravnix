@@ -1,6 +1,6 @@
 # helium
 
-Helium 0.21.3.1 (Chromium 157.0.8103.78), the browser from
+Helium 0.23.4.1 (Chromium 159.0.8154.112), the browser from
 [imputnet](https://github.com/imputnet/helium-linux), from the release tarball.
 nixpkgs has no Helium (checked at the revision `flake.lock` pins, Task 3.3). It
 is the default browser of the laptop shape, its PDF and image viewer, and the
@@ -53,9 +53,13 @@ window of every web app (`modules/desktop/webapps.nix`).
   so a hint that is a symlink is replaced rather than written through: a
   profile copied from another machine held one into `~/.config/chromium`,
   which was not there, and Helium offered no Widevine until the link was
-  gone. `tests/desktop/helium.nix` proves both halves: a
+  gone. Since 0.23.1 Helium asks before a site may use Widevine, so the library
+  alone offers nothing: it takes the browser-wide consent
+  (`helium.widevine_consent` in `Local State`) and the site's permission.
+  `tests/desktop/helium.nix` proves each part: a
   page asks for `com.widevine.alpha`, the build without the library is refused,
-  the build with it is served. The module (`modules/desktop/apps.nix`) passes
+  the build with it is refused until both answers are in the profile, and then
+  served. The module (`modules/desktop/apps.nix`) passes
   the library in and allows it by name.
 
 ## Updating
@@ -67,16 +71,26 @@ window of every web app (`modules/desktop/webapps.nix`).
 4. Verify the signature: import the key from the README of the release's
    repository (fingerprint `BE67 7C19 89D3 5EAB 2C5F 26C9 3516 01AD 01D6 378E`),
    and `gpg --verify helium-VERSION-x86_64_linux.tar.xz.asc helium-VERSION-x86_64_linux.tar.xz`.
-   0.21.3.1 verified as a good signature from that key.
+   0.23.4.1 verified as a good signature from that key.
 5. `nix build .#checks.x86_64-linux.desktop-helium`, which starts the browser.
    Then `desktop-helium-devtools`: it pins the number of DevTools files the
-   frontend holds (859 on 0.21.1.1 and 0.21.3.1). A bump must re-check it;
+   frontend holds (859 on 0.21.1.1 and 0.21.3.1, 860 on 0.23.4.1). A bump must re-check it;
    when the count moves, read what changed before you change the number.
 6. When Chromium's major version moves, compare `google-chrome`'s version in
    nixpkgs: the list of libraries follows it.
 
 ## Findings that are not fixed
 
+- Two starts of Helium in the same moment can open one profile twice: each
+  misses the other's `SingletonLock`, the second shows "Profile error occurred"
+  dialogs and an empty page, and when it ends it removes the first one's lock,
+  so every later start breaks the same way until the browser is restarted.
+  Measured 2026-12-18 in a nested Sway: 2 of 40 double starts with 0.21.3.1,
+  1 of 40 with 0.23.4.1. The login layout therefore starts the web app only once
+  the browser has a window (`sway-session-layout --after`). Two launchers
+  pressed within the same second with no Helium running can still meet it.
+- `ravnix-update` does not update Helium: it moves the flake's inputs, and this
+  version is written by hand. Nothing says when a release is missed.
 - There is no `chrome-sandbox` in the tarball, so Helium uses the user-namespace
   sandbox. NixOS allows unprivileged user namespaces by default; a host that
   turns them off (`security.unprivilegedUsernsClone = false`) gets a browser
