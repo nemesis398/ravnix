@@ -193,3 +193,7 @@ headless `agy` session and records the result per rule here.
   files is `claude-roll`, and the roll leaves panes whose agent is `agy`
   alone. Restarting agy panes after an agy update is open; agy resumes a
   conversation with `--conversation <id>`.
+- **agy over SSH:** on a host without a Secret Service, `agy` started over SSH
+  does not find the login made in a local terminal and reports
+  `authentication required`. Run it as
+  `env -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY agy …`.
