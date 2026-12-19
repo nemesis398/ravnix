@@ -64,16 +64,16 @@
     "galdr": {
       "flake": false,
       "locked": {
-        "lastModified": 1797642536,
-        "narHash": "sha256-AeK3BP17SSQkqOwXv7XttrOVX2FJSZ7QHs3EoB/uWc4=",
+        "lastModified": 1797644987,
+        "narHash": "sha256-mcdkpRoIJnJ7JreqowxHBy/ArY+kTjkIjB/kwrV2H+Y=",
         "owner": "nemesis398",
         "repo": "galdr",
-        "rev": "026032349f0103ede5328696348e215d71433664",
+        "rev": "555f87b3fa42986dcde3e2832ca0c16b26f26c2d",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.11.0",
+        "ref": "v0.11.1",
         "repo": "galdr",
         "type": "github"
       }
@@ -149,16 +149,16 @@
     "galdr-conventional-commits": {
       "flake": false,
       "locked": {
-        "lastModified": 1794932473,
-        "narHash": "sha256-SdDlchvzuMQltX4NseOiXoXL9GSzmehFDXT5r7TygTI=",
+        "lastModified": 1797644708,
+        "narHash": "sha256-fzTE9HmHujk0r7vRxgEjFiA7X/XWqTiM+W9li4NqFrY=",
         "owner": "nemesis398",
         "repo": "conventional-commits",
-        "rev": "02b98e519853a6d7b3493a8e3c0da1360ad0a4b3",
+        "rev": "342bca454d800724bd3f411cdad3e2054562a54a",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.1.0",
+        "ref": "v0.1.1",
         "repo": "conventional-commits",
         "type": "github"
       }
