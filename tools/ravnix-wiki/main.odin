@@ -29,7 +29,7 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--dig
   --search FILE    the configuration of refresh and search
   --dry-run        run the steps and write only the log line
   -n NUMBER        at most this many notes (default: 5)
-  -c COLLECTION    wiki (the default), archive, log or records`
+  -c COLLECTION    wiki (the default), archive, log, records or raw`
 
 Environment :: struct {
 	state_home:   string, // XDG_STATE_HOME

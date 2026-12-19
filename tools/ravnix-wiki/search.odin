@@ -18,7 +18,7 @@ QUERY_TIMEOUT :: time.Minute
 MAX_PRINTED :: 4 * 1024 * 1024
 
 QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost.\n"
-COLLECTIONS :: [4]string{"wiki", "archive", "log", "records"}
+COLLECTIONS :: [5]string{"wiki", "archive", "log", "records", "raw"}
 LAST_CONFIG_NAME :: "qmd-config"
 OWED_NAME :: "refresh-owed"
 DEFAULT_NUMBER :: 5
@@ -33,6 +33,7 @@ Search_Config :: struct {
 	expand:  Maybe(string),
 	also:    []string, // folders searched beside the areas
 	records: []string, // folders searched only by name
+	raw:     Maybe(string), // where ravnix-raw keeps the conversations
 }
 
 Question :: struct {
@@ -70,7 +71,7 @@ parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
 	if !is_object {
 		return {}, "it holds no object"
 	}
-	if why = keys_problem(object, {"qmd", "check", "embed", "rerank", "expand", "also", "records"}); why != "" {
+	if why = keys_problem(object, {"qmd", "check", "embed", "rerank", "expand", "also", "records", "raw"}); why != "" {
 		return {}, why
 	}
 	c.qmd = text_field(object, "qmd", &why)
@@ -78,11 +79,15 @@ parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
 	c.embed = text_field(object, "embed", &why)
 	c.rerank = text_or_null_field(object, "rerank", &why)
 	c.expand = text_or_null_field(object, "expand", &why)
+	c.raw = text_or_null_field(object, "raw", &why)
 	if why != "" {
 		return {}, why
 	}
 	if !is_web_address(c.embed) || !strings.contains_rune(c.embed, '#') {
 		return {}, "embed is no http or https address with #MODEL at its end"
+	}
+	if raw, given := c.raw.?; given && !strings.has_prefix(raw, "/") {
+		return {}, "raw is no absolute path"
 	}
 	if c.also, why = string_list(object, "also"); why != "" {
 		return {}, why
@@ -288,7 +293,7 @@ write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vaul
 		if last_why == "" && last == text {
 			return ""
 		}
-		if last_why != "" && indexes_elsewhere(there, vault) {
+		if last_why != "" && indexes_elsewhere(there, vault, c.raw.? or_else vault) {
 			return fmt.tprintf("%s is not from this tool: move it away", path)
 		}
 	}
@@ -315,13 +320,17 @@ qmd_config_dir :: proc(env: Environment) -> (dir, why: string) {
 }
 
 // indexes_elsewhere says whether one of the collections in a configuration is
-// of another directory than the vault. Without any it is the one that qmd
+// of another directory than the vault and the conversations. Without any it is the one that qmd
 // leaves when it is run before the first refresh.
-indexes_elsewhere :: proc(config, vault: string) -> bool {
+indexes_elsewhere :: proc(config, vault, raw: string) -> bool {
 	rest := config
 	for line in strings.split_lines_iterator(&rest) {
 		entry := strings.trim_space(line)
-		if strings.has_prefix(entry, "path:") && strings.trim(entry[len("path:"):], " \"'") != vault {
+		if !strings.has_prefix(entry, "path:") {
+			continue
+		}
+		path := strings.trim(entry[len("path:"):], " \"'")
+		if path != vault && path != raw {
 			return true
 		}
 	}
@@ -331,7 +340,7 @@ indexes_elsewhere :: proc(config, vault: string) -> bool {
 DRAWINGS_AND_COPIES :: `"**/*.excalidraw.md", "**/*conflicted copy*"`
 
 qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (text, why: string) {
-	for value in ([?]string{vault, c.embed, c.rerank.? or_else "", c.expand.? or_else ""}) {
+	for value in ([?]string{vault, c.embed, c.rerank.? or_else "", c.expand.? or_else "", c.raw.? or_else ""}) {
 		if strings.contains_any(value, "\"\\") || has_control(value) {
 			return "", fmt.tprintf("%q cannot be in qmd's configuration", value)
 		}
@@ -378,6 +387,9 @@ qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (te
 	collection(&b, "log", vault, "Log/**/*.md", true, false)
 	if len(c.records) > 0 {
 		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), false, false)
+	}
+	if raw, given := c.raw.?; given {
+		collection(&b, "raw", raw, "**/*.md", true, false)
 	}
 	return strings.to_string(b), ""
 }

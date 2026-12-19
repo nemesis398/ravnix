@@ -429,6 +429,7 @@ be the change that starts the next run, every minute.
 | `archive` | every folder named `archive` in those and in `records` |
 | `log` | `Log/` |
 | `records` | the folders in `records`; without any, there is no such collection |
+| `raw` | the conversations that `ravnix-raw` keeps, outside the vault; only with `raw` set. Its paths start below that directory |
 
 `search` asks `wiki` alone unless `-c` names others. A note in an `archive` folder is
 in `archive` alone. Drawings (`*.excalidraw.md`) and conflicted copies are in none.
@@ -463,6 +464,7 @@ A JSON file, written by `modules/glue/wiki.nix`. All keys are needed.
 | `rerank`, `expand` | the files of qmd's two other models, or `null`. Only a `qmd query` by hand uses them, and with `null` it downloads its own |
 | `also` | folders at the vault's root that are searched beside the areas |
 | `records` | folders at the vault's root that are searched only by name |
+| `raw` | the directory of `ravnix-raw`'s conversations, an absolute path, or `null` |
 
 ## The log line
 

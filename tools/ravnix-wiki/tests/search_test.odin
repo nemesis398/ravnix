@@ -49,6 +49,7 @@ search_config :: proc(f: ^Fixture, settings: ..Setting) {
 		Setting{"expand", `"/models/expand.gguf"`},
 		Setting{"also", `["Plans"]`},
 		Setting{"records", `["Old"]`},
+		Setting{"raw", "null"},
 	)
 	next: for s in settings {
 		for &there in list {
@@ -353,6 +354,30 @@ refresh_takes_over_a_configuration_of_this_vault_alone :: proc(t: ^testing.T) {
 		testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
 		testing.expect(t, strings.contains(read_file(f, qmd_config(f)), "Plans/**/*.md"))
 	}
+}
+
+// The conversations lie outside the vault, in a collection of their own.
+@(test)
+refresh_indexes_the_raw_conversations_beside_the_vault :: proc(t: ^testing.T) {
+	f := search_fixture(t, {"raw", `"/var/lib/raw"`})
+	defer fixture_destroy(f)
+	r := searching(f, "refresh")
+	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
+	raw := "  raw:\n    path: \"/var/lib/raw\"\n    pattern: \"**/*.md\"\n    ignore: [\"**/*.excalidraw.md\", \"**/*conflicted copy*\"]\n    includeByDefault: false\n"
+	got := read_file(f, qmd_config(f))
+	testing.expectf(t, strings.has_suffix(got, raw), "the configuration is\n%s", got)
+
+	// They are this tool's as well when the state directory is lost.
+	expect_no_err(f, os.remove(join(f, "state", "qmd-config")), "lose the state")
+	r = searching(f, "refresh")
+	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
+
+	write_file(f, join(f, "qmd-query-out"), "#1,1.00,qmd://raw/claude-code/2026/12/x.md\n")
+	r = searching(f, "search", "-c", "raw", "bread")
+	testing.expect_value(t, r.out, "claude-code/2026/12/x.md\n")
+
+	search_config(f, {"raw", `"somewhere"`})
+	testing.expect_value(t, searching(f, "refresh").code, 1)
 }
 
 @(test)
