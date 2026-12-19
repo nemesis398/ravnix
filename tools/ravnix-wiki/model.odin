@@ -89,6 +89,18 @@ text_or_null_field :: proc(object: json.Object, key: string, why: ^string) -> Ma
 	return text_field(object, key, why)
 }
 
+// number_field reads a key that may be left out, as text_field does.
+number_field :: proc(object: json.Object, key: string, default, low, high: int, why: ^string) -> int {
+	if key not_in object {
+		return default
+	}
+	number, is_whole := object[key].(json.Integer)
+	if why^ == "" && (!is_whole || number < i64(low) || number > i64(high)) {
+		why^ = fmt.tprintf("%s is no whole number from %d to %d", key, low, high)
+	}
+	return int(number)
+}
+
 parse_digest_config :: proc(text: string) -> (c: Digest_Config, why: string) {
 	if !utf8.valid_string(text) {
 		return {}, "it is not UTF-8"
@@ -110,17 +122,6 @@ parse_digest_config :: proc(text: string) -> (c: Digest_Config, why: string) {
 		return {}, why
 	}
 
-	// Each gives its first problem to why, and goes on.
-	number_of :: proc(object: json.Object, key: string, default, low, high: int, why: ^string) -> int {
-		if key not_in object {
-			return default
-		}
-		number, is_whole := object[key].(json.Integer)
-		if why^ == "" && (!is_whole || number < i64(low) || number > i64(high)) {
-			why^ = fmt.tprintf("%s is no whole number from %d to %d", key, low, high)
-		}
-		return int(number)
-	}
 	c.url = text_field(object, "url", &why)
 	if why == "" && !is_web_address(c.url) {
 		why = "url is no http or https address"
@@ -133,9 +134,9 @@ parse_digest_config :: proc(text: string) -> (c: Digest_Config, why: string) {
 	c.notify = text_field(object, "notify", &why)
 	c.rbw = text_field(object, "rbw", &why)
 	c.curl = text_field(object, "curl", &why) if "curl" in object else CURL
-	c.timeout_secs = number_of(object, "timeoutSecs", 120, 1, 600, &why)
-	c.retry = time.Duration(number_of(object, "retryMs", 30_000, 0, 600_000, &why)) * time.Millisecond
-	c.rbw_timeout = time.Duration(number_of(object, "rbwTimeoutMs", 30_000, 1, 600_000, &why)) * time.Millisecond
+	c.timeout_secs = number_field(object, "timeoutSecs", 120, 1, 600, &why)
+	c.retry = time.Duration(number_field(object, "retryMs", 30_000, 0, 600_000, &why)) * time.Millisecond
+	c.rbw_timeout = time.Duration(number_field(object, "rbwTimeoutMs", 30_000, 1, 600_000, &why)) * time.Millisecond
 	return c, why
 }
 
@@ -328,24 +329,16 @@ without_key :: proc(text, key: string) -> string {
 // follow a redirect, which would take the key elsewhere.
 curl_request :: proc(c: Digest_Config, key, message: string) -> (request: string, ok: bool) {
 	b := strings.builder_make()
-	option :: proc(b: ^strings.Builder, name, value: string, ok: ^bool) {
-		quoted, fits := curl_quote(value)
-		ok^ &&= fits
-		strings.write_string(b, name)
-		strings.write_string(b, " = \"")
-		strings.write_string(b, quoted)
-		strings.write_string(b, "\"\n")
-	}
 	ok = true
-	option(&b, "url", c.url, &ok)
-	option(&b, "header", "Content-Type: application/json", &ok)
-	option(&b, "header", "Accept: application/json", &ok)
-	option(&b, "header", "anthropic-version: " + ANTHROPIC_VERSION, &ok)
+	ok &&= curl_option(&b, "url", c.url)
+	ok &&= curl_option(&b, "header", "Content-Type: application/json")
+	ok &&= curl_option(&b, "header", "Accept: application/json")
+	ok &&= curl_option(&b, "header", "anthropic-version: " + ANTHROPIC_VERSION)
 	if key != "" {
-		option(&b, "header", strings.concatenate({"x-api-key: ", key}), &ok)
+		ok &&= curl_option(&b, "header", strings.concatenate({"x-api-key: ", key}))
 	}
 	// It starts with a brace, so curl takes it for no @file.
-	option(&b, "data-binary", request_body(c, message), &ok)
+	ok &&= curl_option(&b, "data-binary", request_body(c, message))
 	fmt.sbprintf(
 		&b,
 		"user-agent = \"ravnix-wiki\"\nsilent\nshow-error\ngloboff\nmax-time = %d\nconnect-timeout = %d\nproto = \"=http,https\"\nwrite-out = \"\\n%%{{http_code}}\"\n",
@@ -353,6 +346,14 @@ curl_request :: proc(c: Digest_Config, key, message: string) -> (request: string
 		min(c.timeout_secs, 10),
 	)
 	return strings.to_string(b), ok
+}
+
+// curl_option writes one option with its value, and says whether curl's
+// configuration can hold it.
+curl_option :: proc(b: ^strings.Builder, name, value: string) -> bool {
+	quoted, fits := curl_quote(value)
+	fmt.sbprintf(b, "%s = \"%s\"\n", name, quoted)
+	return fits
 }
 
 // curl_quote is s as the inside of a quoted value in curl's configuration. A

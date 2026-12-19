@@ -60,6 +60,8 @@ let
       rerank = cfg.search.rerankModel;
       expand = cfg.search.expansionModel;
       raw = if os.ravnix.raw.enable then os.ravnix.raw.dir else null;
+      modelUrl = cfg.search.model.url;
+      model = cfg.search.model.name;
     }
   );
 
@@ -141,6 +143,10 @@ in
           {
             assertion = cfg.search.embed != null;
             message = "ravnix.wiki.search.enable needs the embedding server: set ravnix.wiki.search.embed, or leave ravnix.wiki.search.enable off.";
+          }
+          {
+            assertion = (cfg.search.model.url == null) == (cfg.search.model.name == null);
+            message = "ravnix.wiki.search.model needs its address and its name: set ravnix.wiki.search.model.url and ravnix.wiki.search.model.name, or neither.";
           }
         ];
       })

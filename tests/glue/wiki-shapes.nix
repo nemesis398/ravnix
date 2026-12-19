@@ -122,6 +122,8 @@ let
     ravnix.wiki.search = {
       enable = lib.mkForce true;
       embed = lib.mkForce "http://embed.example.org:8081/v1#made-up";
+      model.url = lib.mkForce "http://llm.example.org:8082";
+      model.name = lib.mkForce "made-up-chat";
       also = lib.mkForce [ "Plans" ];
       records = lib.mkForce [ "Old" ];
       rerankModel = lib.mkForce "/models/rerank.gguf";
@@ -147,6 +149,14 @@ let
       on
       search
       { ravnix.wiki.search.embed = lib.mkOverride 40 null; }
+    ]
+  );
+  sNoName = build (
+    server
+    ++ [
+      on
+      search
+      { ravnix.wiki.search.model.name = lib.mkOverride 40 null; }
     ]
   );
   sNoWiki = build (server ++ [ search ]);
@@ -232,6 +242,8 @@ let
     qmd = "qmd";
     check = "vault-check";
     embed = "http://embed.example.org:8081/v1#made-up";
+    modelUrl = "http://llm.example.org:8082";
+    model = "made-up-chat";
     rerank = "/models/rerank.gguf";
     expand = null;
     also = [ "Plans" ];
@@ -331,6 +343,7 @@ let
     ++ check (hasQmd s) "the search has no qmd on the PATH"
     ++ check (failed s == failed m) "the search is refused with a server and ravnix.wiki.enable"
     ++ check (refuses sNoServer "ravnix.wiki.search.embed") "a search without an embedding server is not refused"
+    ++ check (refuses sNoName "ravnix.wiki.search.model needs") "a model without a name is not refused"
     ++ check (refuses sNoWiki "ravnix.wiki.search.enable needs ravnix.wiki.enable") "a search without ravnix.wiki.enable is not refused"
     ++ check (
       refresh != null

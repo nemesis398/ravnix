@@ -440,7 +440,7 @@ found like any other.
 ### `search`
 
 It prints the paths of the notes found, the best first, one per line, at most
-`-n` (default 5, at most 20). `--json` prints what qmd does, with scores and the passages. It
+`-n` (default 10, at most 20). `--json` prints what qmd does, with scores and the passages. It
 finds notes by the meaning of the question and by keywords:
 
 - A question of at most six words is searched as keywords too, all of them, because it
@@ -448,13 +448,54 @@ finds notes by the meaning of the question and by keywords:
   comes first, without regard to case (not with `--json`).
 - In a longer question only the words with a digit are keywords: `host7`, `VLAN40`.
 
-It uses neither qmd's reranker nor its query expansion: on 30 questions they found
-the right note once more than the embeddings alone and took 96 seconds instead of
-40 milliseconds on eight CPU cores.
+It does not use qmd's reranker, which took 96 seconds for a question on eight CPU
+cores, nor its query expansion, whose model says the question again in other words
+instead of guessing at the answer. The model below does that, and qmd does not expand
+a question that comes in lines of its own, so there is never a second step.
+
+### The model
+
+With `modelUrl` and `model` set, a chat model first writes two sentences that a note
+might hold if it answered the question. qmd gets them as a line `hyde:` before the
+question's own lines. This finds notes that share no word with the question. qmd
+gives twice the weight to one list of notes: the one from the keywords when they find
+any, and else the one from its first line, the model's text. `guess.odin` has the
+prompt.
+
+The server is llama.cpp's in router mode. It holds several models, and a request for
+one that is not loaded can push out the one that is, which some job may be using. So
+the search looks at the router's list first:
+
+| The router says | The search |
+| --- | --- |
+| the model is loaded | asks it, with `autoload=false`, so that the router refuses if another has taken the card since |
+| another model is loaded or loading | goes without it |
+| the model is loading | goes without it |
+| the model sleeps | asks it, which wakes it, and goes without it when that takes too long |
+| no model is loaded, or the others sleep | has the model loaded for the next search, and goes without it |
+
+The whole step takes five seconds at most, and one when the server is off. A search
+goes on without the model whatever happens to it. A model that is loaded counts as in
+use even when nobody asks it, because the list does not tell. Give the others
+`sleep-idle-seconds` in the router's presets: a sleeping model holds no memory, and
+the search may then have its own loaded.
+
+One gap is left. A job that unloads one model before it asks for the next leaves the
+card free for a moment, and a search in that moment has its own model loaded. The job's
+next request then waits for the router to make room again. A job that names its next
+model without unloading the last leaves no such gap.
+
+Every search with a model adds one line to `search-log` in the state directory: the
+moment, and `model` with its seconds or `plain` with the reason. It names no question.
+A model that cannot start has a reason of its own there. To count them:
+
+```
+cut -d' ' -f3- ~/.local/state/ravnix-wiki/search-log | sed 's/^model .*/model/' | sort | uniq -c
+```
 
 ### The configuration of the search
 
-A JSON file, written by `modules/glue/wiki.nix`. All keys are needed.
+A JSON file, written by `modules/glue/wiki.nix`. All keys but the last are needed.
 
 | Key | Is |
 | --- | --- |
@@ -465,6 +506,8 @@ A JSON file, written by `modules/glue/wiki.nix`. All keys are needed.
 | `also` | folders at the vault's root that are searched beside the areas |
 | `records` | folders at the vault's root that are searched only by name |
 | `raw` | the directory of `ravnix-raw`'s conversations, an absolute path, or `null` |
+| `modelUrl`, `model` | the router that has the model, without `/v1`, and the model's name; both `null` search without one |
+| `modelTimeoutMs` (5000) | optional; the tests set it |
 
 ## The log line
 

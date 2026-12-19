@@ -177,6 +177,31 @@ in
         '';
       };
 
+      model = {
+        url = mkOption {
+          type = types.nullOr (types.strMatching ''https?://[^/[:cntrl:][:space:]"\][^[:cntrl:][:space:]"\]*'');
+          default = null;
+          example = "http://llm.example.org:8082";
+          description = ''
+            A llama.cpp server in router mode, without `/v1`. `ravnix-wiki
+            search` sends it the question first and looks for notes like the
+            one its model describes, which finds notes that share no word with
+            the question. It waits five seconds at most, uses the model only
+            when it is loaded, and has it loaded only while no other model is,
+            so a job on the same server keeps its own. Otherwise the search
+            goes without it, and `~/.local/state/ravnix-wiki/search-log` says
+            why. Null searches without a model.
+          '';
+        };
+
+        name = mkOption {
+          type = types.nullOr line;
+          default = null;
+          example = "granite-4.1-8b";
+          description = "The model's name at `model.url`. Both are set, or neither.";
+        };
+      };
+
       rerankModel = mkOption {
         type = types.nullOr line;
         default = null;

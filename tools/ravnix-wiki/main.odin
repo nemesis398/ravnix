@@ -28,7 +28,7 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--dig
                    which run only when they are named
   --search FILE    the configuration of refresh and search
   --dry-run        run the steps and write only the log line
-  -n NUMBER        at most this many notes (default: 5)
+  -n NUMBER        at most this many notes (default: 10)
   -c COLLECTION    wiki (the default), archive, log, records or raw`
 
 Environment :: struct {

@@ -21,7 +21,7 @@ QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost.\n"
 COLLECTIONS :: [5]string{"wiki", "archive", "log", "records", "raw"}
 LAST_CONFIG_NAME :: "qmd-config"
 OWED_NAME :: "refresh-owed"
-DEFAULT_NUMBER :: 5
+DEFAULT_NUMBER :: 10
 MAX_NUMBER :: 20 // qmd finds no more for one part of a question
 SHORT_WORDS :: 6
 
@@ -34,6 +34,7 @@ Search_Config :: struct {
 	also:    []string, // folders searched beside the areas
 	records: []string, // folders searched only by name
 	raw:     Maybe(string), // where ravnix-raw keeps the conversations
+	model:   Maybe(Guess_Model), // what guesses at a note before qmd is asked
 }
 
 Question :: struct {
@@ -63,7 +64,7 @@ parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
 	if !utf8.valid_string(text) {
 		return {}, "it is not UTF-8"
 	}
-	value, err := json.parse_string(text, .JSON)
+	value, err := json.parse_string(text, .JSON, true)
 	if err != nil {
 		return {}, fmt.tprintf("it is no valid JSON (%v)", err)
 	}
@@ -71,7 +72,7 @@ parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
 	if !is_object {
 		return {}, "it holds no object"
 	}
-	if why = keys_problem(object, {"qmd", "check", "embed", "rerank", "expand", "also", "records", "raw"}); why != "" {
+	if why = keys_problem(object, {"qmd", "check", "embed", "rerank", "expand", "also", "records", "raw", "modelUrl", "model"}, {"modelTimeoutMs"}); why != "" {
 		return {}, why
 	}
 	c.qmd = text_field(object, "qmd", &why)
@@ -80,11 +81,23 @@ parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
 	c.rerank = text_or_null_field(object, "rerank", &why)
 	c.expand = text_or_null_field(object, "expand", &why)
 	c.raw = text_or_null_field(object, "raw", &why)
+	model_url, has_url := text_or_null_field(object, "modelUrl", &why).?
+	model_name, has_name := text_or_null_field(object, "model", &why).?
+	limit := number_field(object, "modelTimeoutMs", int(GUESS_LIMIT / time.Millisecond), 1, 60_000, &why)
 	if why != "" {
 		return {}, why
 	}
 	if !is_web_address(c.embed) || !strings.contains_rune(c.embed, '#') {
 		return {}, "embed is no http or https address with #MODEL at its end"
+	}
+	if has_url != has_name {
+		return {}, "modelUrl and model are given together, or both are null"
+	}
+	if has_url {
+		if !is_web_address(model_url) {
+			return {}, "modelUrl is no http or https address"
+		}
+		c.model = Guess_Model{strings.trim_right(model_url, "/"), model_name, time.Duration(limit) * time.Millisecond}
 	}
 	if raw, given := c.raw.?; given && !strings.has_prefix(raw, "/") {
 		return {}, "raw is no absolute path"
@@ -485,6 +498,23 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 	}
 	q := p.question
 	document := strings.concatenate({"vec: ", q.text})
+	if model, given := c.model.?; given {
+		started := time.tick_now()
+		text, no_text := guess(model, q.name)
+		told: string
+		if no_text == "" {
+			// qmd gives twice the weight to the keywords' notes, and to the first
+			// line's when there are none: here the guess. It does not expand a
+			// question with such lines by its own model.
+			document = strings.concatenate({"hyde: ", text, "\n", document})
+			told = fmt.tprintf("model %.1f s", time.duration_seconds(time.tick_since(started)))
+		} else {
+			told = strings.concatenate({"plain: ", no_text})
+		}
+		if why = log_search(p, env, told); why != "" {
+			warn_err(errf, "%s", why)
+		}
+	}
 	if q.keywords != "" {
 		document = strings.concatenate({document, "\nlex: ", q.keywords})
 	}

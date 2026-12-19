@@ -50,6 +50,8 @@ search_config :: proc(f: ^Fixture, settings: ..Setting) {
 		Setting{"also", `["Plans"]`},
 		Setting{"records", `["Old"]`},
 		Setting{"raw", "null"},
+		Setting{"modelUrl", "null"},
+		Setting{"model", "null"},
 	)
 	next: for s in settings {
 		for &there in list {
@@ -439,6 +441,21 @@ search_for_a_name_gives_the_note_of_that_name_first :: proc(t: ^testing.T) {
 	// Part of a name is not the name.
 	r = searching(f, "search", "-n", "2", "Bread")
 	testing.expect_value(t, r.out, "Garden/Beds.md\nKitchen/Rye Bread.md\n")
+}
+
+@(test)
+search_prints_ten_notes_unless_told_otherwise :: proc(t: ^testing.T) {
+	f := indexed_fixture(t)
+	defer fixture_destroy(f)
+	b := strings.builder_make()
+	defer strings.builder_destroy(&b)
+	for i in 1 ..= 12 {
+		fmt.sbprintf(&b, "#%d,1.00,qmd://wiki/Kitchen/Bread %d.md\n", i, i)
+	}
+	write_file(f, join(f, "qmd-query-out"), strings.to_string(b))
+	r := searching(f, "search", "what rises overnight")
+	testing.expect_value(t, strings.count(r.out, "\n"), 10)
+	testing.expect(t, strings.has_suffix(r.out, "Kitchen/Bread 10.md\n"))
 }
 
 @(test)
