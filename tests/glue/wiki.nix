@@ -20,6 +20,9 @@
 # is found by meaning, one in an archive folder only when asked for, and a new
 # one within two minutes of the timer. The refresh writes the index and the
 # night's log alone, and a run without a change leaves the journal as it was.
+#
+# A conversation is kept with its secret masked (modules/glue/raw.nix), for its
+# owner alone, and the search finds it when asked for.
 {
   self,
   pkgs,
@@ -64,6 +67,10 @@ pkgs.testers.runNixOSTest {
       also = lib.mkForce [ ];
       records = lib.mkForce [ ];
     };
+    ravnix.raw = {
+      enable = lib.mkForce true;
+      dir = lib.mkForce "${home}/raw";
+    };
     systemd.services.embed-server = {
       wantedBy = [ "multi-user.target" ];
       serviceConfig.ExecStart = "${lib.getExe pkgs.python3} ${./helpers/embed-server.py} 8081 subjects";
@@ -90,6 +97,7 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    import json
     import shlex
 
     USER = "${user}"
@@ -242,8 +250,14 @@ pkgs.testers.runNixOSTest {
         return as_user("ravnix-wiki search " + args).splitlines()
 
 
+    def start_refresh(ends_well=True):
+        # systemd refuses a sixth start within ten seconds, which the timer never asks for.
+        as_user("systemctl --user reset-failed ravnix-wiki-refresh.service || true")
+        as_user(("" if ends_well else "! ") + "systemctl --user start ravnix-wiki-refresh.service")
+
+
     def refresh():
-        as_user("systemctl --user start ravnix-wiki-refresh.service")
+        start_refresh()
         return as_user("journalctl --user -u ravnix-wiki-refresh.service -o cat --no-pager")
 
 
@@ -287,12 +301,33 @@ pkgs.testers.runNixOSTest {
         )
         lines, commits = log_lines(), subjects()
         for _ in range(3):
-            as_user("! systemctl --user start ravnix-wiki-refresh.service")
+            start_refresh(ends_well=False)
         assert log_lines() == lines and subjects() == commits, log_lines()
         as_user("rm ~/vault/Index\\ \\(conflicted*")
         refresh()
         index = as_user("cat ~/vault/Index.md")
         assert "- [[Garden]] (3 notes): The garden." in index, index
+
+    with subtest("a conversation is kept without its secret, and found when asked for"):
+        muninn.wait_for_unit("ravnix-raw.timer", user=USER)
+        typed = {
+            "type": "user",
+            "origin": {"kind": "human"},
+            "timestamp": "2026-12-19T12:01:00Z",
+            "message": {"content": "Where are the shears? My password is " + "Tulip-" + "bed77."},
+        }
+        as_user(
+            "mkdir -p ~/.claude/projects/garden && printf '%s\\n' "
+            + shlex.quote(json.dumps(typed))
+            + " >~/.claude/projects/garden/talk-1.jsonl && systemctl --user start ravnix-raw.service"
+        )
+        kept = "claude-code/2026/12/2026-12-19 talk-1.md"
+        text = as_user("cat ~/raw/" + shlex.quote(kept))
+        assert "Where are the shears? My password is [MASKED]." in text, text
+        assert as_user("stat -c %a ~/raw ~/raw/" + shlex.quote(kept)).split() == ["700", "600"]
+        refresh()
+        assert search("-c raw shears") == [kept], search("-c raw shears")
+        assert kept not in search("-n 20 shears")
 
     with subtest("the timer has a new note in the search within two minutes"):
         as_user("printf -- '---\\ndescription: Cover them against frost.\\n---\\n' >~/vault/Garden/Dahlias.md")

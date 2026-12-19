@@ -34,6 +34,7 @@ in
     ./second-disk.nix
     ./link.nix
     ./wiki.nix
+    ./raw.nix
     ./peripherals.nix
     ./nas.nix
     ./apps.nix

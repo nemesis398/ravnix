@@ -11,6 +11,10 @@
 # The search is off with the rest on; on, it has qmd on the PATH, a service
 # that a timer starts every minute, and its configuration in the command, and
 # it needs the address of the embedding server.
+# The conversations (modules/glue/raw.nix) are off with the rest on; on, they
+# have a service and a timer, on the laptop one that hands them to the server
+# (tests/glue/raw.nix runs it), the search knows their directory, and a
+# directory in the vault is refused.
 # tests/glue/wiki.nix runs it in a VM.
 {
   self,
@@ -146,6 +150,39 @@ let
     ]
   );
   sNoWiki = build (server ++ [ search ]);
+  rawAt = dir: {
+    ravnix.raw = {
+      enable = lib.mkForce true;
+      dir = lib.mkForce dir;
+      time = lib.mkForce "01:10";
+    };
+  };
+  r = build (
+    server
+    ++ [
+      on
+      search
+      (rawAt "/srv/raw")
+    ]
+  );
+  rLaptop = build (laptop ++ [ (rawAt "/srv/raw") ]);
+  rNoKey = build (
+    laptop
+    ++ [
+      (rawAt "/srv/raw")
+      { ravnix.serverAccess.identityFile = lib.mkForce null; }
+    ]
+  );
+  rInSync = build (server ++ [ (rawAt "${r.users.users.${user}.home}/Nextcloud/raw") ]);
+  rInRoot = build (
+    server
+    ++ [
+      (rawAt "/srv/sync/raw")
+      { ravnix.nextcloud.localRoot = lib.mkForce "/srv/sync"; }
+    ]
+  );
+  rNowhere = build (server ++ [ (rawAt null) ]);
+  rInVault = build (server ++ [ (rawAt "${toString vault}/raw") ]);
   noVault = build (
     server
     ++ [
@@ -199,7 +236,10 @@ let
     expand = null;
     also = [ "Plans" ];
     records = [ "Old" ];
+    raw = "/srv/raw";
   };
+  rawUnit = c: kind: (home c).systemd.user.${kind}.ravnix-raw or null;
+  noRaw = c: rawUnit c "services" == null && rawUnit c "timers" == null;
   refuses = c: option: lib.any (lib.hasInfix option) (failed c);
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
 
@@ -309,7 +349,30 @@ let
         OnCalendar = "minutely";
         AccuracySec = "5s";
       }
-    ) "the index is not refreshed every minute";
+    ) "the index is not refreshed every minute"
+    ++ check (noRaw s) "the server keeps conversations although ravnix.raw.enable is off"
+    ++ check (
+      lib.hasSuffix "/bin/ravnix-raw-send %S/ravnix-raw \"/srv/raw\"" (
+        execOf (rawUnit rLaptop "services")
+      )
+      && (rawUnit rLaptop "timers").Timer.OnCalendar == "*:50"
+    ) "the laptop does not hand its conversations to the server: ${execOf (rawUnit rLaptop "services")}"
+    ++ check (failed r == failed m) "the conversations are refused with a directory"
+    ++ check (refuses rNowhere "ravnix.raw.dir") "conversations without a directory are not refused"
+    ++ check (refuses rInVault "ravnix.raw.dir is in") "conversations in the vault are not refused"
+    ++ check (refuses rInSync "ravnix.raw.dir is in") "conversations in the synced folder are not refused"
+    ++ check (refuses rInRoot "ravnix.raw.dir is in") "conversations in a named synced folder are not refused"
+    ++ check (refuses rNoKey "ravnix.serverAccess.identityFile") "a laptop without a key for the server is not refused"
+    ++ check (
+      !noRaw r
+      && lib.hasSuffix "/bin/ravnix-raw capture" (execOf (rawUnit r "services"))
+      && (rawUnit r "services").Service.UMask == "0077"
+      &&
+        (rawUnit r "timers").Timer == {
+          OnCalendar = "01:10";
+          Persistent = true;
+        }
+    ) "the conversations are not kept every night at ravnix.raw.time";
 in
 pkgs.runCommand "glue-wiki-shapes" { nativeBuildInputs = [ pkgs.jq ]; } (
   if failures == [ ] then
@@ -318,7 +381,7 @@ pkgs.runCommand "glue-wiki-shapes" { nativeBuildInputs = [ pkgs.jq ]; } (
       jq -S '.notify |= sub(".*/"; "") | .rbw |= sub(".*/"; "")' "$file" >got
       jq -S . ${pkgs.writeText "digest-config" (builtins.toJSON digestConfig)} >want
       diff want got
-      file=$(grep -oP -- '--search \K\S+' ${pkgs.writeText "search-command" (textOf s)})
+      file=$(grep -oP -- '--search \K\S+' ${pkgs.writeText "search-command" (textOf r)})
       jq -S '.qmd |= sub(".*/"; "")' "$file" >got
       jq -S . ${pkgs.writeText "search-config" (builtins.toJSON searchConfig)} >want
       diff want got

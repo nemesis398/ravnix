@@ -59,6 +59,7 @@ let
       check = "vault-check";
       rerank = cfg.search.rerankModel;
       expand = cfg.search.expansionModel;
+      raw = if os.ravnix.raw.enable then os.ravnix.raw.dir else null;
     }
   );
 
