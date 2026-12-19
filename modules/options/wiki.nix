@@ -1,8 +1,10 @@
 # The generated parts of the notes vault, which ravnix-wiki writes on the
 # server (modules/glue/wiki.nix, tools/ravnix-wiki).
-{ lib, ... }:
+{ config, lib, ... }:
 let
   inherit (lib) mkOption types;
+  # What the tool takes for a text: one line, and not only blanks.
+  line = types.strMatching "[^[:cntrl:]]*[^[:cntrl:][:space:]][^[:cntrl:]]*";
 in
 {
   options.ravnix.wiki = {
@@ -36,6 +38,92 @@ in
         zone). It is Persistent: a run missed while the server was off
         happens when it is back.
       '';
+    };
+
+    digest = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        example = true;
+        description = ''
+          Whether the server also posts one message a day to a Matrix room:
+          at most 600 words, written by a language model, about what the
+          vault's log notes (`Log/`) say was done since the last one. It
+          needs `ravnix.wiki.enable` and a room for `topic`. The lines of
+          the log go to the server at `model.url`. With the Bitwarden vault
+          locked on the server the digest waits, and is tried again every
+          hour (`tools/ravnix-wiki/README.md`). Off, the default, because it
+          sends what the notes say to another machine.
+        '';
+      };
+
+      time = mkOption {
+        type = types.nonEmptyStr;
+        default = "21:00";
+        example = "Mon..Fri 18:30";
+        description = ''
+          When the digest is made (a systemd calendar event, in the server's
+          time zone). The timer is Persistent.
+        '';
+      };
+
+      topic = mkOption {
+        type = types.enum (lib.attrNames config.ravnix.matrix.rooms);
+        default = "services";
+        example = "updates";
+        description = "The topic of `ravnix.matrix.rooms` whose room gets the digest.";
+      };
+
+      model = {
+        url = mkOption {
+          type = types.strMatching ''https?://[^/[:cntrl:][:space:]"\][^[:cntrl:][:space:]"\]*'';
+          default = "https://api.anthropic.com/v1/messages";
+          example = "http://llm.example.org:8080/v1/messages";
+          description = ''
+            The whole address of the Messages API that writes the text. A
+            llama.cpp server of yours answers the same requests. It must
+            start with `https://` unless `keyItem` is null.
+          '';
+        };
+
+        name = mkOption {
+          type = line;
+          default = "claude-sonnet-5-5";
+          example = "my-local-model";
+          description = "The model's name at that address.";
+        };
+
+        keyItem = mkOption {
+          type = types.nullOr line;
+          default = "Anthropic - API key (ravnix-wiki)";
+          example = null;
+          description = ''
+            The name of the Bitwarden item whose password is the API's key.
+            Only the name is here: the tool asks rbw for the key each time.
+            With a name here, `url` must start with `https://`, or the key
+            would go out in clear text. Set it to null for a server that
+            wants no key.
+          '';
+        };
+
+        thinking = mkOption {
+          type = types.nullOr line;
+          default = "between_tools";
+          example = "disabled";
+          description = ''
+            The `type` of the request's `thinking`, or null to leave it out.
+            The default makes Claude Sonnet 5.5 answer without thinking first;
+            other models refuse it.
+          '';
+        };
+
+        effort = mkOption {
+          type = types.nullOr line;
+          default = "low";
+          example = null;
+          description = "The `effort` of the request's `output_config`, or null to leave it out.";
+        };
+      };
     };
   };
 }

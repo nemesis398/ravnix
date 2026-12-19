@@ -14,11 +14,6 @@ COMMIT_TIMEOUT :: 10 * time.Minute
 COMMIT_PATHS :: 200
 COMMIT_BYTES :: 32 * 1024
 
-// os.process_start is not safe to call from several threads at once, as the
-// test runner does.
-@(private = "file")
-spawn_mutex: sync.Mutex
-
 run_commit :: proc(program, message: string, paths: []string, errf: ^os.File) -> (ok: bool, why: string) {
 	command := make([]string, len(paths) + 2, context.allocator)
 	command[0] = program

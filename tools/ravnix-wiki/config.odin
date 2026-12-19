@@ -94,22 +94,21 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 }
 
 // keys_problem says which key is missing or unknown.
-keys_problem :: proc(object: json.Object, keys: []string) -> string {
+keys_problem :: proc(object: json.Object, keys: []string, optional: []string = nil) -> string {
 	for key in keys {
 		if key not_in object {
 			return fmt.tprintf("the key %q is missing", key)
 		}
 	}
+	first := ""
 	if len(object) > len(keys) {
-		first := ""
 		for key in object {
-			if !has_string(keys, key) && (first == "" || key < first) {
+			if !has_string(keys, key) && !has_string(optional, key) && (first == "" || key < first) {
 				first = key
 			}
 		}
-		return fmt.tprintf("the key %q is unknown", first)
 	}
-	return ""
+	return fmt.tprintf("the key %q is unknown", first) if first != "" else ""
 }
 
 string_list :: proc(object: json.Object, key: string) -> (list: []string, why: string) {
