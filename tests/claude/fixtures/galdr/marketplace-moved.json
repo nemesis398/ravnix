@@ -33,7 +33,7 @@
       "source": {
         "source": "github",
         "repo": "nemesis398/conventional-commits",
-        "ref": "v0.1.0"
+        "ref": "v0.1.1"
       },
       "description": "Commit messages in Conventional Commits 1.0.0, shaped by the repository's own history."
     },
