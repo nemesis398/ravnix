@@ -104,6 +104,13 @@ helpers and fixtures go in a subdirectory of the area. A shell test is
 `scripts/tests/NAME.test.sh` on top of `scripts/tests/lib.sh`, and the check
 `scripts-tests` runs it in the sandbox.
 
+A VM check that passes in seconds ran no VM. The check wraps an inner
+`vm-test-run-NAME` derivation, whose cached output answers. To rerun an
+unchanged commit, delete that derivation's outputs as well;
+`nix-store -q --references "$(nix path-info --derivation REF)"` lists it.
+Inside a test, `machine.succeed` runs under pipefail, so a loop over
+`/proc/PID` needs `|| continue` for processes that end in between.
+
 A tool is a directory, and adding one never touches `flake.nix` either.
 Every `tools/NAME/default.nix` returns `buildOdinTool { ... }` from
 `lib/odin.nix` and gives the package `NAME` and two checks: `NAME-tests`
