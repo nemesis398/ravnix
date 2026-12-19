@@ -314,7 +314,7 @@ let
     lib.listToAttrs (
       map (p: lib.nameValuePair p.name "${p}/bin/${p.name}") (
         lib.filter (
-          p: builtins.match "waybar-[a-z]+|sway-(volume|brightness|keybindings|mirror|airplane|wait-sni|powermenu|session-layout)" p.name != null || p.name == "keep-awake" || p.name == "output-wake" || p.name == "sway-settings"
+          p: builtins.match "waybar-[a-z]+|sway-(volume|brightness|keybindings|mirror|airplane|wait-sni|powermenu|session-layout|tablet|mouse)" p.name != null || p.name == "keep-awake" || p.name == "output-wake" || p.name == "sway-settings"
         ) host.config.environment.systemPackages
       )
     );
@@ -909,6 +909,8 @@ let
           pkgs.grim
           # swaymsg without its 3 s limit on a reply (helpers/sway-ipc.py).
           (pkgs.writers.writePython3Bin "sway-ipc" { } ./helpers/sway-ipc.py)
+          # The drawing tablet's eight buttons, as a HID device.
+          (pkgs.writers.writePython3Bin "fake-tablet" { flakeIgnore = [ "E128" "E131" ]; } ./helpers/fake-tablet.py)
         ];
       };
 

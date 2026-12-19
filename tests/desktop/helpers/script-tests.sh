@@ -507,18 +507,18 @@ hook=$(grep -o '/nix/store/[^ ]*-kanshi-exec' "$kanshiConfig" | head -n1)
 fakes=$work/fakes
 mkdir -p "$fakes"
 log=$work/hook.log
-for c in energy backdrop; do
+for c in energy backdrop sway-tablet; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$c" "$log" >"$fakes/$c"
   chmod +x "$fakes/$c"
 done
 : >"$log"
 PATH=$fakes:$PATH "$hook" || bad "the hook fails when panel-crtc is not installed"
-[ "$(cat "$log")" = "$(printf 'energy refresh\nbackdrop wallpaper')" ] || bad "the hook, without panel-crtc, ran: $(cat "$log")"
+[ "$(cat "$log")" = "$(printf 'energy refresh\nbackdrop wallpaper\nsway-tablet reapply')" ] || bad "the hook, without panel-crtc, ran: $(cat "$log")"
 printf '#!/bin/sh\necho "panel-crtc $*" >>"%s"\n' "$log" >"$fakes/panel-crtc"
 chmod +x "$fakes/panel-crtc"
 : >"$log"
 PATH=$fakes:$PATH "$hook"
-[ "$(cat "$log")" = "$(printf 'panel-crtc --fix\nenergy refresh\nbackdrop wallpaper')" ] || bad "the hook does not run the three in order: $(cat "$log")"
+[ "$(cat "$log")" = "$(printf 'panel-crtc --fix\nenergy refresh\nbackdrop wallpaper\nsway-tablet reapply')" ] || bad "the hook does not run the four in order: $(cat "$log")"
 : >"$log"
 if ! PATH=/nonexistent "$hook" 2>/dev/null || [ -s "$log" ]; then
   bad "the hook fails or runs something with nothing installed"
@@ -1135,6 +1135,185 @@ FAKE_RUN_RC=1 ss_run 3 lid stay-on
 ss_run 3 lid frobnicate
 [ $ss_rc = 2 ] || bad "sway-settings lid with an unknown word exits $ss_rc, not 2"
 ok "sway-settings lid"
+
+# ── sway-tablet button: the drawing tablet's eight buttons ───────────────────
+# They send a key only while an Excalidraw drawing of Obsidian has the focus: the
+# tools are single letters, which would be typed into a note or a terminal.
+stfakes=$work/tablet-fakes
+stlog=$work/tablet.log
+mkdir -p "$stfakes" "$work/tablet-bare"
+# shellcheck disable=SC2016 # the fakes expand these when they run, not here
+printf '#!/bin/sh\ncase "$*" in\n*get_tree*) cat "$FAKE_TREE" ;;\n*get_outputs*) cat "$FAKE_OUTPUTS" ;;\n*get_inputs*) cat "$FAKE_INPUTS" ;;\n*) echo "swaymsg $*" >>"$FAKE_LOG" ;;\nesac\n' >"$stfakes/swaymsg"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "wtype $*" >>"$FAKE_LOG"\n' >"$stfakes/wtype"
+chmod +x "$stfakes/swaymsg" "$stfakes/wtype"
+st=$work/tablet-bare/sway-tablet
+real=$(script sway-tablet)
+if [ -n "$real" ]; then sed '/^export PATH=/d' "$real" >"$st"; else printf '#!/bin/sh\nexit 127\n' >"$st"; fi
+chmod +x "$st"
+focus() { # focus APP_ID TITLE: the tree with that window focused beside another
+  jq -n --arg a "$1" --arg t "$2" '{focused: false, nodes: [
+    {focused: false, app_id: "md.obsidian.Obsidian", name: "Other.excalidraw - Vault - Obsidian 1.15.1"},
+    {focused: true, app_id: $a, name: $t}]}' >"$work/tree.json"
+}
+st_run() { # st_run ARGS...: sets st_rc and st_out, fills $stlog
+  : >"$stlog"
+  st_out=$(FAKE_LOG=$stlog FAKE_TREE=$work/tree.json FAKE_OUTPUTS=$work/outputs.json FAKE_INPUTS=$work/inputs.json \
+    XDG_STATE_HOME=$work/state PATH=$stfakes:$PATH "$st" "$@" </dev/null 2>&1)
+  st_rc=$?
+}
+sent() { # sent BUTTON WTYPE_ARGS
+  st_run button "$1"
+  [ $st_rc = 0 ] && [ "$(cat "$stlog")" = "wtype $2" ] || bad "sway-tablet button $1 exits $st_rc and sent [$(cat "$stlog")], not [wtype $2]"
+}
+silent() { # silent WHAT: the buttons 1 and 4 send nothing and exit 0
+  local b
+  for b in 1 4; do
+    st_run button "$b"
+    [ $st_rc = 0 ] && [ ! -s "$stlog" ] || bad "sway-tablet button $b on $1 exits $st_rc and sent [$(cat "$stlog")]"
+  done
+}
+focus md.obsidian.Obsidian "Sketch.excalidraw - Vault - Obsidian 1.15.1"
+sent 1 "-M ctrl -k z -m ctrl"
+sent 2 "-M ctrl -M shift -k z -m shift -m ctrl"
+# Escape closes an open text box first, which would take the letter as text.
+sent 3 "-k Escape -s 30 -k p"
+sent 4 "-k Escape -s 30 -k e"
+sent 5 "-k Escape -s 30 -k v"
+sent 6 "-k Escape -s 30 -k r"
+sent 7 "-k Escape -s 30 -k a"
+sent 8 "-k Escape -s 30 -k t"
+for wrong in 0 9 x 11 ""; do
+  st_run button "$wrong"
+  [ $st_rc = 2 ] && [ ! -s "$stlog" ] || bad "sway-tablet button [$wrong] exits $st_rc, not 2, or sent a key"
+done
+st_run button
+[ $st_rc = 2 ] || bad "sway-tablet button without a number exits $st_rc, not 2"
+focus md.obsidian.Obsidian "Note - Vault - Obsidian 1.15.1"
+silent "a plain note"
+focus com.mitchellh.ghostty "Sketch.excalidraw - Vault - Obsidian 1.15.1"
+silent "a terminal with a drawing's name in its title"
+echo '{"focused": false, "nodes": []}' >"$work/tree.json"
+silent "an empty tree"
+: >"$work/tree.json"
+silent "no answer from Sway"
+ok "sway-tablet button"
+
+# ── sway-tablet map, reapply, status: the pen on one monitor ─────────────────
+pen=10429:2309:UGTABLET_10_inch_PenTablet_Pen
+tablet_state=$work/state/ravnix/tablet-output
+out() { # out NAME MODEL SERIAL WIDTH HEIGHT [ACTIVE]: one output, logical size
+  jq -nc --arg n "$1" --arg m "$2" --arg s "$3" --argjson w "$4" --argjson h "$5" --argjson a "${6:-true}" \
+    '{name: $n, make: "Example", model: $m, serial: $s, active: $a, rect: {x: 0, y: 0, width: $w, height: $h}}'
+}
+outs() { printf '%s\n' "$@" | jq -s . >"$work/outputs.json"; }
+applied() { # applied WHAT OUTPUT FROM TO: the last run mapped the pen there
+  [ $st_rc = 0 ] && [ "$(cat "$stlog")" = "$(printf 'swaymsg -q input %s map_to_output %s\nswaymsg -q input %s map_from_region %s %s' "$pen" "$2" "$pen" "$3" "$4")" ] ||
+    bad "$1: sway-tablet exits $st_rc and ran [$(cat "$stlog")], not output $2 from $3 to $4"
+}
+panel=$(out eDP-1 Panel Unknown 2048 1280)
+wide=$(out DP-2 Wide A1 3440 1440)
+# Four decimals are not for looks: Sway reads the numbers with strtod, and
+# "0x0.1651" would be one hexadecimal number.
+whole=(0.0000x0.0000 1.0000x1.0000)
+strip=(0.0000x0.1651 1.0000x0.8349)
+outs "$wide" "$panel"
+rm -rf "$work/state"
+st_run reapply
+applied "no choice yet, so the panel" eDP-1 "${whole[@]}"
+st_run map DP-2
+applied "the ultrawide, a strip of the tablet in its shape" DP-2 "${strip[@]}"
+st_run reapply
+applied "the stored choice" DP-2 "${strip[@]}"
+outs "$panel"
+st_run reapply
+applied "the chosen monitor is gone, so the panel" eDP-1 "${whole[@]}"
+outs "$panel" "$(out DP-7 Wide A1 3440 1440)"
+st_run reapply
+applied "the chosen monitor is back on another connector" DP-7 "${strip[@]}"
+outs "$panel" "$(out DP-3 Wide B2 3440 1440)" "$(out DP-4 Wide A1 3440 1440)"
+st_run reapply
+applied "two monitors of one model, told apart by serial" DP-4 "${strip[@]}"
+outs "$panel" "$(out DP-2 Wide A1 3440 1440 false)"
+st_run reapply
+applied "the chosen monitor is switched off" eDP-1 "${whole[@]}"
+outs "$(out DP-2 Wide A1 1440 3440)" "$panel"
+st_run map DP-2
+applied "a rotated monitor" DP-2 0.3692x0.0000 0.6308x1.0000
+before=$(cat "$tablet_state")
+st_run map DP-99
+[ $st_rc = 1 ] && [ ! -s "$stlog" ] && [ "$(cat "$tablet_state")" = "$before" ] || bad "sway-tablet map on an unknown output exits $st_rc, or changed the choice"
+st_run map
+[ $st_rc = 2 ] || bad "sway-tablet map without an output exits $st_rc, not 2"
+outs "$wide" "$panel"
+: >"$tablet_state"
+st_run reapply
+applied "an empty state file" eDP-1 "${whole[@]}"
+# shellcheck disable=SC2016 # a command substitution that must stay text
+printf 'x"\\\n$(id)\n' >"$tablet_state"
+st_run reapply
+applied "a garbled state file" eDP-1 "${whole[@]}"
+rm -rf "$work/state"
+outs "$(out HDMI-A-1 Wide A1 3440 1440)"
+st_run reapply
+applied "no panel, so the first monitor" HDMI-A-1 "${strip[@]}"
+echo '[]' >"$work/outputs.json"
+st_run reapply
+[ $st_rc = 0 ] && [ ! -s "$stlog" ] || bad "sway-tablet reapply without outputs exits $st_rc and ran [$(cat "$stlog")]"
+outs "$wide" "$panel"
+jq -n --arg p "$pen" '[{identifier: $p}]' >"$work/inputs.json"
+st_run status
+[ $st_rc = 0 ] && [ "$st_out" = eDP-1 ] && [ ! -s "$stlog" ] || bad "sway-tablet status says [$st_out] ($st_rc), not eDP-1, or changed something"
+echo '[{"identifier": "1:1:keyboard"}]' >"$work/inputs.json"
+st_run status
+[ $st_rc = 0 ] && [ -z "$st_out" ] || bad "sway-tablet status without the tablet says [$st_out] ($st_rc), not nothing"
+ok "sway-tablet map, reapply and status"
+
+# The row of the settings menu, driven by a fuzzel that keeps the rows it got
+# and picks the tablet's row, then the monitor named in FAKE_MONITOR.
+# shellcheck disable=SC2016
+printf '#!/bin/sh\ncat >"$FAKE_ROWS.new"; cat "$FAKE_ROWS.new" >>"$FAKE_ROWS"\ngrep -m1 -e "Drawing tablet" -e " $FAKE_MONITOR " "$FAKE_ROWS.new"\n' >"$ssfakes/fuzzel"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nif [ "$1" = status ]; then echo "$FAKE_TABLET"; else echo "sway-tablet $*" >>"$FAKE_LOG"; fi\n' >"$ssfakes/sway-tablet"
+for c in pactl dunstctl; do printf '#!/bin/sh\nexit 0\n' >"$ssfakes/$c"; done
+cp "$stfakes/swaymsg" "$ssfakes/swaymsg"
+chmod +x "$ssfakes"/*
+rows=$work/rows
+menu_run() { # menu_run TABLET_STATUS MONITOR: fills $rows and $sslog
+  rm -f "$rows" "$rows.new"
+  FAKE_ROWS=$rows FAKE_TABLET=$1 FAKE_MONITOR=$2 FAKE_OUTPUTS=$work/outputs.json FAKE_INPUTS=$work/inputs.json \
+    FAKE_TREE=$work/tree.json ss_run 3 menu
+}
+menu_run eDP-1 DP-2
+grep -q 'Drawing tablet: eDP-1$' "$rows" || bad "the settings menu has no tablet row that names the monitor: $(cat "$rows")"
+grep -q '^sway-tablet map DP-2$' "$sslog" || bad "picking DP-2 did not map the tablet: $(cat "$sslog")"
+if ! grep -q '^󰄬 eDP-1 ' "$rows" || ! grep -q '^   DP-2  Wide' "$rows"; then
+  bad "the monitor list does not mark the current one: $(cat "$rows")"
+fi
+menu_run eDP-1 nothing-picked
+! grep -q '^sway-tablet map' "$sslog" || bad "leaving the monitor list mapped the tablet: $(cat "$sslog")"
+menu_run "" DP-2
+! grep -q 'Drawing tablet' "$rows" || bad "the settings menu shows the tablet row without a tablet"
+ok "sway-settings tablet row"
+
+# ── sway-mouse in Obsidian: the gestures up and down ─────────────────────────
+# nixpkgs' Obsidian has the app id of its Flatpak. The script looked for
+# "obsidian", so both gestures did the global action (fullscreen, floating).
+sm=$work/tablet-bare/sway-mouse
+sed '/^export PATH=/d' "$(script sway-mouse)" >"$sm"
+chmod +x "$sm"
+gesture() { # gesture SLOT EXPECTED
+  : >"$stlog"
+  FAKE_LOG=$stlog FAKE_TREE=$work/tree.json PATH=$stfakes:$PATH "$sm" "$1" </dev/null >/dev/null 2>&1
+  [ "$(cat "$stlog")" = "$2" ] || bad "sway-mouse $1 ran [$(cat "$stlog")], not [$2]"
+}
+focus md.obsidian.Obsidian "Note - Vault - Obsidian 1.15.1"
+gesture up "wtype -M ctrl -k p -m ctrl"
+gesture down "wtype -M ctrl -k o -m ctrl"
+gesture left "swaymsg workspace next"
+focus com.mitchellh.ghostty "ghostty"
+gesture up "swaymsg fullscreen toggle"
+ok "sway-mouse in Obsidian"
 
 # The decoys, called waybar and swaylock like the real programs, were in reach of
 # every kill and signal above and must have survived them all.

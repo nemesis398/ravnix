@@ -350,7 +350,7 @@ bindsym $mod+Escape exec sway-powermenu
 # Keybindings cheatsheet — searchable list via fuzzel
 bindsym $mod+k exec sway-keybindings
 # Quick settings (fuzzel): display sharp/readable, mirror, audio output, do not
-# disturb, touchpad, night light, energy. See sway-settings.
+# disturb, touchpad, drawing tablet, night light, energy. See sway-settings.
 bindsym $mod+Shift+space exec sway-settings
 
 ### ─── Key bindings — window management ────────────────────────────────────────
@@ -462,6 +462,25 @@ bindcode 193 exec sway-mouse up
 bindcode 194 exec sway-mouse down
 bindcode 195 exec sway-mouse left
 bindcode 196 exec sway-mouse right
+
+### ─── Drawing tablet (XP-Pen Deco 01 V2) — buttons ───────────────────────────
+# The hwdb (peripherals.nix) makes the eight buttons, from the top, keys that
+# no keyboard here sends and nothing else in this config binds, by code or by
+# keysym. That is the point of the odd choice: --input-device would not keep a
+# shared key apart. Sway groups the keyboards (keyboard_grouping smart), so a
+# key of the pad also runs the generic binding of the same key, and without one
+# it reaches the focused window. F17, F18 and F20 switched the workspace and
+# muted the microphone this way. The VM test presses all eight.
+# What each one does is sway-tablet's business, and only in an Excalidraw drawing.
+# No repeat: a button held for a second would undo thirty strokes.
+bindcode --no-repeat 159 exec sway-tablet button 1
+bindcode --no-repeat 219 exec sway-tablet button 2
+bindcode --no-repeat 221 exec sway-tablet button 3
+bindcode --no-repeat 222 exec sway-tablet button 4
+bindcode --no-repeat 224 exec sway-tablet button 5
+bindcode --no-repeat 226 exec sway-tablet button 6
+bindcode --no-repeat 228 exec sway-tablet button 7
+bindcode --no-repeat 229 exec sway-tablet button 8
 
 ### ─── Key bindings — scratchpad ───────────────────────────────────────────────
 bindsym $mod+s     scratchpad show
@@ -735,6 +754,9 @@ exec_always sh -c 'pkill -x kanshi; exec kanshi'
 # A reload resets every input to this file, so a touchpad switched off in
 # sway-settings would come back on; reapply puts "off" back (no-op otherwise).
 exec_always sway-settings reapply
+# The drawing tablet's pen back on its monitor. kanshi runs the same after every
+# change of the outputs; this one is for a session whose outputs stay.
+exec_always sway-tablet reapply
 
 # Clipboard history (cliphist): one watcher per kind.
 exec wl-paste --type text  --watch cliphist store

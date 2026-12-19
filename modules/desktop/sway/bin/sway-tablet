@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# sway-tablet: the XP-Pen Deco 01 V2 drawing tablet, for Excalidraw in Obsidian.
+#
+# The kernel's hid_uclogic drives the tablet, and no vendor program runs. An
+# hwdb entry (modules/desktop/peripherals.nix) turns the eight buttons into keys
+# that nothing else uses, and Sway binds each to `sway-tablet button N`. As with
+# sway-mouse, all policy is here.
+#
+#   button  action      sent
+#   1       undo        Ctrl+Z
+#   2       redo        Ctrl+Shift+Z
+#   3       pen         P
+#   4       eraser      E
+#   5       select      V
+#   6       rectangle   R
+#   7       arrow       A
+#   8       text        T
+#
+# A tool is a bare letter, so a button does nothing unless an Excalidraw drawing
+# has the focus: Obsidian's window with ".excalidraw" in its title, which the
+# plugin puts into the name of a drawing. Escape goes first, because it closes
+# an open text box, which would take the letter as text; the pause lets
+# Excalidraw finish that before the letter comes. wtype brings its own layout,
+# so Z is Z on every keyboard.
+#
+# The pen's two side buttons need nothing: they are a right and a middle click.
+#
+# The pen draws on one monitor, which the Drawing tablet row of sway-settings
+# picks. The choice is kept by make, model and serial, because a connector's
+# name changes with the dock, and outlives a reboot. While that monitor is
+# missing, and before any choice, the pen is on the laptop's panel. Sway's
+# config and kanshi run `reapply` after a reload and after every change of the
+# monitors; Sway keeps the mapping for a tablet that is plugged in later.
+#
+# Only the part of the tablet with the monitor's shape is used, centered, so a
+# circle stays a circle. The tablet is 10 by 6.25 inches, which is the panel's
+# 16:10; an ultrawide leaves a strip at the top and the bottom unused.
+#
+# Usage: sway-tablet button 1..8
+#        sway-tablet map OUTPUT    choose the monitor, by its connector's name
+#        sway-tablet reapply       map the pen to the chosen monitor again
+#        sway-tablet status        the monitor in use, nothing without a tablet
+set -uo pipefail
+
+PEN=10429:2309:UGTABLET_10_inch_PenTablet_Pen
+ASPECT=1.6
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/ravnix/tablet-output"
+
+usage() { echo "usage: sway-tablet button 1..8 | map OUTPUT | reapply | status" >&2; exit 2; }
+
+# ── the buttons ──────────────────────────────────────────────────────────────
+drawing_focused() {
+  swaymsg -t get_tree 2>/dev/null | jq -e '
+    first(.. | objects | select(.focused == true))
+    | .app_id == "md.obsidian.Obsidian" and (.name // "" | contains(".excalidraw"))' >/dev/null 2>&1
+}
+
+button() {
+  local keys tool=(-k Escape -s 30 -k)
+  case "$1" in
+    1) keys=(-M ctrl -k z -m ctrl) ;;
+    2) keys=(-M ctrl -M shift -k z -m shift -m ctrl) ;;
+    3) keys=("${tool[@]}" p) ;;
+    4) keys=("${tool[@]}" e) ;;
+    5) keys=("${tool[@]}" v) ;;
+    6) keys=("${tool[@]}" r) ;;
+    7) keys=("${tool[@]}" a) ;;
+    8) keys=("${tool[@]}" t) ;;
+    *) usage ;;
+  esac
+  drawing_focused || return 0
+  wtype "${keys[@]}"
+}
+
+# ── the monitor ──────────────────────────────────────────────────────────────
+# The output to use, as "NAME WIDTH HEIGHT" of its logical size, which counts a
+# rotation: the chosen one, or the panel, or any. Nothing without an output.
+target() {
+  local want=""
+  [ -r "$STATE" ] && want=$(<"$STATE")
+  swaymsg -t get_outputs | jq -r --arg want "$want" '
+    map(select(.active))
+    | (map(select("\(.make) \(.model) \(.serial)" == $want))
+       + map(select(.name | test("^eDP"))) + .)[0] // empty
+    | "\(.name) \(.rect.width) \(.rect.height)"'
+}
+
+# Four decimals always: Sway reads the numbers with strtod, and "0x0.1651" would
+# be one hexadecimal number instead of 0 and 0.1651.
+region() {
+  LC_ALL=C awk -v w="$1" -v h="$2" -v a="$ASPECT" 'BEGIN {
+    r = w / h; x = 1; y = 1
+    if (r >= a) y = a / r; else x = r / a
+    printf "%.4fx%.4f %.4fx%.4f", (1 - x) / 2, (1 - y) / 2, (1 + x) / 2, (1 + y) / 2
+  }'
+}
+
+reapply() {
+  local name="" w h from to
+  read -r name w h < <(target)
+  [ -n "$name" ] || return 0
+  read -r from to < <(region "$w" "$h")
+  swaymsg -q input "$PEN" map_to_output "$name"
+  swaymsg -q input "$PEN" map_from_region "$from" "$to"
+}
+
+map() {
+  local key
+  [ -n "$1" ] || usage
+  key=$(swaymsg -t get_outputs | jq -r --arg n "$1" \
+    'first(.[] | select(.active and .name == $n)) | "\(.make) \(.model) \(.serial)"')
+  [ -n "$key" ] || { echo "sway-tablet: no active output $1" >&2; return 1; }
+  mkdir -p "${STATE%/*}" && printf '%s\n' "$key" >"$STATE" || return 1
+  reapply
+}
+
+status() {
+  local name
+  swaymsg -t get_inputs | jq -e --arg pen "$PEN" 'any(.[]; .identifier == $pen)' >/dev/null || return 0
+  read -r name _ < <(target) && echo "$name"
+}
+
+case "${1:-}" in
+  button) button "${2:-}" ;;
+  map) map "${2:-}" ;;
+  reapply) reapply ;;
+  status) status ;;
+  *) usage ;;
+esac

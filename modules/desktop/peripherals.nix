@@ -39,6 +39,20 @@
 # matched on the Bluetooth product id, so it does nothing on the Bolt
 # receiver, which reports another.
 #
+# XP-Pen Deco 01 V2, a drawing tablet: the kernel's hid_uclogic drives it, and
+# Sway takes the pen as it comes. Its eight buttons are BTN_0 to BTN_7 on a
+# node of their own, which udev gives no type, so libinput skips it and no
+# binding sees it. The hwdb entry makes the node a keyboard and the buttons
+# eight keys that no keyboard here sends and nothing else binds, and sway/config
+# binds them to sway-tablet. Their names mean nothing (msdos, hp, shop and so
+# on); sway/config says why it is not F17 to F24.
+# It matches the node's name and not the USB id: the pen and the mouse node
+# share the id, and the mouse node the scancodes, so its clicks would become
+# keys. Tagging the node ID_INPUT_TABLET_PAD, as libwacom's rules would, is not
+# the way: Sway hands a pad's buttons to the application and binds nothing.
+# The scancodes are the usages of the buttons in the HID descriptor (page 9);
+# tests/desktop/tablet-hwdb.nix checks the chain up to the helper.
+#
 # Bluetooth, for the trackpad and the mouse. The trackpad's battery is read by
 # magic-trackpad-battery (Task 3.2b) from its hidraw node, which the rule
 # below makes readable; the kernel's own value over Bluetooth is wrong.
@@ -110,6 +124,19 @@ in
     MatchVendor=0x46D
     MatchProduct=0xB034
     ModelInvertHorizontalScrolling=0
+  '';
+
+  services.udev.extraHwdb = ''
+    evdev:name:UGTABLET 10 inch PenTablet Pad:*
+     ID_INPUT_KEY=1
+     KEYBOARD_KEY_90001=msdos
+     KEYBOARD_KEY_90002=hp
+     KEYBOARD_KEY_90003=sound
+     KEYBOARD_KEY_90004=question
+     KEYBOARD_KEY_90005=chat
+     KEYBOARD_KEY_90006=connect
+     KEYBOARD_KEY_90007=sport
+     KEYBOARD_KEY_90008=shop
   '';
 
   services.udev.packages = [
