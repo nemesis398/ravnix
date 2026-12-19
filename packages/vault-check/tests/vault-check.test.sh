@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for vault-check's unresolved-link handling, its run of the AI memory
-# lint, the link checks' exemption of AI/specs and AI/plans, and its check of
-# names Windows cannot hold.
+# lint, the link checks' exemption of AI/specs and AI/plans, the unresolved-link
+# check's exemption of Log, and its check of names Windows cannot hold.
 #
 # Why a stub harness rather than a run against the real vault: the check that
 # matters here rides on the Obsidian CLI, which answers about whatever vault the
@@ -195,6 +195,7 @@ forms_in_specs_and_plans() {
 forms_in_notes()        { forbidden_forms notes/x.md; }
 forms_in_nested_specs() { forbidden_forms notes/AI/specs/x.md; }
 forms_in_specsheet()    { forbidden_forms AI/specsheet.md; }
+forms_in_log()          { forbidden_forms Log/x.md; }
 
 # A plan named like an ordinary note: the exemption must not reach the
 # duplicate-basename check.
@@ -374,7 +375,7 @@ run 2026-W33 "$(printf 'Placeholder\t2\tAI/plans/y.md, AI/specs/2026-10-17-desig
 if   [ "$RC" -ne 0 ]; then bad "expected exit 0, got $RC"
 elif has ERROR;       then bad "a placeholder link in a dated record must not gate the vault"
 elif has WARN;        then bad "a skipped link is not worth a look"
-elif has_not "1 only from AI/specs or AI/plans"; then bad "the INFO line has to count the skipped link"
+elif has_not "1 only from AI/specs or AI/plans or Log"; then bad "the INFO line has to count the skipped link"
 else ok "$CASE"; fi
 
 CASE="an unresolved link from an ordinary note still gates, whatever its name"
@@ -394,6 +395,34 @@ run 2026-W33 "$(printf 'Nested\t1\tnotes/AI/specs/x.md\nSheet\t1\tAI/specsheet.m
 if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
 elif has_not "not in baseline: Nested"; then bad "notes/AI/specs/ is not the vault's AI/specs/"
 elif has_not "not in baseline: Sheet";  then bad "AI/specsheet.md is not inside AI/specs/"
+else ok "$CASE"; fi
+
+# A log line names what was moved or deleted that day, so its links go stale.
+CASE="an unresolved link from the log does not gate"
+run 2026-W33 "$(printf 'Gone\t2\tLog/Log 2026-12-19 – muninn.md, AI/plans/y.md')"
+if   [ "$RC" -ne 0 ]; then bad "expected exit 0, got $RC"
+elif has ERROR;       then bad "a stale link in a dated log note must not gate the vault"
+else ok "$CASE"; fi
+
+CASE="a link from the log and from an ordinary note gates"
+run 2026-W33 "$(printf 'Shared\t2\tLog/Log 2026-12-19 – muninn.md, notes/x.md')"
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif has_not "not in baseline: Shared"; then bad "the link from notes/x.md has to be checked"
+else ok "$CASE"; fi
+
+CASE="a source that only looks like Log still gates"
+run 2026-W33 "$(printf 'Nested\t1\tnotes/Log/x.md\nName\t1\tLogbook.md')"
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif has_not "not in baseline: Nested"; then bad "notes/Log/ is not the vault's Log/"
+elif has_not "not in baseline: Name";   then bad "Logbook.md is not inside Log/"
+else ok "$CASE"; fi
+
+# Only stale links are forgiven in the log, not the forbidden link forms.
+CASE="the forbidden forms still gate in the log"
+run 2026-W33 "" forms_in_log
+if   [ "$RC" -ne 1 ]; then bad "expected exit 1, got $RC"
+elif has_not "^ERROR  *path-qualified wikilinks: 1 "; then bad "the path-qualified link has to be reported"
+elif has_not "^ERROR  *legacy markdown links to .md: 1 "; then bad "the Markdown link has to be reported"
 else ok "$CASE"; fi
 
 # The split falls after ".md", so a source with another extension stays glued

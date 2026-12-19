@@ -143,6 +143,9 @@ done < <(find . -mindepth 1 -name .git -prune -o -printf '%P\0' | LC_ALL=C awk '
 # matched from the vault root; every other check, duplicate basenames above
 # all, still counts their notes.
 link_exempt=(AI/specs AI/plans)
+# Log/ names what was moved or deleted that day, so its links go stale. Only the
+# unresolved-link check skips it; the forbidden link forms still gate there.
+unres_exempt=("${link_exempt[@]}" Log)
 link_exempt_find=()
 for d in "${link_exempt[@]}"; do link_exempt_find+=( -not -path "./$d/*" ); done
 
@@ -287,7 +290,7 @@ else
       # verbose prints link<TAB>count<TAB>sources, the sources joined by ", ".
       # A note name may hold ", " itself (every daily note does), so split
       # after ".md". A link is checked unless every piece is one path in
-      # link_exempt. Both doubtful cases stay checked, so they fail loud: a
+      # unres_exempt. Both doubtful cases stay checked, so they fail loud: a
       # piece that still holds ", " may be a non-.md source glued to the
       # next one (no spec or plan name has a comma), and a line without
       # sources may be the CLI's "Error:" line, printed with exit 0.
@@ -303,7 +306,7 @@ else
             if (!inside) keep = 1
           }
           if (keep) print $1
-        }' <(printf '%s\n' "${link_exempt[@]}") -)
+        }' <(printf '%s\n' "${unres_exempt[@]}") -)
       n_exempt=$((n_unres - $(printf '%s' "$checked" | grep -c . || true)))
       # -Fx: link text is data, not a regex, and must match a whole line.
       unexpected=$(printf '%s\n' "$checked" | grep -Fxv -f <(printf '%s\n' "$accepted") || true)
@@ -316,7 +319,7 @@ else
     fi
     exempt_note=""
     if [ "$n_exempt" -gt 0 ]; then
-      printf -v ex_list '%s or ' "${link_exempt[@]}"
+      printf -v ex_list '%s or ' "${unres_exempt[@]}"
       exempt_note=", $n_exempt only from ${ex_list% or }"
     fi
     say INFO "unresolved links:        $n_unres ($n_ok accepted in the baseline$exempt_note)"

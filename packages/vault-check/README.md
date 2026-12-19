@@ -47,7 +47,8 @@ and `date` are stand-ins in front of the script's own tools
 (`tests/fixtures/lint.py`). Covers the unresolved-link check and its baseline
 (accepted links, the reference count), the run of the
 memory lint (missing, crashing, reporting), the exemption of `AI/specs` and
-`AI/plans` from the link checks, names Windows cannot hold (each refused
+`AI/plans` from the link checks and of `Log` from the unresolved-link check,
+names Windows cannot hold (each refused
 character, a control character, a trailing space or dot, a device name, and
 clean names with an en dash and umlauts), vault and baseline resolution, and
 a start with an empty environment.
