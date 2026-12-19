@@ -81,8 +81,8 @@ guess :: proc(m: Guess_Model, question: string) -> (text, why: string) {
 }
 
 // model_states finds a model's state in the router's list, whether its last
-// load failed, and another model that is loaded or about to be. A server that is no router names no state: its
-// one model is loaded.
+// load failed, and another model that is loaded or about to be. A server that is
+// no router names no state: its one model is loaded.
 model_states :: proc(list: json.Object, name: string) -> (state: string, failed: bool, other, why: string) {
 	models, is_list := list["data"].(json.Array)
 	if !is_list {
@@ -106,10 +106,10 @@ model_states :: proc(list: json.Object, name: string) -> (state: string, failed:
 	return
 }
 
-// ask_router sends a GET, or with a body a POST, and gives the JSON object that
+// ask_router asks a server of llama.cpp: it sends a GET, or with a body a POST, and gives the JSON object that
 // comes back, empty when something else does. The reasons are made to be
 // counted, so they quote no server.
-ask_router :: proc(m: Guess_Model, path, body: string, end: time.Tick) -> (answer: json.Object, why: string) {
+ask_router :: proc(m: Guess_Model, path, body: string, end: time.Tick, max_answer := MAX_ANSWER) -> (answer: json.Object, why: string) {
 	left := time.tick_diff(time.tick_now(), end)
 	if left <= 0 {
 		return nil, "no answer in time"
@@ -131,7 +131,7 @@ ask_router :: proc(m: Guess_Model, path, body: string, end: time.Tick) -> (answe
 		time.duration_seconds(min(left, CONNECT_LIMIT)),
 	)
 	// curl's own limit comes first; this one is for a curl that hangs.
-	res := run_child({CURL, "-q", "-K", "-"}, transmute([]u8)strings.to_string(b), left + time.Second, MAX_ANSWER)
+	res := run_child({CURL, "-q", "-K", "-"}, transmute([]u8)strings.to_string(b), left + time.Second, max_answer)
 	printed := string(res.stdout)
 	cut := strings.last_index_byte(printed, '\n')
 	numbers := strings.fields(printed[cut + 1:])

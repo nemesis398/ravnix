@@ -26,6 +26,7 @@ Run :: struct {
 	written:           [dynamic]string,
 	would_write:       [dynamic]string,
 	skipped:           [dynamic]string,
+	warnings:          [dynamic]string, // for the log note, where a person reads them
 	failures:          [dynamic]Step_Failure,
 	uncommitted:       [dynamic]string, // in this vault
 	elsewhere:         [dynamic]string, // whole paths the run keeps in the list and does not commit
@@ -36,6 +37,7 @@ Run :: struct {
 	walk_why:          string,
 	head:              [dynamic]u8, // the start of the note the walk reads
 	digest_file:       string, // --digest, "" without it
+	search_file:       string, // --search, "" without it
 	said:              bool, // a step told on standard output what it did
 }
 
@@ -48,6 +50,7 @@ Step :: struct {
 STEPS := []Step {
 	{name = "index", run = write_index},
 	{name = "hubs", run = write_hubs},
+	{name = "topics", run = write_topics},
 	{name = "digest", run = write_digest, named = true},
 	{name = "digest-waiting", run = post_waiting, named = true},
 }

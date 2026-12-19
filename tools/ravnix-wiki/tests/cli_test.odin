@@ -55,7 +55,7 @@ steps_lists_names_and_help_prints_usage :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.code, 0)
 	testing.expect_value(t, r.out, "")
 	r = run_full(f, env(f), wiki.STEPS, "--vault", f.vault, "steps")
-	testing.expect_value(t, r.out, "index\nhubs\ndigest\ndigest-waiting\n")
+	testing.expect_value(t, r.out, "index\nhubs\ntopics\ndigest\ndigest-waiting\n")
 	r = run_full(f, env(f), steps, "--help")
 	testing.expect_value(t, r.code, 0)
 	testing.expect(t, strings.contains(r.out, "usage"))

@@ -11,6 +11,7 @@ The steps, in their order:
 | --- | --- |
 | `index` | `Index.md`: the areas and hubs, one line each with its number of notes |
 | `hubs` | a block at the end of each hub: its notes, one line each |
+| `topics` | `Topics/NAME.md` for each subject the vault names: the notes near it in meaning ([The topic pages](#the-topic-pages)) |
 
 Two more steps run only when they are named, so the nightly run leaves them out:
 
@@ -22,10 +23,8 @@ Two more steps run only when they are named, so the nightly run leaves them out:
 Two commands are no steps: `refresh` keeps a search index of the vault up to date
 and `search` asks it ([The search](#the-search)).
 
-The topic pages come next.
-
 ```
-ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] run [--dry-run] [STEP...]
+ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
 ravnix-wiki --vault DIR --search FILE refresh
 ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
 ravnix-wiki --vault DIR steps
@@ -38,7 +37,7 @@ ravnix-wiki --help
 | `--state DIR` | the lock and the list of uncommitted files; default `$XDG_STATE_HOME/ravnix-wiki`, else `~/.local/state/ravnix-wiki` |
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
-| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail |
+| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
 
@@ -85,7 +84,8 @@ the file nor its folder.
 ## What the vault says
 
 `.ravnix-wiki.json` at the vault's root. Without it, with an unknown key, or
-with a value of the wrong kind, both steps fail and write nothing.
+with a value of the wrong kind, the three steps fail and write nothing. What is
+wrong in `topics` alone stops only the step `topics`.
 
 ```json
 {
@@ -93,6 +93,14 @@ with a value of the wrong kind, both steps fail and write nothing.
   "closed": ["Private/Diary"],
   "counted": [
     { "type": "recipe", "one": "recipe", "many": "recipes" }
+  ],
+  "topics": [
+    {
+      "name": "Tools",
+      "sentence": "What one works with in the garden and the kitchen, and its care.",
+      "also": ["Bread"],
+      "not": ["Rake"]
+    }
   ]
 }
 ```
@@ -100,8 +108,9 @@ with a value of the wrong kind, both steps fail and write nothing.
 | Key | Is |
 | --- | --- |
 | `areas` | the folders at the root that hold the notes, in the order of `Index.md`; at least one, each one folder name, not `Topics` or `Log` |
-| `closed` | folders below an area where nobody but their owner writes: the folder is no hub, and the hub above it lists its notes; may be empty. One that does not exist, or is a link or a file, makes both steps fail, because a renamed folder would be open |
+| `closed` | folders below an area where nobody but their owner writes: the folder is no hub, and the hub above it lists its notes; may be empty. One that does not exist, or is a link or a file, makes the steps fail, because a renamed folder would be open |
 | `counted` | the types of note that are counted instead of listed, with the words for one and for many; may be empty |
+| `topics` | the subjects with a page of their own, below; may be missing |
 
 ## Which notes, which hubs
 
@@ -121,7 +130,7 @@ value on the same line. Double quotes (with `\"` and `\\`), single quotes (with
 (`|`, `>`, a quote that does not close), or one that holds `<!--`, `-->`, `%%` or
 a control character, counts as missing, with a warning that names the note.
 
-An area, a folder or a note that cannot be read makes both steps fail: every
+An area, a folder or a note that cannot be read makes the three steps fail: every
 number above it would be wrong.
 
 **A folder note** is the note with its folder's own name, `NAME/NAME.md`.
@@ -212,6 +221,70 @@ own check, not for this tool.
 
 A hub is committed as a file. An edit someone made in it and has not committed
 yet goes in under this tool's message; it is kept, not lost.
+
+## The topic pages
+
+A page for a subject whose notes lie in several areas, found by what they say and
+not by a word they share. A person names the subjects; the tool adds none.
+
+```markdown
+---
+description: "The notes about Tools, from every area."
+generated: ravnix-wiki
+---
+
+# Tools
+
+<!-- wiki-notes:begin -->
+
+> [!abstract] Notes (2)
+>
+> **Garden**
+>
+> - [[Spade]]: For holes.
+>
+> **Kitchen**
+>
+> - [[Bread]]: Why the dough rests twice.
+>
+> *Written by `ravnix-wiki`: the notes near this subject in meaning, and the ones `.ravnix-wiki.json` names.*
+
+<!-- wiki-notes:end -->
+```
+
+The block follows the rules of a hub's: what a person writes around it stays, the
+heading and the description included. A page without `generated: ravnix-wiki` in
+its frontmatter is someone else's, and the step fails and leaves it. A subject that
+is taken out of the configuration leaves its page behind; delete it by hand.
+
+| Key | Is |
+| --- | --- |
+| `name` | the name of the page, and of the subject |
+| `sentence` | what the subject is, one plain line for the embedding server; it stands nowhere on the page. It decides much: one that names things ("such as Uptime Kuma and Beszel") finds better than a general one |
+| `also` | the names of notes that are listed whatever they say; may be missing |
+| `not` | the names of notes that are never listed; may be missing |
+
+Look at a new page once, and correct it with the two lists. A name in them that no
+note has any more is a warning, on standard error and in the night's log note, each
+night until someone corrects it: Obsidian renames a note in the notes and not in
+this file. A note that is superseded or lost its description counts as gone.
+
+**What is near.** The embedding server, the one of [the search](#the-search), gives
+a vector for each subject and for each note outside the closed folders. A note is
+sent as its name, its description and the first 500 characters of its text, without
+`%%` remarks, where both marks are there, and without this tool's block; a subject as a line that names the task,
+then `NAME: SENTENCE`. The similarity of the two, less the average of all notes to
+that subject, must be 0.19, or 0.13 when a word in the note's name or description
+begins with the subject's name (less the `s` of a plural). An area's own note is
+about everything there and is never listed, unless `also` names it.
+
+The two limits were measured with Qwen3 Embedding 0.6B on one vault of about 630
+notes, with ten subjects. Another model needs its own. No model writes on the page.
+
+The notes are sent anew each night, 32 in a request; 630 take 15 seconds. When the
+server cannot be reached within a second, answers with an error, does not give a
+vector for each text, or needs more than five minutes in all, the step fails at
+once and the pages stay as they are until the next night.
 
 ## The digest
 

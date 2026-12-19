@@ -53,6 +53,9 @@ build_log_content :: proc(r: ^Run) -> string {
 		for p in r.skipped {
 			append(&parts, fmt.tprintf("`%s` skipped: a conflicted copy is beside it.", p))
 		}
+		for warning in r.warnings {
+			append(&parts, fmt.tprintf("Warning: %s.", warning))
+		}
 		for failure in r.failures {
 			append(&parts, fmt.tprintf("step %s failed: %s.", failure.name, failure.reason))
 		}

@@ -20,6 +20,8 @@
 #     qmd index what changed. A timer and not a path unit, since a path unit
 #     watches one folder and not the ones below it. Without a change it
 #     leaves no line in the journal, systemd's own included.
+#     Its configuration names the embedding server, which the nightly run needs
+#     for the topic pages, once .ravnix-wiki.json names a subject.
 #   - A run that fails, skips a file or finds the lock held shows as a failed
 #     unit, and the journal says why.
 {

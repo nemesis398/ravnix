@@ -13,7 +13,7 @@ EX_TEMPFAIL :: 75
 EX_CONFIG :: 78
 LOCK_WAIT_MS :: 60_000
 
-USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] run [--dry-run] [STEP...]
+USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
        ravnix-wiki --vault DIR --search FILE refresh
        ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
        ravnix-wiki --vault DIR steps
@@ -26,7 +26,8 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--dig
                    (default: vault-commit from PATH)
   --digest FILE    the configuration of the steps digest and digest-waiting,
                    which run only when they are named
-  --search FILE    the configuration of refresh and search
+  --search FILE    the configuration of refresh and search; the step topics
+                   takes the embedding server from it
   --dry-run        run the steps and write only the log line
   -n NUMBER        at most this many notes (default: 10)
   -c COLLECTION    wiki (the default), archive, log, records or raw`
@@ -277,6 +278,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 		dry_run        = p.dry_run,
 		quiet          = env.quiet,
 		digest_file    = p.digest,
+		search_file    = p.search,
 		day            = env.day,
 		time           = env.time,
 		out            = out,
@@ -285,6 +287,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 		written        = make([dynamic]string, 0, 4, context.allocator),
 		would_write    = make([dynamic]string, 0, 4, context.allocator),
 		skipped        = make([dynamic]string, 0, 4, context.allocator),
+		warnings       = make([dynamic]string, 0, 4, context.allocator),
 		failures       = make([dynamic]Step_Failure, 0, 4, context.allocator),
 		uncommitted    = make([dynamic]string, 0, 8, context.allocator),
 		elsewhere      = make([dynamic]string, 0, 4, context.allocator),
