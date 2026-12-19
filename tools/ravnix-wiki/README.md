@@ -19,10 +19,15 @@ Two more steps run only when they are named, so the nightly run leaves them out:
 | `digest` | writes the digest of the day through a model and posts it to Matrix |
 | `digest-waiting` | posts a digest that could not go out, and does nothing when none waits |
 
+Two commands are no steps: `refresh` keeps a search index of the vault up to date
+and `search` asks it ([The search](#the-search)).
+
 The topic pages come next.
 
 ```
 ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] run [--dry-run] [STEP...]
+ravnix-wiki --vault DIR --search FILE refresh
+ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
 ravnix-wiki --vault DIR steps
 ravnix-wiki --help
 ```
@@ -33,6 +38,7 @@ ravnix-wiki --help
 | `--state DIR` | the lock and the list of uncommitted files; default `$XDG_STATE_HOME/ravnix-wiki`, else `~/.local/state/ravnix-wiki` |
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
+| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
 
@@ -385,6 +391,79 @@ value of the wrong kind makes the step fail, and the message names the key.
 
 So a move to another model or room is a change here and not in the code.
 
+## The search
+
+The index is qmd's (`packages/qmd`), in its own places: `~/.config/qmd/index.yml`
+and `~/.cache/qmd/index.sqlite`. It can be deleted at any time; the next `refresh`
+makes it again, at about ten passages a second.
+
+### `refresh`
+
+A timer starts it every minute. One after the other:
+
+1. It writes qmd's `index.yml` when what it would write has changed. A file that
+   indexes another directory is not from this tool: it is left alone, and the run
+   fails.
+2. `qmd update` reads the notes, and `qmd embed` gets an embedding for each new
+   passage from the server at `embed`. That server gets the notes' text.
+3. When something changed, the step `index` runs as a run of its own, with its lock,
+   log line and commit. `hubs` never does, since it writes into notes.
+4. Then the vault's own check runs. When it fails, its lines that start with `ERROR`
+   or `SUMMARY` go to standard error.
+
+Without a change it prints nothing. It exits 1 when qmd fails, when passages are
+left without an embedding, or when the check fails. Those passages are tried again
+a minute later, and the keyword search has their notes already.
+
+qmd tells of a change once. So the mark `refresh-owed` in the state directory stays
+until steps 3 and 4 went well, and every run does them again while it is there: after
+a busy lock, after a kill, and as long as the check is red. The log note gets a line
+only when `Index.md` was written. It is indexed too, and a line about a failure would
+be the change that starts the next run, every minute.
+
+### The collections
+
+| Collection | Holds |
+| --- | --- |
+| `wiki` | the areas of `.ravnix-wiki.json` and the folders in `also` |
+| `archive` | every folder named `archive` in those and in `records` |
+| `log` | `Log/` |
+| `records` | the folders in `records`; without any, there is no such collection |
+
+`search` asks `wiki` alone unless `-c` names others. A note in an `archive` folder is
+in `archive` alone. Drawings (`*.excalidraw.md`) and conflicted copies are in none.
+Folders decide, and not the frontmatter, because qmd filters only by a `qmd.metadata`
+block of its own. So a note with `status: superseded` outside an `archive` folder is
+found like any other.
+
+### `search`
+
+It prints the paths of the notes found, the best first, one per line, at most
+`-n` (default 5, at most 20). `--json` prints what qmd does, with scores and the passages. It
+finds notes by the meaning of the question and by keywords:
+
+- A question of at most six words is searched as keywords too, all of them, because it
+  may be a name. Names are found badly by meaning. A note whose name is the question
+  comes first, without regard to case (not with `--json`).
+- In a longer question only the words with a digit are keywords: `host7`, `VLAN40`.
+
+It uses neither qmd's reranker nor its query expansion: on 30 questions they found
+the right note once more than the embeddings alone and took 96 seconds instead of
+40 milliseconds on eight CPU cores.
+
+### The configuration of the search
+
+A JSON file, written by `modules/glue/wiki.nix`. All keys are needed.
+
+| Key | Is |
+| --- | --- |
+| `qmd` | the program |
+| `check` | the vault's check, a program without arguments that exits 0 when all is well |
+| `embed` | the base of an OpenAI-compatible API, `#`, and the model's name |
+| `rerank`, `expand` | the files of qmd's two other models, or `null`. Only a `qmd query` by hand uses them, and with `null` it downloads its own |
+| `also` | folders at the vault's root that are searched beside the areas |
+| `records` | folders at the vault's root that are searched only by name |
+
 ## The log line
 
 One line per run, added at the end of `Log/Log YYYY-MM-DD – night.md`, with
@@ -479,6 +558,18 @@ names it. Tests pass their own list of steps to `run`.
 
 ## Findings
 
+- **qmd embed exits 0 with passages left out.** One passage longer than the
+  server's window fails the whole batch of 32, again in every run, and new notes in
+  that batch stay without an embedding. Drawings hold such passages and are left out;
+  `refresh` reads the output for the rest and names the notes. qmd cuts passages at
+  3600 characters, so a server with a window of 4096 tokens refuses hardly any.
+- **The same on the first passage of a run** ends qmd embed with "Remote model request
+  failed", as a server that is down does, and no note is named.
+- **qmd refuses a word after a dash** (`mount -a`) in a question by meaning, with a
+  stack trace. `search` takes the dashes away.
+- **qmd rewrites `index.yml` in its own form**, so `refresh` compares what it would
+  write with what it wrote last, in `qmd-config` in the state directory. An edit by
+  hand stays until the next real change and is then lost.
 - **Guessing what is code costs text.** The first version ignored markers in
   fenced code blocks. A fence that opens on a list item's line turned code and
   text around for the rest of the note: an example was overwritten, and a block

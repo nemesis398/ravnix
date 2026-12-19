@@ -47,11 +47,15 @@ build_log_content :: proc(r: ^Run) -> string {
 		strings.write_string(&b, ": written.")
 		append(&parts, strings.to_string(b))
 	}
-	for p in r.skipped {
-		append(&parts, fmt.tprintf("`%s` skipped: a conflicted copy is beside it.", p))
-	}
-	for failure in r.failures {
-		append(&parts, fmt.tprintf("step %s failed: %s.", failure.name, failure.reason))
+	// A quiet run is started again by the next change of a log note, so a line
+	// that each run repeats would never end.
+	if !r.quiet {
+		for p in r.skipped {
+			append(&parts, fmt.tprintf("`%s` skipped: a conflicted copy is beside it.", p))
+		}
+		for failure in r.failures {
+			append(&parts, fmt.tprintf("step %s failed: %s.", failure.name, failure.reason))
+		}
 	}
 	if len(parts) == 0 {
 		return ""

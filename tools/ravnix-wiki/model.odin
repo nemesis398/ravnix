@@ -47,26 +47,46 @@ read_digest_config :: proc(r: ^Run) -> (c: Digest_Config, why: string) {
 	if r.digest_file == "" {
 		return {}, "there is no configuration: give it with --digest FILE"
 	}
-	// It may be a link: home-manager and the store make them.
-	fd, e := openat_retry(linux.AT_FDCWD, r.digest_file, {.CLOEXEC})
 	text: string
-	too_big: bool
-	if e == .NONE {
-		text, too_big, e = read_fd(fd, MAX_CONFIG, context.allocator)
-		linux.close(fd)
-	}
-	switch {
-	case e != .NONE:
-		why = errno_text(e)
-	case too_big:
-		why = "it is too big"
-	case:
+	if text, why = read_config_file(r.digest_file); why == "" {
 		c, why = parse_digest_config(text)
 	}
 	if why != "" {
 		return {}, fmt.tprintf("%s: %s", r.digest_file, why)
 	}
 	return c, ""
+}
+
+// read_config_file reads a file the module wrote. It may be a link:
+// home-manager and the store make them.
+read_config_file :: proc(path: string) -> (text, why: string) {
+	fd, e := openat_retry(linux.AT_FDCWD, path, {.CLOEXEC})
+	too_big: bool
+	if e == .NONE {
+		text, too_big, e = read_fd(fd, MAX_CONFIG, context.allocator)
+		linux.close(fd)
+	}
+	if e != .NONE {
+		return "", errno_text(e)
+	}
+	return text, "it is too big" if too_big else ""
+}
+
+// text_field and text_or_null_field read one key, and give its problem to why
+// when it is the first.
+text_field :: proc(object: json.Object, key: string, why: ^string) -> string {
+	text, is_text := object[key].(json.String)
+	if why^ == "" && (!is_text || strings.trim_space(text) == "" || has_control(text)) {
+		why^ = fmt.tprintf("%s is not plain text on one line", key)
+	}
+	return text
+}
+
+text_or_null_field :: proc(object: json.Object, key: string, why: ^string) -> Maybe(string) {
+	if _, is_null := object[key].(json.Null); is_null {
+		return nil
+	}
+	return text_field(object, key, why)
 }
 
 parse_digest_config :: proc(text: string) -> (c: Digest_Config, why: string) {
@@ -91,19 +111,6 @@ parse_digest_config :: proc(text: string) -> (c: Digest_Config, why: string) {
 	}
 
 	// Each gives its first problem to why, and goes on.
-	text_of :: proc(object: json.Object, key: string, why: ^string) -> string {
-		text, is_text := object[key].(json.String)
-		if why^ == "" && (!is_text || strings.trim_space(text) == "" || has_control(text)) {
-			why^ = fmt.tprintf("%s is not plain text on one line", key)
-		}
-		return text
-	}
-	text_or_null :: proc(object: json.Object, key: string, why: ^string) -> Maybe(string) {
-		if _, is_null := object[key].(json.Null); is_null {
-			return nil
-		}
-		return text_of(object, key, why)
-	}
 	number_of :: proc(object: json.Object, key: string, default, low, high: int, why: ^string) -> int {
 		if key not_in object {
 			return default
@@ -114,18 +121,18 @@ parse_digest_config :: proc(text: string) -> (c: Digest_Config, why: string) {
 		}
 		return int(number)
 	}
-	c.url = text_of(object, "url", &why)
+	c.url = text_field(object, "url", &why)
 	if why == "" && !is_web_address(c.url) {
 		why = "url is no http or https address"
 	}
-	c.model = text_of(object, "model", &why)
-	c.key_item = text_or_null(object, "keyItem", &why)
-	c.thinking = text_or_null(object, "thinking", &why)
-	c.effort = text_or_null(object, "effort", &why)
-	c.topic = text_of(object, "topic", &why)
-	c.notify = text_of(object, "notify", &why)
-	c.rbw = text_of(object, "rbw", &why)
-	c.curl = text_of(object, "curl", &why) if "curl" in object else CURL
+	c.model = text_field(object, "model", &why)
+	c.key_item = text_or_null_field(object, "keyItem", &why)
+	c.thinking = text_or_null_field(object, "thinking", &why)
+	c.effort = text_or_null_field(object, "effort", &why)
+	c.topic = text_field(object, "topic", &why)
+	c.notify = text_field(object, "notify", &why)
+	c.rbw = text_field(object, "rbw", &why)
+	c.curl = text_field(object, "curl", &why) if "curl" in object else CURL
 	c.timeout_secs = number_of(object, "timeoutSecs", 120, 1, 600, &why)
 	c.retry = time.Duration(number_of(object, "retryMs", 30_000, 0, 600_000, &why)) * time.Millisecond
 	c.rbw_timeout = time.Duration(number_of(object, "rbwTimeoutMs", 30_000, 1, 600_000, &why)) * time.Millisecond

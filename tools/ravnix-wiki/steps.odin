@@ -17,6 +17,7 @@ Run :: struct {
 	state:             string,
 	commit_program:    string,
 	dry_run:           bool,
+	quiet:             bool, // only what was written goes into the log note
 	day:               string,
 	time:              string,
 	out:               ^os.File,
