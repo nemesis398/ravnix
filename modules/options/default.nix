@@ -33,6 +33,7 @@ in
     ./laptop.nix
     ./second-disk.nix
     ./link.nix
+    ./wiki.nix
     ./peripherals.nix
     ./nas.nix
     ./apps.nix
