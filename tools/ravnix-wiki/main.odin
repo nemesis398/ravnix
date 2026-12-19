@@ -13,7 +13,7 @@ EX_TEMPFAIL :: 75
 EX_CONFIG :: 78
 LOCK_WAIT_MS :: 60_000
 
-USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] run [--dry-run] [STEP...]
+USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] run [--dry-run] [STEP...]
        ravnix-wiki --vault DIR steps
        ravnix-wiki --help
 
@@ -22,6 +22,8 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] run [-
                    (default: $XDG_STATE_HOME/ravnix-wiki, else ~/.local/state/ravnix-wiki)
   --commit PROGRAM what commits, called as PROGRAM MESSAGE PATH...
                    (default: vault-commit from PATH)
+  --digest FILE    the configuration of the steps digest and digest-waiting,
+                   which run only when they are named
   --dry-run        run the steps and write only the log line`
 
 Environment :: struct {
@@ -45,6 +47,7 @@ Parsed :: struct {
 	state_given:  bool,
 	commit:       string,
 	commit_given: bool,
+	digest:       string,
 	dry_run:      bool,
 	step_names:   [dynamic]string,
 	help:         bool,
@@ -64,15 +67,26 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 	vault_val := ""
 	state_val := ""
 	commit_val := ""
-	vault_given, state_given, commit_given := false, false, false
+	vault_given, state_given, commit_given, digest_given := false, false, false, false
 	for ; i < len(args); i += 1 {
 		arg := args[i]
 		if arg == "-h" || arg == "--help" {
 			p.help = true
 			return p, 0
 		}
-		if arg == "--vault" || arg == "--state" || arg == "--commit" {
-			given := &vault_given if arg == "--vault" else (&state_given if arg == "--state" else &commit_given)
+		value: ^string
+		given: ^bool
+		switch arg {
+		case "--vault":
+			value, given = &vault_val, &vault_given
+		case "--state":
+			value, given = &state_val, &state_given
+		case "--commit":
+			value, given = &commit_val, &commit_given
+		case "--digest":
+			value, given = &p.digest, &digest_given
+		}
+		if value != nil {
 			if given^ {
 				return p, usage_error(errf, "%s given twice", arg)
 			}
@@ -81,13 +95,7 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 			}
 			i += 1
 			given^ = true
-			if arg == "--vault" {
-				vault_val = args[i]
-			} else if arg == "--state" {
-				state_val = args[i]
-			} else {
-				commit_val = args[i]
-			}
+			value^ = args[i]
 			continue
 		}
 		if strings.has_prefix(arg, "-") {
@@ -234,6 +242,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 		state          = state,
 		commit_program = commit_program,
 		dry_run        = p.dry_run,
+		digest_file    = p.digest,
 		day            = env.day,
 		time           = env.time,
 		out            = out,
@@ -261,8 +270,10 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 
 	selected := make([dynamic]int, 0, len(steps), context.allocator)
 	if len(p.step_names) == 0 {
-		for _, si in steps {
-			append(&selected, si)
+		for s, si in steps {
+			if !s.named {
+				append(&selected, si)
+			}
 		}
 	} else {
 		for s, si in steps {
@@ -273,8 +284,12 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 	}
 
 	exit_code := 0
+	// The steps that run only by name write nothing into the vault, so a dry
+	// run of them alone has nothing to tell the log note.
+	told_elsewhere := r.dry_run && len(selected) > 0
 	for si in selected {
 		s := steps[si]
+		told_elsewhere &&= s.named
 		append(&r.steps_ran, s.name)
 		reason := one_line(&r, s.run(&r))
 		if reason != "" {
@@ -292,7 +307,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 
 	content := build_log_content(&r)
 	line_written := false
-	if content != "" || r.dry_run {
+	if (content != "" || r.dry_run) && !told_elsewhere {
 		line := fmt.tprintf("%s %s", r.time, content)
 		status, lwhy := write_log_line(&r, line)
 		switch status {
@@ -316,7 +331,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 	if !line_written {
 		if files > 0 {
 			fmt.fprintfln(out, "committed %d %s", files, "file" if files == 1 else "files")
-		} else if exit_code == 0 {
+		} else if exit_code == 0 && !r.said {
 			fmt.fprintln(out, "nothing to write")
 		}
 	}

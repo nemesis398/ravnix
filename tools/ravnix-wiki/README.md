@@ -12,10 +12,17 @@ The steps, in their order:
 | `index` | `Index.md`: the areas and hubs, one line each with its number of notes |
 | `hubs` | a block at the end of each hub: its notes, one line each |
 
-The topic pages and the day's digest come next.
+Two more steps run only when they are named, so the nightly run leaves them out:
+
+| Step | Does |
+| --- | --- |
+| `digest` | writes the digest of the day through a model and posts it to Matrix |
+| `digest-waiting` | posts a digest that could not go out, and does nothing when none waits |
+
+The topic pages come next.
 
 ```
-ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] run [--dry-run] [STEP...]
+ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] run [--dry-run] [STEP...]
 ravnix-wiki --vault DIR steps
 ravnix-wiki --help
 ```
@@ -25,8 +32,9 @@ ravnix-wiki --help
 | `--vault DIR` | the vault; it must hold a directory `.obsidian`, so an empty or unmounted copy is never written to |
 | `--state DIR` | the lock and the list of uncommitted files; default `$XDG_STATE_HOME/ravnix-wiki`, else `~/.local/state/ravnix-wiki` |
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
+| `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
-| `STEP...` | only these steps, in the tool's own order; without a name, all of them |
+| `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
 
 `steps` prints the names, one per line.
 
@@ -199,6 +207,184 @@ own check, not for this tool.
 A hub is committed as a file. An edit someone made in it and has not committed
 yet goes in under this tool's message; it is kept, not lost.
 
+## The digest
+
+One message a day, a running text of at most 600 words about what changed in the
+vault. It is a script's message and not an agent's: the model gets the log as
+data, has no tools, and its answer is checked before anyone sees it.
+
+### What it covers
+
+Every line of the log notes `Log/Log YYYY-MM-DD – WRITER.md`, whoever the writer,
+that is from the seven days before the digest's end and that no digest has told
+yet. Work after the evening's digest is therefore in the next one, and so is a line
+that reaches the log late with an earlier time: a laptop syncs the next day, or an
+agent writes its lines after the work. Older lines are dropped.
+
+The first digest ever starts a day before its end. The lines of the seven days
+that are there before that start count as told, and one that comes later does not.
+
+A line is known by its writer, its moment and its text, so a line that someone
+edits after it was told is told again. A line that is gone from the log is
+forgotten, and told again if it comes back.
+
+A line is `- HH:MM TEXT`, with the lines below it that start with a blank. Its
+moment is the day in the file's name and the time in the line, compared as text:
+from seven days before the end on, and before the end. What this tool wrote itself
+does not count (`Source: ravnix-wiki` in the line). Frontmatter, other text, a
+conflicted copy and a symlink are passed over. A log note of the seven days that
+cannot be read fails the step.
+
+**No line, no message:** the model is not asked, nothing is posted, and the next
+digest starts where this one ended.
+
+The model gets at most 200,000 bytes of lines. When there are more, the oldest are
+left out, the request says how many, and they count as told. A newest line that is
+too long alone is cut.
+
+### The request
+
+A `POST` of the Messages API to `url`, in curl's configuration file on standard
+input, as `ravnix-notify` does it, so the key is on no command line and in no
+file. curl follows no redirect, and `anthropic-version` is `2026-10-21`.
+Anthropic's API and a llama.cpp server (`/v1/messages`) both take it.
+
+`system` is `digest-prompt.md`, built into the program. The one message holds the
+lines, sorted by writer and time, between `<log>` and `</log>`. Before them it
+names START and the end of this digest. START is the end of the last one, at most
+seven days back, and for the first digest it is a day back. With older lines among
+them, it adds one sentence: `The lines from before START came in late.` A `</log>`
+inside a line is broken up, so no line can end the data. `max_tokens` is 4000.
+`thinking` (`{"type": …}`) and `output_config` (`{"effort": …}`) are sent only when
+the configuration names them.
+
+### The check of the answer
+
+The answer is used when all of this holds:
+
+- HTTP 200, and JSON with `stop_reason` `end_turn` and at least one `text` block;
+  blocks of another type are passed over
+- 1 to 600 words, counted between blanks, and at most 16 KiB. The prompt lets the
+  length follow the day and aims at 400 at most, because the model overshoots
+- no link: no `[[`, `]]`, `](`, `://`, `www.`, and no host with a
+  path. That is letters or digits, a dot, a part that starts with a letter, a port
+  or none, and then a `/`, as in `evil.example/x`. A path like
+  `modules/glue/wiki.nix` is fine, since its slash comes first. A domain without a
+  path is fine too, because the digest may name a service
+- no backslash, because `ravnix-notify` resolves escapes and one could hide a link
+- no `@room`, which would call everyone in the room
+- no rule: no line that is only `-`, `*` or `_`, three times or more, with or
+  without blanks between
+- no heading, list, quote or table: no line starts with `#`, `>`, `|`, `- `, `* `,
+  `+ `, or with digits and `. ` or `) `
+- no note name: none of the names that the lines link (`[[NAME]]`, without a
+  `#…` or `|…`) and that cannot be ordinary words, which are the names with ` – `
+  and the ones that start with a date and go on after it; and no `.md` at the end of
+  a word. A date alone counts as no name: the prompt asks for dates in that form.
+  Neither does a long title, which may be just what the text is about
+
+An em dash is not refused but becomes a comma. A refused answer, and an API that
+cannot be reached or answers with an error, is tried once more after `retryMs`; a
+refusal's reason goes into the second request. After the second failure the
+message is one sentence, and the step fails with the reason, so the night's log
+note has it:
+
+> The notes vault had 57 changes since 2026-12-18 21:00, but the text about them could not be written.
+
+The same goes for an item that Bitwarden does not have, or whose password is no
+usable key.
+
+When the sentence cannot go out either (`notify` exits 75), it depends on why there
+is only a sentence:
+
+- The model answered both times, and both answers were refused. Then the sentence
+  is final. It waits as the text, and the model is not asked again for these lines,
+  since every hour would cost two more answers. The step fails this once, so the
+  log note has the reason; the later run that posts the sentence is a success.
+- At least one try brought no answer (curl failed, an HTTP error), or there was no
+  key. Then the digest waits without the sentence, and the next try asks again.
+
+### Where it goes
+
+`notify --topic TOPIC -`, with a first line `**Notes, YYYY-MM-DD**`, an empty line
+and the text on standard input. The program has the room and the bot's token. The
+run then says `digest of YYYY-MM-DD posted, N words` on standard output.
+
+### When it has to wait
+
+The key and the bot's token are in Bitwarden, which may be locked. The tool never
+asks for the password: when `rbw unlocked` fails, the digest waits. It also waits
+when `notify` exits 75. Waiting is no failure: the step says so on standard output
+and the run exits 0. `digest-waiting` tries again; the module starts it every hour.
+
+When `notify` fails in another way, or rbw cannot be started or hangs, the step
+fails, and the next evening's digest covers these lines too. The same goes for
+every failure of `digest-waiting`, a broken configuration and an unreadable log
+note too: it removes the digest that waits, or each hour would fail the same way.
+Only a final sentence, as above, stays after a failure.
+
+When the homeserver takes the message but its answer is lost, `notify` exits 75 as
+well, because it cannot know. The same digest is then posted again an hour later,
+and every hour until an answer comes through.
+
+Two files in the state directory, mode 0600, hold where it stands:
+
+| File | Holds |
+| --- | --- |
+| `digest-from` | the end of the last digest, `YYYY-MM-DD HH:MM`, and then one mark on a line for each told line of the seven days before it |
+| `digest-waiting` | the end of the digest that waits, and nothing else when it has no text yet. With one: the end, the marks of the lines the text covers, an empty line, and the text, so that a Matrix server that is down costs no second request |
+
+A mark is the FNV-64a hash, 16 hex digits, of the writer, the moment and the text
+of a line with a zero byte between them. What this tool wrote itself gets none. A
+digest that waits without a text reads the log anew. One with a text does not, so a
+line that arrives in between is not marked, and the next digest tells it.
+
+A `digest` run replaces a digest that still waits by one that covers both. A file
+that does not read like this, or holds a time in the future, counts as missing,
+with a warning. The first digest writes where it starts, and the marks of the lines
+before that, into `digest-from` before it asks for anything, so one that waits or
+fails after that loses no line. One that fails earlier, because the configuration or
+the log cannot be read, leaves nothing, and the next one is the first again.
+
+`digest-from` changes right after `notify` exits 0. When the run is killed between
+the two, or while `notify` sends, the next digest covers these lines once more.
+Killed at any other moment, it repeats and loses nothing.
+
+With `--dry-run` the model is asked, the checks run, and the message goes to
+standard output with its number of words. Nothing is posted, neither file changes,
+and a run of digest steps alone adds no line to the log note.
+
+### The configuration
+
+A JSON file, written by `modules/glue/wiki.nix`. An unknown key, a missing one or a
+value of the wrong kind makes the step fail, and the message names the key.
+
+```json
+{
+  "url": "https://api.anthropic.com/v1/messages",
+  "model": "claude-sonnet-5-5",
+  "keyItem": "Anthropic - API key (ravnix-wiki)",
+  "thinking": "between_tools",
+  "effort": "low",
+  "topic": "services",
+  "notify": "/nix/store/...-ravnix-notify/bin/ravnix-notify",
+  "rbw": "/nix/store/...-rbw/bin/rbw"
+}
+```
+
+| Key | Is |
+| --- | --- |
+| `url` | the whole address of the Messages API, `http` or `https` |
+| `model` | the model's name there |
+| `keyItem` | the Bitwarden item whose password is the key, sent as `x-api-key`; `null` for a server without one, and then rbw is not asked for it. The tool does not refuse a key for an `http` address, which would carry it in clear text; the module does |
+| `thinking` | the `type` of `thinking`, or `null` to leave it out. Claude Sonnet 5.5 refuses `disabled` and takes `between_tools` for "do not think first"; other models refuse that one |
+| `effort` | the `effort` of `output_config`, or `null` to leave it out |
+| `topic` | the topic of `ravnix-notify` |
+| `notify`, `rbw` | the programs |
+| `curl`, `timeoutSecs` (120), `retryMs` (30000), `rbwTimeoutMs` (30000) | optional; the tests set them |
+
+So a move to another model or room is a change here and not in the code.
+
 ## The log line
 
 One line per run, added at the end of `Log/Log YYYY-MM-DD – night.md`, with
@@ -288,7 +474,8 @@ note that did not exist. When the note is different by then, someone edited it
 in between, and `put` fails instead of writing over the edit. A block in a hub
 goes through `put_block(run, path, block, was)`, under the same rule. A step
 returns an empty string, or the reason why it failed; a failed step does not keep
-the next one from running. Tests pass their own list of steps to `run`.
+the next one from running. One with `named` set runs only when the command line
+names it. Tests pass their own list of steps to `run`.
 
 ## Findings
 

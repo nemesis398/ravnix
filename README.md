@@ -141,7 +141,7 @@ own that imports this one, starting from the template in `templates/default/`.
 | [`ravnix-second-disk`](tools/ravnix-second-disk) | Erases the laptop's second disk and partitions it for the rescue system and the local backup, after asking, installs the rescue system there, and refuses every other disk |
 | [`ravnix-rescue`](tools/ravnix-rescue) | The command of the rescue system on the second disk: opens huginn's disk, restores from the local backup or the NAS, and reinstalls huginn |
 | [`ravnix-link`](tools/ravnix-link) | Carries what the server wants from the desktop to the laptop, queued while it is away |
-| [`ravnix-wiki`](tools/ravnix-wiki) | Writes the generated parts of the notes vault at night, one run at a time, and commits them |
+| [`ravnix-wiki`](tools/ravnix-wiki) | Writes the generated parts of the notes vault at night, one run at a time, and commits them; posts a short digest of the day to Matrix |
 | [`ravnix-notify`](tools/ravnix-notify) | Posts a message to the Matrix room of a topic, so it reaches your phone with the lid closed |
 | [`ravnix-keyring-unlock`](tools/ravnix-keyring-unlock) | Opens the login keyring after a YubiKey tap at the greeter, with its password kept as a machine-bound systemd credential |
 | [`ravnix-tap-ask`](tools/ravnix-tap-ask) | Asks on the laptop's screen, naming the command and where it came from, before sudo waits for a tap on the security key |

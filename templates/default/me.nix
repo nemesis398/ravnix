@@ -200,6 +200,27 @@
     wiki = {
       enable = false;
       times = [ "03:30" ];
+
+      # One message a day to the room of a topic of matrix.rooms: a short
+      # text by a language model about what the log notes say was done. The
+      # lines of the log go to the model's server, Anthropic's unless
+      # digest.model.url says otherwise, and its key is the Bitwarden item
+      # digest.model.keyItem. It needs the room's id and wiki.enable.
+      digest = {
+        enable = false;
+        time = "21:00";
+        topic = "services";
+        # The server that writes the text. One of your own that answers the
+        # same requests works too; null leaves a part of the request out. An
+        # http address needs keyItem = null, so that no key goes out in clear.
+        model = {
+          url = "https://api.anthropic.com/v1/messages";
+          name = "claude-sonnet-5-5";
+          keyItem = "Anthropic - API key (ravnix-wiki)"; # a Bitwarden item, never the key
+          thinking = "between_tools"; # no thinking first; other models refuse it
+          effort = "low";
+        };
+      };
     };
 
     # The security key for git. The laptop runs an agent of its own that

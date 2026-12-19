@@ -16,6 +16,8 @@ unknown_steps_options_and_missing_values_exit_64 :: proc(t: ^testing.T) {
 		{"--vault"},
 		{"--vault", f.vault, "--state"},
 		{"--vault", f.vault, "--commit"},
+		{"--vault", f.vault, "--digest"},
+		{"--vault", f.vault, "--digest", "a", "--digest", "a", "run"},
 		{"--vault", f.vault, "--vault", f.vault, "run"},
 		{"--vault", f.vault, "--state", f.state, "--state", f.state, "run"},
 		{"--vault", f.vault, "--commit", f.commit, "--commit", f.commit, "run"},
@@ -53,7 +55,7 @@ steps_lists_names_and_help_prints_usage :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.code, 0)
 	testing.expect_value(t, r.out, "")
 	r = run_full(f, env(f), wiki.STEPS, "--vault", f.vault, "steps")
-	testing.expect_value(t, r.out, "index\nhubs\n")
+	testing.expect_value(t, r.out, "index\nhubs\ndigest\ndigest-waiting\n")
 	r = run_full(f, env(f), steps, "--help")
 	testing.expect_value(t, r.code, 0)
 	testing.expect(t, strings.contains(r.out, "usage"))

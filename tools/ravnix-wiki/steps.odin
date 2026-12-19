@@ -34,14 +34,22 @@ Run :: struct {
 	walked:            bool,
 	walk_why:          string,
 	head:              [dynamic]u8, // the start of the note the walk reads
+	digest_file:       string, // --digest, "" without it
+	said:              bool, // a step told on standard output what it did
 }
 
 Step :: struct {
-	name: string,
-	run:  proc(r: ^Run) -> string,
+	name:  string,
+	run:   proc(r: ^Run) -> string,
+	named: bool, // runs only when the command line names it
 }
 
-STEPS := []Step{{name = "index", run = write_index}, {name = "hubs", run = write_hubs}}
+STEPS := []Step {
+	{name = "index", run = write_index},
+	{name = "hubs", run = write_hubs},
+	{name = "digest", run = write_digest, named = true},
+	{name = "digest-waiting", run = post_waiting, named = true},
+}
 
 // look reads a note a step may write, for the step to build the new text
 // from and to hand to put or put_block. nil means there is no such note, or

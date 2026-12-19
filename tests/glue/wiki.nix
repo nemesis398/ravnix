@@ -9,6 +9,11 @@
 # stays open. The next run writes nothing. A dry run writes one line into the
 # night's log note and commits that note alone. A run while another holds the
 # lock ends with 75 and writes nothing.
+#
+# The digest's timer waits too. With only the tool's own lines in the log it
+# has nothing to say; with another line, and rbw locked as it always is here,
+# the digest waits without failing, and the hourly service runs then and only
+# then. No model and no homeserver is ever asked.
 {
   self,
   pkgs,
@@ -46,6 +51,8 @@ pkgs.testers.runNixOSTest {
     ravnix.editor.languages = lib.mkForce [ "nix" ];
     ravnix.link.vault = lib.mkForce "${home}/vault";
     ravnix.wiki.enable = lib.mkForce true;
+    ravnix.wiki.digest.enable = lib.mkForce true;
+    ravnix.matrix.rooms.services.roomId = lib.mkForce "!digest:example.org";
     ravnix.server.remoteControlFolders = lib.mkForce [ ];
     ravnix.nextcloud = lib.mkForce null;
     # The driver needs no root password, and the server shape refuses one.
@@ -167,5 +174,43 @@ pkgs.testers.runNixOSTest {
         muninn.wait_until_succeeds("pgrep -u " + USER + " -x sleep")
         unit_run("run --dry-run", want=75)
         assert len(subjects()) == 3 and len(log_lines()) == 2, log_lines()
+        as_user("systemctl --user stop holder.service")
+
+    state = "~/.local/state/ravnix-wiki/"
+
+
+    def digest_journal(unit):
+        return as_user("journalctl --user -u " + unit + ".service -o cat --no-pager")
+
+
+    def waiting_started():
+        as_user("systemctl --user start ravnix-wiki-digest-waiting.service")
+        shown = as_user("systemctl --user show ravnix-wiki-digest-waiting.service -p ConditionResult --value")
+        return shown.strip() == "yes"
+
+
+    with subtest("the digest's timers wait, and the tool's own lines make no digest"):
+        muninn.wait_for_unit("ravnix-wiki-digest.timer", user=USER)
+        muninn.wait_for_unit("ravnix-wiki-digest-waiting.timer", user=USER)
+        as_user("systemctl --user start ravnix-wiki-digest.service")
+        assert "nothing to write" in digest_journal("ravnix-wiki-digest"), digest_journal("ravnix-wiki-digest")
+        as_user("test -s " + state + "digest-from && ! test -e " + state + "digest-waiting")
+        assert not waiting_started()
+
+    with subtest("with a line in the log and rbw locked, the digest waits and does not fail"):
+        as_user(
+            "rm " + state + "digest-from && cd ~/vault/Log"
+            + " && printf -- '- %s Beds dug.\\n' \"$(date -d '1 hour ago' +%H:%M)\""
+            + " >\"Log $(date -d '1 hour ago' +%F) – alice.md\""
+        )
+        as_user("systemctl --user start ravnix-wiki-digest.service")
+        assert "waits: Bitwarden is locked" in digest_journal("ravnix-wiki-digest"), digest_journal("ravnix-wiki-digest")
+        waiting = as_user("cat " + state + "digest-waiting")
+        assert len(waiting) == len("2026-12-19 21:00\n"), waiting
+        assert waiting_started()
+        journal = digest_journal("ravnix-wiki-digest-waiting")
+        assert "waits: Bitwarden is locked" in journal, journal
+        assert as_user("cat " + state + "digest-waiting") == waiting
+        assert len(subjects()) == 3 and len(log_lines()) == 3, log_lines()
   '';
 }

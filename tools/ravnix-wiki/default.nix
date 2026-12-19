@@ -1,10 +1,17 @@
 # ravnix-wiki: writes the generated parts of a notes vault (README.md).
-{ buildOdinTool, pkgs, ... }:
+{
+  buildOdinTool,
+  lib,
+  pkgs,
+  ...
+}:
 buildOdinTool {
   name = "ravnix-wiki";
   src = ./.;
   tests = ./tests;
   bench = ./bench;
+  # Odin's core has no TLS, so curl asks the model for the digest.
+  odinFlags = [ "-define:CURL=${lib.getExe pkgs.curl}" ];
   # A dry run in the small vault in bench/ writes one log note and commits it
   # through true, which needs no PATH.
   benchArgs = [

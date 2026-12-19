@@ -600,18 +600,7 @@ read_uncommitted :: proc(r: ^Run) -> (stale: bool, why: string) {
 
 write_uncommitted :: proc(r: ^Run) -> string {
 	if len(r.uncommitted) + len(r.elsewhere) == 0 {
-		path := state_file_path(r.state, UNCOMMITTED_NAME)
-		e := linux.unlinkat(linux.AT_FDCWD, cstr(path), {})
-		if e != .NONE && e != .ENOENT {
-			return fmt.tprintf("cannot clear %s: %s", path, errno_text(e))
-		}
-		return ""
-	}
-	final := state_file_path(r.state, UNCOMMITTED_NAME)
-	tmp := fmt.tprintf("%s/.%s.part", r.state, UNCOMMITTED_NAME)
-	fd, e := openat_retry(linux.AT_FDCWD, tmp, {.WRONLY, .CREAT, .TRUNC, .CLOEXEC, .NOFOLLOW}, mode_of(0o600))
-	if e != .NONE {
-		return fmt.tprintf("cannot write %s: %s", tmp, errno_text(e))
+		return remove_state(r.state, UNCOMMITTED_NAME)
 	}
 	b := strings.builder_make(context.allocator)
 	for line in r.elsewhere {
@@ -622,7 +611,28 @@ write_uncommitted :: proc(r: ^Run) -> string {
 		strings.write_string(&b, whole_path(r, p))
 		strings.write_byte(&b, '\n')
 	}
-	we := write_all(fd, transmute([]u8)strings.to_string(b))
+	return replace_state(r.state, UNCOMMITTED_NAME, strings.to_string(b))
+}
+
+remove_state :: proc(state, name: string) -> string {
+	path := state_file_path(state, name)
+	e := linux.unlinkat(linux.AT_FDCWD, cstr(path), {})
+	if e != .NONE && e != .ENOENT {
+		return fmt.tprintf("cannot clear %s: %s", path, errno_text(e))
+	}
+	return ""
+}
+
+// replace_state writes a file of the state directory by way of a rename, so a
+// run that is killed leaves the old one or the new one.
+replace_state :: proc(state, name, text: string) -> string {
+	final := state_file_path(state, name)
+	tmp := fmt.tprintf("%s/.%s.part", state, name)
+	fd, e := openat_retry(linux.AT_FDCWD, tmp, {.WRONLY, .CREAT, .TRUNC, .CLOEXEC, .NOFOLLOW}, mode_of(0o600))
+	if e != .NONE {
+		return fmt.tprintf("cannot write %s: %s", tmp, errno_text(e))
+	}
+	we := write_all(fd, transmute([]u8)text)
 	if we == .NONE {
 		we = linux.fsync(fd)
 	}
