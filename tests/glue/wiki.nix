@@ -2,12 +2,13 @@
 # server shape, with the real vault-commit, ravnix-link and git, in a vault
 # that signs its commits with an ssh key in an agent.
 #
-# The service runs and its journal says so, and with nothing to write it
-# leaves the vault as it is. A dry run writes one line into the night's log
-# note and nothing else, and commits that note alone: an open change of
-# another session stays open. While the agent is away the line is written and
-# the commit waits in the link's queue; it is made, signed, once the agent is
-# there. A run while another holds the lock ends with 75 and writes nothing.
+# The service writes the index and the block of a hub, keeps the hub's own
+# text, and shows in the journal what it wrote. While the agent is away its
+# commit waits in the link's queue; it is made, signed, once the agent is
+# there, with the files of the run alone: an open change of another session
+# stays open. The next run writes nothing. A dry run writes one line into the
+# night's log note and commits that note alone. A run while another holds the
+# lock ends with 75 and writes nothing.
 {
   self,
   pkgs,
@@ -22,6 +23,13 @@ let
     mkdir "$out"
     ssh-keygen -q -t ed25519 -N "" -C wiki-sign -f "$out/sign"
   '';
+  config = pkgs.writeText "ravnix-wiki.json" (
+    builtins.toJSON {
+      areas = [ "Garden" ];
+      closed = [ ];
+      counted = [ ];
+    }
+  );
 in
 pkgs.testers.runNixOSTest {
   name = "glue-wiki";
@@ -94,7 +102,10 @@ pkgs.testers.runNixOSTest {
     with subtest("a vault that signs its commits, with another session's open change"):
         as_user(
             "mkdir -p ~/vault/.obsidian && cd ~/vault && git init -q"
-            + " && echo '{}' >.obsidian/app.json && echo alt >Note.md"
+            + " && echo '{}' >.obsidian/app.json && echo alt >Note.md && mkdir Garden"
+            + " && cp ${config} .ravnix-wiki.json && chmod 644 .ravnix-wiki.json"
+            + " && printf -- '---\\ndescription: The garden.\\n---\\n\\nBy hand.\\n' >Garden/Garden.md"
+            + " && printf -- '---\\ndescription: When to prune.\\n---\\n' >Garden/Apples.md"
             + " && git add -A && git -c commit.gpgsign=false commit -qm init"
             + " && install -D -m 600 ${keys}/sign ~/.ssh/sign"
             + " && git config commit.gpgsign true && git config gpg.format ssh"
@@ -105,42 +116,48 @@ pkgs.testers.runNixOSTest {
         )
         muninn.wait_for_unit("ravnix-link-deliver.service", user=USER)
 
-    with subtest("the timer waits, and the service runs and writes nothing without a step"):
+    with subtest("the timer waits, and without the agent the service writes and its commit waits"):
         muninn.wait_for_unit("ravnix-wiki.timer", user=USER)
         as_user("systemctl --user start ravnix-wiki.service")
         journal = as_user("journalctl --user -u ravnix-wiki.service -o cat --no-pager")
-        assert "nothing to write" in journal, journal
-        assert as_user("git -C ~/vault status --porcelain").split() == ["M", "Note.md"]
-        assert subjects() == ["init"]
-
-    with subtest("without the agent a dry run writes its line, and the commit waits"):
-        unit_run("run --dry-run")
+        assert "[[Index]], [[Garden]]: written." in journal, journal
+        assert "- [[Garden]] (1 note): The garden." in as_user("cat ~/vault/Index.md")
+        hub = as_user("cat ~/vault/Garden/Garden.md")
+        assert hub.startswith("---\ndescription: The garden.\n---\n\nBy hand.\n\n<!-- wiki-notes:begin -->\n"), hub
+        assert "> - [[Apples]]: When to prune." in hub, hub
         files = as_user("ls ~/vault/Log").splitlines()
         assert len(files) == 1 and files[0].endswith(" – night.md"), files
-        lines = log_lines()
-        assert len(lines) == 1 and "dry run, nothing to write" in lines[0], lines
+        assert len(log_lines()) == 1, log_lines()
         assert subjects() == ["init"]
         assert "1 request waits" in as_user("ravnix-link status")
 
-    with subtest("once the agent is there, the commit is made, signed, with the log note alone"):
+    with subtest("once the agent is there, the commit is made, signed, with the run's files alone"):
         as_user(
             "${pkgs.openssh}/bin/ssh-agent -a \"$XDG_RUNTIME_DIR/test-agent.sock\" </dev/null >/dev/null 2>&1"
             + " && SSH_AUTH_SOCK=\"$XDG_RUNTIME_DIR/test-agent.sock\" ${pkgs.openssh}/bin/ssh-add -q ~/.ssh/sign"
         )
         muninn.wait_until_succeeds(
-            "su - " + USER + " -c 'git -C ~/vault log -1 --format=%s' | grep -qF 'chore(wiki): log a dry run'",
+            "su - " + USER + " -c 'git -C ~/vault log -1 --format=%s' | grep -qF 'chore(wiki): write 3 files'",
             timeout=300,
         )
         assert as_user("git -C ~/vault log -1 --format=%G?").strip() == "G"
         named = as_user("git -C ~/vault -c core.quotepath=off show --format= --name-only HEAD").splitlines()
-        assert len(named) == 1 and named[0].startswith("Log/"), named
+        assert named == ["Garden/Garden.md", "Index.md", "Log/" + files[0]], named
         assert as_user("git -C ~/vault status --porcelain").split() == ["M", "Note.md"]
 
-    with subtest("with the agent there, the next dry run commits at once"):
+    with subtest("the next run of the service has nothing to write"):
+        as_user("systemctl --user start ravnix-wiki.service")
+        journal = as_user("journalctl --user -u ravnix-wiki.service -o cat --no-pager")
+        assert "nothing to write" in journal, journal
+        assert len(subjects()) == 2 and len(log_lines()) == 1, log_lines()
+
+    with subtest("a dry run writes its line alone, and commits at once"):
         unit_run("run --dry-run")
-        assert subjects() == ["chore(wiki): log a dry run"] * 2 + ["init"], subjects()
-        lines = log_lines()
-        assert len(lines) == 2, lines
+        assert subjects() == ["chore(wiki): log a dry run", "chore(wiki): write 3 files", "init"], subjects()
+        named = as_user("git -C ~/vault -c core.quotepath=off show --format= --name-only HEAD").splitlines()
+        assert named == ["Log/" + files[0]], named
+        assert len(log_lines()) == 2 and "dry run, nothing to write" in log_lines()[1], log_lines()
+        assert as_user("git -C ~/vault status --porcelain").split() == ["M", "Note.md"]
 
     with subtest("a run while another holds the lock ends with 75 and writes nothing"):
         as_user(

@@ -79,7 +79,7 @@ read_fd :: proc(fd: linux.Fd, limit: int, allocator: runtime.Allocator) -> (data
 		return "", true, .NONE
 	}
 	buf := make([dynamic]u8, 0, int(st.size) + 1, allocator)
-	chunk: [64 * 1024]u8
+	chunk: [64 * 1024]u8 = ---
 	for {
 		n, re := linux.read(fd, chunk[:])
 		if re == .EINTR {
@@ -124,8 +124,8 @@ read_file_at :: proc(dirfd: linux.Fd, name: string, allocator: runtime.Allocator
 	return data, true, ""
 }
 
-// What may be written by a step: Index.md, or Topics/NAME.md with NAME one
-// plain note name.
+// What a step may write as a whole: Index.md, or Topics/NAME.md with NAME one
+// plain note name. A block in a hub is hub_path_problem's.
 step_path_problem :: proc(path: string) -> string {
 	if path == "" {
 		return "the path is empty"
@@ -241,7 +241,7 @@ has_conflicted_copy :: proc(dirfd: linux.Fd, stem: string) -> (bool, string) {
 		return false, fmt.tprintf("cannot read the folder: %s", errno_text(e))
 	}
 	defer linux.close(list_fd)
-	buf: [16 * 1024]u8
+	buf: [16 * 1024]u8 = ---
 	for {
 		n, re := linux.getdents(list_fd, buf[:])
 		if re == .EINTR {
@@ -294,6 +294,24 @@ open_dir_at :: proc(dirfd: linux.Fd, name: string, create: bool) -> (out_fd: lin
 		return -1, false, fmt.tprintf("%s is not a directory", name)
 	}
 	return -1, false, fmt.tprintf("cannot open the directory %s: %s", name, errno_text(e))
+}
+
+// open_folder opens a folder at any depth, or gives -1 when it is missing.
+// Each part is opened by itself, so none of them may be a link.
+open_folder :: proc(dirfd: linux.Fd, folder: string) -> (out_fd: linux.Fd, why: string) {
+	out_fd = dirfd
+	rest := folder
+	for part in strings.split_iterator(&rest, "/") {
+		below, _, problem := open_dir_at(out_fd, part, false)
+		if out_fd != dirfd {
+			linux.close(out_fd)
+		}
+		if problem != "" || below < 0 {
+			return -1, problem
+		}
+		out_fd = below
+	}
+	return out_fd, ""
 }
 
 Replace_Result :: enum {
@@ -369,7 +387,7 @@ open_target :: proc(r: ^Run, path: string) -> (t: Target, conflict: bool, why: s
 	t.folder, t.name = split_note_path(path)
 	t.perm = 0o644
 	// "." is the vault itself: each target has a descriptor of its own.
-	t.dirfd, _, why = open_dir_at(r.vault_fd, t.folder if t.folder != "" else ".", false)
+	t.dirfd, why = open_folder(r.vault_fd, t.folder if t.folder != "" else ".")
 	if why != "" || t.dirfd < 0 {
 		return
 	}
@@ -509,25 +527,39 @@ whole_path :: proc(r: ^Run, path: string) -> string {
 	return strings.concatenate({r.vault, "/", path}, r.allocator)
 }
 
-// listed_path reads a line of the list: the path in the run's own vault, or
-// ours = false for one in another vault. ok is false for a line that names no
-// note this tool may write in any vault.
-listed_path :: proc(r: ^Run, line: string) -> (path: string, ours, ok: bool) {
+Listed :: enum {
+	Not_Allowed, // names no note this tool may write in any vault
+	Ours,
+	Kept, // in another vault, or a hub while nobody can say which are allowed
+}
+
+// listed_path reads a line of the list. path is the one in the run's own
+// vault, or "" for a line that is not Ours.
+listed_path :: proc(r: ^Run, line: string) -> (path: string, listed: Listed) {
 	allowed :: proc(path: string) -> bool {
 		return step_path_problem(path) == "" || is_log_note_path(path)
 	}
-	if strings.has_prefix(line, r.vault) && strings.has_prefix(line[len(r.vault):], "/") {
+	here := strings.has_prefix(line, r.vault) && strings.has_prefix(line[len(r.vault):], "/")
+	if here {
 		rest := line[len(r.vault) + 1:]
-		if allowed(rest) {
-			return rest, true, true
+		if allowed(rest) || hub_path_problem(r, rest) == "" {
+			return rest, .Ours
+		}
+		if hub_shape_problem(rest) == "" {
+			return "", .Kept if r.config_why != "" else .Not_Allowed
 		}
 	}
 	if !strings.has_prefix(line, "/") {
-		return "", false, false
+		return "", .Not_Allowed
 	}
 	name := strings.last_index_byte(line, '/')
 	folder := strings.last_index_byte(line[:name], '/')
-	return "", false, allowed(line[name + 1:]) || allowed(line[folder + 1:])
+	// What the other vault calls its areas, its own runs check.
+	in_folder := line[folder + 1:]
+	if allowed(line[name + 1:]) || allowed(in_folder) || (!here && hub_shape_problem(in_folder) == "") {
+		return "", .Kept
+	}
+	return "", .Not_Allowed
 }
 
 // read_uncommitted fills r.uncommitted and r.elsewhere. stale says that the
@@ -550,12 +582,12 @@ read_uncommitted :: proc(r: ^Run) -> (stale: bool, why: string) {
 		return false, fmt.tprintf("cannot read %s: %s", path, "it is too big" if too_big else errno_text(re))
 	}
 	for line in strings.split_lines(strings.trim_suffix(data, "\n"), context.allocator) {
-		note, ours, ok := listed_path(r, line)
+		note, listed := listed_path(r, line)
 		switch {
-		case !ok:
+		case listed == .Not_Allowed:
 			warn_err(r.errf, "dropping %q from the uncommitted list: not an allowed path", line)
 			stale = true
-		case ours:
+		case listed == .Ours:
 			append_unique(&r.uncommitted, note)
 		case on_disk(linux.AT_FDCWD, line):
 			append_unique(&r.elsewhere, line)

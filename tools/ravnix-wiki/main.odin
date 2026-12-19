@@ -246,6 +246,10 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 		uncommitted    = make([dynamic]string, 0, 8, context.allocator),
 		elsewhere      = make([dynamic]string, 0, 4, context.allocator),
 	}
+	// Only a step that needs it fails without it.
+	config_why: string
+	r.config, config_why = read_config(vault_fd)
+	r.config_why = one_line(&r, config_why)
 	stale, uwhy := read_uncommitted(&r)
 	if uwhy == "" && stale {
 		uwhy = write_uncommitted(&r)

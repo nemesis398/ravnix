@@ -1,7 +1,8 @@
 # The timer of ravnix-wiki (tools/ravnix-wiki), which writes the generated
-# parts of the notes vault: Index.md, Topics/ and the night's log note. On
-# the server only, where the vault's git history is; the laptop gets the
-# files through the file sync. Off until ravnix.wiki.enable says so.
+# parts of the notes vault: Index.md, a block in each hub note, Topics/ and the
+# night's log note. On the server only, where the vault's git history is; the
+# laptop gets the files through the file sync. Off until ravnix.wiki.enable
+# says so.
 #
 #   - The command on the PATH is the tool with the vault filled in, so
 #     `ravnix-wiki run --dry-run` by hand does what the timer's run does.

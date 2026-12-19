@@ -9,6 +9,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/linux"
 
 @(init)
 fake_commit :: proc "contextless" () {
@@ -54,6 +55,9 @@ fake_commit :: proc "contextless" () {
 			strings.concatenate({dir, "/commit-stdin"}, context.allocator),
 			fmt.tprintf("%d", n),
 		)
+	}
+	if os.exists(strings.concatenate({dir, "/commit-kill"}, context.allocator)) {
+		_ = linux.kill(linux.getpid(), .SIGKILL)
 	}
 	if os.exists(strings.concatenate({dir, "/commit-fail"}, context.allocator)) {
 		_, _ = os.write(os.stderr, transmute([]u8)string("commit failed by stand-in\n"))

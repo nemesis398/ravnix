@@ -271,3 +271,13 @@ a_run_in_a_copy_and_one_in_the_vault_keep_their_files_apart :: proc(t: ^testing.
 	testing.expectf(t, r.code == 0, "run exits 0: %s", r.err)
 	testing.expect(t, !os.exists(uncommitted_abs(f)))
 }
+
+@(test)
+a_commit_program_that_is_killed_has_not_committed :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	commit_marker(f, "commit-kill")
+	r := run(f, nil, "run", "--dry-run")
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, read_file(f, uncommitted_abs(f)), strings.concatenate({log_abs(f), "\n"}, f.a))
+}

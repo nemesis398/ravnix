@@ -4,6 +4,7 @@ package ravnix_wiki
 import "core:fmt"
 import "core:os"
 import "core:sync"
+import "core:sys/linux"
 import "core:time"
 
 COMMIT_TIMEOUT :: 10 * time.Minute
@@ -38,7 +39,7 @@ run_commit :: proc(program, message: string, paths: []string, errf: ^os.File) ->
 	if err != nil {
 		return false, fmt.tprintf("cannot start %s: %s", program, os.error_string(err))
 	}
-	state, werr := os.process_wait(process, COMMIT_TIMEOUT)
+	state, werr := wait_for_exit(process, COMMIT_TIMEOUT)
 	if werr != nil {
 		if ge, is_general := werr.(os.General_Error); is_general && ge == .Timeout {
 			_ = os.process_kill(process)
@@ -51,6 +52,44 @@ run_commit :: proc(program, message: string, paths: []string, errf: ^os.File) ->
 		return false, fmt.tprintf("%s exited with status %d", program, state.exit_code)
 	}
 	return true, ""
+}
+
+// wait_for_exit is os.process_wait without the times the program used. Those
+// come from /proc/PID/stat, so the work would depend on the digits of a
+// process id, and the bench would not count the same twice.
+wait_for_exit :: proc(process: os.Process, timeout: time.Duration) -> (state: os.Process_State, err: os.Error) {
+	if process.handle == 0 || process.handle == ~uintptr(0) {
+		return os.process_wait(process, timeout) // no pidfd to wait on
+	}
+	fds := [1]linux.Poll_Fd{{fd = linux.Fd(process.handle), events = {.IN}}}
+	start := time.tick_now()
+	for left := timeout; ; left = timeout - time.tick_since(start) {
+		if left <= 0 {
+			return state, .Timeout
+		}
+		n, e := linux.poll(fds[:], i32(left / time.Millisecond) + 1)
+		if e == .EINTR || (e == .NONE && n == 0) {
+			continue
+		}
+		if e != .NONE {
+			return state, os.Platform_Error(e)
+		}
+		break
+	}
+	info: linux.Sig_Info
+	e := linux.Errno.EINTR
+	for e == .EINTR {
+		e = linux.waitid(.PID, linux.Id(process.pid), &info, {.WEXITED}, nil)
+	}
+	linux.close(linux.Fd(process.handle))
+	if e != .NONE {
+		return state, os.Platform_Error(e)
+	}
+	state.pid = process.pid
+	state.exited = true
+	state.exit_code = int(info.status)
+	state.success = linux.Sig_Child_Code(info.code) == .EXITED && info.status == 0
+	return state, nil
 }
 
 // commit_pending commits the uncommitted files in one call, or in several
