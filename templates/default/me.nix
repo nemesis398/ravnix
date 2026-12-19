@@ -194,9 +194,9 @@
     link.vault = "/home/alice/notes";
 
     # The generated parts of that vault: at these times a timer on the server
-    # writes Index.md, the notes in Topics/ and a line in the night's log note
-    # (Log/), and commits them. It writes nothing else into the vault. Off
-    # until you want it; the laptop ignores it.
+    # writes Index.md, a block in each hub note, Topics/ and a line in the
+    # night's log note (Log/), and commits them. It writes nothing else into
+    # the vault. Off until you want it; the laptop ignores it.
     wiki = {
       enable = false;
       times = [ "03:30" ];

@@ -1,0 +1,5 @@
+{
+  "areas": ["Garden", "Kitchen"],
+  "closed": ["Garden/Diary"],
+  "counted": [{ "type": "recipe", "one": "recipe", "many": "recipes" }]
+}

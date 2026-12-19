@@ -27,7 +27,13 @@ Run :: struct {
 	skipped:           [dynamic]string,
 	failures:          [dynamic]Step_Failure,
 	uncommitted:       [dynamic]string, // in this vault
-	elsewhere:         [dynamic]string, // whole paths in other vaults
+	elsewhere:         [dynamic]string, // whole paths the run keeps in the list and does not commit
+	config:            Config, // what the vault says, read once
+	config_why:        string, // why there is none
+	wiki:              Wiki, // through wiki_of
+	walked:            bool,
+	walk_why:          string,
+	head:              [dynamic]u8, // the start of the note the walk reads
 }
 
 Step :: struct {
@@ -35,16 +41,21 @@ Step :: struct {
 	run:  proc(r: ^Run) -> string,
 }
 
-STEPS := []Step{}
+STEPS := []Step{{name = "index", run = write_index}, {name = "hubs", run = write_hubs}}
 
 // look reads a note a step may write, for the step to build the new text
-// from and to hand to put. nil means there is no such note, or that it has a
-// conflicted copy, which makes put skip it.
+// from and to hand to put or put_block. nil means there is no such note, or
+// that it has a conflicted copy, which makes either skip it.
 look :: proc(r: ^Run, path: string) -> (was: Maybe(string), why: string) {
-	if problem := step_path_problem(path); problem != "" {
+	problem := step_path_problem(path)
+	if problem != "" && !strings.has_prefix(path, "Topics/") {
+		problem = hub_path_problem(r, path)
+	}
+	if problem != "" {
 		return nil, one_line(r, problem)
 	}
-	t, _, problem := open_target(r, path)
+	t: Target
+	t, _, problem = open_target(r, path)
 	defer close_target(t)
 	if problem != "" {
 		return nil, one_line(r, problem)
@@ -71,15 +82,58 @@ put :: proc(r: ^Run, path, text: string, was: Maybe(string)) -> string {
 	case conflict:
 		append_unique(&r.skipped, kept)
 	case as_found(t) != was:
-		return one_line(r, strings.concatenate({path, " changed since the step read it"}, context.temp_allocator))
+		return changed_since(r, path)
+	case:
+		return settle(r, &t, text)
+	}
+	return ""
+}
+
+// put_block writes the block of one hub, both markers included, and nothing
+// else in the note: whatever the step hands it, the bytes outside the markers
+// are the ones the step read. Otherwise it does as put, but it never makes a
+// note.
+put_block :: proc(r: ^Run, path, block: string, was: Maybe(string)) -> string {
+	if problem := hub_path_problem(r, path); problem != "" {
+		return one_line(r, problem)
+	}
+	kept := strings.clone(path, r.allocator)
+	t, conflict, why := open_target(r, kept)
+	defer close_target(t)
+	switch {
+	case why != "":
+		return one_line(r, why)
+	case conflict:
+		append_unique(&r.skipped, kept)
+		return ""
+	case as_found(t) != was:
+		return changed_since(r, path)
+	case !t.exists:
+		return one_line(r, strings.concatenate({path, " does not exist, and a block makes no note"}, context.temp_allocator))
+	}
+	text, problem := with_block(t.text, block)
+	if problem != "" {
+		return one_line(r, strings.concatenate({path, ": ", problem}, context.temp_allocator))
+	}
+	return settle(r, &t, text)
+}
+
+changed_since :: proc(r: ^Run, path: string) -> string {
+	return one_line(r, strings.concatenate({path, " changed since the step read it"}, context.temp_allocator))
+}
+
+// settle makes the note hold text, if it does not yet, or notes that a dry
+// run would.
+settle :: proc(r: ^Run, t: ^Target, text: string) -> string {
+	switch {
 	case t.exists && t.text == text:
 	case r.dry_run:
-		append_unique(&r.would_write, kept)
+		append_unique(&r.would_write, t.path)
 	case:
-		if failure := replace_target(r, &t, text); failure != "" {
+		if failure := replace_target(r, t, text); failure != "" {
 			return one_line(r, failure)
 		}
-		append_unique(&r.written, kept)
+		append_unique(&r.written, t.path)
 	}
 	return ""
 }
