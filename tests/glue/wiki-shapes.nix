@@ -8,6 +8,9 @@
 # The digest is off with the rest on; on, it has its two services and timers
 # and its configuration in the command, it needs a room and the rest, and it
 # takes a key only for a server over https.
+# The search is off with the rest on; on, it has qmd on the PATH, a service
+# that a timer starts every minute, and its configuration in the command, and
+# it needs the address of the embedding server.
 # tests/glue/wiki.nix runs it in a VM.
 {
   self,
@@ -111,6 +114,38 @@ let
       ]
     );
   dClear = dModel "http://llm.example.org:8080/v1/messages" "made-up item";
+  search = {
+    ravnix.wiki.search = {
+      enable = lib.mkForce true;
+      embed = lib.mkForce "http://embed.example.org:8081/v1#made-up";
+      also = lib.mkForce [ "Plans" ];
+      records = lib.mkForce [ "Old" ];
+      rerankModel = lib.mkForce "/models/rerank.gguf";
+    };
+  };
+  s = build (
+    server
+    ++ [
+      on
+      search
+    ]
+  );
+  sLaptop = build (
+    laptop
+    ++ [
+      on
+      search
+    ]
+  );
+  sNoServer = build (
+    server
+    ++ [
+      on
+      search
+      { ravnix.wiki.search.embed = lib.mkOverride 40 null; }
+    ]
+  );
+  sNoWiki = build (server ++ [ search ]);
   noVault = build (
     server
     ++ [
@@ -152,6 +187,18 @@ let
     topic = "updates";
     notify = "ravnix-notify";
     rbw = "rbw";
+  };
+  refresh = unit s "services" "refresh";
+  hasQmd = c: lib.any (p: lib.getName p == "qmd") (home c).home.packages;
+  noSearch = c: !hasQmd c && unit c "services" "refresh" == null && unit c "timers" "refresh" == null;
+  searchConfig = {
+    qmd = "qmd";
+    check = "vault-check";
+    embed = "http://embed.example.org:8081/v1#made-up";
+    rerank = "/models/rerank.gguf";
+    expand = null;
+    also = [ "Plans" ];
+    records = [ "Old" ];
   };
   refuses = c: option: lib.any (lib.hasInfix option) (failed c);
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
@@ -236,7 +283,33 @@ let
     ) "the digest's timer is not Persistent at ravnix.wiki.digest.time"
     ++ check (
       (unit d "timers" "digest-waiting").Timer.OnCalendar == "*:15"
-    ) "nothing looks every hour for a waiting digest";
+    ) "nothing looks every hour for a waiting digest"
+    ++ check (
+      noSearch m && !(infix "--search" text)
+    ) "the server has the search although ravnix.wiki.search.enable is off"
+    ++ check (noSearch sLaptop && none sLaptop) "the laptop has the search, which is the server's"
+    ++ check (hasQmd s) "the search has no qmd on the PATH"
+    ++ check (failed s == failed m) "the search is refused with a server and ravnix.wiki.enable"
+    ++ check (refuses sNoServer "ravnix.wiki.search.embed") "a search without an embedding server is not refused"
+    ++ check (refuses sNoWiki "ravnix.wiki.search.enable needs ravnix.wiki.enable") "a search without ravnix.wiki.enable is not refused"
+    ++ check (
+      refresh != null
+      && lib.hasSuffix "/bin/ravnix-wiki refresh" (execOf refresh)
+      && lib.all (lib.hasPrefix "PATH=") (lib.toList refresh.Service.Environment)
+      && refresh.Unit.X-SwitchMethod == "keep-old"
+      && !(refresh ? Install)
+    ) "the refresh's service does not run `ravnix-wiki refresh` like the others"
+    ++ check (
+      refresh != null
+      && refresh.Service.SyslogLevel == "notice"
+      && refresh.Service.LogLevelMax == "notice"
+    ) "the journal gets lines every minute from a refresh without a change"
+    ++ check (
+      (unit s "timers" "refresh").Timer == {
+        OnCalendar = "minutely";
+        AccuracySec = "5s";
+      }
+    ) "the index is not refreshed every minute";
 in
 pkgs.runCommand "glue-wiki-shapes" { nativeBuildInputs = [ pkgs.jq ]; } (
   if failures == [ ] then
@@ -244,6 +317,10 @@ pkgs.runCommand "glue-wiki-shapes" { nativeBuildInputs = [ pkgs.jq ]; } (
       file=$(grep -oP -- '--digest \K\S+' ${pkgs.writeText "digest-command" (textOf d)})
       jq -S '.notify |= sub(".*/"; "") | .rbw |= sub(".*/"; "")' "$file" >got
       jq -S . ${pkgs.writeText "digest-config" (builtins.toJSON digestConfig)} >want
+      diff want got
+      file=$(grep -oP -- '--search \K\S+' ${pkgs.writeText "search-command" (textOf s)})
+      jq -S '.qmd |= sub(".*/"; "")' "$file" >got
+      jq -S . ${pkgs.writeText "search-config" (builtins.toJSON searchConfig)} >want
       diff want got
       touch $out
     ''

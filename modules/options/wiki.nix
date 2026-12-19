@@ -125,5 +125,74 @@ in
         };
       };
     };
+
+    search = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        example = true;
+        description = ''
+          Whether the server keeps a search index of the vault with qmd, and
+          refreshes it every minute (`ravnix-wiki refresh`): the notes that
+          changed get their embedding from the server at `embed`, which is
+          sent their text, and after a change `Index.md` is written and
+          `vault-check` runs. `ravnix-wiki search QUESTION` asks the index.
+          It needs `ravnix.wiki.enable` and `embed`.
+        '';
+      };
+
+      embed = mkOption {
+        type = types.nullOr (
+          types.strMatching ''https?://[^/[:cntrl:][:space:]"\][^[:cntrl:][:space:]"\]*#[^[:cntrl:][:space:]"\]+''
+        );
+        default = null;
+        example = "http://llm.example.org:8081/v1#qwen3-embedding-0.6b";
+        description = ''
+          The OpenAI-compatible server that makes the embeddings, as the base
+          of its API, a `#`, and the model's name there. Give it a window of
+          4096 tokens: a passage it refuses keeps others from their
+          embedding. A new server or model means new embeddings for every
+          note: `qmd embed --force`.
+        '';
+      };
+
+      also = mkOption {
+        type = types.listOf line;
+        default = [ ];
+        example = [ "Ideas" ];
+        description = ''
+          Folders at the vault's root that are searched beside the areas of
+          `.ravnix-wiki.json`. Folders named `archive`, the log notes and
+          drawings are never searched unless asked for.
+        '';
+      };
+
+      records = mkOption {
+        type = types.listOf line;
+        default = [ ];
+        example = [ "Sessions" ];
+        description = ''
+          Folders at the vault's root whose notes are found only by
+          `ravnix-wiki search -c records`.
+        '';
+      };
+
+      rerankModel = mkOption {
+        type = types.nullOr line;
+        default = null;
+        example = "/home/me/models/qwen3-reranker-0.6b-q8_0.gguf";
+        description = ''
+          The file of qmd's reranker. `ravnix-wiki search` never uses it. It is
+          for `qmd query` by hand, which downloads its own when this is null.
+        '';
+      };
+
+      expansionModel = mkOption {
+        type = types.nullOr line;
+        default = null;
+        example = "/home/me/models/qmd-query-expansion-1.7B-q4_k_m.gguf";
+        description = "The file of qmd's query expansion, as `rerankModel`.";
+      };
+    };
   };
 }

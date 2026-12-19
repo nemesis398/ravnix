@@ -16,6 +16,10 @@
 #     for the Bitwarden vault or the homeserver, and does not start while none
 #     waits. The command has the digest's configuration filled in as well. It
 #     names the Bitwarden item of the API's key; the key is in no file.
+#   - The search (ravnix.wiki.search) is a third unit, every minute: it has
+#     qmd index what changed. A timer and not a path unit, since a path unit
+#     watches one folder and not the ones below it. Without a change it
+#     leaves no line in the journal, systemd's own included.
 #   - A run that fails, skips a file or finds the lock held shows as a failed
 #     unit, and the journal says why.
 {
@@ -47,10 +51,21 @@ let
     }
   );
 
+  # tools/ravnix-wiki/search.odin reads this file.
+  searchFile = pkgs.writeText "ravnix-wiki-search.json" (
+    builtins.toJSON {
+      inherit (cfg.search) embed also records;
+      qmd = lib.getExe pkgs.ravnix.qmd;
+      check = "vault-check";
+      rerank = cfg.search.rerankModel;
+      expand = cfg.search.expansionModel;
+    }
+  );
+
   command = pkgs.writeShellApplication {
     name = "ravnix-wiki";
     text = ''
-      exec ${lib.getExe pkgs.ravnix.ravnix-wiki} --vault ${lib.escapeShellArg (toString vault)}${lib.optionalString cfg.digest.enable " --digest ${digestFile}"} "$@"
+      exec ${lib.getExe pkgs.ravnix.ravnix-wiki} --vault ${lib.escapeShellArg (toString vault)}${lib.optionalString cfg.digest.enable " --digest ${digestFile}"}${lib.optionalString cfg.search.enable " --search ${searchFile}"} "$@"
     '';
   };
 
@@ -114,6 +129,44 @@ in
             message = "ravnix.wiki.digest.model.keyItem names a key, and ravnix.wiki.digest.model.url does not start with https://, so the key would go out in clear text: use an https address, or set keyItem to null for a server that wants no key.";
           }
         ];
+      })
+
+      (lib.mkIf cfg.search.enable {
+        assertions = [
+          {
+            assertion = cfg.enable;
+            message = "ravnix.wiki.search.enable needs ravnix.wiki.enable: set it too, or leave ravnix.wiki.search.enable off.";
+          }
+          {
+            assertion = cfg.search.embed != null;
+            message = "ravnix.wiki.search.enable needs the embedding server: set ravnix.wiki.search.embed, or leave ravnix.wiki.search.enable off.";
+          }
+        ];
+      })
+
+      (lib.mkIf (cfg.enable && cfg.search.enable) {
+        home-manager.users.${user} = {
+          home.packages = [ pkgs.ravnix.qmd ];
+          systemd.user = {
+            # The first run embeds every note, which takes minutes.
+            services.ravnix-wiki-refresh =
+              lib.recursiveUpdate (service "Refresh the search index of the notes vault" "refresh" "45min")
+                {
+                  Service = {
+                    SyslogLevel = "notice";
+                    LogLevelMax = "notice";
+                  };
+                };
+            timers.ravnix-wiki-refresh = {
+              Unit.Description = "Refresh the search index of the notes vault every minute";
+              Timer = {
+                OnCalendar = "minutely";
+                AccuracySec = "5s";
+              };
+              Install.WantedBy = [ "timers.target" ];
+            };
+          };
+        };
       })
 
       (lib.mkIf (cfg.enable && cfg.digest.enable) {
