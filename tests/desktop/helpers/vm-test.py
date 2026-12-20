@@ -553,6 +553,14 @@ machine.screenshot("locked")
 machine.send_chars(PASSWORD + "\n")
 wait_for("the unlock", lambda: machine.execute(f"pgrep -u {USER} -f '^swaylock'")[0] != 0, 30)
 
+# ── the activation starts no gvfs ─────────────────────────────────────────────
+# home-manager's dconf step runs on a session bus of its own that ends with it.
+# A gvfsd started there leaves gvfsd-fuse without a bus, and it crashed now and
+# then, which the next check found (apps.nix explains).
+activation = machine.succeed(f"journalctl -b --no-pager -o cat -u home-manager-{USER}.service")
+assert "Activating service name='ca.desrt.dconf'" in activation, activation
+assert "org.gtk.vfs.Daemon" not in activation, activation
+
 # ── PipeWire survives Xwayland going away ─────────────────────────────────────
 # Xwayland ends ten seconds after its last client; PipeWire's X11 bell module
 # used to crash on it (sway.nix explains). Give Xwayland the time, then look.
