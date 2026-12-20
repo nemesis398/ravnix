@@ -218,6 +218,7 @@ let
   # asked to switch to. Their closure carries store paths named like the
   # Antigravity packages of the pin file, so root's closure check sees the
   # version the build actually has.
+  # Every builder ends with bash's own `exit`, as claude-update.nix explains.
   fakePrivate = pkgs.writeTextDir "flake.nix" ''
     {
       outputs = { self }:
@@ -229,13 +230,13 @@ let
             name = "antigravity-cli-''${cliVersion}";
             system = "x86_64-linux";
             builder = "${sh}";
-            args = [ "-c" "${bin}/mkdir -p $out" ];
+            args = [ "-c" "${bin}/mkdir -p $out && exit" ];
           };
           app = builtins.derivation {
             name = "antigravity-app-''${appVersion}";
             system = "x86_64-linux";
             builder = "${sh}";
-            args = [ "-c" "${bin}/mkdir -p $out" ];
+            args = [ "-c" "${bin}/mkdir -p $out && exit" ];
           };
           host = name:
             let
@@ -251,7 +252,7 @@ let
                   ${bin}/mkdir -p $out/bin
                   printf '%s\n' "$refs" > $out/packages
                   printf '#!${sh}\necho "%s $1 %s" >> /var/lib/fake-switch.log\n' "$line" "$out" > $out/bin/switch-to-configuration
-                  ${bin}/chmod +x $out/bin/switch-to-configuration
+                  ${bin}/chmod +x $out/bin/switch-to-configuration && exit
                 ''' ];
               };
             };
