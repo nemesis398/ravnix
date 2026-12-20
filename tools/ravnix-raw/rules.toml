@@ -1,0 +1,66 @@
+# What gitleaks' own rules do not find in a conversation. A hit too many costs
+# one word, where it was found (mask.odin); one too few is a password on the
+# disk. So these rules take more than they must.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "password-in-an-address"
+description = "https://name:password@host"
+regex = '''[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'<>]*:([^/\s"'<>]{3,})@'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "a placeholder"
+regexTarget = "secret"
+regexes = ['''^\$\{?[A-Z_][A-Z0-9_]*\}?$''', '''^\[MASKED\]''', '''^\{\{''']
+
+[[rules]]
+id = "password-before-a-host"
+description = "name:password@host.example.org"
+regex = '''(?:^|[\s"'`(])[\w.-]+:([^\s:/@"'<>]{4,})@[\w-]+(?:\.[\w-]+)+'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "a placeholder"
+regexTarget = "secret"
+regexes = ['''^\$\{?[A-Z_][A-Z0-9_]*\}?$''', '''^\[MASKED\]''', '''^\{\{''']
+
+[[rules]]
+id = "password-on-a-command-line"
+description = "sshpass -p password, mysql -ppassword"
+regex = '''\b(?:sshpass\s+-p\s*|(?:mysql|mariadb)\w*\s(?:[^\n|;]*\s)?-p)["']?([^\s"']{3,})'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "a placeholder"
+regexTarget = "secret"
+regexes = ['''^\$\{?[A-Z_][A-Z0-9_]*\}?$''', '''^\[MASKED\]''', '''^<''']
+
+[[rules]]
+id = "password-in-a-sentence"
+description = "the password is X, das Passwort lautet: X, PW: X"
+regex = '''(?i)\b(?:passwor[dt]|passwd|kennwort|passphrase|passcode|pin|pw)\b["'“”„`*]*\s*(?:(?:is|was|ist|war|lautet|heißt|wäre)\s*[:=]?|[:=])\s*["'“”„`*]*([^\s"'“”„`]{3,}[^\s"'“”„`.,;:)])'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "a placeholder, or the next word of a sentence"
+regexTarget = "secret"
+regexes = [
+  '''^\$\{?[A-Z_][A-Z0-9_]*\}?$''',
+  '''^\[MASKED\]''',
+  '''^(?:<|\{\{)''',
+  '''(?i)^(?:required|stored|saved|used|correct|incorrect|wrong|needed|missing|locked|unlocked|expired|invalid|valid|unchanged|only|also|still|never|always|hashed|empty|string|true|false|null|falsch|richtig|korrekt|nicht|noch|auch|immer|dann|bereits|gesetzt|gespeichert|abgelaufen|leer|jetzt|nötig)$''',
+]
+
+[[rules]]
+id = "password-later-in-a-sentence"
+description = "the password for the router is X, I set the password to X"
+regex = '''(?i)\b(?:passwor[dt]|passwd|kennwort|passphrase|passcode|pw)\b[^.\n:]{0,60}?\s(?:is|was|ist|war|lautet|be|to|as|auf|als)\s+["'“”„`*]*([^\s"'“”„`]*[0-9$%&#@][^\s"'“”„`]*[^\s"'“”„`.,;:)])'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "a placeholder"
+regexTarget = "secret"
+regexes = ['''^\$\{?[A-Z_][A-Z0-9_]*\}?$''', '''^\[MASKED\]''', '''^(?:<|\{\{)''']
+
+[[rules]]
+id = "passphrase-of-words"
+description = "the passphrase is three or more words"
+regex = '''(?i)\bpassphrase\b["'“”„`*]*\s*(?:(?:is|was|ist|war|lautet)\s*[:=]?|[:=])\s*["'“”„`*]*([\p{L}0-9-]+(?: [\p{L}0-9-]+){2,})'''
+secretGroup = 1

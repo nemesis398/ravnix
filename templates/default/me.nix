@@ -221,6 +221,36 @@
           effort = "low";
         };
       };
+
+      # A search of the vault by meaning and by keywords, with qmd on the
+      # server: `ravnix-wiki search QUESTION`. Every minute the notes that
+      # changed go to the embedding server, which you run yourself; embed is
+      # its address, a "#" and the model's name there. also names folders at
+      # the vault's root to search beside the areas, records those that only
+      # `-c records` finds. model is a chat model behind a llama.cpp router of
+      # yours that guesses at the note first; it takes the card from no other
+      # model. The last two models are files for qmd by hand.
+      search = {
+        enable = false;
+        embed = null; # "http://llm.example.org:8081/v1#qwen3-embedding-0.6b"
+        also = [ ];
+        records = [ ];
+        model = {
+          url = null; # "http://llm.example.org:8082"
+          name = null; # "granite-4.1-8b"
+        };
+        rerankModel = null;
+        expansionModel = null;
+      };
+    };
+
+    # The conversations with Claude Code and agy on both hosts, kept on the
+    # server as Markdown with secrets masked. dir is an absolute path there,
+    # in no synced folder, since a mask can miss one. wiki.search finds them.
+    raw = {
+      enable = false;
+      dir = null; # "/home/alice/raw"
+      time = "03:00";
     };
 
     # The security key for git. The laptop runs an agent of its own that

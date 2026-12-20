@@ -13,7 +13,9 @@ EX_TEMPFAIL :: 75
 EX_CONFIG :: 78
 LOCK_WAIT_MS :: 60_000
 
-USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] run [--dry-run] [STEP...]
+USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
+       ravnix-wiki --vault DIR --search FILE refresh
+       ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
        ravnix-wiki --vault DIR steps
        ravnix-wiki --help
 
@@ -24,13 +26,19 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--dig
                    (default: vault-commit from PATH)
   --digest FILE    the configuration of the steps digest and digest-waiting,
                    which run only when they are named
-  --dry-run        run the steps and write only the log line`
+  --search FILE    the configuration of refresh and search; the step topics
+                   takes the embedding server from it
+  --dry-run        run the steps and write only the log line
+  -n NUMBER        at most this many notes (default: 10)
+  -c COLLECTION    wiki (the default), archive, log, records or raw`
 
 Environment :: struct {
 	state_home:   string, // XDG_STATE_HOME
 	home:         string, // HOME
+	config_home:  string, // XDG_CONFIG_HOME
 	commit:       string, // default --commit program
 	lock_wait_ms: int, // 0: LOCK_WAIT_MS
+	quiet:        bool, // a run of refresh: see Run
 	day:          string, // YYYY-MM-DD
 	time:         string, // HH:MM
 }
@@ -38,6 +46,8 @@ Environment :: struct {
 Command :: enum {
 	Run,
 	Steps,
+	Refresh,
+	Search,
 }
 
 Parsed :: struct {
@@ -48,6 +58,8 @@ Parsed :: struct {
 	commit:       string,
 	commit_given: bool,
 	digest:       string,
+	search:       string,
+	question:     Question,
 	dry_run:      bool,
 	step_names:   [dynamic]string,
 	help:         bool,
@@ -67,7 +79,7 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 	vault_val := ""
 	state_val := ""
 	commit_val := ""
-	vault_given, state_given, commit_given, digest_given := false, false, false, false
+	vault_given, state_given, commit_given, digest_given, search_given := false, false, false, false, false
 	for ; i < len(args); i += 1 {
 		arg := args[i]
 		if arg == "-h" || arg == "--help" {
@@ -85,6 +97,8 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 			value, given = &commit_val, &commit_given
 		case "--digest":
 			value, given = &p.digest, &digest_given
+		case "--search":
+			value, given = &p.search, &search_given
 		}
 		if value != nil {
 			if given^ {
@@ -122,6 +136,19 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 			return p, usage_error(errf, "steps takes nothing")
 		}
 		p.command = .Steps
+		return p, 0
+	case "refresh":
+		if len(rest) != 0 {
+			return p, usage_error(errf, "refresh takes nothing")
+		}
+		p.command = .Refresh
+		return p, 0
+	case "search":
+		p.command = .Search
+		problem: string
+		if p.question, problem = parse_question(rest); problem != "" {
+			return p, usage_error(errf, "%s", problem)
+		}
 		return p, 0
 	case "run":
 		p.command = .Run
@@ -218,6 +245,13 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 	}
 	defer linux.close(vault_fd)
 
+	#partial switch p.command {
+	case .Refresh:
+		return refresh(p, env, steps, vault, vault_fd, out, errf)
+	case .Search:
+		return search_notes(p, env, out, errf)
+	}
+
 	state := p.state if p.state_given else default_state(env)
 	if state == "" {
 		warn_err(errf, "there is no state directory: set XDG_STATE_HOME or HOME, or give --state")
@@ -242,7 +276,9 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 		state          = state,
 		commit_program = commit_program,
 		dry_run        = p.dry_run,
+		quiet          = env.quiet,
 		digest_file    = p.digest,
+		search_file    = p.search,
 		day            = env.day,
 		time           = env.time,
 		out            = out,
@@ -251,6 +287,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 		written        = make([dynamic]string, 0, 4, context.allocator),
 		would_write    = make([dynamic]string, 0, 4, context.allocator),
 		skipped        = make([dynamic]string, 0, 4, context.allocator),
+		warnings       = make([dynamic]string, 0, 4, context.allocator),
 		failures       = make([dynamic]Step_Failure, 0, 4, context.allocator),
 		uncommitted    = make([dynamic]string, 0, 8, context.allocator),
 		elsewhere      = make([dynamic]string, 0, 4, context.allocator),
@@ -331,7 +368,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 	if !line_written {
 		if files > 0 {
 			fmt.fprintfln(out, "committed %d %s", files, "file" if files == 1 else "files")
-		} else if exit_code == 0 && !r.said {
+		} else if exit_code == 0 && !r.said && !r.quiet {
 			fmt.fprintln(out, "nothing to write")
 		}
 	}
@@ -384,6 +421,7 @@ main :: proc() {
 	env := Environment {
 		state_home   = get("XDG_STATE_HOME"),
 		home         = get("HOME"),
+		config_home  = get("XDG_CONFIG_HOME"),
 		commit       = "vault-commit",
 		lock_wait_ms = 0,
 		day          = day,

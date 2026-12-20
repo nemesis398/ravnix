@@ -11,6 +11,7 @@ The steps, in their order:
 | --- | --- |
 | `index` | `Index.md`: the areas and hubs, one line each with its number of notes |
 | `hubs` | a block at the end of each hub: its notes, one line each |
+| `topics` | `Topics/NAME.md` for each subject the vault names: the notes near it in meaning ([The topic pages](#the-topic-pages)) |
 
 Two more steps run only when they are named, so the nightly run leaves them out:
 
@@ -19,10 +20,13 @@ Two more steps run only when they are named, so the nightly run leaves them out:
 | `digest` | writes the digest of the day through a model and posts it to Matrix |
 | `digest-waiting` | posts a digest that could not go out, and does nothing when none waits |
 
-The topic pages come next.
+Two commands are no steps: `refresh` keeps a search index of the vault up to date
+and `search` asks it ([The search](#the-search)).
 
 ```
-ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] run [--dry-run] [STEP...]
+ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
+ravnix-wiki --vault DIR --search FILE refresh
+ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
 ravnix-wiki --vault DIR steps
 ravnix-wiki --help
 ```
@@ -33,6 +37,7 @@ ravnix-wiki --help
 | `--state DIR` | the lock and the list of uncommitted files; default `$XDG_STATE_HOME/ravnix-wiki`, else `~/.local/state/ravnix-wiki` |
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
+| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
 
@@ -79,7 +84,8 @@ the file nor its folder.
 ## What the vault says
 
 `.ravnix-wiki.json` at the vault's root. Without it, with an unknown key, or
-with a value of the wrong kind, both steps fail and write nothing.
+with a value of the wrong kind, the three steps fail and write nothing. What is
+wrong in `topics` alone stops only the step `topics`.
 
 ```json
 {
@@ -87,6 +93,14 @@ with a value of the wrong kind, both steps fail and write nothing.
   "closed": ["Private/Diary"],
   "counted": [
     { "type": "recipe", "one": "recipe", "many": "recipes" }
+  ],
+  "topics": [
+    {
+      "name": "Tools",
+      "sentence": "What one works with in the garden and the kitchen, and its care.",
+      "also": ["Bread"],
+      "not": ["Rake"]
+    }
   ]
 }
 ```
@@ -94,8 +108,9 @@ with a value of the wrong kind, both steps fail and write nothing.
 | Key | Is |
 | --- | --- |
 | `areas` | the folders at the root that hold the notes, in the order of `Index.md`; at least one, each one folder name, not `Topics` or `Log` |
-| `closed` | folders below an area where nobody but their owner writes: the folder is no hub, and the hub above it lists its notes; may be empty. One that does not exist, or is a link or a file, makes both steps fail, because a renamed folder would be open |
+| `closed` | folders below an area where nobody but their owner writes: the folder is no hub, and the hub above it lists its notes; may be empty. One that does not exist, or is a link or a file, makes the steps fail, because a renamed folder would be open |
 | `counted` | the types of note that are counted instead of listed, with the words for one and for many; may be empty |
+| `topics` | the subjects with a page of their own, below; may be missing |
 
 ## Which notes, which hubs
 
@@ -115,7 +130,7 @@ value on the same line. Double quotes (with `\"` and `\\`), single quotes (with
 (`|`, `>`, a quote that does not close), or one that holds `<!--`, `-->`, `%%` or
 a control character, counts as missing, with a warning that names the note.
 
-An area, a folder or a note that cannot be read makes both steps fail: every
+An area, a folder or a note that cannot be read makes the three steps fail: every
 number above it would be wrong.
 
 **A folder note** is the note with its folder's own name, `NAME/NAME.md`.
@@ -206,6 +221,70 @@ own check, not for this tool.
 
 A hub is committed as a file. An edit someone made in it and has not committed
 yet goes in under this tool's message; it is kept, not lost.
+
+## The topic pages
+
+A page for a subject whose notes lie in several areas, found by what they say and
+not by a word they share. A person names the subjects; the tool adds none.
+
+```markdown
+---
+description: "The notes about Tools, from every area."
+generated: ravnix-wiki
+---
+
+# Tools
+
+<!-- wiki-notes:begin -->
+
+> [!abstract] Notes (2)
+>
+> **Garden**
+>
+> - [[Spade]]: For holes.
+>
+> **Kitchen**
+>
+> - [[Bread]]: Why the dough rests twice.
+>
+> *Written by `ravnix-wiki`: the notes near this subject in meaning, and the ones `.ravnix-wiki.json` names.*
+
+<!-- wiki-notes:end -->
+```
+
+The block follows the rules of a hub's: what a person writes around it stays, the
+heading and the description included. A page without `generated: ravnix-wiki` in
+its frontmatter is someone else's, and the step fails and leaves it. A subject that
+is taken out of the configuration leaves its page behind; delete it by hand.
+
+| Key | Is |
+| --- | --- |
+| `name` | the name of the page, and of the subject |
+| `sentence` | what the subject is, one plain line for the embedding server; it stands nowhere on the page. It decides much: one that names things ("such as Uptime Kuma and Beszel") finds better than a general one |
+| `also` | the names of notes that are listed whatever they say; may be missing |
+| `not` | the names of notes that are never listed; may be missing |
+
+Look at a new page once, and correct it with the two lists. A name in them that no
+note has any more is a warning, on standard error and in the night's log note, each
+night until someone corrects it: Obsidian renames a note in the notes and not in
+this file. A note that is superseded or lost its description counts as gone.
+
+**What is near.** The embedding server, the one of [the search](#the-search), gives
+a vector for each subject and for each note outside the closed folders. A note is
+sent as its name, its description and the first 500 characters of its text, without
+`%%` remarks, where both marks are there, and without this tool's block; a subject as a line that names the task,
+then `NAME: SENTENCE`. The similarity of the two, less the average of all notes to
+that subject, must be 0.19, or 0.13 when a word in the note's name or description
+begins with the subject's name (less the `s` of a plural). An area's own note is
+about everything there and is never listed, unless `also` names it.
+
+The two limits were measured with Qwen3 Embedding 0.6B on one vault of about 630
+notes, with ten subjects. Another model needs its own. No model writes on the page.
+
+The notes are sent anew each night, 32 in a request; 630 take 15 seconds. When the
+server cannot be reached within a second, answers with an error, does not give a
+vector for each text, or needs more than five minutes in all, the step fails at
+once and the pages stay as they are until the next night.
 
 ## The digest
 
@@ -385,6 +464,124 @@ value of the wrong kind makes the step fail, and the message names the key.
 
 So a move to another model or room is a change here and not in the code.
 
+## The search
+
+The index is qmd's (`packages/qmd`), in its own places: `~/.config/qmd/index.yml`
+and `~/.cache/qmd/index.sqlite`. It can be deleted at any time; the next `refresh`
+makes it again, at about ten passages a second.
+
+### `refresh`
+
+A timer starts it every minute. One after the other:
+
+1. It writes qmd's `index.yml` when what it would write has changed. A file that
+   indexes another directory is not from this tool: it is left alone, and the run
+   fails.
+2. `qmd update` reads the notes, and `qmd embed` gets an embedding for each new
+   passage from the server at `embed`. That server gets the notes' text.
+3. When something changed, the step `index` runs as a run of its own, with its lock,
+   log line and commit. `hubs` never does, since it writes into notes.
+4. Then the vault's own check runs. When it fails, its lines that start with `ERROR`
+   or `SUMMARY` go to standard error.
+
+Without a change it prints nothing. It exits 1 when qmd fails, when passages are
+left without an embedding, or when the check fails. Those passages are tried again
+a minute later, and the keyword search has their notes already.
+
+qmd tells of a change once. So the mark `refresh-owed` in the state directory stays
+until steps 3 and 4 went well, and every run does them again while it is there: after
+a busy lock, after a kill, and as long as the check is red. The log note gets a line
+only when `Index.md` was written. It is indexed too, and a line about a failure would
+be the change that starts the next run, every minute.
+
+### The collections
+
+| Collection | Holds |
+| --- | --- |
+| `wiki` | the areas of `.ravnix-wiki.json` and the folders in `also` |
+| `archive` | every folder named `archive` in those and in `records` |
+| `log` | `Log/` |
+| `records` | the folders in `records`; without any, there is no such collection |
+| `raw` | the conversations that `ravnix-raw` keeps, outside the vault; only with `raw` set. Its paths start below that directory |
+
+`search` asks `wiki` alone unless `-c` names others. A note in an `archive` folder is
+in `archive` alone. Drawings (`*.excalidraw.md`) and conflicted copies are in none.
+Folders decide, and not the frontmatter, because qmd filters only by a `qmd.metadata`
+block of its own. So a note with `status: superseded` outside an `archive` folder is
+found like any other.
+
+### `search`
+
+It prints the paths of the notes found, the best first, one per line, at most
+`-n` (default 10, at most 20). `--json` prints what qmd does, with scores and the passages. It
+finds notes by the meaning of the question and by keywords:
+
+- A question of at most six words is searched as keywords too, all of them, because it
+  may be a name. Names are found badly by meaning. A note whose name is the question
+  comes first, without regard to case (not with `--json`).
+- In a longer question only the words with a digit are keywords: `host7`, `VLAN40`.
+
+It does not use qmd's reranker, which took 96 seconds for a question on eight CPU
+cores, nor its query expansion, whose model says the question again in other words
+instead of guessing at the answer. The model below does that, and qmd does not expand
+a question that comes in lines of its own, so there is never a second step.
+
+### The model
+
+With `modelUrl` and `model` set, a chat model first writes two sentences that a note
+might hold if it answered the question. qmd gets them as a line `hyde:` before the
+question's own lines. This finds notes that share no word with the question. qmd
+gives twice the weight to one list of notes: the one from the keywords when they find
+any, and else the one from its first line, the model's text. `guess.odin` has the
+prompt.
+
+The server is llama.cpp's in router mode. It holds several models, and a request for
+one that is not loaded can push out the one that is, which some job may be using. So
+the search looks at the router's list first:
+
+| The router says | The search |
+| --- | --- |
+| the model is loaded | asks it, with `autoload=false`, so that the router refuses if another has taken the card since |
+| another model is loaded or loading | goes without it |
+| the model is loading | goes without it |
+| the model sleeps | asks it, which wakes it, and goes without it when that takes too long |
+| no model is loaded, or the others sleep | has the model loaded for the next search, and goes without it |
+
+The whole step takes five seconds at most, and one when the server is off. A search
+goes on without the model whatever happens to it. A model that is loaded counts as in
+use even when nobody asks it, because the list does not tell. Give the others
+`sleep-idle-seconds` in the router's presets: a sleeping model holds no memory, and
+the search may then have its own loaded.
+
+One gap is left. A job that unloads one model before it asks for the next leaves the
+card free for a moment, and a search in that moment has its own model loaded. The job's
+next request then waits for the router to make room again. A job that names its next
+model without unloading the last leaves no such gap.
+
+Every search with a model adds one line to `search-log` in the state directory: the
+moment, and `model` with its seconds or `plain` with the reason. It names no question.
+A model that cannot start has a reason of its own there. To count them:
+
+```
+cut -d' ' -f3- ~/.local/state/ravnix-wiki/search-log | sed 's/^model .*/model/' | sort | uniq -c
+```
+
+### The configuration of the search
+
+A JSON file, written by `modules/glue/wiki.nix`. All keys but the last are needed.
+
+| Key | Is |
+| --- | --- |
+| `qmd` | the program |
+| `check` | the vault's check, a program without arguments that exits 0 when all is well |
+| `embed` | the base of an OpenAI-compatible API, `#`, and the model's name |
+| `rerank`, `expand` | the files of qmd's two other models, or `null`. Only a `qmd query` by hand uses them, and with `null` it downloads its own |
+| `also` | folders at the vault's root that are searched beside the areas |
+| `records` | folders at the vault's root that are searched only by name |
+| `raw` | the directory of `ravnix-raw`'s conversations, an absolute path, or `null` |
+| `modelUrl`, `model` | the router that has the model, without `/v1`, and the model's name; both `null` search without one |
+| `modelTimeoutMs` (5000) | optional; the tests set it |
+
 ## The log line
 
 One line per run, added at the end of `Log/Log YYYY-MM-DD – night.md`, with
@@ -479,6 +676,18 @@ names it. Tests pass their own list of steps to `run`.
 
 ## Findings
 
+- **qmd embed exits 0 with passages left out.** One passage longer than the
+  server's window fails the whole batch of 32, again in every run, and new notes in
+  that batch stay without an embedding. Drawings hold such passages and are left out;
+  `refresh` reads the output for the rest and names the notes. qmd cuts passages at
+  3600 characters, so a server with a window of 4096 tokens refuses hardly any.
+- **The same on the first passage of a run** ends qmd embed with "Remote model request
+  failed", as a server that is down does, and no note is named.
+- **qmd refuses a word after a dash** (`mount -a`) in a question by meaning, with a
+  stack trace. `search` takes the dashes away.
+- **qmd rewrites `index.yml` in its own form**, so `refresh` compares what it would
+  write with what it wrote last, in `qmd-config` in the state directory. An edit by
+  hand stays until the next real change and is then lost.
 - **Guessing what is code costs text.** The first version ignored markers in
   fenced code blocks. A fence that opens on a list item's line turned code and
   text around for the rest of the note: an example was overwritten, and a block

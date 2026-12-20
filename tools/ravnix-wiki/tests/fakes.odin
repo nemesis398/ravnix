@@ -6,7 +6,8 @@
 // both streams, check its environment or read its standard input.
 //
 // "rbw", "notify" and "curl" are the programs of the digest (fake_rbw,
-// fake_notify, fake_curl).
+// fake_notify, fake_curl), "qmd" and "check" those of the search (fake_qmd,
+// fake_check).
 package ravnix_wiki_tests
 
 import "base:runtime"
@@ -40,6 +41,10 @@ fake_commit :: proc "contextless" () {
 		fake_notify(dir, args[1:])
 	case "curl":
 		fake_curl(dir, args)
+	case "qmd":
+		fake_qmd(dir, args[1:])
+	case "check":
+		fake_check(dir)
 	case:
 		return
 	}
@@ -148,4 +153,35 @@ fake_curl :: proc(dir: string, args: []string) {
 	}
 	_ = posix.execvp(strings.clone_to_cstring(wiki.CURL, context.allocator), raw_data(argv))
 	os.exit(127)
+}
+
+// fake_qmd notes its arguments in qmd-log, one per line, ending each call with
+// "--". For the command C it prints the file qmd-C-out, and fails with
+// the text of qmd-C-fail when that is there.
+fake_qmd :: proc(dir: string, args: []string) {
+	b := strings.builder_make(context.allocator)
+	for a in args {
+		strings.write_string(&b, a)
+		strings.write_byte(&b, '\n')
+	}
+	strings.write_string(&b, "--\n")
+	add_to(dir, "qmd-log", strings.to_string(b))
+	command := args[0] if len(args) > 0 else "none"
+	out, _ := text_in(dir, strings.concatenate({"qmd-", command, "-out"}, context.allocator))
+	_, _ = os.write(os.stdout, transmute([]u8)out)
+	if said, fails := text_in(dir, strings.concatenate({"qmd-", command, "-fail"}, context.allocator)); fails {
+		_, _ = os.write(os.stderr, transmute([]u8)said)
+		os.exit(1)
+	}
+	os.exit(0)
+}
+
+// fake_check is the vault's own check. It notes each call in check-log,
+// prints check-out, and fails when check-fail is there.
+fake_check :: proc(dir: string) {
+	add_to(dir, "check-log", "checked\n")
+	out, _ := text_in(dir, "check-out")
+	_, _ = os.write(os.stdout, transmute([]u8)out)
+	_, fails := text_in(dir, "check-fail")
+	os.exit(1 if fails else 0)
 }

@@ -17,10 +17,22 @@ Counted :: struct {
 	many: string,
 }
 
+// A subject with a page of its own in Topics/.
+Topic :: struct {
+	name:     string,
+	sentence: string, // what it is about, for the embedding server alone
+	also:     []string, // the names of notes that are listed whatever their text
+	not:      []string, // and of those that never are
+}
+
 Config :: struct {
 	areas:   []string,
 	closed:  []string, // paths in the vault
 	counted: []Counted,
+	topics:  []Topic,
+	// Why there are none, for the step topics alone: a wrong word there must not
+	// stop the index and the hubs.
+	topics_why: string,
 }
 
 // read_config gives the vault's configuration, or the reason there is none.
@@ -52,7 +64,7 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 	if !is_object {
 		return {}, "it holds no object"
 	}
-	if why = keys_problem(object, {"areas", "closed", "counted"}); why != "" {
+	if why = keys_problem(object, {"areas", "closed", "counted"}, {"topics"}); why != "" {
 		return {}, why
 	}
 	if c.areas, why = string_list(object, "areas"); why != "" {
@@ -89,8 +101,13 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 			}
 		}
 	}
-	c.counted, why = counted_list(object)
-	return c, why
+	if c.counted, why = counted_list(object); why != "" {
+		return {}, why
+	}
+	if c.topics, why = topic_list(object); why != "" {
+		c.topics, c.topics_why = nil, fmt.tprintf("%s: %s", CONFIG_NAME, why)
+	}
+	return c, ""
 }
 
 // keys_problem says which key is missing or unknown.
@@ -159,6 +176,75 @@ counted_list :: proc(object: json.Object) -> (list: []Counted, why: string) {
 				return nil, fmt.tprintf("the type %q is counted twice", earlier.type)
 			}
 		}
+	}
+	return list, ""
+}
+
+topic_list :: proc(object: json.Object) -> (list: []Topic, why: string) {
+	value, given := object["topics"]
+	if !given {
+		return nil, ""
+	}
+	array, is_array := value.(json.Array)
+	if !is_array {
+		return nil, "topics is no list"
+	}
+	list = make([]Topic, len(array))
+	for item, i in array {
+		entry, is_object := item.(json.Object)
+		if !is_object {
+			return nil, "topics holds something that is no object"
+		}
+		if problem := keys_problem(entry, {"name", "sentence"}, {"also", "not"}); problem != "" {
+			return nil, fmt.tprintf("topics: %s", problem)
+		}
+		topic: Topic
+		for field in ([]struct {
+				key: string,
+				to:  ^string,
+			}{{"name", &topic.name}, {"sentence", &topic.sentence}}) {
+			text, is_string := entry[field.key].(json.String)
+			if !is_string || strings.trim_space(text) == "" {
+				return nil, fmt.tprintf("topics: %s is no text", field.key)
+			}
+			if has_control(text) || holds_comment(text) {
+				return nil, fmt.tprintf("topics: %s is not plain text on one line", field.key)
+			}
+			field.to^ = text
+		}
+		// It is the name of the page, and stands in its frontmatter in quotes.
+		if note_name_problem(strings.concatenate({topic.name, ".md"}), topic.name) != "" || strings.contains_rune(topic.name, '"') {
+			return nil, fmt.tprintf("the topic %q is no name for a note", topic.name)
+		}
+		for field in ([]struct {
+				key: string,
+				to:  ^[]string,
+			}{{"also", &topic.also}, {"not", &topic.not}}) {
+			if field.key in entry {
+				if field.to^, why = string_list(entry, field.key); why != "" {
+					return nil, fmt.tprintf("the topic %s: %s", topic.name, why)
+				}
+			}
+		}
+		for list in ([2][]string{topic.also, topic.not}) {
+			for name in list {
+				// It goes into the log note as code when the note is gone.
+				if note_name_problem(strings.concatenate({name, ".md"}), name) != "" || holds_comment(name) || strings.contains_rune(name, '`') {
+					return nil, fmt.tprintf("the topic %s: %q is no name for a note", topic.name, name)
+				}
+			}
+		}
+		for name in topic.also {
+			if has_string(topic.not, name) {
+				return nil, fmt.tprintf("the topic %s names %q in also and in not", topic.name, name)
+			}
+		}
+		for earlier in list[:i] {
+			if earlier.name == topic.name {
+				return nil, fmt.tprintf("the topic %q is named twice", topic.name)
+			}
+		}
+		list[i] = topic
 	}
 	return list, ""
 }

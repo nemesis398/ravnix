@@ -23,6 +23,7 @@ Reply :: struct {
 	body:   string,
 	header: string, // one more header line, without its end
 	hang:   bool, // read the request and say nothing until the server stops
+	delay:  time.Duration, // before the answer
 }
 
 Request :: struct {
@@ -166,6 +167,7 @@ answer_one :: proc(s: ^Server, client: net.TCP_Socket) -> (keep: bool) {
 		append(&s.held, client)
 		return true
 	}
+	time.sleep(reply.delay)
 	response := fmt.aprintf(
 		"HTTP/1.1 %d Fake\r\nContent-Type: application/json\r\n%s%sContent-Length: %d\r\nConnection: close\r\n\r\n",
 		reply.status,

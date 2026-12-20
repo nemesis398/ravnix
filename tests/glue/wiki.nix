@@ -14,6 +14,15 @@
 # has nothing to say; with another line, and rbw locked as it always is here,
 # the digest waits without failing, and the hourly service runs then and only
 # then. No model and no homeserver is ever asked.
+#
+# The search runs with the real qmd and a stand-in for the embedding server
+# (helpers/embed-server.py) and for vault-check, which needs a laptop. A note
+# is found by meaning, one in an archive folder only when asked for, and a new
+# one within two minutes of the timer. The refresh writes the index and the
+# night's log alone, and a run without a change leaves the journal as it was.
+#
+# A conversation is kept with its secret masked (modules/glue/raw.nix), for its
+# owner alone, and the search finds it when asked for.
 {
   self,
   pkgs,
@@ -52,15 +61,33 @@ pkgs.testers.runNixOSTest {
     ravnix.link.vault = lib.mkForce "${home}/vault";
     ravnix.wiki.enable = lib.mkForce true;
     ravnix.wiki.digest.enable = lib.mkForce true;
+    ravnix.wiki.search = {
+      enable = lib.mkForce true;
+      embed = lib.mkForce "http://127.0.0.1:8081/v1#subjects";
+      also = lib.mkForce [ ];
+      records = lib.mkForce [ ];
+    };
+    ravnix.raw = {
+      enable = lib.mkForce true;
+      dir = lib.mkForce "${home}/raw";
+    };
+    systemd.services.embed-server = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.ExecStart = "${lib.getExe pkgs.python3} ${./helpers/embed-server.py} 8081 subjects";
+    };
     ravnix.matrix.rooms.services.roomId = lib.mkForce "!digest:example.org";
     ravnix.server.remoteControlFolders = lib.mkForce [ ];
     ravnix.nextcloud = lib.mkForce null;
     # The driver needs no root password, and the server shape refuses one.
     users.users.root.hashedPasswordFile = lib.mkForce null;
     users.users.${user}.linger = true;
-    # The test's own agent, over rbw's, which holds nothing here.
-    home-manager.users.${user}.systemd.user.sessionVariables.SSH_AUTH_SOCK =
-      lib.mkForce "\${XDG_RUNTIME_DIR}/test-agent.sock";
+    home-manager.users.${user} = {
+      home.packages = [
+        (lib.hiPrio (pkgs.writeShellScriptBin "vault-check" "echo 'SUMMARY 0 error(s), 0 warning(s)'"))
+      ];
+      # The test's own agent, over rbw's, which holds nothing here.
+      systemd.user.sessionVariables.SSH_AUTH_SOCK = lib.mkForce "\${XDG_RUNTIME_DIR}/test-agent.sock";
+    };
     virtualisation = {
       cores = 2;
       memorySize = 2048;
@@ -70,6 +97,7 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    import json
     import shlex
 
     USER = "${user}"
@@ -105,6 +133,10 @@ pkgs.testers.runNixOSTest {
     muninn.start()
     muninn.wait_for_unit("multi-user.target")
     muninn.wait_for_unit("user@" + muninn.succeed("id -u " + USER).strip() + ".service")
+
+    with subtest("the refresh has a timer, stopped here until its turn"):
+        muninn.wait_for_unit("ravnix-wiki-refresh.timer", user=USER)
+        as_user("systemctl --user stop ravnix-wiki-refresh.timer ravnix-wiki-refresh.service")
 
     with subtest("a vault that signs its commits, with another session's open change"):
         as_user(
@@ -212,5 +244,97 @@ pkgs.testers.runNixOSTest {
         assert "waits: Bitwarden is locked" in journal, journal
         assert as_user("cat " + state + "digest-waiting") == waiting
         assert len(subjects()) == 3 and len(log_lines()) == 3, log_lines()
+
+
+    def search(args):
+        return as_user("ravnix-wiki search " + args).splitlines()
+
+
+    def start_refresh(ends_well=True):
+        # systemd refuses a sixth start within ten seconds, which the timer never asks for.
+        as_user("systemctl --user reset-failed ravnix-wiki-refresh.service || true")
+        as_user(("" if ends_well else "! ") + "systemctl --user start ravnix-wiki-refresh.service")
+
+
+    def refresh():
+        start_refresh()
+        return as_user("journalctl --user -u ravnix-wiki-refresh.service -o cat --no-pager")
+
+
+    def notes():
+        # Every file of the vault but the ones the refresh may write.
+        return as_user(
+            "cd ~/vault && find . -type f -not -path './.git/*' -not -name Index.md"
+            + " -not -name '*night.md' -exec sha256sum {} + | sort -k 2"
+        )
+
+
+    with subtest("a note is found by its meaning, and one in an archive only when asked for"):
+        as_user(
+            "mkdir ~/vault/Garden/archive && cd ~/vault/Garden"
+            + " && printf -- '---\\ndescription: Where the water goes.\\n---\\n' >Beds.md"
+            + " && printf -- '---\\ndescription: How to prune, outdated.\\n---\\n' >archive/Pears.md"
+        )
+        before = notes()
+        journal = refresh()
+        assert "in the search index" in journal, journal
+        assert notes() == before
+        index = as_user("cat ~/vault/Index.md")
+        assert "- [[Garden]] (2 notes): The garden." in index, index
+        # Seven words without a digit, so no keyword takes part.
+        question = "which shears do I take this spring"
+        assert search(question)[0] == "Garden/Apples.md", search(question)
+        assert "Garden/archive/Pears.md" not in search("-n 20 " + question)
+        assert search("-c archive " + question) == ["Garden/archive/Pears.md"], search("-c archive " + question)
+        assert search("beds")[0] == "Garden/Beds.md", search("beds")
+
+    with subtest("without a change the refresh writes nothing, and not into the journal either"):
+        refresh()  # the log line of the run before is a change of its own
+        commits, journal = subjects(), refresh()
+        assert refresh() == journal, journal
+        assert subjects() == commits
+
+    with subtest("a run that cannot write the index makes no change that starts the next one"):
+        as_user(
+            "cd ~/vault && cp Index.md 'Index (conflicted copy 2026-12-19 120000).md'"
+            + " && printf -- '---\\ndescription: What the bees need.\\n---\\n' >Garden/Bees.md"
+        )
+        lines, commits = log_lines(), subjects()
+        for _ in range(3):
+            start_refresh(ends_well=False)
+        assert log_lines() == lines and subjects() == commits, log_lines()
+        as_user("rm ~/vault/Index\\ \\(conflicted*")
+        refresh()
+        index = as_user("cat ~/vault/Index.md")
+        assert "- [[Garden]] (3 notes): The garden." in index, index
+
+    with subtest("a conversation is kept without its secret, and found when asked for"):
+        muninn.wait_for_unit("ravnix-raw.timer", user=USER)
+        typed = {
+            "type": "user",
+            "origin": {"kind": "human"},
+            "timestamp": "2026-12-19T12:01:00Z",
+            "message": {"content": "Where are the shears? My password is " + "Tulip-" + "bed77."},
+        }
+        as_user(
+            "mkdir -p ~/.claude/projects/garden && printf '%s\\n' "
+            + shlex.quote(json.dumps(typed))
+            + " >~/.claude/projects/garden/talk-1.jsonl && systemctl --user start ravnix-raw.service"
+        )
+        kept = "claude-code/2026/12/2026-12-19 talk-1.md"
+        text = as_user("cat ~/raw/" + shlex.quote(kept))
+        assert "Where are the shears? My password is [MASKED]." in text, text
+        assert as_user("stat -c %a ~/raw ~/raw/" + shlex.quote(kept)).split() == ["700", "600"]
+        refresh()
+        assert search("-c raw shears") == [kept], search("-c raw shears")
+        assert kept not in search("-n 20 shears")
+
+    with subtest("the timer has a new note in the search within two minutes"):
+        as_user("printf -- '---\\ndescription: Cover them against frost.\\n---\\n' >~/vault/Garden/Dahlias.md")
+        as_user("systemctl --user start ravnix-wiki-refresh.timer")
+        muninn.wait_until_succeeds(
+            "su - " + USER + " -c 'ravnix-wiki search what must I do before the ice comes' | head -1 | grep -qxF Garden/Dahlias.md",
+            timeout=120,
+        )
   '';
 }

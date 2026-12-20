@@ -1,0 +1,562 @@
+// The search: what qmd indexes, the refresh of its index, and a question to it.
+package ravnix_wiki
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:sys/linux"
+import "core:time"
+import "core:unicode"
+import "core:unicode/utf8"
+
+UPDATE_TIMEOUT :: 2 * time.Minute
+EMBED_TIMEOUT :: 25 * time.Minute // everything once takes nine
+CHECK_TIMEOUT :: 2 * time.Minute
+QUERY_TIMEOUT :: time.Minute
+MAX_PRINTED :: 4 * 1024 * 1024
+
+QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost.\n"
+COLLECTIONS :: [5]string{"wiki", "archive", "log", "records", "raw"}
+LAST_CONFIG_NAME :: "qmd-config"
+OWED_NAME :: "refresh-owed"
+DEFAULT_NUMBER :: 10
+MAX_NUMBER :: 20 // qmd finds no more for one part of a question
+SHORT_WORDS :: 6
+
+Search_Config :: struct {
+	qmd:     string,
+	check:   string,
+	embed:   string,
+	rerank:  Maybe(string),
+	expand:  Maybe(string),
+	also:    []string, // folders searched beside the areas
+	records: []string, // folders searched only by name
+	raw:     Maybe(string), // where ravnix-raw keeps the conversations
+	model:   Maybe(Guess_Model), // what guesses at a note before qmd is asked
+}
+
+Question :: struct {
+	text:        string, // one line, with nothing qmd reads as syntax
+	name:        string, // one line as it was asked, perhaps a note's name
+	keywords:    string,
+	collections: []string,
+	number:      int,
+	json:        bool,
+}
+
+read_search_config :: proc(path: string) -> (c: Search_Config, why: string) {
+	if path == "" {
+		return {}, "there is no configuration: give it with --search FILE"
+	}
+	text: string
+	if text, why = read_config_file(path); why == "" {
+		c, why = parse_search_config(text)
+	}
+	if why != "" {
+		return {}, fmt.tprintf("%s: %s", path, why)
+	}
+	return c, ""
+}
+
+parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
+	if !utf8.valid_string(text) {
+		return {}, "it is not UTF-8"
+	}
+	value, err := json.parse_string(text, .JSON, true)
+	if err != nil {
+		return {}, fmt.tprintf("it is no valid JSON (%v)", err)
+	}
+	object, is_object := value.(json.Object)
+	if !is_object {
+		return {}, "it holds no object"
+	}
+	if why = keys_problem(object, {"qmd", "check", "embed", "rerank", "expand", "also", "records", "raw", "modelUrl", "model"}, {"modelTimeoutMs"}); why != "" {
+		return {}, why
+	}
+	c.qmd = text_field(object, "qmd", &why)
+	c.check = text_field(object, "check", &why)
+	c.embed = text_field(object, "embed", &why)
+	c.rerank = text_or_null_field(object, "rerank", &why)
+	c.expand = text_or_null_field(object, "expand", &why)
+	c.raw = text_or_null_field(object, "raw", &why)
+	model_url, has_url := text_or_null_field(object, "modelUrl", &why).?
+	model_name, has_name := text_or_null_field(object, "model", &why).?
+	limit := number_field(object, "modelTimeoutMs", int(GUESS_LIMIT / time.Millisecond), 1, 60_000, &why)
+	if why != "" {
+		return {}, why
+	}
+	if !is_web_address(c.embed) || !strings.contains_rune(c.embed, '#') {
+		return {}, "embed is no http or https address with #MODEL at its end"
+	}
+	if has_url != has_name {
+		return {}, "modelUrl and model are given together, or both are null"
+	}
+	if has_url {
+		if !is_web_address(model_url) {
+			return {}, "modelUrl is no http or https address"
+		}
+		c.model = Guess_Model{strings.trim_right(model_url, "/"), model_name, time.Duration(limit) * time.Millisecond}
+	}
+	if raw, given := c.raw.?; given && !strings.has_prefix(raw, "/") {
+		return {}, "raw is no absolute path"
+	}
+	if c.also, why = string_list(object, "also"); why != "" {
+		return {}, why
+	}
+	if c.records, why = string_list(object, "records"); why != "" {
+		return {}, why
+	}
+	for list in ([2][]string{c.also, c.records}) {
+		for folder in list {
+			if why = folder_problem(folder); why != "" {
+				return {}, fmt.tprintf("the folder %q: %s", folder, why)
+			}
+		}
+	}
+	return c, ""
+}
+
+// ---------------------------------------------------------------------------
+// refresh
+
+refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault_fd: linux.Fd, out, errf: ^os.File) -> int {
+	state := p.state if p.state_given else default_state(env)
+	if state == "" {
+		warn_err(errf, "there is no state directory: set XDG_STATE_HOME or HOME, or give --state")
+		return 1
+	}
+	c, why := read_search_config(p.search)
+	if why == "" {
+		why = write_qmd_config(c, env, vault, vault_fd, state)
+	}
+	// qmd tells of a change once. The mark stays until all that comes after a
+	// change went well, so a run that fails or is killed leaves it to the next.
+	owed := os.exists(state_file_path(state, OWED_NAME))
+	if why == "" && !owed {
+		why = replace_state(state, OWED_NAME, "")
+	}
+	if why != "" {
+		warn_err(errf, "%s", why)
+		return 1
+	}
+
+	updated := run_child({c.qmd, "update"}, nil, UPDATE_TIMEOUT, MAX_PRINTED)
+	if why = qmd_problem("qmd update", updated, UPDATE_TIMEOUT); why != "" {
+		warn_err(errf, "%s", why)
+		return 1
+	}
+	changes, known := count_changes(string(updated.stdout))
+	if !known {
+		warn_err(errf, "qmd update did not say what it indexed")
+		return 1
+	}
+
+	code := 0
+	embedded := run_child({c.qmd, "embed"}, nil, EMBED_TIMEOUT, MAX_PRINTED)
+	if why = qmd_problem("qmd embed", embedded, EMBED_TIMEOUT); why == "" {
+		why = left_without(string(embedded.stdout))
+	}
+	if why != "" {
+		warn_err(errf, "%s", why)
+		code = 1
+	}
+	if changes > 0 {
+		fmt.fprintfln(out, "%d %s in the search index", changes, "change" if changes == 1 else "changes")
+	}
+	if changes > 0 || owed {
+		if after := after_change(c, p, env, steps, vault, out, errf); after != 0 {
+			return max(code, after)
+		}
+	}
+	if why = remove_state(state, OWED_NAME); why != "" {
+		warn_err(errf, "%s", why)
+		code = 1
+	}
+	return code
+}
+
+// after_change runs the step index, as a run of its own with its lock, log
+// line and commit, and then the vault's check.
+after_change :: proc(c: Search_Config, p: Parsed, env: Environment, steps: []Step, vault: string, out, errf: ^os.File) -> int {
+	args := make([dynamic]string)
+	append(&args, "--vault", vault)
+	if p.state_given {
+		append(&args, "--state", p.state)
+	}
+	if p.commit_given {
+		append(&args, "--commit", p.commit)
+	}
+	append(&args, "run", "index")
+	env := env
+	env.quiet = true
+	code := run(args[:], env, steps, out, errf)
+
+	checked := run_child({c.check}, nil, CHECK_TIMEOUT, MAX_PRINTED)
+	if why := child_problem(c.check, checked, CHECK_TIMEOUT); why != "" {
+		warn_err(errf, "%s", why)
+		said := string(checked.stdout)
+		for line in strings.split_lines_iterator(&said) {
+			if strings.has_prefix(line, "ERROR") || strings.has_prefix(line, "SUMMARY") {
+				warn_err(errf, "%s", sanitize(line))
+			}
+		}
+		code = max(code, 1)
+	}
+	return code
+}
+
+// qmd_problem is child_problem for qmd, which colors its output and says what
+// it is doing, and prints code, before it names the error.
+qmd_problem :: proc(program: string, res: Child_Result, timeout: time.Duration) -> string {
+	res := res
+	said := without_codes(string(res.stderr))
+	res.stderr = transmute([]u8)said
+	for line in strings.split_lines_iterator(&said) {
+		if strings.has_prefix(line, "error: ") {
+			res.stderr = transmute([]u8)line
+			break
+		}
+	}
+	return child_problem(program, res, timeout)
+}
+
+// without_codes leaves out the terminal's control sequences, "ESC [ ... m".
+without_codes :: proc(text: string) -> string {
+	b := strings.builder_make(0, len(text))
+	for i := 0; i < len(text); i += 1 {
+		if strings.has_prefix(text[i:], "\x1b[") {
+			i += 2
+			for i < len(text) && (text[i] < 0x40 || text[i] > 0x7e) {
+				i += 1
+			}
+			continue
+		}
+		strings.write_byte(&b, text[i])
+	}
+	return strings.to_string(b)
+}
+
+// count_changes adds up the lines "Indexed: 1 new, 2 updated, 3 unchanged, 0
+// removed", one for each collection. known is false without any.
+count_changes :: proc(printed: string) -> (changes: int, known: bool) {
+	rest := printed
+	for line in strings.split_lines_iterator(&rest) {
+		if !strings.has_prefix(line, "Indexed: ") {
+			continue
+		}
+		for part in strings.split(line[len("Indexed: "):], ", ") {
+			words := strings.fields(part)
+			if len(words) != 2 {
+				return 0, false
+			}
+			number, ok := strconv.parse_int(words[0], 10)
+			if !ok {
+				return 0, false
+			}
+			if words[1] != "unchanged" {
+				changes += number
+			}
+		}
+		known = true
+	}
+	return
+}
+
+// left_without finds the line about chunks that got no embedding, and the
+// indented ones after it that name the notes: qmd embed exits with 0 all the
+// same.
+left_without :: proc(printed: string) -> string {
+	rest := without_codes(printed)
+	found := make([dynamic]string)
+	for line in strings.split_lines_iterator(&rest) {
+		if strings.contains(line, "still failed") || (len(found) > 0 && strings.has_prefix(line, "  ")) {
+			append(&found, strings.trim_space(sanitize(line)))
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	return strings.concatenate({"qmd embed: ", strings.join(found[:], "; ")})
+}
+
+write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vault_fd: linux.Fd, state: string) -> string {
+	wiki, why := read_config(vault_fd)
+	if why != "" {
+		return why
+	}
+	text: string
+	if text, why = qmd_config_text(c, wiki.areas, vault); why != "" {
+		return why
+	}
+	dir: string
+	if dir, why = qmd_config_dir(env); why != "" {
+		return why
+	}
+	path := state_file_path(dir, "index.yml")
+	there, there_why := read_config_file(path)
+	if there_why != "" && os.exists(path) {
+		return fmt.tprintf("%s: %s", path, there_why)
+	}
+	// qmd writes the file anew in its own form, so what this tool wrote last is
+	// in the state directory.
+	last, last_why := read_config_file(state_file_path(state, LAST_CONFIG_NAME))
+	if there_why == "" {
+		if last_why == "" && last == text {
+			return ""
+		}
+		if last_why != "" && indexes_elsewhere(there, vault, c.raw.? or_else vault) {
+			return fmt.tprintf("%s is not from this tool: move it away", path)
+		}
+	}
+	if why = make_state(dir); why == "" {
+		why = replace_state(dir, "index.yml", text)
+	}
+	if why == "" {
+		why = make_state(state)
+	}
+	if why == "" {
+		why = replace_state(state, LAST_CONFIG_NAME, text)
+	}
+	return why
+}
+
+qmd_config_dir :: proc(env: Environment) -> (dir, why: string) {
+	if strings.has_prefix(env.config_home, "/") {
+		return strings.concatenate({env.config_home, "/qmd"}), ""
+	}
+	if env.home == "" {
+		return "", "there is no directory for qmd's configuration: set XDG_CONFIG_HOME or HOME"
+	}
+	return strings.concatenate({env.home, "/.config/qmd"}), ""
+}
+
+// indexes_elsewhere says whether one of the collections in a configuration is
+// of another directory than the vault and the conversations. Without any it is the one that qmd
+// leaves when it is run before the first refresh.
+indexes_elsewhere :: proc(config, vault, raw: string) -> bool {
+	rest := config
+	for line in strings.split_lines_iterator(&rest) {
+		entry := strings.trim_space(line)
+		if !strings.has_prefix(entry, "path:") {
+			continue
+		}
+		path := strings.trim(entry[len("path:"):], " \"'")
+		if path != vault && path != raw {
+			return true
+		}
+	}
+	return false
+}
+
+DRAWINGS_AND_COPIES :: `"**/*.excalidraw.md", "**/*conflicted copy*"`
+
+qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (text, why: string) {
+	for value in ([?]string{vault, c.embed, c.rerank.? or_else "", c.expand.? or_else "", c.raw.? or_else ""}) {
+		if strings.contains_any(value, "\"\\") || has_control(value) {
+			return "", fmt.tprintf("%q cannot be in qmd's configuration", value)
+		}
+	}
+	searched := make([dynamic]string)
+	append(&searched, ..areas)
+	append(&searched, ..c.also)
+	all := make([dynamic]string)
+	append(&all, ..searched[:])
+	append(&all, ..c.records)
+	for folder in all {
+		// A comma parts two patterns, and the rest has a meaning in one.
+		if strings.contains_any(folder, "\"\\,*?[]{}()!+@|") {
+			return "", fmt.tprintf("the folder %q cannot be searched: its name would be a pattern", folder)
+		}
+	}
+
+	b := strings.builder_make()
+	strings.write_string(&b, QMD_HEADER)
+	fmt.sbprintf(&b, "models:\n  embed: \"%s\"\n", c.embed)
+	if model, given := c.rerank.?; given {
+		fmt.sbprintf(&b, "  rerank: \"%s\"\n", model)
+	}
+	if model, given := c.expand.?; given {
+		fmt.sbprintf(&b, "  generate: \"%s\"\n", model)
+	}
+	collection :: proc(b: ^strings.Builder, name, vault, pattern: string, archives, default: bool) {
+		fmt.sbprintf(b, "  %s:\n    path: \"%s\"\n    pattern: \"%s\"\n", name, vault, pattern)
+		fmt.sbprintf(b, "    ignore: [%s%s]\n", "" if archives else `"**/archive/**", `, DRAWINGS_AND_COPIES)
+		if !default {
+			strings.write_string(b, "    includeByDefault: false\n")
+		}
+	}
+	patterns :: proc(folders: []string, below: string) -> string {
+		list := make([]string, len(folders))
+		for folder, i in folders {
+			list[i] = strings.concatenate({folder, below})
+		}
+		return strings.join(list, ",")
+	}
+	strings.write_string(&b, "collections:\n")
+	collection(&b, "wiki", vault, patterns(searched[:], "/**/*.md"), false, true)
+	collection(&b, "archive", vault, patterns(all[:], "/**/archive/**/*.md"), true, false)
+	collection(&b, "log", vault, "Log/**/*.md", true, false)
+	if len(c.records) > 0 {
+		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), false, false)
+	}
+	if raw, given := c.raw.?; given {
+		collection(&b, "raw", raw, "**/*.md", true, false)
+	}
+	return strings.to_string(b), ""
+}
+
+// ---------------------------------------------------------------------------
+// search
+
+parse_question :: proc(args: []string) -> (q: Question, problem: string) {
+	q.number = DEFAULT_NUMBER
+	collections := make([dynamic]string)
+	i := 0
+	options: for ; i < len(args); i += 1 {
+		switch args[i] {
+		case "--":
+			i += 1
+			break options
+		case "--json":
+			q.json = true
+		case "-n", "-c":
+			if i + 1 >= len(args) {
+				return {}, fmt.tprintf("%s needs a value", args[i])
+			}
+			i += 1
+			if args[i - 1] == "-n" {
+				ok: bool
+				q.number, ok = strconv.parse_int(args[i], 10)
+				if !ok || q.number < 1 || q.number > MAX_NUMBER {
+					return {}, fmt.tprintf("-n takes a number from 1 to %d, not %s", MAX_NUMBER, args[i])
+				}
+				continue
+			}
+			known := COLLECTIONS
+			if !has_string(known[:], args[i]) {
+				return {}, fmt.tprintf("there is no collection %s", args[i])
+			}
+			append(&collections, args[i])
+		case:
+			if strings.has_prefix(args[i], "-") {
+				return {}, fmt.tprintf("unknown option %s", args[i])
+			}
+			break options
+		}
+	}
+	if len(collections) == 0 {
+		append(&collections, "wiki")
+	}
+	q.collections = collections[:]
+
+	// A short question is all keywords, for it may be a name, and no name is
+	// found by meaning. In a longer one only a word with a digit is: host7.
+	asked := strings.fields(strings.join(args[i:], " "))
+	q.name = strings.join(asked, " ")
+	short := len(asked) <= SHORT_WORDS
+	words := make([dynamic]string)
+	keywords := make([dynamic]string)
+	for word in asked {
+		// qmd takes a word after a dash as one to leave out, and refuses it.
+		bare := strings.trim_left(word, "-")
+		if bare == "" {
+			continue
+		}
+		append(&words, bare)
+		keyword := strings.trim_right_proc(strings.trim_left_proc(bare, is_mark), is_mark)
+		if keyword != "" && !strings.contains_rune(keyword, '"') && (short || strings.index_proc(keyword, unicode.is_digit) >= 0) {
+			append(&keywords, keyword)
+		}
+	}
+	if len(words) == 0 {
+		return {}, "search needs a question"
+	}
+	q.text = strings.join(words[:], " ")
+	q.keywords = strings.join(keywords[:], " ")
+	return q, ""
+}
+
+// is_mark says whether r is neither a letter nor a digit.
+is_mark :: proc(r: rune) -> bool {
+	return !unicode.is_letter(r) && !unicode.is_number(r)
+}
+
+search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
+	c, why := read_search_config(p.search)
+	dir: string
+	if why == "" {
+		dir, why = qmd_config_dir(env)
+	}
+	if why == "" && !os.exists(state_file_path(dir, "index.yml")) {
+		why = "there is no search index yet: refresh makes it"
+	}
+	if why != "" {
+		warn_err(errf, "%s", why)
+		return 1
+	}
+	q := p.question
+	document := strings.concatenate({"vec: ", q.text})
+	if model, given := c.model.?; given {
+		started := time.tick_now()
+		text, no_text := guess(model, q.name)
+		told: string
+		if no_text == "" {
+			// qmd gives twice the weight to the keywords' notes, and to the first
+			// line's when there are none: here the guess. It does not expand a
+			// question with such lines by its own model.
+			document = strings.concatenate({"hyde: ", text, "\n", document})
+			told = fmt.tprintf("model %.1f s", time.duration_seconds(time.tick_since(started)))
+		} else {
+			told = strings.concatenate({"plain: ", no_text})
+		}
+		if why = log_search(p, env, told); why != "" {
+			warn_err(errf, "%s", why)
+		}
+	}
+	if q.keywords != "" {
+		document = strings.concatenate({document, "\nlex: ", q.keywords})
+	}
+	// All it can give, to find a note by its name among them.
+	number := q.number if q.json else MAX_NUMBER
+	args := make([dynamic]string)
+	append(&args, c.qmd, "query", document, "--no-rerank", "--json" if q.json else "--files", "-n", fmt.tprintf("%d", number))
+	for name in q.collections {
+		append(&args, "-c", name)
+	}
+	res := run_child(args[:], nil, QUERY_TIMEOUT, MAX_PRINTED)
+	if why = qmd_problem("qmd query", res, QUERY_TIMEOUT); why != "" {
+		warn_err(errf, "%s", why)
+		return 1
+	}
+	if q.json {
+		fmt.fprint(out, string(res.stdout))
+		return 0
+	}
+	// "#docid,score,qmd://COLLECTION/PATH", and the path may hold a comma.
+	found := make([dynamic]string)
+	rest := string(res.stdout)
+	for line in strings.split_lines_iterator(&rest) {
+		at := strings.index(line, ",qmd://")
+		if !strings.has_prefix(line, "#") || at < 0 {
+			continue
+		}
+		address := line[at + len(",qmd://"):]
+		slash := strings.index_byte(address, '/')
+		if slash < 0 {
+			continue
+		}
+		path := address[slash + 1:]
+		_, name := split_note_path(path)
+		if strings.equal_fold(stem_of(name), q.name) {
+			inject_at(&found, 0, path)
+		} else {
+			append(&found, path)
+		}
+	}
+	for path in found[:min(len(found), q.number)] {
+		fmt.fprintln(out, path)
+	}
+	return 0
+}
