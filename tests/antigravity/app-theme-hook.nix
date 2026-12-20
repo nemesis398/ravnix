@@ -85,13 +85,15 @@ pkgs.runCommand "antigravity-app-theme-hook"
     fi
 
     # The original app.asar.unpacked tree stays untouched: the patch only adds
-    # packed files, so every file keeps its type, mode, size and path.
+    # packed files, so every file keeps its type, mode, size and path. A
+    # directory's size is left out: it is the disk's own affair, and two equal
+    # directories can differ in it.
     unpacked_before=${package}/lib/antigravity-app/resources/app.asar.unpacked
     unpacked_after=${patched}/lib/antigravity-app/resources/app.asar.unpacked
     test -d "$unpacked_before" || fail "the unpatched app.asar.unpacked is missing"
     test -d "$unpacked_after" || fail "the patched app.asar.unpacked is missing"
-    (cd "$unpacked_before" && find . -mindepth 1 -printf '%y %m %s %P\n' | sort) > unpack-tree-before.txt
-    (cd "$unpacked_after" && find . -mindepth 1 -printf '%y %m %s %P\n' | sort) > unpack-tree-after.txt
+    (cd "$unpacked_before" && find . -mindepth 1 \( -type d -printf '%y %m - %P\n' -o -printf '%y %m %s %P\n' \) | sort) > unpack-tree-before.txt
+    (cd "$unpacked_after" && find . -mindepth 1 \( -type d -printf '%y %m - %P\n' -o -printf '%y %m %s %P\n' \) | sort) > unpack-tree-after.txt
     [ -s unpack-tree-before.txt ] || fail "the unpatched app.asar.unpacked tree is empty"
     diff -u unpack-tree-before.txt unpack-tree-after.txt \
       || fail "the patched app.asar.unpacked changed type, mode, size or path"

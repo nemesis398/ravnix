@@ -12,8 +12,8 @@
 #     `clocksource=acpi_pm`, 14.5 us per clock read against under 1 us with
 #     kvm-clock. The last `clocksource=` wins, so ours goes last (mkAfter).
 # Measured nested, common-shell's `bash -i` median went from 503.8 ms to
-# 116.8 ms with pmu=off alone (prompt 159.7 ms, still over the 150 ms gate)
-# and to 81.4 ms, prompt 113.4 ms, with both.
+# 116.8 ms with pmu=off alone (prompt 159.7 ms, still over the 150 ms that
+# the median was held to then) and to 81.4 ms, prompt 113.4 ms, with both.
 #
 # The cost: without a PMU, hyperfine reports no instruction counts, so
 # common-shell's instruction-count gate is skipped and only its wall-clock

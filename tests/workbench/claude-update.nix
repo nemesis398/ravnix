@@ -223,6 +223,10 @@ let
 
   # claude-code-nix, as far as the update sees it: a package with a version
   # and the download it was made from. Its build fails while ./fail exists.
+  # Every builder here ends with bash's own `exit`. Otherwise bash becomes its
+  # last command, and cp, mkdir and chmod close their output just before they
+  # exit: Nix takes that for the end and kills what is left, now and then a
+  # builder that was about to succeed ("failed due to signal 9").
   sh = "${pkgs.bash}/bin/bash";
   bin = "${pkgs.coreutils}/bin";
   fakeUpstream = pkgs.writeTextDir "flake.nix" ''
@@ -234,7 +238,7 @@ let
             name = "claude";
             system = "x86_64-linux";
             builder = "${sh}";
-            args = [ "-c" "${bin}/cp ''${./binary} $out" ];
+            args = [ "-c" "${bin}/cp ''${./binary} $out && exit" ];
           };
           package = builtins.derivation {
             name = "claude-code-''${version}";
@@ -243,7 +247,7 @@ let
             inherit download;
             args = [ "-c" (if builtins.pathExists ./fail
               then "echo this build fails on purpose >&2; exit 1"
-              else "${bin}/mkdir -p $out/bin && ${bin}/cp $download $out/bin/claude") ];
+              else "${bin}/mkdir -p $out/bin && ${bin}/cp $download $out/bin/claude && exit") ];
           };
         in {
           packages.x86_64-linux.claude-code = package // { inherit version download; };
@@ -274,7 +278,7 @@ let
               args = [ "-c" '''
                 ${bin}/mkdir -p $out/bin
                 printf '#!${sh}\necho "%s $1 %s" >> /var/lib/fake-switch.log\n' "$line" "$out" > $out/bin/switch-to-configuration
-                ${bin}/chmod +x $out/bin/switch-to-configuration
+                ${bin}/chmod +x $out/bin/switch-to-configuration && exit
               ''' ];
             };
             config.home-manager.users.${user}.programs.claude-code.package = pkg;

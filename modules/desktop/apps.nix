@@ -198,6 +198,7 @@
   lib,
   options,
   pkgs,
+  utils,
   ...
 }:
 let
@@ -459,6 +460,11 @@ in
     ];
   };
   services.gvfs.enable = true;
+  # home-manager's activation loads the dconf settings on a session bus of its
+  # own, which ends with that step. `dconf` would start gvfsd there for nothing,
+  # and gvfsd-fuse, left without its bus, crashed now and then. With GIO's own
+  # file access it starts none. Only the activation has the variable.
+  systemd.services."home-manager-${utils.escapeSystemdPath user}".environment.GIO_USE_VFS = "local";
   services.tumbler.enable = true;
   programs.localsend = {
     enable = true;
