@@ -269,6 +269,53 @@ a_context_keeps_its_shape_at_another_depth :: proc(t: ^testing.T) {
 	}
 }
 
+// A context that somebody wrote by hand may be one that qmd cannot read. qmd is
+// asked once, and only when contexts were kept and the file changed.
+@(test)
+a_context_that_qmd_cannot_read_is_dropped :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+
+	// No contexts, no question to qmd.
+	search_config(f, {"also", `["Plans", "Kitchen2"]`})
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+	for call in qmd_calls(f) {
+		testing.expect(t, !strings.has_prefix(call, "context"), "qmd is not asked without contexts")
+	}
+
+	there := strings.concatenate({"global_context: Notes on food.\ncollections:\n  wiki:\n    path: ", f.vault, "\n    context: {\"/\": \"a\"}\n"}, f.a)
+	write_file(f, qmd_config(f), there)
+	expect_no_err(f, os.remove(join(f, "qmd-log")), "forget the calls")
+	search_config(f, {"also", `["Plans", "Trips"]`})
+	r := searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki\n")
+	testing.expect(t, strings.contains(read_file(f, qmd_config(f)), "global_context"))
+	calls := qmd_calls(f)
+	testing.expect_value(t, len(calls), 3)
+	testing.expect_value(t, calls[0], "context\nlist\n")
+
+	// qmd cannot read the file with them: the file comes again without.
+	write_file(f, qmd_config(f), there)
+	write_file(f, join(f, "qmd-context-fail"), "error: Failed to parse index.yml: bad indent\nat line 4\n")
+	search_config(f, {"also", `["Plans", "Trips", "Boats"]`})
+	r = searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(
+		t,
+		r.err,
+		"ravnix-wiki: a new index.yml for qmd: dropped the contexts, because qmd could not read the file with them: qmd context list exited with status 1: error: Failed to parse index.yml: bad indent\n",
+	)
+	got := read_file(f, qmd_config(f))
+	testing.expect(t, strings.contains(got, "Boats/**/*.md"))
+	testing.expect(t, !strings.contains(got, "global_context") && !strings.contains(got, "context:"))
+	// The next run has nothing to change.
+	expect_no_err(f, os.remove(join(f, "qmd-log")), "forget the calls")
+	testing.expect_value(t, searching(f, "refresh").err, "")
+	testing.expect_value(t, read_file(f, qmd_config(f)), got)
+}
+
 @(test)
 refresh_without_records_has_no_such_collection :: proc(t: ^testing.T) {
 	f := search_fixture(t, {"records", "[]"}, {"also", "[]"}, {"rerank", "null"}, {"expand", "null"})

@@ -532,7 +532,10 @@ A timer starts it every minute. One after the other:
    fails. What somebody added with `qmd context add` is taken over into the new file:
    the text for everything (`global_context`) and those of each collection
    (`context`). A line on standard error names them. The texts of a collection that is
-   gone are dropped, and the line names that collection.
+   gone are dropped, and the line names that collection. When texts were taken over,
+   `qmd context list` loads the new file once; if qmd cannot, because somebody wrote a
+   text in a form that qmd does not write, the file is written again without any text, and
+   the line says so and why.
 2. `qmd update` reads the notes, and `qmd embed` gets an embedding for each new
    passage from the server at `embed`. That server gets the notes' text.
 3. When something changed, the step `index` runs as a run of its own, with its lock,

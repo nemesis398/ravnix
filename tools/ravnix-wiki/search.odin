@@ -14,6 +14,7 @@ import "core:unicode/utf8"
 UPDATE_TIMEOUT :: 2 * time.Minute
 EMBED_TIMEOUT :: 25 * time.Minute // everything once takes nine
 QUERY_TIMEOUT :: time.Minute
+LOAD_TIMEOUT :: 30 * time.Second // qmd loads its configuration
 MAX_PRINTED :: 4 * 1024 * 1024
 
 QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost, but for a context.\n"
@@ -333,6 +334,16 @@ write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vaul
 	}
 	if why == "" {
 		why = replace_state(dir, "index.yml", with_contexts)
+	}
+	// A context that somebody wrote in a form that qmd does not write may keep
+	// qmd from loading the file. qmd says so by failing; then the file is the
+	// one without them.
+	if why == "" && (contexts.global != "" || len(contexts.collections) > 0) {
+		loaded := run_child({c.qmd, "context", "list"}, nil, LOAD_TIMEOUT, MAX_PRINTED)
+		if cannot := qmd_problem("qmd context list", loaded, LOAD_TIMEOUT); cannot != "" {
+			told = fmt.tprintf("dropped the contexts, because qmd could not read the file with them: %s", cannot)
+			why = replace_state(dir, "index.yml", text)
+		}
 	}
 	if why == "" && told != "" {
 		warn_err(errf, "a new index.yml for qmd: %s", told)
