@@ -168,6 +168,9 @@ the_obsidian_command_says_it_waits_for_obsidian_and_exits_0 :: proc(t: ^testing.
 	testing.expect(t, contains(r.err, "queued until Obsidian runs"), r.err)
 	testing.expect(t, contains(r.err, link.OBSIDIAN_NOT_RUNNING), r.err)
 	testing.expect(t, !contains(r.err, "commit"), r.err)
+	// The one behind it waits for it.
+	r = cli(f, "obsidian", "rename", "path=Notizen/c.md", "name=d")
+	testing.expect(t, contains(r.err, "is queued, and runs after obsidian rename path=Notizen/a.md name=b"), r.err)
 }
 
 // What is no closed Obsidian still fails as before: an Error: line, a

@@ -188,7 +188,8 @@ and without those that have no description, and the folder's own note is not one
 of them. It is no area: no block is written into its folder note, and its notes
 are on no topic page. A listed folder that does not exist, or is a link or a file,
 makes the steps that read the notes fail, as for an area. One without a usable
-folder note (`NAME/NAME.md` with a description) has no line and gives a warning.
+folder note (`NAME/NAME.md` with a description) has no line and gives a warning,
+which the night's run also writes into the log note.
 Without `listed`, or with an empty list, there is no such heading and `Index.md`
 is as it was. A version of the tool from before this key refuses a configuration that has
 it, so add the key after the update, and take it out before you go back.
@@ -747,7 +748,8 @@ then queues the commit and exits 0, and that counts as done here.
 ## One run at a time
 
 The run holds `lock` in the state directory (`flock`). A second run waits up to
-60 seconds and then exits 75. The lock ends with the process, so a killed run
+60 seconds and then exits 75. A `refresh` that waited in vain exits 0 and says so,
+since the next one writes the index. The lock ends with the process, so a killed run
 leaves none behind. It keeps two runs of this tool apart, not other programs
 that write into the vault: for those, see "what it may write".
 

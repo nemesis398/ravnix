@@ -400,6 +400,51 @@ refresh_after_a_change_writes_the_index_and_checks_the_vault :: proc(t: ^testing
 	testing.expect_value(t, text_of(f, "Kitchen/Kitchen.md"), kitchen_before)
 }
 
+// The night's run may hold the lock for longer than a refresh waits. The
+// change stays owed, and the next refresh writes the index.
+@(test)
+refresh_leaves_the_index_to_the_next_one_while_another_run_holds_the_lock :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "qmd-update-out"), CHANGED)
+	write_file(f, join(f, "qmd-embed-out"), EMBEDDED)
+	fd, result, why := wiki.lock_state(f.state, 0)
+	testing.expectf(t, result == .Ok, "the test holds the lock: %s", why)
+	r := searching(f, "refresh")
+	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
+	testing.expect(t, strings.contains(r.err, "the next refresh writes the index"), r.err)
+	testing.expect(t, !os.exists(join(f, "vault", "Index.md")))
+	testing.expect(t, os.exists(join(f, "state", wiki.OWED_NAME)))
+
+	// A check that does not work is still a failure of the refresh.
+	write_file(f, join(f, "check-out"), "no summary\n")
+	write_file(f, join(f, "check-fail"), "")
+	testing.expect_value(t, searching(f, "refresh").code, 1)
+	expect_no_err(f, os.remove(join(f, "check-fail")), "mend the check")
+
+	wiki.unlock_state(fd)
+	write_file(f, join(f, "qmd-update-out"), UNCHANGED)
+	r = searching(f, "refresh")
+	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
+	testing.expect(t, strings.contains(text_of(f, "Index.md"), "[[Kitchen]] (1 note)"))
+	testing.expect(t, !os.exists(join(f, "state", wiki.OWED_NAME)))
+}
+
+// The night's run warns of it in the log note. A line there by the refresh
+// would be the change that starts the next one.
+@(test)
+refresh_keeps_the_warning_of_a_listed_folder_out_of_the_log_note :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	config(f, `{"areas": ["Kitchen"], "closed": [], "counted": [], "listed": ["Ideas"]}`)
+	note(f, "Ideas/Lamp.md", "description: A lamp from a jar.")
+	write_file(f, join(f, "qmd-update-out"), CHANGED)
+	r := searching(f, "refresh")
+	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
+	testing.expect(t, strings.contains(r.err, "no line for the listed folder Ideas"), r.err)
+	testing.expect(t, !strings.contains(read_file(f, log_abs(f)), "Warning"))
+}
+
 @(test)
 refresh_goes_on_when_qmd_leaves_notes_without_an_embedding :: proc(t: ^testing.T) {
 	f := search_fixture(t)

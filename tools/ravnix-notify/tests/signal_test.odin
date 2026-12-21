@@ -1,8 +1,9 @@
 // A child that exits without reading its input must not kill this process:
 // a write to its closed pipe raises SIGPIPE, whose default is to end the
-// program. run_child ignores the signal, and this test reads the disposition
-// itself, because the write that would trigger it is too narrow a window to
-// hit on purpose.
+// program. run_child gives the signal a handler, and this test reads the
+// disposition itself, because the write that would trigger it is too narrow a
+// window to hit on purpose. It must not ignore the signal: the programs it
+// starts would inherit that (tests/odin/run-child.nix).
 package ravnix_notify_tests
 
 import "core:sys/posix"
@@ -26,8 +27,8 @@ disposition_of :: proc(t: ^testing.T) -> uintptr {
 noop :: proc "c" (sig: posix.Signal) {}
 
 @(test)
-a_run_ignores_sigpipe :: proc(t: ^testing.T) {
-	// Put a handler of our own in first, so that "ignored" afterwards is this
+a_run_survives_sigpipe :: proc(t: ^testing.T) {
+	// Put a handler of our own in first, so that another one afterwards is this
 	// run's doing and not an earlier test's. The handler is a no-op and not
 	// SIG_DFL, because the tests run on one thread per core and the
 	// signal's disposition is the process's: with the default in place for
@@ -44,5 +45,8 @@ a_run_ignores_sigpipe :: proc(t: ^testing.T) {
 	defer delete(res.stderr)
 	testing.expect_value(t, res.start_error, "")
 	testing.expect_value(t, res.exit_code, 0)
-	testing.expect_value(t, disposition_of(t), uintptr(1))
+	now := disposition_of(t)
+	testing.expect(t, now != 0, "the default would end the process")
+	testing.expect(t, now != 1, "the programs it starts would inherit an ignored signal")
+	testing.expect(t, now != transmute(uintptr)handler.sa_handler, "run_child left the signal alone")
 }

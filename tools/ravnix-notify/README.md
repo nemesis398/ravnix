@@ -239,9 +239,9 @@ is checked, besides the happy path for each topic:
 - where standard error is the journal: `DEV:INO` against `fstat(2)` of a real
   descriptor, for a match, another inode, another device, malformed values,
   numbers that wrap around and a closed descriptor;
-- that `SIGPIPE` is ignored after a run (`sigaction`, with a no-op handler
-  standing in meanwhile, so a parallel test that writes to a closed pipe
-  cannot kill the binary);
+- that `SIGPIPE` has a handler after a run (`sigaction`), so a write to a
+  closed pipe cannot kill the process; that curl and rbw do not inherit an
+  ignored one is `tests/odin/run-child.nix`;
 - that the link index gives the answers of the scan it takes over from, on
   60 000 random texts, at the length limit, and on hostile patterns;
 - that the sources call nothing that creates or writes a file;
@@ -285,11 +285,6 @@ Findings that are not fixed.
   is not the `**` it opened with, so the stars show. CommonMark would nest
   them. A link title is accepted and dropped. There are no nested lists, tables,
   images or raw HTML; a nested list item reads as a line of its parent's.
-- **curl, rbw and rbw's agent inherit `SIGPIPE` ignored.** Odin's
-  `process_start` does not reset signal dispositions, and `run_child` ignores
-  the signal in this process. curl and rbw ignore it themselves, so it is
-  harmless here; a program started this way that relied on the default would
-  not get it.
 - **The token stays in memory until the process ends.** It is not wiped, and
   curl holds it while it runs. A process of the same user can read both.
 - **rbw is the user's.** The tool asks the rbw of whoever runs it. A unit that

@@ -146,7 +146,7 @@ try_session :: proc(o: Options, env: Environment, source: Source, session, path:
 		day := talk.first[:len("2026-12-19")]
 		base = fmt.aprintf("%s/%s/%s/%s/%s %s", o.out, source.name, day[:4], day[5:7], day, session)
 	}
-	sidecar := sidecar_text({
+	sidecar := sidecar_text(Sidecar{
 		source          = source.name,
 		session         = session,
 		host            = env.host,
@@ -208,21 +208,6 @@ Sidecar :: struct {
 	noteSha256:      string,
 }
 
-// remember_short adds the state of a source that holds less than its note to
-// the sidecar of the note. The keys of Sidecar stay as they are; others are lost.
-remember_short :: proc(before: Kept, bytes, modified: i64) -> string {
-	path := strings.concatenate({before.base, ".json"})
-	data, read_err := os.read_entire_file(path, context.allocator)
-	if read_err != nil {
-		return fmt.aprintf("cannot read %s: %s", path, os.error_string(read_err))
-	}
-	s: Sidecar
-	if err := json.unmarshal(data, &s); err != nil {
-		return fmt.aprintf("cannot read %s: %v", path, err)
-	}
-	return replace_file(path, sidecar_text(s, {bytes, modified}))
-}
-
 // The optional keys of a sidecar: the state of a shorter source that was
 // reported, so it is reported once. A sidecar that never saw one has neither.
 Short_Seen :: struct {
@@ -230,15 +215,32 @@ Short_Seen :: struct {
 	shortSeenModified: i64,
 }
 
-// sidecar_text writes the keys of s, and seen after them when it is not zero.
-sidecar_text :: proc(s: Sidecar, seen := Short_Seen{}) -> string {
-	data, err := json.marshal(s, {pretty = true, use_spaces = true, spaces = 2})
-	assert(err == nil)
-	text := string(data)
-	if seen != {} {
-		text = strings.concatenate({strings.trim_suffix(text, "\n}"), fmt.aprintf(",\n  \"shortSeenBytes\": %d,\n  \"shortSeenModified\": %d\n}", seen.shortSeenBytes, seen.shortSeenModified)})
+// remember_short adds the state of a source that holds less than its note to
+// the sidecar of the note. Every other key stays, one that a newer version
+// wrote too, since the note stays as well. A note that is made anew gets a new
+// sidecar.
+remember_short :: proc(before: Kept, bytes, modified: i64) -> string {
+	path := strings.concatenate({before.base, ".json"})
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {
+		return fmt.aprintf("cannot read %s: %s", path, os.error_string(read_err))
 	}
-	return strings.concatenate({text, "\n"})
+	// As integers, since a time in nanoseconds does not fit a float.
+	value, err := json.parse(data, .JSON, true)
+	object, is_object := value.(json.Object)
+	if err != nil || !is_object {
+		return fmt.aprintf("cannot read %s: %v", path, err)
+	}
+	object["shortSeenBytes"] = json.Integer(bytes)
+	object["shortSeenModified"] = json.Integer(modified)
+	return replace_file(path, sidecar_text(object))
+}
+
+// sidecar_text is what a sidecar holds, as a file.
+sidecar_text :: proc(sidecar: any) -> string {
+	data, err := json.marshal(sidecar, {pretty = true, use_spaces = true, spaces = 2, sort_maps_by_key = true})
+	assert(err == nil)
+	return strings.concatenate({string(data), "\n"})
 }
 
 // read_sidecars finds what is kept of a source, by session.

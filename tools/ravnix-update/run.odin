@@ -184,6 +184,7 @@ interactive :: proc(h: Hooks, cmd: Cmd) -> int {
 		hwrite(h, fmt.tprintf("ravnix-update: cannot start %s: %s\n", cmd.argv[0], os.error_string(err)))
 		return 127
 	}
-	state, _ := os.process_wait(p)
-	return state.exit_code
+	state, werr := os.process_wait(p)
+	// Nobody knows how it ended, so it did not end well.
+	return state.exit_code if werr == nil else 1
 }
