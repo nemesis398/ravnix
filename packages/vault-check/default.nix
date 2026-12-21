@@ -15,6 +15,7 @@
   gnugrep,
   gnused,
   jq,
+  markdownlint-cli2,
   python3,
 }:
 writeShellApplication {
@@ -31,6 +32,7 @@ writeShellApplication {
     gnugrep
     gnused
     jq
+    markdownlint-cli2
     python3
   ];
   text = lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./vault-check.sh);
