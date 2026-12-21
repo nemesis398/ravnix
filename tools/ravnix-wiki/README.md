@@ -538,7 +538,8 @@ A timer starts it every minute. One after the other:
 3. When something changed, the step `index` runs as a run of its own, with its lock,
    log line and commit. `hubs` never does, since it writes into notes.
 4. Then the vault's own check runs. When it is red, its lines that start with
-   `ERROR` or `SUMMARY` go to standard error, once.
+   `ERROR` or `SUMMARY` go to standard error, once, unless the step `index` keeps
+   failing: then the check runs again in every run, and is told again.
 
 Without a change it prints nothing. It exits 1 when `qmd update` fails, when the
 step `index` fails, or when the check did not work.
@@ -656,8 +657,11 @@ cut -f1 ~/.local/state/ravnix-wiki/search-log | cut -d' ' -f3- | sed 's/^model .
 **The file holds questions in clear text**, whoever asked them, an agent as well. They
 are there because a question whose search failed is the best test case there is. Only
 its owner may read the file (mode 0600), and the first search of a day drops the lines
-of the days that are more than 30 days ago. The last ones stay until the next search,
-so delete the file to be rid of them.
+of the days that are more than 30 days ago. The last ones stay until the next search.
+Such a search writes the file anew as `.search-log.part` beside it. When it is killed
+meanwhile, that file stays with the questions in it until the next time lines are
+dropped. So delete both to be rid of them, `search-log` and `.search-log.part`;
+`search-log.lock` is always empty.
 
 ### The configuration of the search
 
