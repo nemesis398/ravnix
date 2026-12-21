@@ -157,7 +157,8 @@ refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault
 	if why = qmd_problem("qmd embed", embedded, EMBED_TIMEOUT); why == "" {
 		why = left_without(string(embedded.stdout))
 	}
-	if why != "" {
+	// The keyword search has the notes already, and the next run tries again.
+	if why = note_embedding(state, env, why, out, errf); why != "" {
 		warn_err(errf, "%s", why)
 		code = 1
 	}
@@ -278,7 +279,7 @@ left_without :: proc(printed: string) -> string {
 	if len(found) == 0 {
 		return ""
 	}
-	return strings.concatenate({"qmd embed: ", strings.join(found[:], "; ")})
+	return strings.concatenate({PASSAGES_LEFT, strings.join(found[:], "; ")})
 }
 
 write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vault_fd: linux.Fd, state: string) -> string {

@@ -218,13 +218,13 @@ refresh_after_a_change_writes_the_index_and_checks_the_vault :: proc(t: ^testing
 }
 
 @(test)
-refresh_fails_when_qmd_leaves_notes_without_an_embedding :: proc(t: ^testing.T) {
+refresh_goes_on_when_qmd_leaves_notes_without_an_embedding :: proc(t: ^testing.T) {
 	f := search_fixture(t)
 	defer fixture_destroy(f)
 	write_file(f, join(f, "qmd-update-out"), CHANGED)
-	write_file(f, join(f, "qmd-embed-out"), "✓ Done! Embedded 3 chunks from 1 documents in 1s\n⚠ 4 chunks still failed after retries\n  a.md#0 (1 attempts): Remote model request failed\n")
+	write_file(f, join(f, "qmd-embed-out"), LEFT_OUT)
 	r := searching(f, "refresh")
-	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.code, 0)
 	testing.expect(t, strings.contains(r.err, "4 chunks still failed after retries"))
 	testing.expect(t, strings.contains(r.err, "a.md#0 (1 attempts): Remote model request failed"))
 	// The keywords are searchable, so the rest goes on.

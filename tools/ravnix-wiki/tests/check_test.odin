@@ -97,3 +97,105 @@ refresh_owes_a_check_that_did_not_work :: proc(t: ^testing.T) {
 	testing.expect_value(t, searching(f, "refresh").code, 0)
 	testing.expect_value(t, read_file(f, join(f, "check-log")), "checked\nchecked\nchecked\n")
 }
+
+SERVER_DOWN :: "error: Remote model request failed\n"
+LEFT_OUT :: "✓ Done! Embedded 3 chunks from 1 documents in 1s\n⚠ 4 chunks still failed after retries\n  a.md#0 (1 attempts): Remote model request failed\n"
+FAILED_REASON :: "qmd embed exited with status 1: error: Remote model request failed"
+LEFT_REASON :: "qmd embed: ⚠ 4 chunks still failed after retries; a.md#0 (1 attempts): Remote model request failed"
+
+embed_failing :: proc(f: ^Fixture) -> string {
+	return read_file(f, join(f, "state", "embed-failing"))
+}
+
+// refresh_at refreshes at a time of its own, and expects no failure.
+refresh_at :: proc(f: ^Fixture, clock: string) -> Result {
+	e := env(f)
+	e.home = join(f, "home")
+	e.time = clock
+	r := run_full(f, e, wiki.STEPS, "--vault", f.vault, "--state", f.state, "--commit", f.commit, "--search", join(f, "search.json"), "refresh")
+	testing.expectf(f.t, r.code == 0, "refresh exits %d: %s", r.code, r.err)
+	return r
+}
+
+@(test)
+refresh_tells_of_a_failing_embedding_once_and_of_its_end :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "qmd-embed-fail"), SERVER_DOWN)
+	r := refresh_at(f, "10:00")
+	testing.expect_value(t, r.err, "ravnix-wiki: " + FAILED_REASON + "\n")
+	testing.expect_value(t, embed_failing(f), DAY + " 10:00\n1\n" + FAILED_REASON + "\n")
+
+	// The same trouble in other words is no news.
+	write_file(f, join(f, "qmd-embed-fail"), "error: Remote model request aborted\n")
+	for clock in ([]string{"10:01", "10:02"}) {
+		r = refresh_at(f, clock)
+		testing.expect_value(t, r.err, "")
+		testing.expect_value(t, r.out, "")
+	}
+	testing.expect_value(t, embed_failing(f), DAY + " 10:00\n3\n" + FAILED_REASON + "\n")
+
+	expect_no_err(f, os.remove(join(f, "qmd-embed-fail")), "start the server")
+	r = refresh_at(f, "10:03")
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, r.out, "the embeddings work again: 3 runs failed since " + DAY + " 10:00\n")
+	testing.expect(t, !os.exists(join(f, "state", "embed-failing")))
+	r = refresh_at(f, "10:04")
+	testing.expect_value(t, r.out, "")
+}
+
+@(test)
+refresh_tells_when_the_embedding_fails_in_another_way :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "qmd-embed-fail"), SERVER_DOWN)
+	_ = refresh_at(f, "10:00")
+	expect_no_err(f, os.remove(join(f, "qmd-embed-fail")), "start the server")
+	write_file(f, join(f, "qmd-embed-out"), LEFT_OUT)
+	r := refresh_at(f, "10:01")
+	testing.expect_value(t, r.err, "ravnix-wiki: " + LEFT_REASON + "\n")
+	testing.expect_value(t, embed_failing(f), DAY + " 10:00\n2\n" + LEFT_REASON + "\n")
+	r = refresh_at(f, "10:02")
+	testing.expect_value(t, r.err, "")
+}
+
+@(test)
+a_failure_is_read_only_from_a_whole_file :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	_, standing := wiki.read_embed_failure(f.state).?
+	testing.expect(t, !standing)
+	make_dir(f, f.state)
+	path := join(f, "state", "embed-failing")
+	write_file(f, path, DAY + " 10:00\n12\nqmd embed: no\n")
+	failure, stands := wiki.read_embed_failure(f.state).?
+	testing.expect(t, stands)
+	testing.expect_value(t, failure, wiki.Embed_Failure{DAY + " 10:00", 12, "qmd embed: no"})
+
+	for text in ([]string{"", "\n\n\n", DAY + " 10:00\n12\n", DAY + "\n12\nno\n", DAY + " 10:00\n0\nno\n", DAY + " 10:00\n-3\nno\n", "a\x00b"}) {
+		write_file(f, path, text)
+		_, standing = wiki.read_embed_failure(f.state).?
+		testing.expectf(t, !standing, "%q is read as a failure", text)
+		// The next run writes it anew, or clears it without a word.
+		r := refresh_at(f, "10:05")
+		testing.expect_value(t, r.out, "")
+		testing.expect(t, !os.exists(path))
+	}
+	write_file(f, path, "broken")
+	write_file(f, join(f, "qmd-embed-fail"), SERVER_DOWN)
+	r := refresh_at(f, "10:06")
+	testing.expect_value(t, r.err, "ravnix-wiki: " + FAILED_REASON + "\n")
+	testing.expect_value(t, embed_failing(f), DAY + " 10:06\n1\n" + FAILED_REASON + "\n")
+}
+
+@(test)
+refresh_fails_when_it_cannot_keep_the_failure :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	make_dirs(f, f.dir, "state", "embed-failing")
+	write_file(f, join(f, "qmd-embed-fail"), SERVER_DOWN)
+	r := searching(f, "refresh")
+	testing.expect_value(t, r.code, 1)
+	testing.expectf(t, strings.contains(r.err, FAILED_REASON) && strings.contains(r.err, "embed-failing"), "it says %q", r.err)
+}

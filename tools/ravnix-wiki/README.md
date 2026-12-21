@@ -484,9 +484,22 @@ A timer starts it every minute. One after the other:
 4. Then the vault's own check runs. When it is red, its lines that start with
    `ERROR` or `SUMMARY` go to standard error, once.
 
-Without a change it prints nothing. It exits 1 when qmd fails, when passages are
-left without an embedding, or when the check did not work. Those passages are tried
-again a minute later, and the keyword search has their notes already.
+Without a change it prints nothing. It exits 1 when `qmd update` fails, when the
+step `index` fails, or when the check did not work.
+
+Embeddings that fail are no failure of the run: the keyword search has the notes
+already, and `qmd embed` tries again a minute later. The first run without them prints
+the reason and writes the file `embed-failing` in the state directory. The runs after
+it only raise its number, and the first good one prints that number and the moment and
+removes the file. There are two kinds of failure: `qmd embed` fails, or it leaves
+passages out. When one follows the other, its reason is printed and kept, and moment
+and number go on. The file has three lines:
+
+```
+2026-12-19 10:00
+12
+qmd embed exited with status 1: error: Remote model request failed
+```
 
 A red check is no failure of the refresh: it says that somebody's note is wrong. The
 check did not work when it did not start, took longer than two minutes, or failed
