@@ -302,6 +302,10 @@ tell :: proc(cfg: Config, r: Request, outcome: Outcome, message: string) -> int 
 		report(cfg, "the notification was not shown: it waited too long for the laptop")
 		return 0
 	case .Queued:
+		if message != "" {
+			report(cfg, "%s is queued, and %s", describe(r), message)
+			return 0
+		}
 		switch r.kind {
 		case .Notify:
 			report(cfg, "the laptop is away: the notification is queued, and dropped if the laptop is not back within %d minutes", int(NOTIFY_TTL / time.Minute))
@@ -585,8 +589,9 @@ run_notify_send :: proc(cfg: Config, args: []string, out, errf: ^os.File) -> int
 			report(cfg, "cannot run %s: %s", cfg.notify_send, os.error_string(err))
 			return 1
 		}
-		state, _ := os.process_wait(process)
-		return state.exit_code
+		state, werr := os.process_wait(process)
+		// Nobody knows how it ended, so it did not end well.
+		return state.exit_code if werr == nil else 1
 	}
 	if cfg.notify_send != "" {
 		run_program(real_argv[:], NOTIFY_SEND_TIMEOUT)

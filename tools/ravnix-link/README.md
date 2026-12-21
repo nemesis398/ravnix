@@ -65,7 +65,9 @@ commits that failed for good, until `dismiss` clears them.
 Each command makes a request with a fresh UUID and the time, appends it to
 the queue and delivers what waits, at once. When the laptop is there, the
 command waits for the daemon's reply and exits with it; when it is away, it
-says the request is queued and exits 0.
+says the request is queued and exits 0. An Obsidian operation behind a commit or
+another operation that still waits is queued too, and the command names the one
+it waits for.
 
 - **`open URL|PATH`.** A URL of `http`, `https` or `mailto`, the scheme in
   lower case, or a path, which is made absolute against the working

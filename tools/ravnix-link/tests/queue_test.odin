@@ -270,6 +270,49 @@ a_commit_waits_until_the_vault_here_shows_the_operations_before_it :: proc(t: ^t
 	testing.expect_value(t, rec.status, link.Record_Status.Done)
 }
 
+// An operation behind such a commit waits for the commit, not for the laptop,
+// which is there; one asked for while the laptop is away says that.
+@(test)
+an_operation_behind_a_waiting_commit_names_it :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "Notizen/alt.md")
+	away := cli(f, "obsidian", "move", "path=Notizen/erste.md", "to=Archiv")
+	testing.expect_value(t, away.code, 0)
+	testing.expect(t, contains(away.err, "the laptop is away"), away.err)
+	behind := cli(f, "obsidian", "move", "path=Notizen/zweite.md", "to=Archiv")
+	testing.expect(t, contains(behind.err, "the laptop is away"), behind.err)
+
+	start_daemon(f)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	outcome, _ := link.submit(f.client, obsidian_request(f, .Rename, "Notizen/alt.md", name = "neu"))
+	testing.expect_value(t, outcome, link.Outcome.Done)
+	outcome, _ = link.submit(f.client, commit_request(f, "vault: rename", "Notizen/alt.md", "Notizen/neu.md"))
+	testing.expect_value(t, outcome, link.Outcome.Queued)
+	// The first one behind the commit, and one behind that.
+	for path in ([]string{"path=Notizen/b.md", "path=Notizen/c.md"}) {
+		r := cli(f, "obsidian", "move", path, "to=Archiv")
+		testing.expect_value(t, r.code, 0)
+		testing.expect(t, !contains(r.err, "away"), r.err)
+		testing.expect(t, contains(r.err, "is queued, and runs after vault-commit \"vault: rename\""), r.err)
+	}
+}
+
+// A laptop without Obsidian is there too.
+@(test)
+an_operation_the_laptop_cannot_run_yet_says_so :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	f.server.obsidian = join(f, "bin", "gone")
+	start_daemon(f)
+	for path in ([]string{"path=Notizen/a.md", "path=Notizen/b.md"}) {
+		r := cli(f, "obsidian", "move", path, "to=Archiv")
+		testing.expect_value(t, r.code, 0)
+		testing.expect(t, !contains(r.err, "away"), r.err)
+	}
+}
+
 // The sync does not bring it: after SYNC_WAIT the commit goes ahead and
 // says so; the path git does not find is the rename's, which a late sync
 // may still bring, so the commit is tried again.
