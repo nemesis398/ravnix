@@ -256,7 +256,18 @@ generated: ravnix-wiki
 The block follows the rules of a hub's: what a person writes around it stays, the
 heading and the description included. A page without `generated: ravnix-wiki` in
 its frontmatter is someone else's, and the step fails and leaves it. A subject that
-is taken out of the configuration leaves its page behind; delete it by hand.
+is taken out of the configuration leaves its page behind, and nobody maintains it
+then. The step warns about each such page, on standard error and in the night's log
+note, each night, also when the vault names no subject at all and without `--search`:
+
+```
+Warning: the topic page `Topics/Rope.md` has no subject in `.ravnix-wiki.json` any more.
+```
+
+A page counts when it has `generated: ravnix-wiki` in its frontmatter and its name is
+no subject's; other notes, conflicted copies and what is no file are left alone. The
+step deletes nothing: delete the page by hand, in Obsidian or with `ravnix-link obsidian
+delete`. A `Topics` that is no folder, or a page that cannot be read, fails the step.
 
 | Key | Is |
 | --- | --- |
