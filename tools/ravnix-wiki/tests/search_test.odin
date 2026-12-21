@@ -263,29 +263,6 @@ refresh_fails_when_qmd_says_nothing_it_knows :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(r.err, "qmd update"))
 }
 
-@(test)
-refresh_shows_the_errors_of_a_red_vault :: proc(t: ^testing.T) {
-	f := search_fixture(t)
-	defer fixture_destroy(f)
-	write_file(f, join(f, "qmd-update-out"), CHANGED)
-	write_file(f, join(f, "check-out"), "WARN   a small thing\nERROR  a link without a note\nSUMMARY 1 error(s), 1 warning(s)\n")
-	write_file(f, join(f, "check-fail"), "")
-	r := searching(f, "refresh")
-	testing.expect_value(t, r.code, 1)
-	testing.expect(t, strings.contains(r.err, "ERROR  a link without a note"))
-	testing.expect(t, strings.contains(r.err, "SUMMARY 1 error(s)"))
-	testing.expect(t, !strings.contains(r.err, "a small thing"))
-
-	// It stays red without another change, until the check passes.
-	write_file(f, join(f, "qmd-update-out"), UNCHANGED)
-	testing.expect_value(t, searching(f, "refresh").code, 1)
-	expect_no_err(f, os.remove(join(f, "check-fail")), "mend the vault")
-	testing.expect_value(t, searching(f, "refresh").code, 0)
-	testing.expect_value(t, read_file(f, join(f, "check-log")), "checked\nchecked\nchecked\n")
-	testing.expect_value(t, searching(f, "refresh").code, 0)
-	testing.expect_value(t, read_file(f, join(f, "check-log")), "checked\nchecked\nchecked\n")
-}
-
 // The log notes are indexed too, so a line for every run that cannot write
 // would be the change that starts the next.
 @(test)

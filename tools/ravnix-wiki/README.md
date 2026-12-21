@@ -481,16 +481,20 @@ A timer starts it every minute. One after the other:
    passage from the server at `embed`. That server gets the notes' text.
 3. When something changed, the step `index` runs as a run of its own, with its lock,
    log line and commit. `hubs` never does, since it writes into notes.
-4. Then the vault's own check runs. When it fails, its lines that start with `ERROR`
-   or `SUMMARY` go to standard error.
+4. Then the vault's own check runs. When it is red, its lines that start with
+   `ERROR` or `SUMMARY` go to standard error, once.
 
 Without a change it prints nothing. It exits 1 when qmd fails, when passages are
-left without an embedding, or when the check fails. Those passages are tried again
-a minute later, and the keyword search has their notes already.
+left without an embedding, or when the check did not work. Those passages are tried
+again a minute later, and the keyword search has their notes already.
+
+A red check is no failure of the refresh: it says that somebody's note is wrong. The
+check did not work when it did not start, took longer than two minutes, or failed
+without a `SUMMARY` line.
 
 qmd tells of a change once. So the mark `refresh-owed` in the state directory stays
 until steps 3 and 4 went well, and every run does them again while it is there: after
-a busy lock, after a kill, and as long as the check is red. The log note gets a line
+a busy lock, after a kill, and as long as the check does not work. The log note gets a line
 only when `Index.md` was written. It is indexed too, and a line about a failure would
 be the change that starts the next run, every minute.
 
@@ -573,7 +577,7 @@ A JSON file, written by `modules/glue/wiki.nix`. All keys but the last are neede
 | Key | Is |
 | --- | --- |
 | `qmd` | the program |
-| `check` | the vault's check, a program without arguments that exits 0 when all is well |
+| `check` | the vault's check, a program without arguments that exits 0 when all is well. When something is wrong, it exits with another status and prints one line `ERROR …` for each error and one line `SUMMARY …` at its end |
 | `embed` | the base of an OpenAI-compatible API, `#`, and the model's name |
 | `rerank`, `expand` | the files of qmd's two other models, or `null`. Only a `qmd query` by hand uses them, and with `null` it downloads its own |
 | `also` | folders at the vault's root that are searched beside the areas |

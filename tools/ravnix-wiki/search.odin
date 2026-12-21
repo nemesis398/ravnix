@@ -13,7 +13,6 @@ import "core:unicode/utf8"
 
 UPDATE_TIMEOUT :: 2 * time.Minute
 EMBED_TIMEOUT :: 25 * time.Minute // everything once takes nine
-CHECK_TIMEOUT :: 2 * time.Minute
 QUERY_TIMEOUT :: time.Minute
 MAX_PRINTED :: 4 * 1024 * 1024
 
@@ -193,15 +192,16 @@ after_change :: proc(c: Search_Config, p: Parsed, env: Environment, steps: []Ste
 	env.quiet = true
 	code := run(args[:], env, steps, out, errf)
 
-	checked := run_child({c.check}, nil, CHECK_TIMEOUT, MAX_PRINTED)
-	if why := child_problem(c.check, checked, CHECK_TIMEOUT); why != "" {
-		warn_err(errf, "%s", why)
-		said := string(checked.stdout)
-		for line in strings.split_lines_iterator(&said) {
-			if strings.has_prefix(line, "ERROR") || strings.has_prefix(line, "SUMMARY") {
-				warn_err(errf, "%s", sanitize(line))
-			}
-		}
+	// A red vault is told once and is no failure of this run.
+	verdict := run_check(c.check)
+	for line in verdict.errors {
+		warn_err(errf, "%s", line)
+	}
+	if verdict.summary != "" && (verdict.red || verdict.broken != "") {
+		warn_err(errf, "%s", verdict.summary)
+	}
+	if verdict.broken != "" {
+		warn_err(errf, "%s", verdict.broken)
 		code = max(code, 1)
 	}
 	return code
