@@ -124,7 +124,7 @@ walk_listed :: proc(r: ^Run) -> string {
 			return fmt.tprintf("cannot read the listed folder %s: %s", name, why)
 		}
 		if folder.note == nil || folder.note.left_out {
-			warn_err(r.errf, "no line for the listed folder %s: %s/%s.md is missing or left out", name, name, name)
+			warn(r, "no line for the listed folder %s: %s/%s.md is missing or left out", name, name, name)
 			continue
 		}
 		append(&listed, folder)

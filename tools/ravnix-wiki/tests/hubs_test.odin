@@ -650,6 +650,9 @@ a_listed_folder_without_a_folder_note_has_no_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.code, 0)
 	testing.expect_value(t, r.err, "ravnix-wiki: no line for the listed folder Ideas: Ideas/Ideas.md is missing or left out\n")
 	expect_text(f, "Index.md", strings.concatenate({INDEX_HEAD, "\n## Garden\n\n- [[Garden]] (0 notes): What grows.\n"}, f.a))
+	// The log note has it too, where a person and the digest read it.
+	log := read_file(f, log_abs(f))
+	testing.expect(t, strings.contains(log, "Warning: no line for the listed folder Ideas: Ideas/Ideas.md is missing or left out."), log)
 }
 
 @(test)
