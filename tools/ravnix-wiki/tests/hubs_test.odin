@@ -154,6 +154,23 @@ hubs_are_logged_and_committed_and_a_dry_run_writes_none :: proc(t: ^testing.T) {
 }
 
 @(test)
+the_notes_of_a_reports_folder_are_counted_in_a_hub_like_any_note :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	config(f, `{"areas": ["Garden"], "closed": [], "counted": [{"type": "report", "one": "report", "many": "reports"}]}`)
+	note(f, "Garden/Garden.md", "description: All of it.")
+	note(f, "Garden/Rake.md", "description: A tool.")
+	note(f, "Garden/reports/Mowing.md", "type: report", "description: The lawn.")
+	note(f, "Garden/reports/2026/Digging.md", "type: report", "description: The beds.")
+	note(f, "Garden/reports/Notes.md", "description: Not a report by its type.")
+	r := run_steps(f)
+	testing.expectf(t, r.code == 0 && r.err == "", "run exits %d: %s", r.code, r.err)
+	garden := text_of(f, "Garden/Garden.md")
+	testing.expectf(t, strings.contains(garden, "Notes (4)\n>\n> - [[Notes]]: Not a report by its type.\n> - [[Rake]]: A tool.\n> - 2 reports, notes with `type: report`\n"), "the hub is %s", garden)
+	testing.expect(t, strings.contains(text_of(f, "Index.md"), "- [[Garden]] (4 notes): All of it.\n"), "the index counts them")
+}
+
+@(test)
 an_area_without_a_hub_has_its_heading_and_the_hubs_below_it :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)

@@ -295,13 +295,16 @@ night until someone corrects it: Obsidian renames a note in the notes and not in
 this file. A note that is superseded or lost its description counts as gone.
 
 **What is near.** The embedding server, the one of [the search](#the-search), gives
-a vector for each subject and for each note outside the closed folders and the listed ones. A note is
+a vector for each subject and for each note outside the closed folders, the listed ones and the `reports` folders. A note is
 sent as its name, its description and the first 500 characters of its text, without
 `%%` remarks, where both marks are there, and without this tool's block; a subject as a line that names the task,
 then `NAME: SENTENCE`. The similarity of the two, less the average of all notes to
 that subject, must be 0.19, or 0.13 when a word in the note's name or description
 begins with the subject's name (less the `s` of a plural). An area's own note is
-about everything there and is never listed, unless `also` names it.
+about everything there and is never listed, unless `also` names it. A note in a folder named
+`reports`, at any depth, is on no page, not even when `also` names it: a report tells
+what a piece of work did, and no subject is about it. It stays in the numbers of the hubs
+and in `counted`, like any other note.
 
 The two limits were measured with Qwen3 Embedding 0.6B on one vault of about 630
 notes, with ten subjects. Another model needs its own. No model writes on the page.

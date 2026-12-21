@@ -102,6 +102,29 @@ a_topic_page_lists_the_near_notes_by_area :: proc(t: ^testing.T) {
 }
 
 @(test)
+the_notes_of_a_reports_folder_are_on_no_topic_page :: proc(t: ^testing.T) {
+	f := topic_fixture(t)
+	defer fixture_destroy(f)
+	s := server_start(t, {{status = 200, body = vectors(f, ..NEARNESS)}})
+	defer server_stop(s)
+	shed(f, s.port)
+	// Not even a name in `also` puts a report on a page, and that name is no
+	// missing note. One is in a folder below a note's folder too.
+	topics(f, `{"name": "Tools", "sentence": "What one works with in the garden.", "also": ["Bread", "Mowing"], "not": ["Rake"]}`)
+	note(f, "Garden/reports/Mowing.md", "description: A tool for the lawn.")
+	note(f, "Garden/reports/2026/Digging.md", "description: Spades and tools.")
+	note(f, "Kitchen/Bread/reports/Proofing.md", "description: Dough and tools.")
+	r := searching(f, "run", "topics")
+	testing.expectf(t, r.code == 0 && r.err == "", "run exits %d: %s", r.code, r.err)
+	page := strings.concatenate({PAGE_HEAD, topic_block(f, 3, SHED_GARDEN, SHED_KITCHEN), "\n"}, f.a)
+	expect_text(f, PAGE, page)
+	if testing.expect_value(t, len(s.requests), 1) {
+		body := s.requests[0].body
+		testing.expect(t, !strings.contains(body, "Mowing") && !strings.contains(body, "Digging") && !strings.contains(body, "Proofing"), "a report is not sent")
+	}
+}
+
+@(test)
 a_topic_page_keeps_what_a_person_wrote :: proc(t: ^testing.T) {
 	f := topic_fixture(t)
 	defer fixture_destroy(f)

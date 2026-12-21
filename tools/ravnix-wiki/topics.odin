@@ -26,6 +26,7 @@ EMBED_LIMIT :: 5 * time.Minute // for all requests of a run
 MAX_VECTORS :: 8 * 1024 * 1024
 
 TOPICS_FOLDER :: "Topics"
+REPORTS :: "reports" // what is in a folder of this name tells of work done: no topic is about it
 
 // A note that may be on a page.
 Compared :: struct {
@@ -86,7 +87,7 @@ write_topics :: proc(r: ^Run) -> string {
 // of each to texts.
 compared_notes :: proc(r: ^Run, wiki: ^Wiki, notes: ^[dynamic]Compared, texts: ^[dynamic]string) -> string {
 	for folder in wiki.folders {
-		if folder.closed || len(folder.notes) == 0 {
+		if folder.closed || len(folder.notes) == 0 || in_reports(folder) {
 			continue
 		}
 		fd, why := open_folder(r.vault_fd, folder.path)
@@ -105,6 +106,16 @@ compared_notes :: proc(r: ^Run, wiki: ^Wiki, notes: ^[dynamic]Compared, texts: ^
 		}
 	}
 	return ""
+}
+
+// in_reports says whether a folder is a folder named reports or below one.
+in_reports :: proc(folder: ^Folder) -> bool {
+	for at := folder; at != nil; at = at.above {
+		if at.name == REPORTS {
+			return true
+		}
+	}
+	return false
 }
 
 area_of :: proc(note: ^Note) -> string {
@@ -248,8 +259,11 @@ near_notes :: proc(wiki: ^Wiki, notes: []Compared, topic: Topic, subject: []f64)
 			append(&list, n.note)
 		}
 	}
-	// A person may name any note, one of a closed folder too.
+	// A person may name any note, one of a closed folder too, but not a report.
 	for folder in wiki.folders {
+		if in_reports(folder) {
+			continue
+		}
 		for note in folder.notes {
 			if has_string(topic.also, note.name) {
 				append(&list, note)
