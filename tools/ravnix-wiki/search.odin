@@ -639,7 +639,7 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 		} else {
 			told = strings.concatenate({"plain: ", no_text})
 		}
-		if why = log_search(p, env, told); why != "" {
+		if why = log_search(p, env, told, q.name); why != "" {
 			warn_err(errf, "%s", why)
 		}
 	}

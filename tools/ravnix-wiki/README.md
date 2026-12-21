@@ -583,12 +583,18 @@ next request then waits for the router to make room again. A job that names its 
 model without unloading the last leaves no such gap.
 
 Every search with a model adds one line to `search-log` in the state directory: the
-moment, and `model` with its seconds or `plain` with the reason. It names no question.
-A model that cannot start has a reason of its own there. To count them:
+moment, `model` with its seconds or `plain` with the reason, a tab, and the question
+on one line, cut at 500 bytes. A model that cannot start has a reason of its own there.
+To count them:
 
 ```
-cut -d' ' -f3- ~/.local/state/ravnix-wiki/search-log | sed 's/^model .*/model/' | sort | uniq -c
+cut -f1 ~/.local/state/ravnix-wiki/search-log | cut -d' ' -f3- | sed 's/^model .*/model/' | sort | uniq -c
 ```
+
+**The file holds questions in clear text**, whoever asked them, an agent as well. They
+are there because a question whose search failed is the best test case there is. Only
+its owner may read the file (mode 0600), and each search drops the lines older than 30
+days. The last ones stay until the next search, so delete the file to be rid of them.
 
 ### The configuration of the search
 
