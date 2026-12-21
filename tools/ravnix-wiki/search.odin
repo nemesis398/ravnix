@@ -158,9 +158,11 @@ refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault
 		why = left_without(string(embedded.stdout))
 	}
 	// The keyword search has the notes already, and the next run tries again.
-	if why = note_embedding(state, env, why, out, errf); why != "" {
-		warn_err(errf, "%s", why)
-		code = 1
+	if why != "" || !embeds_elsewhere(string(embedded.stdout)) {
+		if why = note_embedding(state, env, why, out, errf); why != "" {
+			warn_err(errf, "%s", why)
+			code = 1
+		}
 	}
 	if changes > 0 {
 		fmt.fprintfln(out, "%d %s in the search index", changes, "change" if changes == 1 else "changes")
@@ -280,6 +282,19 @@ left_without :: proc(printed: string) -> string {
 		return ""
 	}
 	return strings.concatenate({PASSAGES_LEFT, strings.join(found[:], "; ")})
+}
+
+// embeds_elsewhere says whether qmd embed left the work to another process that
+// embeds already, somebody's own qmd embed perhaps. Then it did not ask the
+// server, and exits with 0.
+embeds_elsewhere :: proc(printed: string) -> bool {
+	rest := without_codes(printed)
+	for line in strings.split_lines_iterator(&rest) {
+		if strings.has_prefix(line, "Another embed process is already running") {
+			return true
+		}
+	}
+	return false
 }
 
 write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vault_fd: linux.Fd, state: string, errf: ^os.File) -> string {

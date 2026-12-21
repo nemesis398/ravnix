@@ -159,6 +159,38 @@ refresh_tells_when_the_embedding_fails_in_another_way :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.err, "")
 }
 
+// qmd lets only one process embed. The one that finds another says so and exits
+// with 0, and says nothing about the server.
+@(test)
+refresh_learns_nothing_from_an_embedding_beside_another :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	BUSY :: "Another embed process is already running. Skipping.\n"
+	write_file(f, join(f, "qmd-embed-out"), BUSY)
+	r := refresh_at(f, "09:59")
+	testing.expect_value(t, r.out, "")
+	testing.expect_value(t, r.err, "")
+	testing.expect(t, !os.exists(join(f, "state", "embed-failing")))
+
+	write_file(f, join(f, "qmd-embed-fail"), SERVER_DOWN)
+	_ = refresh_at(f, "10:00")
+	standing := embed_failing(f)
+	expect_no_err(f, os.remove(join(f, "qmd-embed-fail")), "have the embedding exit with 0")
+	r = refresh_at(f, "10:01")
+	testing.expect_value(t, r.out, "")
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, embed_failing(f), standing)
+
+	write_file(f, join(f, "qmd-embed-out"), NOTHING_TO_EMBED)
+	r = refresh_at(f, "10:02")
+	testing.expect_value(t, r.out, "the embeddings work again: 1 run failed since " + DAY + " 10:00\n")
+	// One that fails has failed, whatever it says.
+	write_file(f, join(f, "qmd-embed-out"), BUSY)
+	write_file(f, join(f, "qmd-embed-fail"), SERVER_DOWN)
+	r = refresh_at(f, "10:03")
+	testing.expect_value(t, r.err, "ravnix-wiki: " + FAILED_REASON + "\n")
+}
+
 @(test)
 a_failure_is_read_only_from_a_whole_file :: proc(t: ^testing.T) {
 	f := search_fixture(t)

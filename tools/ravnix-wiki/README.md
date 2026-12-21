@@ -549,7 +549,9 @@ the reason and writes the file `embed-failing` in the state directory. The runs 
 it only raise its number, and the first good one prints that number and the moment and
 removes the file. There are two kinds of failure: `qmd embed` fails, or it leaves
 passages out. When one follows the other, its reason is printed and kept, and moment
-and number go on. The file has three lines:
+and number go on. A `qmd embed` that finds another one at work, somebody's own perhaps,
+exits 0 without asking the server: such a run is neither a failure nor the end of one,
+and says nothing. The file has three lines:
 
 ```
 2026-12-19 10:00
