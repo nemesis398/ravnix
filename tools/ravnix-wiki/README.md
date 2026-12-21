@@ -775,6 +775,9 @@ names it. Tests pass their own list of steps to `run`.
   failed", as a server that is down does, and no note is named.
 - **qmd refuses a word after a dash** (`mount -a`) in a question by meaning, with a
   stack trace. `search` takes the dashes away.
+- **A line of qmd's `--files` cannot be taken apart.** A context follows the path after
+  a comma, and both may hold commas, quotes and line breaks. So `search` always asks qmd
+  for `--json`, which took the same time in ten runs of each.
 - **qmd rewrites `index.yml` in its own form**, so `refresh` compares what it would
   write with what it wrote last, in `qmd-config` in the state directory. An edit by
   hand stays until the next real change and is then lost, but for the contexts.

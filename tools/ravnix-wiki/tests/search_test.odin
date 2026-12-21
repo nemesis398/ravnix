@@ -93,6 +93,18 @@ qmd_calls :: proc(f: ^Fixture) -> []string {
 	return strings.split(strings.trim_suffix(text, "--\n"), "--\n", f.a)
 }
 
+// qmd_finds has the stand-in qmd find these, "COLLECTION/PATH" each.
+qmd_finds :: proc(f: ^Fixture, notes: ..string) {
+	b := strings.builder_make(f.a)
+	strings.write_string(&b, "[")
+	for note, i in notes {
+		file := strings.concatenate({"qmd://", note}, f.a)
+		fmt.sbprintf(&b, "%s\n  {{\n    \"docid\": \"#%d\",\n    \"score\": 0.5,\n    \"file\": %s,\n    \"line\": 2\n  }}", "," if i > 0 else "", i, quoted(f, file))
+	}
+	strings.write_string(&b, "\n]\n")
+	write_file(f, join(f, "qmd-query-out"), strings.to_string(b))
+}
+
 qmd_config :: proc(f: ^Fixture) -> string {
 	return join(f, "home", ".config", "qmd", "index.yml")
 }
@@ -434,7 +446,7 @@ refresh_indexes_the_raw_conversations_beside_the_vault :: proc(t: ^testing.T) {
 	r = searching(f, "refresh")
 	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
 
-	write_file(f, join(f, "qmd-query-out"), "#1,1.00,qmd://raw/claude-code/2026/12/x.md\n")
+	qmd_finds(f, "raw/claude-code/2026/12/x.md")
 	r = searching(f, "search", "-c", "raw", "bread")
 	testing.expect_value(t, r.out, "claude-code/2026/12/x.md\n")
 
@@ -456,7 +468,7 @@ a_folder_name_that_is_a_pattern_is_refused :: proc(t: ^testing.T) {
 search_asks_by_meaning_and_by_the_words_with_a_digit :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	write_file(f, join(f, "qmd-query-out"), "#bb697e,1.00,qmd://wiki/Kitchen/Bread, dark.md\n#5269b4,0.50,qmd://wiki/Garden/Beds.md\n")
+	qmd_finds(f, "wiki/Kitchen/Bread, dark.md", "wiki/Garden/Beds.md")
 	r := searching(f, "search", "Warum reicht", "mount -a auf host7 (VLAN40) nicht?")
 	testing.expectf(t, r.code == 0, "search exits 0: %s", r.err)
 	testing.expect_value(t, r.out, "Kitchen/Bread, dark.md\nGarden/Beds.md\n")
@@ -465,7 +477,7 @@ search_asks_by_meaning_and_by_the_words_with_a_digit :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		calls[0],
-		"query\nvec: Warum reicht mount a auf host7 (VLAN40) nicht?\nlex: host7 VLAN40\n--no-rerank\n--files\n-n\n20\n-c\nwiki\n",
+		"query\nvec: Warum reicht mount a auf host7 (VLAN40) nicht?\nlex: host7 VLAN40\n--no-rerank\n--json\n-n\n20\n-c\nwiki\n",
 	)
 }
 
@@ -488,11 +500,7 @@ search_takes_collections_a_number_and_json :: proc(t: ^testing.T) {
 search_for_a_name_gives_the_note_of_that_name_first :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	write_file(
-		f,
-		join(f, "qmd-query-out"),
-		"#1,1.00,qmd://wiki/Garden/Beds.md\n#2,0.50,qmd://wiki/Kitchen/Rye Bread.md\n#3,0.33,qmd://wiki/Kitchen/Überbacken – Brot.md\n",
-	)
+	qmd_finds(f, "wiki/Garden/Beds.md", "wiki/Kitchen/Rye Bread.md", "wiki/Kitchen/Überbacken – Brot.md")
 	r := searching(f, "search", "-n", "2", "überbacken – brot")
 	testing.expect_value(t, r.out, "Kitchen/Überbacken – Brot.md\nGarden/Beds.md\n")
 	// A dash alone is no keyword.
@@ -503,16 +511,52 @@ search_for_a_name_gives_the_note_of_that_name_first :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.out, "Garden/Beds.md\nKitchen/Rye Bread.md\n")
 }
 
+// What qmd 2.9.0 prints when a context is set. The snippet ends in half a
+// character, as one that qmd cut there does.
+@(test)
+a_context_is_no_part_of_a_note_s_name :: proc(t: ^testing.T) {
+	f := indexed_fixture(t)
+	defer fixture_destroy(f)
+	write_file(
+		f,
+		join(f, "qmd-query-out"),
+		`[
+  {
+    "docid": "#5269b4",
+    "score": 1,
+    "file": "qmd://wiki/Garden/Beds.md",
+    "line": 1,
+    "title": "Beds",
+    "context": "What grows, \"all\" of it\n#1,1.00,qmd://wiki/Garden/None.md",
+    "snippet": "@@ -1,3 @@ (0 before, 0 after)\n# Beds \ud83c"
+  },
+  {
+    "docid": "#50daa7",
+    "score": 0.5,
+    "file": "qmd://wiki/Kitchen/Rye, \"dark\".md",
+    "line": 2,
+    "title": "Rye",
+    "context": "Notes on \"food\", all,\nof them: yes"
+  }
+]
+`,
+	)
+	r := searching(f, "search", "what rises overnight")
+	testing.expectf(t, r.code == 0 && r.err == "", "search exits %d: %s", r.code, r.err)
+	testing.expect_value(t, r.out, "Garden/Beds.md\nKitchen/Rye, \"dark\".md\n")
+	r = searching(f, "search", "rye, \"dark\"")
+	testing.expect_value(t, r.out, "Kitchen/Rye, \"dark\".md\nGarden/Beds.md\n")
+}
+
 @(test)
 search_prints_ten_notes_unless_told_otherwise :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	b := strings.builder_make()
-	defer strings.builder_destroy(&b)
-	for i in 1 ..= 12 {
-		fmt.sbprintf(&b, "#%d,1.00,qmd://wiki/Kitchen/Bread %d.md\n", i, i)
+	notes: [12]string
+	for &note, i in notes {
+		note = fmt.aprintf("wiki/Kitchen/Bread %d.md", i + 1, allocator = f.a)
 	}
-	write_file(f, join(f, "qmd-query-out"), strings.to_string(b))
+	qmd_finds(f, ..notes[:])
 	r := searching(f, "search", "what rises overnight")
 	testing.expect_value(t, strings.count(r.out, "\n"), 10)
 	testing.expect(t, strings.has_suffix(r.out, "Kitchen/Bread 10.md\n"))
@@ -533,10 +577,17 @@ only_a_short_question_is_all_keywords :: proc(t: ^testing.T) {
 search_that_finds_nothing_or_fails_says_so :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	write_file(f, join(f, "qmd-query-out"), "No results found.\n")
+	qmd_finds(f)
 	r := searching(f, "search", "bread")
 	testing.expect_value(t, r.code, 0)
 	testing.expect_value(t, r.out, "")
+	for printed in ([]string{"", "No results found.\n", "{}", "[1]", `[{"docid": "#1"}]`, `[{"file": "Kitchen/Bread.md"}]`}) {
+		write_file(f, join(f, "qmd-query-out"), printed)
+		r = searching(f, "search", "bread")
+		testing.expect_value(t, r.code, 1)
+		testing.expect_value(t, r.out, "")
+		testing.expect_value(t, r.err, "ravnix-wiki: qmd query did not say what it found\n")
+	}
 	// What qmd says first is no reason, and a stack trace is none either.
 	write_file(
 		f,

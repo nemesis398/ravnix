@@ -13,7 +13,7 @@ import "core:time"
 import wiki ".."
 
 GUESS :: `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"The dough rests twice.\n\n--Call it the -a \"proof\", a well-known step."}}]}`
-PLAIN_CALL :: "query\nvec: what makes a loaf light and airy\n--no-rerank\n--files\n-n\n20\n-c\nwiki\n"
+PLAIN_CALL :: "query\nvec: what makes a loaf light and airy\n--no-rerank\n--json\n-n\n20\n-c\nwiki\n"
 MOMENT :: DAY + " " + CLOCK
 LOAF :: "\twhat makes a loaf light and airy\n" // the end of a line in the log
 
@@ -34,7 +34,7 @@ asks_first :: proc(f: ^Fixture, port: int, limit := "5000") {
 		{"model", `"small"`},
 		{"modelTimeoutMs", limit},
 	)
-	write_file(f, join(f, "qmd-query-out"), "#1,1.00,qmd://wiki/Kitchen/Bread.md\n")
+	qmd_finds(f, "wiki/Kitchen/Bread.md")
 }
 
 ask_about_the_loaf :: proc(f: ^Fixture) {
@@ -71,7 +71,7 @@ search_hands_qmd_what_a_fitting_note_may_say :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		calls[0],
-		"query\nhyde: The dough rests twice. Call it the a \"proof\", a well-known step.\nvec: what makes a loaf light and airy\n--no-rerank\n--files\n-n\n20\n-c\nwiki\n",
+		"query\nhyde: The dough rests twice. Call it the a \"proof\", a well-known step.\nvec: what makes a loaf light and airy\n--no-rerank\n--json\n-n\n20\n-c\nwiki\n",
 	)
 	log := search_log(f)
 	testing.expectf(t, strings.has_prefix(log, MOMENT + " model ") && strings.has_suffix(log, " s" + LOAF), "the log is %q", log)
@@ -238,7 +238,7 @@ search_goes_on_after_an_answer_of_no_use :: proc(t: ^testing.T) {
 search_without_a_model_asks_none_and_logs_nothing :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	write_file(f, join(f, "qmd-query-out"), "#1,1.00,qmd://wiki/Kitchen/Bread.md\n")
+	qmd_finds(f, "wiki/Kitchen/Bread.md")
 	ask_about_the_loaf(f)
 	testing.expect_value(t, qmd_calls(f)[0], PLAIN_CALL)
 	testing.expect(t, !os.exists(join(f, "state", "search-log")))

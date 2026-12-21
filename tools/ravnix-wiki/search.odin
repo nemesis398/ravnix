@@ -649,7 +649,7 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 	// All it can give, to find a note by its name among them.
 	number := q.number if q.json else MAX_NUMBER
 	args := make([dynamic]string)
-	append(&args, c.qmd, "query", document, "--no-rerank", "--json" if q.json else "--files", "-n", fmt.tprintf("%d", number))
+	append(&args, c.qmd, "query", document, "--no-rerank", "--json", "-n", fmt.tprintf("%d", number))
 	for name in q.collections {
 		append(&args, "-c", name)
 	}
@@ -662,20 +662,13 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 		fmt.fprint(out, string(res.stdout))
 		return 0
 	}
-	// "#docid,score,qmd://COLLECTION/PATH", and the path may hold a comma.
+	paths, known := found_paths(string(res.stdout))
+	if !known {
+		warn_err(errf, "qmd query did not say what it found")
+		return 1
+	}
 	found := make([dynamic]string)
-	rest := string(res.stdout)
-	for line in strings.split_lines_iterator(&rest) {
-		at := strings.index(line, ",qmd://")
-		if !strings.has_prefix(line, "#") || at < 0 {
-			continue
-		}
-		address := line[at + len(",qmd://"):]
-		slash := strings.index_byte(address, '/')
-		if slash < 0 {
-			continue
-		}
-		path := address[slash + 1:]
+	for path in paths {
 		_, name := split_note_path(path)
 		if strings.equal_fold(stem_of(name), q.name) {
 			inject_at(&found, 0, path)
@@ -687,4 +680,28 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 		fmt.fprintln(out, path)
 	}
 	return 0
+}
+
+// found_paths reads the notes from what qmd query --json prints, a list of
+// objects whose "file" is "qmd://COLLECTION/PATH". known is false for anything
+// else. qmd's --files is shorter, but there a context follows the path after a
+// comma, and both may hold any character.
+found_paths :: proc(printed: string) -> (paths: []string, known: bool) {
+	value, err := json.parse_string(printed, .JSON, true)
+	list, is_list := value.(json.Array)
+	if err != nil || !is_list {
+		return nil, false
+	}
+	paths = make([]string, len(list))
+	for item, i in list {
+		note, _ := item.(json.Object)
+		file, _ := note["file"].(json.String)
+		address := strings.trim_prefix(file, "qmd://")
+		slash := strings.index_byte(address, '/')
+		if len(address) == len(file) || slash < 0 {
+			return nil, false
+		}
+		paths[i] = address[slash + 1:]
+	}
+	return paths, true
 }
