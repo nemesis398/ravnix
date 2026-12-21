@@ -533,9 +533,11 @@ A timer starts it every minute. One after the other:
    the text for everything (`global_context`) and those of each collection
    (`context`). A line on standard error names them. The texts of a collection that is
    gone are dropped, and the line names that collection. When texts were taken over,
-   `qmd context list` loads the new file once; if qmd cannot, because somebody wrote a
-   text in a form that qmd does not write, the file is written again without any text, and
-   the line says so and why.
+   `qmd context list` loads the new file once. If qmd fails, and loads the file without
+   the texts, somebody wrote one in a form that qmd cannot read: then they are dropped, the
+   file with them is kept as `qmd-config-refused` in the state directory, and the line says
+   so and why. If qmd fails for another reason (it does not start, its database is locked),
+   the texts stay, the run fails, and the next one tries again.
 2. `qmd update` reads the notes, and `qmd embed` gets an embedding for each new
    passage from the server at `embed`. That server gets the notes' text.
 3. When something changed, the step `index` runs as a run of its own, with its lock,

@@ -157,7 +157,8 @@ fake_curl :: proc(dir: string, args: []string) {
 
 // fake_qmd notes its arguments in qmd-log, one per line, ending each call with
 // "--". For the command C it prints the file qmd-C-out, and fails with
-// the text of qmd-C-fail when that is there.
+// the text of qmd-C-fail when that is there. With qmd-C-refuses it fails as long
+// as its configuration holds the text of that file.
 fake_qmd :: proc(dir: string, args: []string) {
 	b := strings.builder_make(context.allocator)
 	for a in args {
@@ -169,6 +170,13 @@ fake_qmd :: proc(dir: string, args: []string) {
 	command := args[0] if len(args) > 0 else "none"
 	out, _ := text_in(dir, strings.concatenate({"qmd-", command, "-out"}, context.allocator))
 	_, _ = os.write(os.stdout, transmute([]u8)out)
+	if refused, refuses := text_in(dir, strings.concatenate({"qmd-", command, "-refuses"}, context.allocator)); refuses {
+		config, _ := text_in(dir, "home/.config/qmd/index.yml")
+		if strings.contains(config, refused) {
+			_, _ = os.write(os.stderr, transmute([]u8)string("error: Failed to parse index.yml: bad indent\nat line 4\n"))
+			os.exit(1)
+		}
+	}
 	if said, fails := text_in(dir, strings.concatenate({"qmd-", command, "-fail"}, context.allocator)); fails {
 		_, _ = os.write(os.stderr, transmute([]u8)said)
 		os.exit(1)

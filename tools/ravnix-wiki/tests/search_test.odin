@@ -298,15 +298,21 @@ a_context_that_qmd_cannot_read_is_dropped :: proc(t: ^testing.T) {
 
 	// qmd cannot read the file with them: the file comes again without.
 	write_file(f, qmd_config(f), there)
-	write_file(f, join(f, "qmd-context-fail"), "error: Failed to parse index.yml: bad indent\nat line 4\n")
+	write_file(f, join(f, "qmd-context-refuses"), "global_context")
 	search_config(f, {"also", `["Plans", "Trips", "Boats"]`})
 	r = searching(f, "refresh")
 	testing.expect_value(t, r.code, 0)
 	testing.expect_value(
 		t,
 		r.err,
-		"ravnix-wiki: a new index.yml for qmd: dropped the contexts, because qmd could not read the file with them: qmd context list exited with status 1: error: Failed to parse index.yml: bad indent\n",
+		fmt.aprintf(
+			"ravnix-wiki: a new index.yml for qmd: dropped the contexts, because qmd reads the file only without them: qmd context list exited with status 1: error: Failed to parse index.yml: bad indent; the file with them is %s\n",
+			join(f, "state", "qmd-config-refused"),
+			allocator = f.a,
+		),
 	)
+	refused := read_file(f, join(f, "state", "qmd-config-refused"))
+	testing.expect(t, strings.contains(refused, "Notes on food.") && strings.contains(refused, "Boats/**/*.md"))
 	got := read_file(f, qmd_config(f))
 	testing.expect(t, strings.contains(got, "Boats/**/*.md"))
 	testing.expect(t, !strings.contains(got, "global_context") && !strings.contains(got, "context:"))
@@ -314,6 +320,40 @@ a_context_that_qmd_cannot_read_is_dropped :: proc(t: ^testing.T) {
 	expect_no_err(f, os.remove(join(f, "qmd-log")), "forget the calls")
 	testing.expect_value(t, searching(f, "refresh").err, "")
 	testing.expect_value(t, read_file(f, qmd_config(f)), got)
+}
+
+// When qmd does not start, or cannot load the file without the contexts
+// either, they are not what is wrong: they stay, and the next run tries again.
+@(test)
+a_context_stays_when_qmd_fails_for_another_reason :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+	there := strings.concatenate({"global_context: Notes on food.\ncollections:\n  wiki:\n    path: ", f.vault, "\n    context: {\"/\": \"a\"}\n"}, f.a)
+	write_file(f, qmd_config(f), there)
+	search_config(f, {"also", `["Plans", "Trips"]`})
+
+	expect_kept :: proc(t: ^testing.T, f: ^Fixture, says: string, loc := #caller_location) {
+		// Twice: the run that failed must not count as done.
+		for _ in 0 ..< 2 {
+			r := searching(f, "refresh")
+			testing.expect_value(t, r.code, 1, loc = loc)
+			testing.expectf(t, strings.contains(r.err, says) && !strings.contains(r.err, "dropped"), "it says %q", r.err, loc = loc)
+			got := read_file(f, qmd_config(f))
+			testing.expectf(t, strings.contains(got, "Notes on food.") && strings.contains(got, `context: {"/": "a"}`), "left is\n%s", got, loc = loc)
+		}
+	}
+	write_file(f, join(f, "qmd-context-fail"), "error: database is locked\n")
+	expect_kept(t, f, "database is locked")
+	expect_no_err(f, os.remove(join(f, "qmd-context-fail")), "unlock the database")
+	expect_no_err(f, os.remove(join(f, "qmd")), "lose qmd")
+	expect_kept(t, f, "cannot start")
+
+	expect_no_err(f, os.symlink(self_exe(f), join(f, "qmd")), "link qmd again")
+	r := searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki\n")
+	testing.expect(t, strings.contains(read_file(f, qmd_config(f)), "Trips/**/*.md"))
 }
 
 @(test)

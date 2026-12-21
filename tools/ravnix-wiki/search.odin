@@ -20,6 +20,7 @@ MAX_PRINTED :: 4 * 1024 * 1024
 QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost, but for a context.\n"
 COLLECTIONS :: [6]string{"wiki", "archive", "log", "records", "reports", "raw"}
 LAST_CONFIG_NAME :: "qmd-config"
+REFUSED_CONFIG_NAME :: "qmd-config-refused"
 OWED_NAME :: "refresh-owed"
 DEFAULT_NUMBER :: 10
 MAX_NUMBER :: 20 // qmd finds no more for one part of a question
@@ -333,28 +334,60 @@ write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vaul
 		why = make_state(dir)
 	}
 	if why == "" {
+		why = make_state(state)
+	}
+	if why == "" {
 		why = replace_state(dir, "index.yml", with_contexts)
 	}
-	// A context that somebody wrote in a form that qmd does not write may keep
-	// qmd from loading the file. qmd says so by failing; then the file is the
-	// one without them.
 	if why == "" && (contexts.global != "" || len(contexts.collections) > 0) {
-		loaded := run_child({c.qmd, "context", "list"}, nil, LOAD_TIMEOUT, MAX_PRINTED)
-		if cannot := qmd_problem("qmd context list", loaded, LOAD_TIMEOUT); cannot != "" {
-			told = fmt.tprintf("dropped the contexts, because qmd could not read the file with them: %s", cannot)
-			why = replace_state(dir, "index.yml", text)
+		dropped: string
+		if dropped, why = drop_unreadable(c, dir, state, with_contexts, text); dropped != "" {
+			told = dropped
 		}
 	}
 	if why == "" && told != "" {
 		warn_err(errf, "a new index.yml for qmd: %s", told)
 	}
 	if why == "" {
-		why = make_state(state)
-	}
-	if why == "" {
 		why = replace_state(state, LAST_CONFIG_NAME, text)
 	}
 	return why
+}
+
+// drop_unreadable asks qmd to load its new configuration. A context that
+// somebody wrote in a form that qmd does not write may keep it from that; then
+// the file becomes the one without them, the other is kept in the state
+// directory, and told says so. qmd can fail for other reasons, a locked database
+// for one. So the contexts go only when qmd loads the file without them, and
+// else they stay and why is the reason, for the next run to try again.
+drop_unreadable :: proc(c: Search_Config, dir, state, with_contexts, without: string) -> (told, why: string) {
+	loads :: proc(qmd: string) -> (why: string, failed: bool) {
+		loaded := run_child({qmd, "context", "list"}, nil, LOAD_TIMEOUT, MAX_PRINTED)
+		failed = loaded.start_error == "" && !loaded.timed_out && !loaded.too_much && loaded.exit_code != 0
+		return qmd_problem("qmd context list", loaded, LOAD_TIMEOUT), failed
+	}
+	cannot, failed := loads(c.qmd)
+	if !failed {
+		return "", cannot
+	}
+	if why = replace_state(state, REFUSED_CONFIG_NAME, with_contexts); why != "" {
+		return "", why
+	}
+	if why = replace_state(dir, "index.yml", without); why != "" {
+		return "", why
+	}
+	if still, _ := loads(c.qmd); still != "" {
+		if why = replace_state(dir, "index.yml", with_contexts); why == "" {
+			why = still
+		}
+		return "", why
+	}
+	return fmt.tprintf(
+			"dropped the contexts, because qmd reads the file only without them: %s; the file with them is %s",
+			cannot,
+			state_file_path(state, REFUSED_CONFIG_NAME),
+		),
+		""
 }
 
 qmd_config_dir :: proc(env: Environment) -> (dir, why: string) {
