@@ -24,9 +24,8 @@ let
   missed = lib.subtractLists (asked ++ other) holders;
   src = lib.fileset.toSource {
     root = tools;
-    fileset = lib.fileset.unions (
-      map (name: lib.fileset.fileFilter (file: file.hasExt "odin") (tools + "/${name}")) asked
-    );
+    # The whole directory, because a tool may #load a file that is no Odin.
+    fileset = lib.fileset.unions (map (name: tools + "/${name}") asked);
   };
 in
 if missed != [ ] then
