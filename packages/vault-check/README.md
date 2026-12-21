@@ -26,6 +26,7 @@ file lands in the world-readable Nix store, so it holds note names only.
   the stow-symlink lookup are gone;
 - zero rows are not reported for a base that filters on `this.file`, which the
   command line cannot answer;
+- `markdownlint-cli2` is one of the package's tools, for the memory lint;
 - comments that named the user are neutral.
 
 shellcheck passes without a change; `bashOptions = [ ]` because the script
