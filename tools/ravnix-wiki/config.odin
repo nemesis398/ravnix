@@ -304,7 +304,7 @@ folder_problem :: proc(name: string) -> string {
 // the collection wiki has. That one leaves out every folder named reports, and
 // the collection reports wants one below such a root.
 searched_root_problem :: proc(name: string) -> string {
-	return "it is a folder of reports, whose notes no collection would have" if name == "reports" else folder_problem(name)
+	return "it is a folder of reports, whose notes no collection would have" if name == REPORTS else folder_problem(name)
 }
 
 has_control :: proc(text: string) -> bool {

@@ -546,14 +546,14 @@ qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string, contex
 		return strings.join(list, ",")
 	}
 	strings.write_string(&b, "collections:\n")
-	ARCHIVES :: `"**/archive/**", `
-	REPORTS :: `"**/reports/**", `
-	collection(&b, "wiki", vault, patterns(searched[:], "/**/*.md"), ARCHIVES + REPORTS, contexts, true)
+	LEAVE_OUT_ARCHIVES :: `"**/archive/**", `
+	LEAVE_OUT_REPORTS :: `"**/reports/**", `
+	collection(&b, "wiki", vault, patterns(searched[:], "/**/*.md"), LEAVE_OUT_ARCHIVES + LEAVE_OUT_REPORTS, contexts, true)
 	collection(&b, "archive", vault, patterns(all[:], "/**/archive/**/*.md"), "", contexts)
-	collection(&b, "reports", vault, patterns(all[:], "/**/reports/**/*.md"), ARCHIVES, contexts)
+	collection(&b, "reports", vault, patterns(all[:], "/**/reports/**/*.md"), LEAVE_OUT_ARCHIVES, contexts)
 	collection(&b, "log", vault, "Log/**/*.md", "", contexts)
 	if len(c.records) > 0 {
-		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), ARCHIVES + REPORTS, contexts)
+		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), LEAVE_OUT_ARCHIVES + LEAVE_OUT_REPORTS, contexts)
 	}
 	if raw, given := c.raw.?; given {
 		collection(&b, "raw", raw, "**/*.md", "", contexts)
