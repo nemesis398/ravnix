@@ -46,7 +46,8 @@ Area :: struct {
 
 Wiki :: struct {
 	areas:   []Area,
-	folders: [dynamic]^Folder, // all of them, a folder before what is in it
+	listed:  []^Folder, // the listed folders that have a folder note to name them
+	folders: [dynamic]^Folder, // all of the areas' folders, a folder before what is in it
 }
 
 // wiki_of gives the notes of the vault, read by the first step that asks, or
@@ -99,6 +100,36 @@ walk_areas :: proc(r: ^Run) -> string {
 		}
 	}
 	r.wiki.areas = areas
+	return walk_listed(r)
+}
+
+// walk_listed reads the folders that are no areas. Their folders stay out of
+// wiki.folders, so no hub block is written into them and no topic page lists
+// their notes.
+walk_listed :: proc(r: ^Run) -> string {
+	listed := make([dynamic]^Folder)
+	for name in r.config.listed {
+		folder := new(Folder)
+		folder.path, folder.name = name, name
+		fd, exists, why := open_dir_at(r.vault_fd, name, false)
+		if why == "" && !exists {
+			why = fmt.tprintf("there is no folder %s", name)
+		}
+		if why == "" {
+			first := len(r.wiki.folders)
+			why = walk_folder(r, fd, folder)
+			resize(&r.wiki.folders, first)
+		}
+		if why != "" {
+			return fmt.tprintf("cannot read the listed folder %s: %s", name, why)
+		}
+		if folder.note == nil || folder.note.left_out {
+			warn_err(r.errf, "no line for the listed folder %s: %s/%s.md is missing or left out", name, name, name)
+			continue
+		}
+		append(&listed, folder)
+	}
+	r.wiki.listed = listed[:]
 	return ""
 }
 

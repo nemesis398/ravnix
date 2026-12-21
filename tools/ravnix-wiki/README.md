@@ -95,6 +95,7 @@ wrong in `topics` alone stops only the step `topics`.
   "counted": [
     { "type": "recipe", "one": "recipe", "many": "recipes" }
   ],
+  "listed": ["Ideas"],
   "topics": [
     {
       "name": "Tools",
@@ -111,6 +112,7 @@ wrong in `topics` alone stops only the step `topics`.
 | `areas` | the folders at the root that hold the notes, in the order of `Index.md`; at least one, each one folder name, not `Topics` or `Log` |
 | `closed` | folders below an area where nobody but their owner writes: the folder is no hub, and the hub above it lists its notes; may be empty. One that does not exist, or is a link or a file, makes the steps fail, because a renamed folder would be open |
 | `counted` | the types of note that are counted instead of listed, with the words for one and for many; may be empty |
+| `listed` | root folders that are no areas but have a line in `Index.md`, below; each one folder name, not an area, `Topics` or `Log`, no name twice; may be empty or missing |
 | `topics` | the subjects with a page of their own, below; may be missing |
 
 ## Which notes, which hubs
@@ -178,6 +180,17 @@ One line per area and hub. The notes of a hub are in the block at the end of its
 - [[Kitchen]] (17 notes): Recipes and supplies.
   - [[Baking]] (16 notes): Doughs, ovens and times.
 ```
+
+A folder in `listed` gets one line under a heading of its own, `## Other folders`,
+after the last area: `- [[Ideas]] (3 notes): Loose thoughts.` It is counted as
+an area's folder is: the notes at any depth, without those in an `archive` folder
+and without those that have no description, and the folder's own note is not one
+of them. It is no area: no block is written into its folder note, and its notes
+are on no topic page. A listed folder that does not exist, or is a link or a file,
+makes the steps that read the notes fail, as for an area. One without a usable
+folder note (`NAME/NAME.md` with a description) has no line and gives a warning.
+Without `listed`, or with an empty list, there is no such heading and `Index.md`
+is as it was.
 
 An `Index.md` without `generated: ravnix-wiki` in its frontmatter is someone
 else's: the step fails and leaves it. A hub below another hub is indented by two
@@ -282,7 +295,7 @@ night until someone corrects it: Obsidian renames a note in the notes and not in
 this file. A note that is superseded or lost its description counts as gone.
 
 **What is near.** The embedding server, the one of [the search](#the-search), gives
-a vector for each subject and for each note outside the closed folders. A note is
+a vector for each subject and for each note outside the closed folders and the listed ones. A note is
 sent as its name, its description and the first 500 characters of its text, without
 `%%` remarks, where both marks are there, and without this tool's block; a subject as a line that names the task,
 then `NAME: SENTENCE`. The similarity of the two, less the average of all notes to
