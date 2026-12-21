@@ -209,7 +209,7 @@ Sidecar :: struct {
 }
 
 // remember_short adds the state of a source that holds less than its note to
-// the sidecar of the note, and leaves every other key as it is.
+// the sidecar of the note. The keys of Sidecar stay as they are; others are lost.
 remember_short :: proc(before: Kept, bytes, modified: i64) -> string {
 	path := strings.concatenate({before.base, ".json"})
 	data, read_err := os.read_entire_file(path, context.allocator)
