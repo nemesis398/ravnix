@@ -332,7 +332,11 @@ forgotten, and told again if it comes back.
 A line is `- HH:MM TEXT`, with the lines below it that start with a blank. Its
 moment is the day in the file's name and the time in the line, compared as text:
 from seven days before the end on, and before the end. What this tool wrote itself
-does not count (`Source: ravnix-wiki` in the line). Frontmatter, other text, a
+does not count (`Source: ravnix-wiki` in the line), but for its trouble: a line that
+also holds a warning (`Warning: `), a failed step (`step NAME failed: `) or a skipped
+file (`skipped: a conflicted copy is beside it.`) is news, and counts. The
+prompt asks the model to tell each such line in one plain sentence, in words about the
+vault and not about the script. Frontmatter, other text, a
 conflicted copy and a symlink are passed over. A log note of the seven days that
 cannot be read fails the step.
 

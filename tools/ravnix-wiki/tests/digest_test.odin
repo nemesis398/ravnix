@@ -377,8 +377,8 @@ a_notify_that_fails_leaves_the_lines_to_the_next_digest :: proc(t: ^testing.T) {
 	_, message := sent(f, s, 1)
 	expect_has(f, message, "- 21:30 Beds planned.")
 	expect_has(f, message, "- 22:00 Bed dug.")
-	// The line about the failure is this tool's own.
-	expect_no(f, message, "step digest failed")
+	// The line about the failure is this tool's own, but a failed step is news.
+	expect_has(f, message, "step digest failed")
 
 	digest_config(f, s.port, {"notify", quoted(f, join(f, "no-such-program"))})
 	writes(f, "2026-12-21", "shed", "- 09:00 Bed dug.")
@@ -720,4 +720,42 @@ a_dry_run_leaves_a_waiting_digest_that_fails :: proc(t: ^testing.T) {
 	set_state(f, "digest-waiting", EVENING + "\n")
 	expect_exit(f, digest_run(f, "2026-12-19 22:15", "digest-waiting", "--dry-run"), 1)
 	expect_state(f, "", EVENING + "\n")
+}
+
+@(test)
+the_digest_counts_what_the_wiki_wrote_only_when_it_is_trouble :: proc(t: ^testing.T) {
+	f, s := digest_fixture(t, {{status = 200, body = PLAIN_ANSWER}})
+	defer digest_destroy(f, s)
+	set_state(f, "digest-from", "2026-12-18 21:00\n")
+	writes(
+		f,
+		"2026-12-19",
+		"night",
+		"- 03:00 [[Index]], [[Garden]]: written. Source: ravnix-wiki (index, hubs).",
+		"- 03:10 dry run, nothing to write. Source: ravnix-wiki.",
+		"- 03:20 [[Tools]]: written. Warning: the topic Tools names `Scythe` in `also`, and the wiki has no such note. Source: ravnix-wiki (topics).",
+		"- 03:30 step topics failed: the notes could not be compared. Source: ravnix-wiki (topics).",
+		"- 03:40 `Index.md` skipped: a conflicted copy is beside it. Source: ravnix-wiki (index).",
+		"- 03:50 Warning: the vault's check found 1 error, the first: ERROR  alone. Source: ravnix-wiki (check).",
+		"- 04:00 A warning of a person: look at the shed. Source: nobody.",
+	)
+	expect_exit(f, digest_run(f, EVENING, "digest"), 0)
+	_, message := sent(f, s, 0)
+	testing.expect_value(
+		t,
+		log_part(f, message),
+		"Log 2026-12-19 – night\n" +
+		"- 03:20 [[Tools]]: written. Warning: the topic Tools names `Scythe` in `also`, and the wiki has no such note. Source: ravnix-wiki (topics).\n" +
+		"- 03:30 step topics failed: the notes could not be compared. Source: ravnix-wiki (topics).\n" +
+		"- 03:40 `Index.md` skipped: a conflicted copy is beside it. Source: ravnix-wiki (index).\n" +
+		"- 03:50 Warning: the vault's check found 1 error, the first: ERROR  alone. Source: ravnix-wiki (check).\n" +
+		"- 04:00 A warning of a person: look at the shed. Source: nobody.\n",
+	)
+}
+
+@(test)
+the_prompt_tells_trouble_of_the_wiki_in_one_plain_sentence :: proc(t: ^testing.T) {
+	prompt := #load("../digest-prompt.md", string)
+	testing.expectf(t, strings.contains(prompt, "Source: ravnix-wiki"), "the prompt does not name the lines of the wiki's scripts")
+	testing.expectf(t, strings.contains(prompt, "one plain sentence"), "the prompt does not ask for one plain sentence")
 }
