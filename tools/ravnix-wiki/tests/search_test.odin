@@ -104,7 +104,7 @@ refresh_writes_what_qmd_indexes_and_asks_it_to :: proc(t: ^testing.T) {
 	r := searching(f, "refresh")
 	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
 	want := fmt.aprintf(
-		`# Written by ravnix-wiki refresh. A change here is lost.
+		`# Written by ravnix-wiki refresh. A change here is lost, but for a context.
 models:
   embed: "http://embed.example.org:8081/v1#made-up"
   rerank: "/models/rerank.gguf"
@@ -178,6 +178,83 @@ refresh_keeps_what_qmd_makes_of_the_configuration :: proc(t: ^testing.T) {
 	expect_no_err(f, os.remove(qmd_config(f)), "remove the configuration")
 	testing.expect_value(t, searching(f, "refresh").code, 0)
 	testing.expect(t, strings.contains(read_file(f, qmd_config(f)), "Trips/**/*.md"))
+}
+
+// The texts in the form qmd writes them in, a collection with a name that needs
+// quotes and a text of several lines among them.
+@(test)
+refresh_keeps_the_contexts_that_qmd_added :: proc(t: ^testing.T) {
+	GLOBAL :: "global_context: |\n  Notes on food.\n\n  collections:\n    wiki:\n      context: no\n"
+	WIKI :: "    context:\n      /: \"Recipes: all of them\"\n      /Kitchen: |+\n        line one\n        context: no\n\n"
+	LOG :: "    context:\n      /: What happened.\n"
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+	plain := read_file(f, qmd_config(f))
+
+	there := strings.concatenate(
+		{
+			GLOBAL,
+			"models:\n  embed: x\ncollections:\n  wiki:\n    path: ", f.vault, "\n", WIKI, "    ignore:\n      - \"**/archive/**\"\n",
+			"  \"12\":\n    path: ", f.vault, "\n    context:\n      /: Lost.\n",
+			"  archive:\n    path: ", f.vault, "\n    context: {}\n",
+			"  log:\n    path: ", f.vault, "\n", LOG,
+		},
+		f.a,
+	)
+	write_file(f, qmd_config(f), there)
+	// As long as nothing else changes, the file stays qmd's.
+	r := searching(f, "refresh")
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, read_file(f, qmd_config(f)), there)
+
+	search_config(f, {"also", `["Plans", "Trips"]`})
+	r = searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(
+		t,
+		r.err,
+		"ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki, log; dropped the contexts of 12: there is no such collection any more\n",
+	)
+	got := read_file(f, qmd_config(f))
+	want, _ := strings.replace_all(plain, "Plans/**/*.md", "Plans/**/*.md,Trips/**/*.md", f.a)
+	want, _ = strings.replace_all(want, "Plans/**/archive/**/*.md", "Plans/**/archive/**/*.md,Trips/**/archive/**/*.md", f.a)
+	want, _ = strings.replace_all(want, "Plans/**/reports/**/*.md", "Plans/**/reports/**/*.md,Trips/**/reports/**/*.md", f.a)
+	want, _ = strings.replace(want, "models:\n", GLOBAL + "models:\n", 1, f.a)
+	want, _ = strings.replace(want, "  archive:\n", WIKI + "  archive:\n", 1, f.a)
+	want, _ = strings.replace(want, "  records:\n", LOG + "  records:\n", 1, f.a)
+	testing.expectf(t, got == want, "the configuration is\n%s\nnot\n%s", got, want)
+
+	// They are not lost with the next change either, nor with the state.
+	expect_no_err(f, os.remove(join(f, "state", "qmd-config")), "lose the state")
+	r = searching(f, "refresh")
+	testing.expect_value(t, r.err, "ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki, log\n")
+	testing.expect_value(t, read_file(f, qmd_config(f)), want)
+}
+
+// A person may have set the file in another way than qmd does.
+@(test)
+a_context_keeps_its_shape_at_another_depth :: proc(t: ^testing.T) {
+	Case :: struct {
+		there, kept: string,
+	}
+	for c in ([]Case {
+			{"collections:\n    wiki:\n        context:\n            /: a\n            /b: |\n              x\n               y\n\n        path: %s\n", "    context:\n        /: a\n        /b: |\n          x\n           y\n\n  archive:\n"},
+			{"collections:\n wiki:\n  context: # mine\n   /: a\n# a remark\n   /b: c\n# the path\n  path: %s\n", "    context: # mine\n     /: a\n  # a remark\n     /b: c\n  archive:\n"},
+			{"collections:\n  wiki:\n    path: %s\n    context: {\"/\": \"a\"}", "    context: {\"/\": \"a\"}\n  archive:\n"},
+			{"collections:\n  wiki:\n    path: %s\n    context:\nglobal_context: \"\"\n", "conflicted copy*\"]\n  archive:\n"},
+		}) {
+		f := search_fixture(t)
+		defer fixture_destroy(f)
+		make_dirs(f, join(f, "home"), ".config", "qmd")
+		there, _ := strings.replace(c.there, "%s", f.vault, 1, f.a)
+		write_file(f, qmd_config(f), there)
+		r := searching(f, "refresh")
+		testing.expect_value(t, r.code, 0)
+		got := read_file(f, qmd_config(f))
+		testing.expectf(t, strings.contains(got, c.kept), "of\n%s\ncame\n%s", there, got)
+		testing.expect(t, !strings.contains(got, "global_context"))
+	}
 }
 
 @(test)

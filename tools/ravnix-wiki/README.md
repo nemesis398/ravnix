@@ -476,7 +476,10 @@ A timer starts it every minute. One after the other:
 
 1. It writes qmd's `index.yml` when what it would write has changed. A file that
    indexes another directory is not from this tool: it is left alone, and the run
-   fails.
+   fails. What somebody added with `qmd context add` is taken over into the new file:
+   the text for everything (`global_context`) and those of each collection
+   (`context`). A line on standard error names them. The texts of a collection that is
+   gone are dropped, and the line names that collection.
 2. `qmd update` reads the notes, and `qmd embed` gets an embedding for each new
    passage from the server at `embed`. That server gets the notes' text.
 3. When something changed, the step `index` runs as a run of its own, with its lock,
@@ -708,7 +711,7 @@ names it. Tests pass their own list of steps to `run`.
   stack trace. `search` takes the dashes away.
 - **qmd rewrites `index.yml` in its own form**, so `refresh` compares what it would
   write with what it wrote last, in `qmd-config` in the state directory. An edit by
-  hand stays until the next real change and is then lost.
+  hand stays until the next real change and is then lost, but for the contexts.
 - **Guessing what is code costs text.** The first version ignored markers in
   fenced code blocks. A fence that opens on a list item's line turned code and
   text around for the rest of the note: an example was overwritten, and a block
