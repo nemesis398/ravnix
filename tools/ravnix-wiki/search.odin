@@ -378,6 +378,9 @@ drop_unreadable :: proc(c: Search_Config, dir, state, with_contexts, without: st
 	}
 	if still, _ := loads(c.qmd); still != "" {
 		if why = replace_state(dir, "index.yml", with_contexts); why == "" {
+			why = remove_state(state, REFUSED_CONFIG_NAME)
+		}
+		if why == "" {
 			why = still
 		}
 		return "", why

@@ -540,7 +540,8 @@ A timer starts it every minute. One after the other:
    the texts, somebody wrote one in a form that qmd cannot read: then they are dropped, the
    file with them is kept as `qmd-config-refused` in the state directory, and the line says
    so and why. If qmd fails for another reason (it does not start, its database is locked),
-   the texts stay, the run fails, and the next one tries again.
+   the texts stay, the run fails, and the next one tries again. A run killed while it
+   tries the file without them can leave them in `qmd-config-refused` alone.
 2. `qmd update` reads the notes, and `qmd embed` gets an embedding for each new
    passage from the server at `embed`. That server gets the notes' text.
 3. When something changed, the step `index` runs as a run of its own, with its lock,

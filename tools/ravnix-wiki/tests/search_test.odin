@@ -341,6 +341,7 @@ a_context_stays_when_qmd_fails_for_another_reason :: proc(t: ^testing.T) {
 			testing.expectf(t, strings.contains(r.err, says) && !strings.contains(r.err, "dropped"), "it says %q", r.err, loc = loc)
 			got := read_file(f, qmd_config(f))
 			testing.expectf(t, strings.contains(got, "Notes on food.") && strings.contains(got, `context: {"/": "a"}`), "left is\n%s", got, loc = loc)
+			testing.expect(t, !os.exists(join(f, "state", "qmd-config-refused")), "no copy is left of contexts that stayed", loc = loc)
 		}
 	}
 	write_file(f, join(f, "qmd-context-fail"), "error: database is locked\n")
