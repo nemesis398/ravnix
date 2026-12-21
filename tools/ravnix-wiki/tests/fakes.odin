@@ -185,11 +185,13 @@ fake_qmd :: proc(dir: string, args: []string) {
 }
 
 // fake_check is the vault's own check. It notes each call in check-log,
-// prints check-out, and fails when check-fail is there.
+// prints check-out and, as an error, check-err, and fails when check-fail is there.
 fake_check :: proc(dir: string) {
 	add_to(dir, "check-log", "checked\n")
 	out, _ := text_in(dir, "check-out")
 	_, _ = os.write(os.stdout, transmute([]u8)out)
+	said, _ := text_in(dir, "check-err")
+	_, _ = os.write(os.stderr, transmute([]u8)said)
 	_, fails := text_in(dir, "check-fail")
 	os.exit(1 if fails else 0)
 }

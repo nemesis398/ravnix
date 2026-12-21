@@ -190,7 +190,8 @@ are on no topic page. A listed folder that does not exist, or is a link or a fil
 makes the steps that read the notes fail, as for an area. One without a usable
 folder note (`NAME/NAME.md` with a description) has no line and gives a warning.
 Without `listed`, or with an empty list, there is no such heading and `Index.md`
-is as it was.
+is as it was. A version of the tool from before this key refuses a configuration that has
+it, so add the key after the update, and take it out before you go back.
 
 An `Index.md` without `generated: ravnix-wiki` in its frontmatter is someone
 else's: the step fails and leaves it. A hub below another hub is indented by two
@@ -325,15 +326,17 @@ directory ([`refresh`](#refresh)). Each is one warning, on standard error and in
 note, and no failure:
 
 ```
-Warning: the vault's check found 2 errors, the first: ERROR  Plan Gamma has a stale progress.
-Warning: the embeddings have failed in 12 runs since 2026-12-19 10:00: qmd embed: no.
+Warning: the vault's check found 2 errors, the first: `ERROR  Plan Gamma has a stale progress`.
+Warning: the embeddings have failed in 12 runs since 2026-12-19 10:00: `qmd embed: no`.
 ```
 
 A red check with one error says `found 1 error`; one that is red without a line
-`ERROR` says `the vault's check is red: ` and its `SUMMARY` line. The brackets of a
-link are taken out of the quoted line, so the log note gets no link from it. A check that
-did not work (it did not start, took longer than two minutes, or failed without a
-`SUMMARY` line) fails the step with the reason, as for `refresh`.
+`ERROR` says `the vault's check is red: ` and its `SUMMARY` line. The quoted line is a
+code span of at most 300 bytes without square brackets, so the log note gets no link,
+tag or comment from it. It can hold the names and words of notes, and from the log note
+they reach the search index and the digest's model. A check that did not work (it did not
+start, took longer than two minutes, or failed without a `SUMMARY` line) fails the step
+with the reason, as for `refresh`.
 
 ## The digest
 

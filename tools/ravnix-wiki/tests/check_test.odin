@@ -233,8 +233,8 @@ refresh_fails_when_it_cannot_keep_the_failure :: proc(t: ^testing.T) {
 }
 
 BROKEN_VAULT :: "ERROR  Plan [[Gamma]] has a stale progress\nERROR  another one\nSUMMARY 2 error(s), 0 warning(s)\n"
-CHECK_WARNING :: "the vault's check found 2 errors, the first: ERROR  Plan Gamma has a stale progress"
-EMBED_WARNING :: "the embeddings have failed in 12 runs since " + DAY + " 10:00: qmd embed: no"
+CHECK_WARNING :: "the vault's check found 2 errors, the first: `ERROR  Plan Gamma has a stale progress`"
+EMBED_WARNING :: "the embeddings have failed in 12 runs since " + DAY + " 10:00: `qmd embed: no`"
 
 @(test)
 the_step_check_is_the_last_of_the_nightly_ones :: proc(t: ^testing.T) {
@@ -264,11 +264,26 @@ the_step_check_warns_once_of_a_red_vault_and_fails_nothing :: proc(t: ^testing.T
 	// One error is said in the singular, and a red check without a line of errors by its summary.
 	write_file(f, join(f, "check-out"), "ERROR  alone\nSUMMARY 1 error(s), 0 warning(s)\n")
 	r = searching(f, "run", "check")
-	testing.expect_value(t, r.err, "ravnix-wiki: the vault's check found 1 error, the first: ERROR  alone\n")
+	testing.expect_value(t, r.err, "ravnix-wiki: the vault's check found 1 error, the first: `ERROR  alone`\n")
 	write_file(f, join(f, "check-out"), "SUMMARY 3 error(s), 0 warning(s)\n")
 	r = searching(f, "run", "check")
-	testing.expect_value(t, r.err, "ravnix-wiki: the vault's check is red: SUMMARY 3 error(s), 0 warning(s)\n")
+	testing.expect_value(t, r.err, "ravnix-wiki: the vault's check is red: `SUMMARY 3 error(s), 0 warning(s)`\n")
 	testing.expect_value(t, r.code, 0)
+}
+
+// A line comes from the names and the text of notes, so it may hold anything.
+@(test)
+the_step_check_quotes_a_line_that_cannot_harm_the_log_note :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	long := strings.repeat("ü", 500, f.a)
+	write_file(f, join(f, "check-out"), strings.concatenate({"ERROR  `a` %% <!-- #todo ", long, "\nSUMMARY 1 error(s), 0 warning(s)\n"}, f.a))
+	write_file(f, join(f, "check-fail"), "")
+	r := searching(f, "run", "check")
+	testing.expect_value(t, r.code, 0)
+	log := log_note(f)
+	testing.expectf(t, strings.contains(log, "the first: `ERROR  'a' %% <!-- #todo üü"), "the log note says %q", log)
+	testing.expectf(t, strings.contains(log, "ü`. Source: ravnix-wiki (check).\n") && len(log) < 700, "the log note has %d bytes", len(log))
 }
 
 @(test)
@@ -293,6 +308,12 @@ the_step_check_fails_when_the_check_did_not_work :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.contains(r.err, "step check failed: ") && strings.contains(r.err, "check exited with status 1"), "it says %q", r.err)
 	testing.expectf(t, strings.contains(log_note(f), "step check failed: "), "the log note says %q", log_note(f))
 
+	// What it said is quoted like any other line.
+	write_file(f, join(f, "check-err"), "cannot read [[Private/Note]] %% `here`\n")
+	r = searching(f, "run", "check")
+	testing.expect_value(t, r.code, 1)
+	testing.expectf(t, strings.contains(log_note(f), "cannot read Private/Note %% 'here'`."), "the log note says %q", log_note(f))
+
 	expect_no_err(f, os.remove(join(f, "check-fail")), "mend the check")
 	expect_no_err(f, os.remove(join(f, "check")), "lose the check")
 	r = searching(f, "run", "check")
@@ -313,7 +334,7 @@ the_step_check_warns_of_an_embedding_failure_that_stands :: proc(t: ^testing.T) 
 	// A run, a link bracket and a file that is no whole one.
 	set_state(f, "embed-failing", DAY + " 10:00\n1\nqmd embed: see [[Note]]\n")
 	r = searching(f, "run", "check")
-	testing.expect_value(t, r.err, "ravnix-wiki: the embeddings have failed in 1 run since " + DAY + " 10:00: qmd embed: see Note\n")
+	testing.expect_value(t, r.err, "ravnix-wiki: the embeddings have failed in 1 run since " + DAY + " 10:00: `qmd embed: see Note`\n")
 	set_state(f, "embed-failing", "broken")
 	r = searching(f, "run", "check")
 	testing.expect_value(t, r.err, "")

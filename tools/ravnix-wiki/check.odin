@@ -61,11 +61,11 @@ check_vault :: proc(r: ^Run) -> string {
 	if verdict.red {
 		switch len(verdict.errors) {
 		case 0:
-			warn(r, "the vault's check is red: %s", without_brackets(verdict.summary))
+			warn(r, "the vault's check is red: %s", quoted(verdict.summary))
 		case 1:
-			warn(r, "the vault's check found 1 error, the first: %s", without_brackets(verdict.errors[0]))
+			warn(r, "the vault's check found 1 error, the first: %s", quoted(verdict.errors[0]))
 		case:
-			warn(r, "the vault's check found %d errors, the first: %s", len(verdict.errors), without_brackets(verdict.errors[0]))
+			warn(r, "the vault's check found %d errors, the first: %s", len(verdict.errors), quoted(verdict.errors[0]))
 		}
 	}
 	if failure, standing := read_embed_failure(r.state).?; standing {
@@ -75,21 +75,28 @@ check_vault :: proc(r: ^Run) -> string {
 			failure.runs,
 			"run" if failure.runs == 1 else "runs",
 			failure.moment,
-			without_brackets(failure.reason),
+			quoted(failure.reason),
 		)
 	}
-	return verdict.broken
+	return quoted(verdict.broken) if verdict.broken != "" else ""
 }
 
-// without_brackets takes the square brackets out of a line that is quoted into
-// a note, so that no link comes of it.
-without_brackets :: proc(text: string) -> string {
-	b := strings.builder_make(0, len(text), context.temp_allocator)
-	for c in transmute([]u8)text {
-		if c != '[' && c != ']' {
+// quoted is a line from outside as a code span for the log note, in which it can
+// be no link, tag or comment. The brackets go too, because the vault's check
+// reads a link in a code span as one.
+quoted :: proc(text: string) -> string {
+	b := strings.builder_make()
+	strings.write_byte(&b, '`')
+	for c in transmute([]u8)clip(one_row(text)) {
+		switch c {
+		case '[', ']':
+		case '`':
+			strings.write_byte(&b, '\'')
+		case:
 			strings.write_byte(&b, c)
 		}
 	}
+	strings.write_byte(&b, '`')
 	return strings.to_string(b)
 }
 
