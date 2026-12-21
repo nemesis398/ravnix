@@ -199,3 +199,123 @@ refresh_fails_when_it_cannot_keep_the_failure :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.code, 1)
 	testing.expectf(t, strings.contains(r.err, FAILED_REASON) && strings.contains(r.err, "embed-failing"), "it says %q", r.err)
 }
+
+BROKEN_VAULT :: "ERROR  Plan [[Gamma]] has a stale progress\nERROR  another one\nSUMMARY 2 error(s), 0 warning(s)\n"
+CHECK_WARNING :: "the vault's check found 2 errors, the first: ERROR  Plan Gamma has a stale progress"
+EMBED_WARNING :: "the embeddings have failed in 12 runs since " + DAY + " 10:00: qmd embed: no"
+
+@(test)
+the_step_check_is_the_last_of_the_nightly_ones :: proc(t: ^testing.T) {
+	names := make([dynamic]string, context.temp_allocator)
+	for s in wiki.STEPS {
+		if !s.named {
+			append(&names, s.name)
+		}
+	}
+	testing.expect_value(t, strings.join(names[:], ",", context.temp_allocator), "index,hubs,topics,check")
+}
+
+@(test)
+the_step_check_warns_once_of_a_red_vault_and_fails_nothing :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "check-out"), BROKEN_VAULT)
+	write_file(f, join(f, "check-fail"), "")
+	r := searching(f, "run", "check")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: " + CHECK_WARNING + "\n")
+	line := "03:30 Warning: " + CHECK_WARNING + ". Source: ravnix-wiki (check).\n"
+	testing.expect_value(t, r.out, line)
+	testing.expect_value(t, log_note(f), strings.concatenate({header(f, DAY), "- ", line}, f.a))
+	testing.expect(t, !strings.contains(log_note(f), "[["), "the log note has no link from the quoted line")
+
+	// One error is said in the singular, and a red check without a line of errors by its summary.
+	write_file(f, join(f, "check-out"), "ERROR  alone\nSUMMARY 1 error(s), 0 warning(s)\n")
+	r = searching(f, "run", "check")
+	testing.expect_value(t, r.err, "ravnix-wiki: the vault's check found 1 error, the first: ERROR  alone\n")
+	write_file(f, join(f, "check-out"), "SUMMARY 3 error(s), 0 warning(s)\n")
+	r = searching(f, "run", "check")
+	testing.expect_value(t, r.err, "ravnix-wiki: the vault's check is red: SUMMARY 3 error(s), 0 warning(s)\n")
+	testing.expect_value(t, r.code, 0)
+}
+
+@(test)
+the_step_check_says_nothing_of_a_vault_that_is_well :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "check-out"), "WARN   a small thing\nSUMMARY 0 error(s), 1 warning(s)\n")
+	r := searching(f, "run", "check")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, r.out, "nothing to write\n")
+	testing.expect_value(t, read_file(f, join(f, "check-log")), "checked\n")
+}
+
+@(test)
+the_step_check_fails_when_the_check_did_not_work :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "check-fail"), "")
+	r := searching(f, "run", "check")
+	testing.expect_value(t, r.code, 1)
+	testing.expectf(t, strings.contains(r.err, "step check failed: ") && strings.contains(r.err, "check exited with status 1"), "it says %q", r.err)
+	testing.expectf(t, strings.contains(log_note(f), "step check failed: "), "the log note says %q", log_note(f))
+
+	expect_no_err(f, os.remove(join(f, "check-fail")), "mend the check")
+	expect_no_err(f, os.remove(join(f, "check")), "lose the check")
+	r = searching(f, "run", "check")
+	testing.expect_value(t, r.code, 1)
+	testing.expectf(t, strings.contains(r.err, "cannot start"), "it says %q", r.err)
+}
+
+@(test)
+the_step_check_warns_of_an_embedding_failure_that_stands :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	set_state(f, "embed-failing", DAY + " 10:00\n12\nqmd embed: no\n")
+	r := searching(f, "run", "check")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: " + EMBED_WARNING + "\n")
+	testing.expect_value(t, r.out, "03:30 Warning: " + EMBED_WARNING + ". Source: ravnix-wiki (check).\n")
+
+	// A run, a link bracket and a file that is no whole one.
+	set_state(f, "embed-failing", DAY + " 10:00\n1\nqmd embed: see [[Note]]\n")
+	r = searching(f, "run", "check")
+	testing.expect_value(t, r.err, "ravnix-wiki: the embeddings have failed in 1 run since " + DAY + " 10:00: qmd embed: see Note\n")
+	set_state(f, "embed-failing", "broken")
+	r = searching(f, "run", "check")
+	testing.expect_value(t, r.err, "")
+
+	// Both are told, the red check first.
+	set_state(f, "embed-failing", DAY + " 10:00\n12\nqmd embed: no\n")
+	write_file(f, join(f, "check-out"), BROKEN_VAULT)
+	write_file(f, join(f, "check-fail"), "")
+	r = searching(f, "run", "check")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: " + CHECK_WARNING + "\nravnix-wiki: " + EMBED_WARNING + "\n")
+}
+
+@(test)
+the_step_check_does_nothing_without_the_search_configuration :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "check-out"), BROKEN_VAULT)
+	write_file(f, join(f, "check-fail"), "")
+	set_state(f, "embed-failing", DAY + " 10:00\n12\nqmd embed: no\n")
+	r := run_steps(f, "check")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, r.out, "nothing to write\n")
+	testing.expect(t, !os.exists(join(f, "check-log")), "the check was not started")
+}
+
+@(test)
+the_nightly_run_ends_with_the_check :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "check-out"), BROKEN_VAULT)
+	write_file(f, join(f, "check-fail"), "")
+	r := searching(f, "run")
+	testing.expect_value(t, r.code, 0)
+	testing.expectf(t, strings.has_suffix(r.out, "Warning: " + CHECK_WARNING + ". Source: ravnix-wiki (index, hubs, topics, check).\n"), "it says %q", r.out)
+}

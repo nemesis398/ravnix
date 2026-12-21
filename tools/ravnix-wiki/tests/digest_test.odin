@@ -279,7 +279,7 @@ a_run_without_names_leaves_the_digest_steps_out :: proc(t: ^testing.T) {
 		note(f, fmt.aprintf("%s/%s.md", area, area, allocator = f.a), "description: An area.")
 	}
 	expect_exit(f, digest_run(f, "2026-12-19 03:30"), 0)
-	expect_has(f, log_note(f), "Source: ravnix-wiki (index, hubs, topics).")
+	expect_has(f, log_note(f), "Source: ravnix-wiki (index, hubs, topics, check).")
 	testing.expect_value(t, len(s.requests), 0)
 	testing.expect(t, !os.exists(join(f, "rbw-log")))
 	expect_state(f, "", "")

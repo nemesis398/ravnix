@@ -12,6 +12,7 @@ The steps, in their order:
 | `index` | `Index.md`: the areas and hubs, one line each with its number of notes |
 | `hubs` | a block at the end of each hub: its notes, one line each |
 | `topics` | `Topics/NAME.md` for each subject the vault names: the notes near it in meaning ([The topic pages](#the-topic-pages)) |
+| `check` | writes nothing: warns of what stays wrong, a red vault and failing embeddings ([The step check](#the-step-check)) |
 
 Two more steps run only when they are named, so the nightly run leaves them out:
 
@@ -37,7 +38,7 @@ ravnix-wiki --help
 | `--state DIR` | the lock and the list of uncommitted files; default `$XDG_STATE_HOME/ravnix-wiki`, else `~/.local/state/ravnix-wiki` |
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
-| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject |
+| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject. The step `check` does nothing without it |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
 
@@ -285,6 +286,27 @@ The notes are sent anew each night, 32 in a request; 630 take 15 seconds. When t
 server cannot be reached within a second, answers with an error, does not give a
 vector for each text, or needs more than five minutes in all, the step fails at
 once and the pages stay as they are until the next night.
+
+## The step `check`
+
+`refresh` tells a red vault and failing embeddings when they start. The night's run
+tells what still stands, in the log note, where the digest reads it. It needs `--search`
+and does nothing without it. It writes no note, and runs last, so what the other steps
+wrote is checked too. It runs the vault's check once (`check` in [the configuration of
+the search](#the-configuration-of-the-search)) and reads `embed-failing` in the state
+directory ([`refresh`](#refresh)). Each is one warning, on standard error and in the log
+note, and no failure:
+
+```
+Warning: the vault's check found 2 errors, the first: ERROR  Plan Gamma has a stale progress.
+Warning: the embeddings have failed in 12 runs since 2026-12-19 10:00: qmd embed: no.
+```
+
+A red check with one error says `found 1 error`; one that is red without a line
+`ERROR` says `the vault's check is red: ` and its `SUMMARY` line. The brackets of a
+link are taken out of the quoted line, so the log note gets no link from it. A check that
+did not work (it did not start, took longer than two minutes, or failed without a
+`SUMMARY` line) fails the step with the reason, as for `refresh`.
 
 ## The digest
 

@@ -292,9 +292,7 @@ warn_about_missing :: proc(r: ^Run, wiki: ^Wiki, topic: Topic) {
 					}
 				}
 			}
-			warning := fmt.aprintf("the topic %s names `%s` in `%s`, and the wiki has no such note", topic.name, name, "also" if i == 0 else "not", allocator = r.allocator)
-			append(&r.warnings, warning)
-			warn_err(r.errf, "%s", warning)
+			warn(r, "the topic %s names `%s` in `%s`, and the wiki has no such note", topic.name, name, "also" if i == 0 else "not")
 		}
 	}
 }
