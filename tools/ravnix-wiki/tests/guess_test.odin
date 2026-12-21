@@ -2,6 +2,7 @@
 // log of both, against a stand-in for the router of llama.cpp.
 package ravnix_wiki_tests
 
+import "base:intrinsics"
 import "core:fmt"
 import "core:net"
 import "core:os"
@@ -275,11 +276,22 @@ the_log_keeps_its_lines_for_30_days :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
 	path := join(f, "state", "search-log")
-	KEPT :: "2026-11-19 03:30 model 1.0 s\n2026-12-01 10:00 plain: a reason\tan older one"
+	KEPT :: "2026-11-19 00:00 model 1.0 s\n2026-12-01 10:00 plain: a reason\tan older one"
 	make_dir(f, join(f, "state"))
-	write_file(f, path, "2025-12-19 03:30 model 1.0 s\n2026-11-19 03:29 model 1.0 s\ttoo old\nno moment\n" + KEPT)
+	write_file(f, path, "2025-12-19 03:30 model 1.0 s\n2026-11-18 23:59 model 1.0 s\ttoo old\nno moment\n" + KEPT)
 	logs(f, "one", env(f))
 	want := KEPT + "\n" + MOMENT + " model 1.0 s\tone\n"
+	testing.expect_value(t, search_log(f), want)
+
+	// Lines go by whole days, so no later search of the day replaces the file.
+	before, after: linux.Stat
+	testing.expect_value(t, linux.stat(strings.clone_to_cstring(path, f.a), &before), linux.Errno.NONE)
+	late := env(f)
+	late.time = "23:59"
+	logs(f, "late", late)
+	testing.expect_value(t, linux.stat(strings.clone_to_cstring(path, f.a), &after), linux.Errno.NONE)
+	testing.expect_value(t, after.ino, before.ino)
+	want = strings.concatenate({want, DAY + " 23:59 model 1.0 s\tlate\n"}, f.a)
 	testing.expect_value(t, search_log(f), want)
 
 	// Without a day nobody knows what is old.
@@ -304,6 +316,68 @@ the_log_is_for_its_owner_alone :: proc(t: ^testing.T) {
 		testing.expect_value(t, linux.stat(cpath, &st), linux.Errno.NONE)
 		testing.expect_value(t, transmute(u32)st.mode & 0o777, 0o600)
 	}
+}
+
+// no_waiting_for_the_disk makes fsync and fdatasync fail with EIO in this
+// thread, for the rest of its life.
+no_waiting_for_the_disk :: proc() -> bool {
+	Rule :: struct {
+		code:   u16,
+		jt, jf: u8,
+		k:      u32,
+	}
+	Program :: struct {
+		len:   u16,
+		rules: [^]Rule,
+	}
+	rules := [?]Rule {
+		{0x20, 0, 0, 0}, // load the number of the system call
+		{0x15, 1, 0, u32(linux.SYS_fsync)},
+		{0x15, 0, 1, u32(linux.SYS_fdatasync)},
+		{0x06, 0, 0, 0x0005_0000 | u32(linux.Errno.EIO)}, // SECCOMP_RET_ERRNO
+		{0x06, 0, 0, 0x7fff_0000}, // SECCOMP_RET_ALLOW
+	}
+	program := Program{len(rules), raw_data(rules[:])}
+	PR_SET_SECCOMP, PR_SET_NO_NEW_PRIVS, SECCOMP_MODE_FILTER :: 22, 38, 2
+	if intrinsics.syscall(linux.SYS_prctl, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+		return false
+	}
+	return intrinsics.syscall(linux.SYS_prctl, PR_SET_SECCOMP, SECCOMP_MODE_FILTER, uintptr(&program), 0, 0) == 0
+}
+
+// The other searches wait for the log only for a moment, and a disk that is
+// busy can take longer than that.
+@(test)
+the_log_does_not_wait_for_the_disk :: proc(t: ^testing.T) {
+	Search :: struct {
+		state:     string,
+		env:       wiki.Environment,
+		filtered:  bool,
+		log, sync: bool, // whether each went well
+	}
+	f := fixture(t)
+	defer fixture_destroy(f)
+	make_dir(f, join(f, "state"))
+	write_file(f, join(f, "state", "search-log"), "2025-12-19 03:30 model 1.0 s\told\n")
+	s := Search {
+		state = join(f, "state"),
+		env   = env(f),
+	}
+	// In a thread of its own, which takes the filter with it when it ends.
+	worker := thread.create_and_start_with_data(&s, proc(data: rawptr) {
+		s := cast(^Search)data
+		context.allocator = context.temp_allocator
+		s.filtered = no_waiting_for_the_disk()
+		s.sync = wiki.replace_state(s.state, "other", "text") == ""
+		s.log = wiki.log_search({state = s.state, state_given = true}, s.env, "model 1.0 s", "one") == ""
+		free_all(context.temp_allocator)
+	})
+	thread.join(worker)
+	thread.destroy(worker)
+	testing.expect(t, s.filtered)
+	testing.expect(t, !s.sync, "the filter does not work")
+	testing.expect(t, s.log)
+	testing.expect_value(t, search_log(f), MOMENT + " model 1.0 s\tone\n")
 }
 
 @(test)

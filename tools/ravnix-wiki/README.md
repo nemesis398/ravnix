@@ -653,8 +653,9 @@ cut -f1 ~/.local/state/ravnix-wiki/search-log | cut -d' ' -f3- | sed 's/^model .
 
 **The file holds questions in clear text**, whoever asked them, an agent as well. They
 are there because a question whose search failed is the best test case there is. Only
-its owner may read the file (mode 0600), and each search drops the lines older than 30
-days. The last ones stay until the next search, so delete the file to be rid of them.
+its owner may read the file (mode 0600), and the first search of a day drops the lines
+of the days that are more than 30 days ago. The last ones stay until the next search,
+so delete the file to be rid of them.
 
 ### The configuration of the search
 

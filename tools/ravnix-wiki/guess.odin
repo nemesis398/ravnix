@@ -210,7 +210,9 @@ log_search :: proc(p: Parsed, env: Environment, text, question: string) -> strin
 		line = strings.concatenate({"\n", line})
 	}
 	if kept := young_lines(old, env); len(kept) < len(old) {
-		return replace_state(state, SEARCH_LOG_NAME, strings.concatenate({kept, line}))
+		// The other searches wait for the lock, so this one waits for no disk. A
+		// power cut may cost the log, which nothing needs.
+		return replace_state(state, SEARCH_LOG_NAME, strings.concatenate({kept, line}), to_disk = false)
 	}
 	if e = write_all(fd, transmute([]u8)line); e != .NONE {
 		return fmt.tprintf("cannot write %s: %s", path, errno_text(e))
@@ -239,16 +241,17 @@ lock_search_log :: proc(state: string) -> (fd: linux.Fd, e: linux.Errno) {
 }
 
 // young_lines is the log without the lines that are too old, or that do not say
-// how old they are. Without a day of its own the search drops none.
+// how old they are. Without a day of its own the search drops none. Lines go by
+// whole days, so only the first search of a day replaces the file.
 young_lines :: proc(log: string, env: Environment) -> string {
-	if !is_day(env.day) || !is_clock(env.time) {
+	if !is_day(env.day) {
 		return log
 	}
-	oldest := days_before(fmt.tprintf("%s %s", env.day, env.time), SEARCH_LOG_DAYS)
+	oldest := days_before(env.day, SEARCH_LOG_DAYS)
 	b := strings.builder_make(0, len(log))
 	rest := log
 	for line in strings.split_after_iterator(&rest, "\n") {
-		if len(line) >= len(oldest) && is_day(line[:10]) && line[:len(oldest)] >= oldest {
+		if len(line) >= len(oldest) && is_day(line[:len(oldest)]) && line[:len(oldest)] >= oldest {
 			strings.write_string(&b, line)
 		}
 	}
