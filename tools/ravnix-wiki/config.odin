@@ -29,6 +29,7 @@ Config :: struct {
 	areas:   []string,
 	closed:  []string, // paths in the vault
 	counted: []Counted,
+	listed:  []string, // root folders that are no areas, one line each in Index.md
 	topics:  []Topic,
 	// Why there are none, for the step topics alone: a wrong word there must not
 	// stop the index and the hubs.
@@ -64,7 +65,7 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 	if !is_object {
 		return {}, "it holds no object"
 	}
-	if why = keys_problem(object, {"areas", "closed", "counted"}, {"topics"}); why != "" {
+	if why = keys_problem(object, {"areas", "closed", "counted"}, {"topics", "listed"}); why != "" {
 		return {}, why
 	}
 	if c.areas, why = string_list(object, "areas"); why != "" {
@@ -77,7 +78,7 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 		if strings.contains_rune(area, '/') {
 			return {}, fmt.tprintf("the area %q is not one folder name", area)
 		}
-		if problem := folder_problem(area); problem != "" {
+		if problem := searched_root_problem(area); problem != "" {
 			return {}, fmt.tprintf("the area %q: %s", area, problem)
 		}
 		if area == "Topics" || area == "Log" {
@@ -103,6 +104,11 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 	}
 	if c.counted, why = counted_list(object); why != "" {
 		return {}, why
+	}
+	if "listed" in object {
+		if c.listed, why = listed_list(object, c.areas); why != "" {
+			return {}, why
+		}
 	}
 	if c.topics, why = topic_list(object); why != "" {
 		c.topics, c.topics_why = nil, fmt.tprintf("%s: %s", CONFIG_NAME, why)
@@ -140,6 +146,32 @@ string_list :: proc(object: json.Object, key: string) -> (list: []string, why: s
 			return nil, fmt.tprintf("%s holds something that is no text", key)
 		}
 		list[i] = text
+	}
+	return list, ""
+}
+
+// listed_list reads the root folders that are no areas but have a line in the
+// index. A folder is named as an area is, and nothing else.
+listed_list :: proc(object: json.Object, areas: []string) -> (list: []string, why: string) {
+	if list, why = string_list(object, "listed"); why != "" {
+		return nil, why
+	}
+	for name, i in list {
+		if strings.contains_rune(name, '/') {
+			return nil, fmt.tprintf("the listed folder %q is not one folder name", name)
+		}
+		if problem := folder_problem(name); problem != "" {
+			return nil, fmt.tprintf("the listed folder %q: %s", name, problem)
+		}
+		if name == "Topics" || name == "Log" {
+			return nil, fmt.tprintf("%s is not to be listed: this tool writes there itself", name)
+		}
+		if has_string(areas, name) {
+			return nil, fmt.tprintf("the listed folder %q is an area", name)
+		}
+		if has_string(list[:i], name) {
+			return nil, fmt.tprintf("the folder %q is listed twice", name)
+		}
 	}
 	return list, ""
 }
@@ -266,6 +298,13 @@ folder_problem :: proc(name: string) -> string {
 		return "a control character"
 	}
 	return ""
+}
+
+// searched_root_problem is folder_problem for a folder at the vault's root that
+// the collection wiki has. That one leaves out every folder named reports, and
+// the collection reports wants one below such a root.
+searched_root_problem :: proc(name: string) -> string {
+	return "it is a folder of reports, whose notes no collection would have" if name == REPORTS else folder_problem(name)
 }
 
 has_control :: proc(text: string) -> bool {

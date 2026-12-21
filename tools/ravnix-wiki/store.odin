@@ -624,8 +624,9 @@ remove_state :: proc(state, name: string) -> string {
 }
 
 // replace_state writes a file of the state directory by way of a rename, so a
-// run that is killed leaves the old one or the new one.
-replace_state :: proc(state, name, text: string) -> string {
+// run that is killed leaves the old one or the new one. With to_disk it waits
+// for the disk, so that a power cut does the same.
+replace_state :: proc(state, name, text: string, to_disk := true) -> string {
 	final := state_file_path(state, name)
 	tmp := fmt.tprintf("%s/.%s.part", state, name)
 	fd, e := openat_retry(linux.AT_FDCWD, tmp, {.WRONLY, .CREAT, .TRUNC, .CLOEXEC, .NOFOLLOW}, mode_of(0o600))
@@ -633,7 +634,7 @@ replace_state :: proc(state, name, text: string) -> string {
 		return fmt.tprintf("cannot write %s: %s", tmp, errno_text(e))
 	}
 	we := write_all(fd, transmute([]u8)text)
-	if we == .NONE {
+	if we == .NONE && to_disk {
 		we = linux.fsync(fd)
 	}
 	linux.close(fd)

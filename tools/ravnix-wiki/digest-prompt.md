@@ -12,3 +12,4 @@ Write a short running text in English: short paragraphs, one for each topic that
 - Leave out passwords and keys, and the names of customers and of other people.
 - No heading, no list, no link, no greeting, no praise and no advice. No remark about the log or about this task.
 - No em dash. Dates are YYYY-MM-DD.
+- A line with "Source: ravnix-wiki" reports trouble that a script found: a warning, a failed step or a skipped file. Tell each such trouble in one plain sentence that says what is wrong, in words about the vault and not about the script: leave out its step names, its file names and any code. Do not guess at a cause or a remedy.

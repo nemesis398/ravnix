@@ -519,8 +519,9 @@ read_entries :: proc(list: ^[dynamic]Entry, note, day, writer, start, end: strin
 	moment: string
 	close_entry :: proc(list: ^[dynamic]Entry, b: ^strings.Builder, moment, writer, start, end: string) {
 		entry := strings.to_string(b^)
-		// What this tool wrote about its own work is no change of the day.
-		if moment >= start && moment < end && !strings.contains(entry, OWN_SOURCE) {
+		// What this tool wrote about its own work is no change of the day, but
+		// for the trouble it found: that is news.
+		if moment >= start && moment < end && (!strings.contains(entry, OWN_SOURCE) || tells_trouble(entry)) {
 			text := unclosed(entry)
 			append(list, Entry{moment = moment, writer = writer, text = text, mark = mark_of(writer, moment, text), number = len(list)})
 		}
@@ -547,6 +548,16 @@ read_entries :: proc(list: ^[dynamic]Entry, note, day, writer, start, end: strin
 	if open {
 		close_entry(list, &b, moment, writer, start, end)
 	}
+}
+
+// tells_trouble says whether a line of this tool's own holds a warning, a failed
+// step or a skipped file, in the words that build_log_content gives them.
+tells_trouble :: proc(entry: string) -> bool {
+	return(
+		strings.contains(entry, "Warning: ") ||
+		strings.contains(entry, "` skipped: a conflicted copy is beside it.") ||
+		(strings.contains(entry, "step ") && strings.contains(entry, " failed: ")) \
+	)
 }
 
 // mark_of is the hash of a line. Neither part holds a zero byte of its own.

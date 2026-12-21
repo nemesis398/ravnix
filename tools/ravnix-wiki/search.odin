@@ -13,13 +13,14 @@ import "core:unicode/utf8"
 
 UPDATE_TIMEOUT :: 2 * time.Minute
 EMBED_TIMEOUT :: 25 * time.Minute // everything once takes nine
-CHECK_TIMEOUT :: 2 * time.Minute
 QUERY_TIMEOUT :: time.Minute
+LOAD_TIMEOUT :: 30 * time.Second // qmd loads its configuration
 MAX_PRINTED :: 4 * 1024 * 1024
 
-QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost.\n"
-COLLECTIONS :: [5]string{"wiki", "archive", "log", "records", "raw"}
+QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost, but for a context.\n"
+COLLECTIONS :: [6]string{"wiki", "archive", "log", "records", "reports", "raw"}
 LAST_CONFIG_NAME :: "qmd-config"
+REFUSED_CONFIG_NAME :: "qmd-config-refused"
 OWED_NAME :: "refresh-owed"
 DEFAULT_NUMBER :: 10
 MAX_NUMBER :: 20 // qmd finds no more for one part of a question
@@ -108,9 +109,9 @@ parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
 	if c.records, why = string_list(object, "records"); why != "" {
 		return {}, why
 	}
-	for list in ([2][]string{c.also, c.records}) {
+	for list, i in ([2][]string{c.also, c.records}) {
 		for folder in list {
-			if why = folder_problem(folder); why != "" {
+			if why = searched_root_problem(folder) if i == 0 else folder_problem(folder); why != "" {
 				return {}, fmt.tprintf("the folder %q: %s", folder, why)
 			}
 		}
@@ -129,7 +130,7 @@ refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault
 	}
 	c, why := read_search_config(p.search)
 	if why == "" {
-		why = write_qmd_config(c, env, vault, vault_fd, state)
+		why = write_qmd_config(c, env, vault, vault_fd, state, errf)
 	}
 	// qmd tells of a change once. The mark stays until all that comes after a
 	// change went well, so a run that fails or is killed leaves it to the next.
@@ -158,9 +159,12 @@ refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault
 	if why = qmd_problem("qmd embed", embedded, EMBED_TIMEOUT); why == "" {
 		why = left_without(string(embedded.stdout))
 	}
-	if why != "" {
-		warn_err(errf, "%s", why)
-		code = 1
+	// The keyword search has the notes already, and the next run tries again.
+	if why != "" || !embeds_elsewhere(string(embedded.stdout)) {
+		if why = note_embedding(state, env, why, out, errf); why != "" {
+			warn_err(errf, "%s", why)
+			code = 1
+		}
 	}
 	if changes > 0 {
 		fmt.fprintfln(out, "%d %s in the search index", changes, "change" if changes == 1 else "changes")
@@ -193,15 +197,16 @@ after_change :: proc(c: Search_Config, p: Parsed, env: Environment, steps: []Ste
 	env.quiet = true
 	code := run(args[:], env, steps, out, errf)
 
-	checked := run_child({c.check}, nil, CHECK_TIMEOUT, MAX_PRINTED)
-	if why := child_problem(c.check, checked, CHECK_TIMEOUT); why != "" {
-		warn_err(errf, "%s", why)
-		said := string(checked.stdout)
-		for line in strings.split_lines_iterator(&said) {
-			if strings.has_prefix(line, "ERROR") || strings.has_prefix(line, "SUMMARY") {
-				warn_err(errf, "%s", sanitize(line))
-			}
-		}
+	// A red vault is told once and is no failure of this run.
+	verdict := run_check(c.check)
+	for line in verdict.errors {
+		warn_err(errf, "%s", line)
+	}
+	if verdict.summary != "" && (verdict.red || verdict.broken != "") {
+		warn_err(errf, "%s", verdict.summary)
+	}
+	if verdict.broken != "" {
+		warn_err(errf, "%s", verdict.broken)
 		code = max(code, 1)
 	}
 	return code
@@ -278,10 +283,23 @@ left_without :: proc(printed: string) -> string {
 	if len(found) == 0 {
 		return ""
 	}
-	return strings.concatenate({"qmd embed: ", strings.join(found[:], "; ")})
+	return strings.concatenate({PASSAGES_LEFT, strings.join(found[:], "; ")})
 }
 
-write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vault_fd: linux.Fd, state: string) -> string {
+// embeds_elsewhere says whether qmd embed left the work to another process that
+// embeds already, somebody's own qmd embed perhaps. Then it did not ask the
+// server, and exits with 0.
+embeds_elsewhere :: proc(printed: string) -> bool {
+	rest := without_codes(printed)
+	for line in strings.split_lines_iterator(&rest) {
+		if strings.has_prefix(line, "Another embed process is already running") {
+			return true
+		}
+	}
+	return false
+}
+
+write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vault_fd: linux.Fd, state: string, errf: ^os.File) -> string {
 	wiki, why := read_config(vault_fd)
 	if why != "" {
 		return why
@@ -300,7 +318,7 @@ write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vaul
 		return fmt.tprintf("%s: %s", path, there_why)
 	}
 	// qmd writes the file anew in its own form, so what this tool wrote last is
-	// in the state directory.
+	// in the state directory, without the contexts it took over.
 	last, last_why := read_config_file(state_file_path(state, LAST_CONFIG_NAME))
 	if there_why == "" {
 		if last_why == "" && last == text {
@@ -310,16 +328,69 @@ write_qmd_config :: proc(c: Search_Config, env: Environment, vault: string, vaul
 			return fmt.tprintf("%s is not from this tool: move it away", path)
 		}
 	}
-	if why = make_state(dir); why == "" {
-		why = replace_state(dir, "index.yml", text)
+	contexts, told := contexts_of(there, text)
+	with_contexts: string
+	if with_contexts, why = qmd_config_text(c, wiki.areas, vault, contexts); why == "" {
+		why = make_state(dir)
 	}
 	if why == "" {
 		why = make_state(state)
 	}
 	if why == "" {
+		why = replace_state(dir, "index.yml", with_contexts)
+	}
+	if why == "" && (contexts.global != "" || len(contexts.collections) > 0) {
+		dropped: string
+		if dropped, why = drop_unreadable(c, dir, state, with_contexts, text); dropped != "" {
+			told = dropped
+		}
+	}
+	if why == "" && told != "" {
+		warn_err(errf, "a new index.yml for qmd: %s", told)
+	}
+	if why == "" {
 		why = replace_state(state, LAST_CONFIG_NAME, text)
 	}
 	return why
+}
+
+// drop_unreadable asks qmd to load its new configuration. A context that
+// somebody wrote in a form that qmd does not write may keep it from that; then
+// the file becomes the one without them, the other is kept in the state
+// directory, and told says so. qmd can fail for other reasons, a locked database
+// for one. So the contexts go only when qmd loads the file without them, and
+// else they stay and why is the reason, for the next run to try again.
+drop_unreadable :: proc(c: Search_Config, dir, state, with_contexts, without: string) -> (told, why: string) {
+	loads :: proc(qmd: string) -> (why: string, failed: bool) {
+		loaded := run_child({qmd, "context", "list"}, nil, LOAD_TIMEOUT, MAX_PRINTED)
+		failed = loaded.start_error == "" && !loaded.timed_out && !loaded.too_much && loaded.exit_code != 0
+		return qmd_problem("qmd context list", loaded, LOAD_TIMEOUT), failed
+	}
+	cannot, failed := loads(c.qmd)
+	if !failed {
+		return "", cannot
+	}
+	if why = replace_state(state, REFUSED_CONFIG_NAME, with_contexts); why != "" {
+		return "", why
+	}
+	if why = replace_state(dir, "index.yml", without); why != "" {
+		return "", why
+	}
+	if still, _ := loads(c.qmd); still != "" {
+		if why = replace_state(dir, "index.yml", with_contexts); why == "" {
+			why = remove_state(state, REFUSED_CONFIG_NAME)
+		}
+		if why == "" {
+			why = still
+		}
+		return "", why
+	}
+	return fmt.tprintf(
+			"dropped the contexts, because qmd reads the file only without them: %s; the file with them is %s",
+			cannot,
+			state_file_path(state, REFUSED_CONFIG_NAME),
+		),
+		""
 }
 
 qmd_config_dir :: proc(env: Environment) -> (dir, why: string) {
@@ -350,9 +421,121 @@ indexes_elsewhere :: proc(config, vault, raw: string) -> bool {
 	return false
 }
 
+// The contexts that a person added with "qmd context add": texts about all
+// notes, about a collection or about a part of one, which qmd shows with what it
+// finds. Each is held as the lines it takes in index.yml, so that nothing here
+// has to know how YAML writes a text.
+Contexts :: struct {
+	global:      string,
+	collections: map[string]string,
+}
+
+// contexts_of finds the contexts in the configuration that is there, for the
+// new one, new_text. told is "" without any, and else says which are kept and
+// which belong to no collection of the new one. qmd writes one key per line, two
+// spaces deeper with each level; other depths are read as well.
+contexts_of :: proc(there, new_text: string) -> (found: Contexts, told: string) {
+	lines := strings.split(strings.trim_suffix(there, "\n"), "\n")
+	kept := make([dynamic]string)
+	dropped := make([dynamic]string)
+	for at := 0; at < len(lines); {
+		block := yaml_block(lines[at:])
+		at += len(block)
+		switch key, holds := yaml_key(block); {
+		case key == "global_context" && holds:
+			found.global = yaml_moved(block, 0)
+		case key == "collections":
+			for i := 1; i < len(block); {
+				collection := yaml_block(block[i:])
+				i += len(collection)
+				name, _ := yaml_key(collection)
+				for j := 1; j < len(collection); {
+					entry := yaml_block(collection[j:])
+					j += len(entry)
+					if entry_key, entry_holds := yaml_key(entry); entry_key != "context" || !entry_holds {
+						continue
+					}
+					if strings.contains(new_text, strings.concatenate({"\n  ", name, ":\n"})) {
+						found.collections[name] = yaml_moved(entry, 4)
+						append(&kept, name)
+					} else {
+						append(&dropped, one_row(sanitize(name)))
+					}
+				}
+			}
+		}
+	}
+	parts := make([dynamic]string)
+	of_collections := fmt.tprintf("the contexts of %s", strings.join(kept[:], ", "))
+	switch {
+	case found.global != "" && len(kept) > 0:
+		append(&parts, fmt.tprintf("kept the global context and %s", of_collections))
+	case found.global != "":
+		append(&parts, "kept the global context")
+	case len(kept) > 0:
+		append(&parts, fmt.tprintf("kept %s", of_collections))
+	}
+	if len(dropped) > 0 {
+		append(&parts, fmt.tprintf("dropped the contexts of %s: there is no such collection any more", strings.join(dropped[:], ", ")))
+	}
+	return found, strings.join(parts[:], "; ")
+}
+
+// yaml_block is the first of the lines with the deeper ones after it, and the
+// empty ones, which can end a text. A remark at its end is not of it.
+yaml_block :: proc(lines: []string) -> []string {
+	depth := yaml_depth(lines[0])
+	end := 1
+	for line, i in lines[1:] {
+		if strings.trim_space(line) == "" {
+			end += 1 if end == i + 1 else 0
+			continue
+		}
+		if yaml_depth(line) > depth {
+			end = i + 2
+		} else if !strings.has_prefix(strings.trim_space(line), "#") {
+			break
+		}
+	}
+	return lines[:end]
+}
+
+yaml_depth :: proc(line: string) -> int {
+	return len(line) - len(strings.trim_left(line, " "))
+}
+
+// yaml_key is the key in a block's first line, and whether it holds anything.
+yaml_key :: proc(block: []string) -> (key: string, holds: bool) {
+	line := strings.trim_space(block[0])
+	colon := strings.index_byte(line, ':')
+	if colon < 0 {
+		return "", false
+	}
+	value := strings.trim_space(line[colon + 1:])
+	empty := [?]string{"{}", `""`, "''", "null", "~"}
+	holds = !has_string(empty[:], value) && (value != "" || len(strings.trim_space(strings.join(block[1:], ""))) > 0)
+	return strings.trim(strings.trim_space(line[:colon]), `"'`), holds
+}
+
+// yaml_moved is a block as text, moved to begin at depth.
+yaml_moved :: proc(block: []string, depth: int) -> string {
+	was := yaml_depth(block[0])
+	b := strings.builder_make()
+	for line in block {
+		if strings.trim_space(line) != "" {
+			for _ in was ..< depth {
+				strings.write_byte(&b, ' ')
+			}
+		}
+		strings.write_string(&b, line[clamp(was - depth, 0, yaml_depth(line)):])
+		strings.write_byte(&b, '\n')
+	}
+	return strings.to_string(b)
+}
+
 DRAWINGS_AND_COPIES :: `"**/*.excalidraw.md", "**/*conflicted copy*"`
 
-qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (text, why: string) {
+qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string, contexts := Contexts{}) -> (text, why: string) {
 	for value in ([?]string{vault, c.embed, c.rerank.? or_else "", c.expand.? or_else "", c.raw.? or_else ""}) {
 		if strings.contains_any(value, "\"\\") || has_control(value) {
 			return "", fmt.tprintf("%q cannot be in qmd's configuration", value)
@@ -373,6 +556,7 @@ qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (te
 
 	b := strings.builder_make()
 	strings.write_string(&b, QMD_HEADER)
+	strings.write_string(&b, contexts.global)
 	fmt.sbprintf(&b, "models:\n  embed: \"%s\"\n", c.embed)
 	if model, given := c.rerank.?; given {
 		fmt.sbprintf(&b, "  rerank: \"%s\"\n", model)
@@ -380,12 +564,15 @@ qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (te
 	if model, given := c.expand.?; given {
 		fmt.sbprintf(&b, "  generate: \"%s\"\n", model)
 	}
-	collection :: proc(b: ^strings.Builder, name, vault, pattern: string, archives, default: bool) {
+	// left_out are the patterns of what another collection holds, each with a
+	// comma after it.
+	collection :: proc(b: ^strings.Builder, name, vault, pattern, left_out: string, contexts: Contexts, default := false) {
 		fmt.sbprintf(b, "  %s:\n    path: \"%s\"\n    pattern: \"%s\"\n", name, vault, pattern)
-		fmt.sbprintf(b, "    ignore: [%s%s]\n", "" if archives else `"**/archive/**", `, DRAWINGS_AND_COPIES)
+		fmt.sbprintf(b, "    ignore: [%s%s]\n", left_out, DRAWINGS_AND_COPIES)
 		if !default {
 			strings.write_string(b, "    includeByDefault: false\n")
 		}
+		strings.write_string(b, contexts.collections[name])
 	}
 	patterns :: proc(folders: []string, below: string) -> string {
 		list := make([]string, len(folders))
@@ -395,14 +582,17 @@ qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (te
 		return strings.join(list, ",")
 	}
 	strings.write_string(&b, "collections:\n")
-	collection(&b, "wiki", vault, patterns(searched[:], "/**/*.md"), false, true)
-	collection(&b, "archive", vault, patterns(all[:], "/**/archive/**/*.md"), true, false)
-	collection(&b, "log", vault, "Log/**/*.md", true, false)
+	LEAVE_OUT_ARCHIVES :: `"**/archive/**", `
+	LEAVE_OUT_REPORTS :: `"**/reports/**", `
+	collection(&b, "wiki", vault, patterns(searched[:], "/**/*.md"), LEAVE_OUT_ARCHIVES + LEAVE_OUT_REPORTS, contexts, true)
+	collection(&b, "archive", vault, patterns(all[:], "/**/archive/**/*.md"), "", contexts)
+	collection(&b, "reports", vault, patterns(all[:], "/**/reports/**/*.md"), LEAVE_OUT_ARCHIVES, contexts)
+	collection(&b, "log", vault, "Log/**/*.md", "", contexts)
 	if len(c.records) > 0 {
-		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), false, false)
+		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), LEAVE_OUT_ARCHIVES + LEAVE_OUT_REPORTS, contexts)
 	}
 	if raw, given := c.raw.?; given {
-		collection(&b, "raw", raw, "**/*.md", true, false)
+		collection(&b, "raw", raw, "**/*.md", "", contexts)
 	}
 	return strings.to_string(b), ""
 }
@@ -511,7 +701,7 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 		} else {
 			told = strings.concatenate({"plain: ", no_text})
 		}
-		if why = log_search(p, env, told); why != "" {
+		if why = log_search(p, env, told, q.name); why != "" {
 			warn_err(errf, "%s", why)
 		}
 	}
@@ -521,7 +711,7 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 	// All it can give, to find a note by its name among them.
 	number := q.number if q.json else MAX_NUMBER
 	args := make([dynamic]string)
-	append(&args, c.qmd, "query", document, "--no-rerank", "--json" if q.json else "--files", "-n", fmt.tprintf("%d", number))
+	append(&args, c.qmd, "query", document, "--no-rerank", "--json", "-n", fmt.tprintf("%d", number))
 	for name in q.collections {
 		append(&args, "-c", name)
 	}
@@ -534,20 +724,13 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 		fmt.fprint(out, string(res.stdout))
 		return 0
 	}
-	// "#docid,score,qmd://COLLECTION/PATH", and the path may hold a comma.
+	paths, known := found_paths(string(res.stdout))
+	if !known {
+		warn_err(errf, "qmd query did not say what it found")
+		return 1
+	}
 	found := make([dynamic]string)
-	rest := string(res.stdout)
-	for line in strings.split_lines_iterator(&rest) {
-		at := strings.index(line, ",qmd://")
-		if !strings.has_prefix(line, "#") || at < 0 {
-			continue
-		}
-		address := line[at + len(",qmd://"):]
-		slash := strings.index_byte(address, '/')
-		if slash < 0 {
-			continue
-		}
-		path := address[slash + 1:]
+	for path in paths {
 		_, name := split_note_path(path)
 		if strings.equal_fold(stem_of(name), q.name) {
 			inject_at(&found, 0, path)
@@ -559,4 +742,28 @@ search_notes :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 		fmt.fprintln(out, path)
 	}
 	return 0
+}
+
+// found_paths reads the notes from what qmd query --json prints, a list of
+// objects whose "file" is "qmd://COLLECTION/PATH". known is false for anything
+// else. qmd's --files is shorter, but there a context follows the path after a
+// comma, and both may hold any character.
+found_paths :: proc(printed: string) -> (paths: []string, known: bool) {
+	value, err := json.parse_string(printed, .JSON, true)
+	list, is_list := value.(json.Array)
+	if err != nil || !is_list {
+		return nil, false
+	}
+	paths = make([]string, len(list))
+	for item, i in list {
+		note, _ := item.(json.Object)
+		file, _ := note["file"].(json.String)
+		address := strings.trim_prefix(file, "qmd://")
+		slash := strings.index_byte(address, '/')
+		if len(address) == len(file) || slash < 0 {
+			return nil, false
+		}
+		paths[i] = address[slash + 1:]
+	}
+	return paths, true
 }

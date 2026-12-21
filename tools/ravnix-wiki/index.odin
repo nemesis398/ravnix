@@ -50,6 +50,12 @@ index_text :: proc(wiki: ^Wiki) -> string {
 			index_hub(&b, hub, 0)
 		}
 	}
+	if len(wiki.listed) > 0 {
+		strings.write_string(&b, "\n## Other folders\n\n")
+		for folder in wiki.listed {
+			write_note_line(&b, folder.note, folder.total - 1, "note", "notes")
+		}
+	}
 	return strings.to_string(b)
 }
 

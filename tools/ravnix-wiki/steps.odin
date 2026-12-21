@@ -1,6 +1,7 @@
 package ravnix_wiki
 
 import "base:runtime"
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
@@ -51,6 +52,7 @@ STEPS := []Step {
 	{name = "index", run = write_index},
 	{name = "hubs", run = write_hubs},
 	{name = "topics", run = write_topics},
+	{name = "check", run = check_vault},
 	{name = "digest", run = write_digest, named = true},
 	{name = "digest-waiting", run = post_waiting, named = true},
 }
@@ -148,6 +150,14 @@ settle :: proc(r: ^Run, t: ^Target, text: string) -> string {
 		append_unique(&r.written, t.path)
 	}
 	return ""
+}
+
+// warn tells a person of something that is wrong and stays so: on standard
+// error, and in the night's log note, where the digest reads it.
+warn :: proc(r: ^Run, format: string, args: ..any) {
+	warning := fmt.aprintf(format, ..args, allocator = r.allocator)
+	append(&r.warnings, warning)
+	warn_err(r.errf, "%s", warning)
 }
 
 // one_line is a reason that outlives the step and fits the log note's line.

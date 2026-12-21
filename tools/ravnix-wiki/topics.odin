@@ -25,6 +25,9 @@ EMBED_BATCH :: 32
 EMBED_LIMIT :: 5 * time.Minute // for all requests of a run
 MAX_VECTORS :: 8 * 1024 * 1024
 
+TOPICS_FOLDER :: "Topics"
+REPORTS :: "reports" // what is in a folder of this name tells of work done: no topic is about it
+
 // A note that may be on a page.
 Compared :: struct {
 	note:     ^Note,
@@ -39,7 +42,11 @@ write_topics :: proc(r: ^Run) -> string {
 		return r.config_why
 	case r.config.topics_why != "":
 		return r.config.topics_why
-	case len(r.config.topics) == 0:
+	}
+	if why := warn_about_pages(r); why != "" {
+		return why
+	}
+	if len(r.config.topics) == 0 {
 		return ""
 	}
 	c, why := read_search_config(r.search_file)
@@ -80,7 +87,7 @@ write_topics :: proc(r: ^Run) -> string {
 // of each to texts.
 compared_notes :: proc(r: ^Run, wiki: ^Wiki, notes: ^[dynamic]Compared, texts: ^[dynamic]string) -> string {
 	for folder in wiki.folders {
-		if folder.closed || len(folder.notes) == 0 {
+		if folder.closed || len(folder.notes) == 0 || in_reports(folder) {
 			continue
 		}
 		fd, why := open_folder(r.vault_fd, folder.path)
@@ -99,6 +106,16 @@ compared_notes :: proc(r: ^Run, wiki: ^Wiki, notes: ^[dynamic]Compared, texts: ^
 		}
 	}
 	return ""
+}
+
+// in_reports says whether a folder is a folder named reports or below one.
+in_reports :: proc(folder: ^Folder) -> bool {
+	for at := folder; at != nil; at = at.above {
+		if at.name == REPORTS {
+			return true
+		}
+	}
+	return false
 }
 
 area_of :: proc(note: ^Note) -> string {
@@ -242,8 +259,11 @@ near_notes :: proc(wiki: ^Wiki, notes: []Compared, topic: Topic, subject: []f64)
 			append(&list, n.note)
 		}
 	}
-	// A person may name any note, one of a closed folder too.
+	// A person may name any note, one of a closed folder too, but not a report.
 	for folder in wiki.folders {
+		if in_reports(folder) {
+			continue
+		}
 		for note in folder.notes {
 			if has_string(topic.also, note.name) {
 				append(&list, note)
@@ -292,11 +312,45 @@ warn_about_missing :: proc(r: ^Run, wiki: ^Wiki, topic: Topic) {
 					}
 				}
 			}
-			warning := fmt.aprintf("the topic %s names `%s` in `%s`, and the wiki has no such note", topic.name, name, "also" if i == 0 else "not", allocator = r.allocator)
-			append(&r.warnings, warning)
-			warn_err(r.errf, "%s", warning)
+			warn(r, "the topic %s names `%s` in `%s`, and the wiki has no such note", topic.name, name, "also" if i == 0 else "not")
 		}
 	}
+}
+
+// warn_about_pages tells of each page in Topics/ that this tool wrote and whose
+// subject the vault does not name any more, since nobody maintains it. It
+// deletes nothing: that is a person's step.
+warn_about_pages :: proc(r: ^Run) -> string {
+	fd, exists, why := open_dir_at(r.vault_fd, TOPICS_FOLDER, false)
+	if why != "" || !exists {
+		return why
+	}
+	defer linux.close(fd)
+	entries, problem := list_folder(fd)
+	if problem != "" {
+		return fmt.tprintf("%s: %s", TOPICS_FOLDER, problem)
+	}
+	slice.sort_by(entries, proc(a, b: Dir_Entry) -> bool {
+		return name_less(a.name, b.name)
+	})
+	next: for entry in entries {
+		if entry.type != .REG || !strings.has_suffix(entry.name, ".md") || is_conflicted_copy(entry.name) {
+			continue
+		}
+		for topic in r.config.topics {
+			if topic.name == stem_of(entry.name) {
+				continue next
+			}
+		}
+		text, there, unread := read_file_at(fd, entry.name, context.allocator)
+		if unread != "" {
+			return fmt.tprintf("cannot read %s/%s: %s", TOPICS_FOLDER, entry.name, unread)
+		}
+		if there && is_generated(text) {
+			warn(r, "the topic page `%s/%s` has no subject in `%s` any more", TOPICS_FOLDER, entry.name, CONFIG_NAME)
+		}
+	}
+	return ""
 }
 
 // write_topic writes the block of a page, and the page around it when there is

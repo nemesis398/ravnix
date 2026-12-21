@@ -93,6 +93,18 @@ qmd_calls :: proc(f: ^Fixture) -> []string {
 	return strings.split(strings.trim_suffix(text, "--\n"), "--\n", f.a)
 }
 
+// qmd_finds has the stand-in qmd find these, "COLLECTION/PATH" each.
+qmd_finds :: proc(f: ^Fixture, notes: ..string) {
+	b := strings.builder_make(f.a)
+	strings.write_string(&b, "[")
+	for note, i in notes {
+		file := strings.concatenate({"qmd://", note}, f.a)
+		fmt.sbprintf(&b, "%s\n  {{\n    \"docid\": \"#%d\",\n    \"score\": 0.5,\n    \"file\": %s,\n    \"line\": 2\n  }}", "," if i > 0 else "", i, quoted(f, file))
+	}
+	strings.write_string(&b, "\n]\n")
+	write_file(f, join(f, "qmd-query-out"), strings.to_string(b))
+}
+
 qmd_config :: proc(f: ^Fixture) -> string {
 	return join(f, "home", ".config", "qmd", "index.yml")
 }
@@ -104,7 +116,7 @@ refresh_writes_what_qmd_indexes_and_asks_it_to :: proc(t: ^testing.T) {
 	r := searching(f, "refresh")
 	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
 	want := fmt.aprintf(
-		`# Written by ravnix-wiki refresh. A change here is lost.
+		`# Written by ravnix-wiki refresh. A change here is lost, but for a context.
 models:
   embed: "http://embed.example.org:8081/v1#made-up"
   rerank: "/models/rerank.gguf"
@@ -113,11 +125,16 @@ collections:
   wiki:
     path: "%s"
     pattern: "Garden/**/*.md,Kitchen/**/*.md,Private/**/*.md,Plans/**/*.md"
-    ignore: ["**/archive/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
+    ignore: ["**/archive/**", "**/reports/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
   archive:
     path: "%s"
     pattern: "Garden/**/archive/**/*.md,Kitchen/**/archive/**/*.md,Private/**/archive/**/*.md,Plans/**/archive/**/*.md,Old/**/archive/**/*.md"
     ignore: ["**/*.excalidraw.md", "**/*conflicted copy*"]
+    includeByDefault: false
+  reports:
+    path: "%s"
+    pattern: "Garden/**/reports/**/*.md,Kitchen/**/reports/**/*.md,Private/**/reports/**/*.md,Plans/**/reports/**/*.md,Old/**/reports/**/*.md"
+    ignore: ["**/archive/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
     includeByDefault: false
   log:
     path: "%s"
@@ -127,9 +144,10 @@ collections:
   records:
     path: "%s"
     pattern: "Old/**/*.md"
-    ignore: ["**/archive/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
+    ignore: ["**/archive/**", "**/reports/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
     includeByDefault: false
 `,
+		f.vault,
 		f.vault,
 		f.vault,
 		f.vault,
@@ -171,6 +189,171 @@ refresh_keeps_what_qmd_makes_of_the_configuration :: proc(t: ^testing.T) {
 	// A file that is gone comes back.
 	expect_no_err(f, os.remove(qmd_config(f)), "remove the configuration")
 	testing.expect_value(t, searching(f, "refresh").code, 0)
+	testing.expect(t, strings.contains(read_file(f, qmd_config(f)), "Trips/**/*.md"))
+}
+
+// The texts in the form qmd writes them in, a collection with a name that needs
+// quotes and a text of several lines among them.
+@(test)
+refresh_keeps_the_contexts_that_qmd_added :: proc(t: ^testing.T) {
+	GLOBAL :: "global_context: |\n  Notes on food.\n\n  collections:\n    wiki:\n      context: no\n"
+	WIKI :: "    context:\n      /: \"Recipes: all of them\"\n      /Kitchen: |+\n        line one\n        context: no\n\n"
+	LOG :: "    context:\n      /: What happened.\n"
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+	plain := read_file(f, qmd_config(f))
+
+	there := strings.concatenate(
+		{
+			GLOBAL,
+			"models:\n  embed: x\ncollections:\n  wiki:\n    path: ", f.vault, "\n", WIKI, "    ignore:\n      - \"**/archive/**\"\n",
+			"  \"12\":\n    path: ", f.vault, "\n    context:\n      /: Lost.\n",
+			"  archive:\n    path: ", f.vault, "\n    context: {}\n",
+			"  log:\n    path: ", f.vault, "\n", LOG,
+		},
+		f.a,
+	)
+	write_file(f, qmd_config(f), there)
+	// As long as nothing else changes, the file stays qmd's.
+	r := searching(f, "refresh")
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, read_file(f, qmd_config(f)), there)
+
+	search_config(f, {"also", `["Plans", "Trips"]`})
+	r = searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(
+		t,
+		r.err,
+		"ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki, log; dropped the contexts of 12: there is no such collection any more\n",
+	)
+	got := read_file(f, qmd_config(f))
+	want, _ := strings.replace_all(plain, "Plans/**/*.md", "Plans/**/*.md,Trips/**/*.md", f.a)
+	want, _ = strings.replace_all(want, "Plans/**/archive/**/*.md", "Plans/**/archive/**/*.md,Trips/**/archive/**/*.md", f.a)
+	want, _ = strings.replace_all(want, "Plans/**/reports/**/*.md", "Plans/**/reports/**/*.md,Trips/**/reports/**/*.md", f.a)
+	want, _ = strings.replace(want, "models:\n", GLOBAL + "models:\n", 1, f.a)
+	want, _ = strings.replace(want, "  archive:\n", WIKI + "  archive:\n", 1, f.a)
+	want, _ = strings.replace(want, "  records:\n", LOG + "  records:\n", 1, f.a)
+	testing.expectf(t, got == want, "the configuration is\n%s\nnot\n%s", got, want)
+
+	// They are not lost with the next change either, nor with the state.
+	expect_no_err(f, os.remove(join(f, "state", "qmd-config")), "lose the state")
+	r = searching(f, "refresh")
+	testing.expect_value(t, r.err, "ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki, log\n")
+	testing.expect_value(t, read_file(f, qmd_config(f)), want)
+}
+
+// A person may have set the file in another way than qmd does.
+@(test)
+a_context_keeps_its_shape_at_another_depth :: proc(t: ^testing.T) {
+	Case :: struct {
+		there, kept: string,
+	}
+	for c in ([]Case {
+			{"collections:\n    wiki:\n        context:\n            /: a\n            /b: |\n              x\n               y\n\n        path: %s\n", "    context:\n        /: a\n        /b: |\n          x\n           y\n\n  archive:\n"},
+			{"collections:\n wiki:\n  context: # mine\n   /: a\n# a remark\n   /b: c\n# the path\n  path: %s\n", "    context: # mine\n     /: a\n  # a remark\n     /b: c\n  archive:\n"},
+			{"collections:\n  wiki:\n    path: %s\n    context: {\"/\": \"a\"}", "    context: {\"/\": \"a\"}\n  archive:\n"},
+			{"collections:\n  wiki:\n    path: %s\n    context:\nglobal_context: \"\"\n", "conflicted copy*\"]\n  archive:\n"},
+		}) {
+		f := search_fixture(t)
+		defer fixture_destroy(f)
+		make_dirs(f, join(f, "home"), ".config", "qmd")
+		there, _ := strings.replace(c.there, "%s", f.vault, 1, f.a)
+		write_file(f, qmd_config(f), there)
+		r := searching(f, "refresh")
+		testing.expect_value(t, r.code, 0)
+		got := read_file(f, qmd_config(f))
+		testing.expectf(t, strings.contains(got, c.kept), "of\n%s\ncame\n%s", there, got)
+		testing.expect(t, !strings.contains(got, "global_context"))
+	}
+}
+
+// A context that somebody wrote by hand may be one that qmd cannot read. qmd is
+// asked once, and only when contexts were kept and the file changed.
+@(test)
+a_context_that_qmd_cannot_read_is_dropped :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+
+	// No contexts, no question to qmd.
+	search_config(f, {"also", `["Plans", "Kitchen2"]`})
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+	for call in qmd_calls(f) {
+		testing.expect(t, !strings.has_prefix(call, "context"), "qmd is not asked without contexts")
+	}
+
+	there := strings.concatenate({"global_context: Notes on food.\ncollections:\n  wiki:\n    path: ", f.vault, "\n    context: {\"/\": \"a\"}\n"}, f.a)
+	write_file(f, qmd_config(f), there)
+	expect_no_err(f, os.remove(join(f, "qmd-log")), "forget the calls")
+	search_config(f, {"also", `["Plans", "Trips"]`})
+	r := searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki\n")
+	testing.expect(t, strings.contains(read_file(f, qmd_config(f)), "global_context"))
+	calls := qmd_calls(f)
+	testing.expect_value(t, len(calls), 3)
+	testing.expect_value(t, calls[0], "context\nlist\n")
+
+	// qmd cannot read the file with them: the file comes again without.
+	write_file(f, qmd_config(f), there)
+	write_file(f, join(f, "qmd-context-refuses"), "global_context")
+	search_config(f, {"also", `["Plans", "Trips", "Boats"]`})
+	r = searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(
+		t,
+		r.err,
+		fmt.aprintf(
+			"ravnix-wiki: a new index.yml for qmd: dropped the contexts, because qmd reads the file only without them: qmd context list exited with status 1: error: Failed to parse index.yml: bad indent; the file with them is %s\n",
+			join(f, "state", "qmd-config-refused"),
+			allocator = f.a,
+		),
+	)
+	refused := read_file(f, join(f, "state", "qmd-config-refused"))
+	testing.expect(t, strings.contains(refused, "Notes on food.") && strings.contains(refused, "Boats/**/*.md"))
+	got := read_file(f, qmd_config(f))
+	testing.expect(t, strings.contains(got, "Boats/**/*.md"))
+	testing.expect(t, !strings.contains(got, "global_context") && !strings.contains(got, "context:"))
+	// The next run has nothing to change.
+	expect_no_err(f, os.remove(join(f, "qmd-log")), "forget the calls")
+	testing.expect_value(t, searching(f, "refresh").err, "")
+	testing.expect_value(t, read_file(f, qmd_config(f)), got)
+}
+
+// When qmd does not start, or cannot load the file without the contexts
+// either, they are not what is wrong: they stay, and the next run tries again.
+@(test)
+a_context_stays_when_qmd_fails_for_another_reason :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	testing.expect_value(t, searching(f, "refresh").code, 0)
+	there := strings.concatenate({"global_context: Notes on food.\ncollections:\n  wiki:\n    path: ", f.vault, "\n    context: {\"/\": \"a\"}\n"}, f.a)
+	write_file(f, qmd_config(f), there)
+	search_config(f, {"also", `["Plans", "Trips"]`})
+
+	expect_kept :: proc(t: ^testing.T, f: ^Fixture, says: string, loc := #caller_location) {
+		// Twice: the run that failed must not count as done.
+		for _ in 0 ..< 2 {
+			r := searching(f, "refresh")
+			testing.expect_value(t, r.code, 1, loc = loc)
+			testing.expectf(t, strings.contains(r.err, says) && !strings.contains(r.err, "dropped"), "it says %q", r.err, loc = loc)
+			got := read_file(f, qmd_config(f))
+			testing.expectf(t, strings.contains(got, "Notes on food.") && strings.contains(got, `context: {"/": "a"}`), "left is\n%s", got, loc = loc)
+			testing.expect(t, !os.exists(join(f, "state", "qmd-config-refused")), "no copy is left of contexts that stayed", loc = loc)
+		}
+	}
+	write_file(f, join(f, "qmd-context-fail"), "error: database is locked\n")
+	expect_kept(t, f, "database is locked")
+	expect_no_err(f, os.remove(join(f, "qmd-context-fail")), "unlock the database")
+	expect_no_err(f, os.remove(join(f, "qmd")), "lose qmd")
+	expect_kept(t, f, "cannot start")
+
+	expect_no_err(f, os.symlink(self_exe(f), join(f, "qmd")), "link qmd again")
+	r := searching(f, "refresh")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: a new index.yml for qmd: kept the global context and the contexts of wiki\n")
 	testing.expect(t, strings.contains(read_file(f, qmd_config(f)), "Trips/**/*.md"))
 }
 
@@ -218,13 +401,13 @@ refresh_after_a_change_writes_the_index_and_checks_the_vault :: proc(t: ^testing
 }
 
 @(test)
-refresh_fails_when_qmd_leaves_notes_without_an_embedding :: proc(t: ^testing.T) {
+refresh_goes_on_when_qmd_leaves_notes_without_an_embedding :: proc(t: ^testing.T) {
 	f := search_fixture(t)
 	defer fixture_destroy(f)
 	write_file(f, join(f, "qmd-update-out"), CHANGED)
-	write_file(f, join(f, "qmd-embed-out"), "✓ Done! Embedded 3 chunks from 1 documents in 1s\n⚠ 4 chunks still failed after retries\n  a.md#0 (1 attempts): Remote model request failed\n")
+	write_file(f, join(f, "qmd-embed-out"), LEFT_OUT)
 	r := searching(f, "refresh")
-	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.code, 0)
 	testing.expect(t, strings.contains(r.err, "4 chunks still failed after retries"))
 	testing.expect(t, strings.contains(r.err, "a.md#0 (1 attempts): Remote model request failed"))
 	// The keywords are searchable, so the rest goes on.
@@ -261,29 +444,6 @@ refresh_fails_when_qmd_says_nothing_it_knows :: proc(t: ^testing.T) {
 	r := searching(f, "refresh")
 	testing.expect_value(t, r.code, 1)
 	testing.expect(t, strings.contains(r.err, "qmd update"))
-}
-
-@(test)
-refresh_shows_the_errors_of_a_red_vault :: proc(t: ^testing.T) {
-	f := search_fixture(t)
-	defer fixture_destroy(f)
-	write_file(f, join(f, "qmd-update-out"), CHANGED)
-	write_file(f, join(f, "check-out"), "WARN   a small thing\nERROR  a link without a note\nSUMMARY 1 error(s), 1 warning(s)\n")
-	write_file(f, join(f, "check-fail"), "")
-	r := searching(f, "refresh")
-	testing.expect_value(t, r.code, 1)
-	testing.expect(t, strings.contains(r.err, "ERROR  a link without a note"))
-	testing.expect(t, strings.contains(r.err, "SUMMARY 1 error(s)"))
-	testing.expect(t, !strings.contains(r.err, "a small thing"))
-
-	// It stays red without another change, until the check passes.
-	write_file(f, join(f, "qmd-update-out"), UNCHANGED)
-	testing.expect_value(t, searching(f, "refresh").code, 1)
-	expect_no_err(f, os.remove(join(f, "check-fail")), "mend the vault")
-	testing.expect_value(t, searching(f, "refresh").code, 0)
-	testing.expect_value(t, read_file(f, join(f, "check-log")), "checked\nchecked\nchecked\n")
-	testing.expect_value(t, searching(f, "refresh").code, 0)
-	testing.expect_value(t, read_file(f, join(f, "check-log")), "checked\nchecked\nchecked\n")
 }
 
 // The log notes are indexed too, so a line for every run that cannot write
@@ -374,7 +534,7 @@ refresh_indexes_the_raw_conversations_beside_the_vault :: proc(t: ^testing.T) {
 	r = searching(f, "refresh")
 	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
 
-	write_file(f, join(f, "qmd-query-out"), "#1,1.00,qmd://raw/claude-code/2026/12/x.md\n")
+	qmd_finds(f, "raw/claude-code/2026/12/x.md")
 	r = searching(f, "search", "-c", "raw", "bread")
 	testing.expect_value(t, r.out, "claude-code/2026/12/x.md\n")
 
@@ -392,11 +552,38 @@ a_folder_name_that_is_a_pattern_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !os.exists(qmd_config(f)))
 }
 
+// The collections leave out what is in a folder named reports, and give it to a
+// collection that wants another folder above it.
+@(test)
+a_folder_of_reports_at_the_root_is_not_searched :: proc(t: ^testing.T) {
+	for name in ([]string{"archive", "reports"}) {
+		f := search_fixture(t, {"also", fmt.tprintf(`["Plans", "%s"]`, name)})
+		defer fixture_destroy(f)
+		for command in ([][]string{{"refresh"}, {"search", "bread"}}) {
+			r := searching(f, ..command)
+			testing.expect_value(t, r.code, 1)
+			testing.expectf(t, strings.contains(r.err, fmt.tprintf("the folder %q: ", name)), "it says %s", r.err)
+		}
+		testing.expect(t, !os.exists(qmd_config(f)))
+	}
+}
+
+@(test)
+a_folder_of_reports_below_an_area_is_like_any_other :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	c, why := wiki.parse_config(`{"areas": ["Garden"], "closed": ["Garden/reports"], "counted": []}`)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, len(c.closed), 1)
+	testing.expect_value(t, wiki.hub_shape_problem("Garden/reports/reports.md"), "")
+}
+
 @(test)
 search_asks_by_meaning_and_by_the_words_with_a_digit :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	write_file(f, join(f, "qmd-query-out"), "#bb697e,1.00,qmd://wiki/Kitchen/Bread, dark.md\n#5269b4,0.50,qmd://wiki/Garden/Beds.md\n")
+	qmd_finds(f, "wiki/Kitchen/Bread, dark.md", "wiki/Garden/Beds.md")
 	r := searching(f, "search", "Warum reicht", "mount -a auf host7 (VLAN40) nicht?")
 	testing.expectf(t, r.code == 0, "search exits 0: %s", r.err)
 	testing.expect_value(t, r.out, "Kitchen/Bread, dark.md\nGarden/Beds.md\n")
@@ -405,7 +592,7 @@ search_asks_by_meaning_and_by_the_words_with_a_digit :: proc(t: ^testing.T) {
 	testing.expect_value(
 		t,
 		calls[0],
-		"query\nvec: Warum reicht mount a auf host7 (VLAN40) nicht?\nlex: host7 VLAN40\n--no-rerank\n--files\n-n\n20\n-c\nwiki\n",
+		"query\nvec: Warum reicht mount a auf host7 (VLAN40) nicht?\nlex: host7 VLAN40\n--no-rerank\n--json\n-n\n20\n-c\nwiki\n",
 	)
 }
 
@@ -414,13 +601,13 @@ search_takes_collections_a_number_and_json :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
 	write_file(f, join(f, "qmd-query-out"), "[{\"file\": \"x\"}]\n")
-	r := searching(f, "search", "-n", "12", "-c", "archive", "-c", "records", "--json", "--", "--help\nme")
+	r := searching(f, "search", "-n", "12", "-c", "archive", "-c", "records", "-c", "reports", "--json", "--", "--help\nme")
 	testing.expectf(t, r.code == 0, "search exits 0: %s", r.err)
 	testing.expect_value(t, r.out, "[{\"file\": \"x\"}]\n")
 	testing.expect_value(
 		t,
 		qmd_calls(f)[0],
-		"query\nvec: help me\nlex: help me\n--no-rerank\n--json\n-n\n12\n-c\narchive\n-c\nrecords\n",
+		"query\nvec: help me\nlex: help me\n--no-rerank\n--json\n-n\n12\n-c\narchive\n-c\nrecords\n-c\nreports\n",
 	)
 }
 
@@ -428,11 +615,7 @@ search_takes_collections_a_number_and_json :: proc(t: ^testing.T) {
 search_for_a_name_gives_the_note_of_that_name_first :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	write_file(
-		f,
-		join(f, "qmd-query-out"),
-		"#1,1.00,qmd://wiki/Garden/Beds.md\n#2,0.50,qmd://wiki/Kitchen/Rye Bread.md\n#3,0.33,qmd://wiki/Kitchen/Überbacken – Brot.md\n",
-	)
+	qmd_finds(f, "wiki/Garden/Beds.md", "wiki/Kitchen/Rye Bread.md", "wiki/Kitchen/Überbacken – Brot.md")
 	r := searching(f, "search", "-n", "2", "überbacken – brot")
 	testing.expect_value(t, r.out, "Kitchen/Überbacken – Brot.md\nGarden/Beds.md\n")
 	// A dash alone is no keyword.
@@ -443,16 +626,52 @@ search_for_a_name_gives_the_note_of_that_name_first :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.out, "Garden/Beds.md\nKitchen/Rye Bread.md\n")
 }
 
+// What qmd 2.9.0 prints when a context is set. The snippet ends in half a
+// character, as one that qmd cut there does.
+@(test)
+a_context_is_no_part_of_a_note_s_name :: proc(t: ^testing.T) {
+	f := indexed_fixture(t)
+	defer fixture_destroy(f)
+	write_file(
+		f,
+		join(f, "qmd-query-out"),
+		`[
+  {
+    "docid": "#5269b4",
+    "score": 1,
+    "file": "qmd://wiki/Garden/Beds.md",
+    "line": 1,
+    "title": "Beds",
+    "context": "What grows, \"all\" of it\n#1,1.00,qmd://wiki/Garden/None.md",
+    "snippet": "@@ -1,3 @@ (0 before, 0 after)\n# Beds \ud83c"
+  },
+  {
+    "docid": "#50daa7",
+    "score": 0.5,
+    "file": "qmd://wiki/Kitchen/Rye, \"dark\".md",
+    "line": 2,
+    "title": "Rye",
+    "context": "Notes on \"food\", all,\nof them: yes"
+  }
+]
+`,
+	)
+	r := searching(f, "search", "what rises overnight")
+	testing.expectf(t, r.code == 0 && r.err == "", "search exits %d: %s", r.code, r.err)
+	testing.expect_value(t, r.out, "Garden/Beds.md\nKitchen/Rye, \"dark\".md\n")
+	r = searching(f, "search", "rye, \"dark\"")
+	testing.expect_value(t, r.out, "Kitchen/Rye, \"dark\".md\nGarden/Beds.md\n")
+}
+
 @(test)
 search_prints_ten_notes_unless_told_otherwise :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	b := strings.builder_make()
-	defer strings.builder_destroy(&b)
-	for i in 1 ..= 12 {
-		fmt.sbprintf(&b, "#%d,1.00,qmd://wiki/Kitchen/Bread %d.md\n", i, i)
+	notes: [12]string
+	for &note, i in notes {
+		note = fmt.aprintf("wiki/Kitchen/Bread %d.md", i + 1, allocator = f.a)
 	}
-	write_file(f, join(f, "qmd-query-out"), strings.to_string(b))
+	qmd_finds(f, ..notes[:])
 	r := searching(f, "search", "what rises overnight")
 	testing.expect_value(t, strings.count(r.out, "\n"), 10)
 	testing.expect(t, strings.has_suffix(r.out, "Kitchen/Bread 10.md\n"))
@@ -473,10 +692,17 @@ only_a_short_question_is_all_keywords :: proc(t: ^testing.T) {
 search_that_finds_nothing_or_fails_says_so :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
-	write_file(f, join(f, "qmd-query-out"), "No results found.\n")
+	qmd_finds(f)
 	r := searching(f, "search", "bread")
 	testing.expect_value(t, r.code, 0)
 	testing.expect_value(t, r.out, "")
+	for printed in ([]string{"", "No results found.\n", "{}", "[1]", `[{"docid": "#1"}]`, `[{"file": "Kitchen/Bread.md"}]`}) {
+		write_file(f, join(f, "qmd-query-out"), printed)
+		r = searching(f, "search", "bread")
+		testing.expect_value(t, r.code, 1)
+		testing.expect_value(t, r.out, "")
+		testing.expect_value(t, r.err, "ravnix-wiki: qmd query did not say what it found\n")
+	}
 	// What qmd says first is no reason, and a stack trace is none either.
 	write_file(
 		f,

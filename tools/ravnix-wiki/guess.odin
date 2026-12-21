@@ -17,6 +17,10 @@ GUESS_LIMIT :: 5 * time.Second
 CONNECT_LIMIT :: time.Second // a server that is off must not cost the whole limit
 MAX_GUESS :: 4 * 1024
 SEARCH_LOG_NAME :: "search-log"
+SEARCH_LOG_DAYS :: 30
+SEARCH_LOG_WAIT :: 2 * time.Second // for the other searches, which need far less
+MAX_QUESTION :: 500 // bytes of one in the log
+MAX_SEARCH_LOG :: 64 * 1024 * 1024
 
 // A model behind the router of llama.cpp, which holds several and loads one
 // when it is asked for, at the cost of the one that is loaded.
@@ -172,21 +176,84 @@ qmd_line :: proc(text: string) -> string {
 }
 
 // log_search adds a line to the search's log in the state directory: the moment,
-// and "model" with its seconds or "plain" with the reason. It names no question.
-log_search :: proc(p: Parsed, env: Environment, text: string) -> string {
+// "model" with its seconds or "plain" with the reason, a tab and the question.
+// Lines older than SEARCH_LOG_DAYS go, and with them what somebody asked.
+log_search :: proc(p: Parsed, env: Environment, text, question: string) -> string {
 	state := p.state if p.state_given else default_state(env)
 	if why := make_state(state); why != "" {
 		return why
 	}
 	path := state_file_path(state, SEARCH_LOG_NAME)
-	fd, e := openat_retry(linux.AT_FDCWD, path, {.WRONLY, .CREAT, .APPEND, .CLOEXEC, .NOFOLLOW}, mode_of(0o600))
-	if e == .NONE {
-		// One write, so that the lines of two searches stay whole.
-		e = write_all(fd, transmute([]u8)fmt.tprintf("%s %s %s\n", env.day, env.time, text))
-		linux.close(fd)
+	lock, e := lock_search_log(state)
+	if e != .NONE {
+		return fmt.tprintf("cannot lock %s: %s", path, "other searches hold it" if e == .EWOULDBLOCK else errno_text(e))
 	}
+	defer linux.close(lock)
+
+	fd: linux.Fd
+	fd, e = openat_retry(linux.AT_FDCWD, path, {.RDWR, .CREAT, .APPEND, .CLOEXEC, .NOFOLLOW}, mode_of(0o600))
 	if e != .NONE {
 		return fmt.tprintf("cannot write %s: %s", path, errno_text(e))
 	}
+	defer linux.close(fd)
+	// It may be there with another mode, and it holds what somebody asked.
+	if e = linux.fchmod(fd, mode_of(0o600)); e != .NONE {
+		return fmt.tprintf("cannot make %s private: %s", path, errno_text(e))
+	}
+	old, too_big, re := read_fd(fd, MAX_SEARCH_LOG, context.allocator)
+	if too_big || re != .NONE {
+		return fmt.tprintf("cannot read %s: %s", path, "it is too big" if too_big else errno_text(re))
+	}
+	asked := cut_at(strings.join(strings.fields(sanitize(question)), " "), MAX_QUESTION)
+	line := fmt.tprintf("%s %s %s\t%s\n", env.day, env.time, text, asked)
+	if old != "" && !strings.has_suffix(old, "\n") {
+		line = strings.concatenate({"\n", line})
+	}
+	if kept := young_lines(old, env); len(kept) < len(old) {
+		// The other searches wait for the lock, so this one waits for no disk. A
+		// power cut may cost the log, which nothing needs.
+		return replace_state(state, SEARCH_LOG_NAME, strings.concatenate({kept, line}), to_disk = false)
+	}
+	if e = write_all(fd, transmute([]u8)line); e != .NONE {
+		return fmt.tprintf("cannot write %s: %s", path, errno_text(e))
+	}
 	return ""
+}
+
+// lock_search_log keeps other searches off the log until the file is closed. It
+// is not the lock of the state directory, which a run holds for as long as it
+// takes, and not the log itself, which is replaced when lines go.
+lock_search_log :: proc(state: string) -> (fd: linux.Fd, e: linux.Errno) {
+	path := state_file_path(state, SEARCH_LOG_NAME + ".lock")
+	fd = openat_retry(linux.AT_FDCWD, path, {.RDWR, .CREAT, .CLOEXEC, .NOFOLLOW}, mode_of(0o600)) or_return
+	start := time.tick_now()
+	for {
+		e = linux.flock(fd, {.EX, .NB})
+		if e == .NONE {
+			return
+		}
+		if (e != .EWOULDBLOCK && e != .EINTR) || time.tick_since(start) >= SEARCH_LOG_WAIT {
+			linux.close(fd)
+			return
+		}
+		time.sleep(5 * time.Millisecond)
+	}
+}
+
+// young_lines is the log without the lines that are too old, or that do not say
+// how old they are. Without a day of its own the search drops none. Lines go by
+// whole days, so only the first search of a day replaces the file.
+young_lines :: proc(log: string, env: Environment) -> string {
+	if !is_day(env.day) {
+		return log
+	}
+	oldest := days_before(env.day, SEARCH_LOG_DAYS)
+	b := strings.builder_make(0, len(log))
+	rest := log
+	for line in strings.split_after_iterator(&rest, "\n") {
+		if len(line) >= len(oldest) && is_day(line[:len(oldest)]) && line[:len(oldest)] >= oldest {
+			strings.write_string(&b, line)
+		}
+	}
+	return strings.to_string(b)
 }

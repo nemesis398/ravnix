@@ -23,7 +23,9 @@
 #     Its configuration names the embedding server, which the nightly run needs
 #     for the topic pages, once .ravnix-wiki.json names a subject.
 #   - A run that fails, skips a file or finds the lock held shows as a failed
-#     unit, and the journal says why.
+#     unit, and the journal says why. An error that the vault's check finds
+#     after a refresh is in the journal too, and fails no unit; nor does an
+#     embedding server that is down, of which it tells the start and the end.
 {
   config,
   lib,

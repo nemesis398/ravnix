@@ -140,17 +140,34 @@ hubs_are_logged_and_committed_and_a_dry_run_writes_none :: proc(t: ^testing.T) {
 	before := snapshot_tree(f, f.vault)
 	r := run_steps(f, "--dry-run")
 	testing.expectf(t, r.code == 0, "run exits 0: %s", r.err)
-	testing.expect_value(t, r.out, "03:30 dry run, would write `Index.md`, `Garden/Garden.md`. Source: ravnix-wiki (index, hubs, topics).\n")
+	testing.expect_value(t, r.out, "03:30 dry run, would write `Index.md`, `Garden/Garden.md`. Source: ravnix-wiki (index, hubs, topics, check).\n")
 	expect_snapshots_equal(t, before, without_log(f, snapshot_tree(f, f.vault)))
 
 	r = run_steps(f)
 	testing.expectf(t, r.code == 0, "run exits 0: %s", r.err)
-	testing.expect_value(t, r.out, "03:30 [[Index]], [[Garden]]: written. Source: ravnix-wiki (index, hubs, topics).\n")
+	testing.expect_value(t, r.out, "03:30 [[Index]], [[Garden]]: written. Source: ravnix-wiki (index, hubs, topics, check).\n")
 	calls := commit_calls(f)
 	testing.expect_value(t, len(calls), 2)
 	testing.expect_value(t, calls[1][0], "chore(wiki): write 3 files")
 	testing.expect_value(t, calls[1][2], "Garden/Garden.md")
 	testing.expect(t, !os.exists(uncommitted_abs(f)))
+}
+
+@(test)
+the_notes_of_a_reports_folder_are_counted_in_a_hub_like_any_note :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	config(f, `{"areas": ["Garden"], "closed": [], "counted": [{"type": "report", "one": "report", "many": "reports"}]}`)
+	note(f, "Garden/Garden.md", "description: All of it.")
+	note(f, "Garden/Rake.md", "description: A tool.")
+	note(f, "Garden/reports/Mowing.md", "type: report", "description: The lawn.")
+	note(f, "Garden/reports/2026/Digging.md", "type: report", "description: The beds.")
+	note(f, "Garden/reports/Notes.md", "description: Not a report by its type.")
+	r := run_steps(f)
+	testing.expectf(t, r.code == 0 && r.err == "", "run exits %d: %s", r.code, r.err)
+	garden := text_of(f, "Garden/Garden.md")
+	testing.expectf(t, strings.contains(garden, "Notes (4)\n>\n> - [[Notes]]: Not a report by its type.\n> - [[Rake]]: A tool.\n> - 2 reports, notes with `type: report`\n"), "the hub is %s", garden)
+	testing.expect(t, strings.contains(text_of(f, "Index.md"), "- [[Garden]] (4 notes): All of it.\n"), "the index counts them")
 }
 
 @(test)
@@ -566,4 +583,147 @@ an_index_someone_wrote_by_hand_is_not_replaced :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(log_note(f), "step index failed: Index.md is not this tool's"))
 		testing.expect(t, strings.contains(text_of(f, "Garden/Garden.md"), "wiki-notes:begin"))
 	}
+}
+
+LISTED :: `{"areas": ["Garden", "Kitchen"], "closed": [], "counted": [], "listed": ["Ideas", "Inbox"]}`
+
+@(test)
+a_listed_folder_gets_one_line_after_the_areas :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	config(f, LISTED)
+	note(f, "Garden/Garden.md", "description: What grows.")
+	note(f, "Kitchen/Kitchen.md", "description: Recipes.")
+	note(f, "Ideas/Ideas.md", "description: Loose thoughts.")
+	note(f, "Ideas/Lamp.md", "description: A lamp from a jar.")
+	note(f, "Ideas/old/Shelf.md", "description: A shelf.")
+	note(f, "Ideas/old/Shelf – Plan.md", "description: A part, counted all the same.")
+	note(f, "Ideas/archive/Gone.md", "description: Left out.")
+	note(f, "Ideas/Empty.md", "title: No description.")
+	note(f, "Inbox/Inbox.md", "description: What waits.")
+	before := text_of(f, "Ideas/Ideas.md")
+	r := run_steps(f)
+	testing.expectf(t, r.code == 0 && r.err == "", "run exits %d: %s", r.code, r.err)
+	index := "\n## Garden\n\n- [[Garden]] (0 notes): What grows.\n" +
+		"\n## Kitchen\n\n- [[Kitchen]] (0 notes): Recipes.\n" +
+		"\n## Other folders\n\n- [[Ideas]] (3 notes): Loose thoughts.\n- [[Inbox]] (0 notes): What waits.\n"
+	expect_text(f, "Index.md", strings.concatenate({INDEX_HEAD, index}, f.a))
+	// The folder note of a listed folder is not written, and nobody lists the notes.
+	expect_text(f, "Ideas/Ideas.md", before)
+	expect_text(f, "Inbox/Inbox.md", "---\ndescription: What waits.\n---\n\nText.\n")
+	testing.expect_value(t, r.out, "03:30 [[Index]], [[Garden]], [[Kitchen]]: written. Source: ravnix-wiki (index, hubs, topics, check).\n")
+
+	// A block somebody left in a listed folder note stays as it is.
+	with_block := appended(f, before, block(f, 9, "[[Lamp]]: Old."))
+	raw(f, "Ideas/Ideas.md", with_block)
+	r = run_steps(f)
+	testing.expect_value(t, r.code, 0)
+	expect_text(f, "Ideas/Ideas.md", with_block)
+}
+
+@(test)
+without_listed_folders_the_index_is_the_same :: proc(t: ^testing.T) {
+	for text in ([]string {
+			`{"areas": ["Garden", "Kitchen"], "closed": [], "counted": []}`,
+			`{"areas": ["Garden", "Kitchen"], "closed": [], "counted": [], "listed": []}`,
+		}) {
+		f := fixture(t)
+		defer fixture_destroy(f)
+		config(f, text)
+		note(f, "Garden/Garden.md", "description: What grows.")
+		note(f, "Kitchen/Kitchen.md", "description: Recipes.")
+		note(f, "Ideas/Ideas.md", "description: Not an area.")
+		testing.expect_value(t, run_steps(f, "index").code, 0)
+		index := "\n## Garden\n\n- [[Garden]] (0 notes): What grows.\n\n## Kitchen\n\n- [[Kitchen]] (0 notes): Recipes.\n"
+		expect_text(f, "Index.md", strings.concatenate({INDEX_HEAD, index}, f.a))
+	}
+}
+
+@(test)
+a_listed_folder_without_a_folder_note_has_no_line :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	config(f, `{"areas": ["Garden"], "closed": [], "counted": [], "listed": ["Ideas"]}`)
+	note(f, "Garden/Garden.md", "description: What grows.")
+	note(f, "Ideas/Lamp.md", "description: A lamp from a jar.")
+	r := run_steps(f, "index")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: no line for the listed folder Ideas: Ideas/Ideas.md is missing or left out\n")
+	expect_text(f, "Index.md", strings.concatenate({INDEX_HEAD, "\n## Garden\n\n- [[Garden]] (0 notes): What grows.\n"}, f.a))
+}
+
+@(test)
+a_listed_folder_that_cannot_be_read_stops_the_steps :: proc(t: ^testing.T) {
+	for kind in 0 ..< 3 {
+		f := fixture(t)
+		defer fixture_destroy(f)
+		config(f, `{"areas": ["Garden"], "closed": [], "counted": [], "listed": ["Ideas"]}`)
+		note(f, "Garden/Garden.md", "description: All.")
+		note(f, "Outside/Ideas.md", "description: Elsewhere.")
+		switch kind {
+		case 1:
+			testing.expect_value(t, os.symlink(in_vault(f, "Outside"), in_vault(f, "Ideas")), nil)
+		case 2:
+			write_file(f, in_vault(f, "Ideas"), "a file\n")
+		}
+		before := snapshot_tree(f, f.vault)
+		r := run_steps(f)
+		testing.expect_value(t, r.code, 1)
+		testing.expect(t, strings.contains(r.err, "step index failed: cannot read the listed folder Ideas: "))
+		testing.expect(t, strings.contains(r.err, "step hubs failed: cannot read the listed folder Ideas: "))
+		expect_snapshots_equal(t, before, without_log(f, snapshot_tree(f, f.vault)))
+	}
+}
+
+@(test)
+a_wrong_list_of_listed_folders_is_refused :: proc(t: ^testing.T) {
+	Case :: struct {
+		listed, why: string,
+	}
+	for c in ([]Case {
+			{`"Ideas"`, "listed is no list"},
+			{`[7]`, "listed holds something that is no text"},
+			{`["Garden"]`, `the listed folder "Garden" is an area`},
+			{`["Ideas", "Ideas"]`, `the folder "Ideas" is listed twice`},
+			{`["Topics"]`, "Topics is not to be listed: this tool writes there itself"},
+			{`["Log"]`, "Log is not to be listed: this tool writes there itself"},
+			{`["a/b"]`, `the listed folder "a/b" is not one folder name`},
+			{`[".obsidian"]`, `the listed folder ".obsidian": a folder's name starts with a dot`},
+			{`[""]`, `the listed folder "": a folder's name is empty`},
+			{`["archive"]`, `the listed folder "archive": it is in an archive`},
+		}) {
+		f := fixture(t)
+		defer fixture_destroy(f)
+		config(f, strings.concatenate({`{"areas": ["Garden"], "closed": [], "counted": [], "listed": `, c.listed, "}"}, f.a))
+		note(f, "Garden/Garden.md", "description: All.")
+		r := run_steps(f)
+		testing.expect_value(t, r.code, 1)
+		testing.expectf(t, strings.contains(r.err, c.why), "%s gives %s", c.listed, r.err)
+		testing.expect(t, !os.exists(in_vault(f, "Index.md")), "nothing is written")
+	}
+	// A key that is not there is still an error.
+	f := fixture(t)
+	defer fixture_destroy(f)
+	config(f, `{"areas": ["Garden"], "closed": [], "counted": [], "listd": []}`)
+	note(f, "Garden/Garden.md", "description: All.")
+	r := run_steps(f)
+	testing.expectf(t, strings.contains(r.err, `the key "listd" is unknown`), "it says %s", r.err)
+}
+
+@(test)
+the_notes_of_a_listed_folder_are_on_no_topic_page :: proc(t: ^testing.T) {
+	f := topic_fixture(t)
+	defer fixture_destroy(f)
+	s := server_start(t, {{status = 200, body = vectors(f, ..NEARNESS)}})
+	defer server_stop(s)
+	shed(f, s.port)
+	config(f, `{"areas":["Garden","Kitchen","Private"],"closed":["Private/Diary"],"counted":[],"listed":["Ideas"],"topics":[` + TOOLS + `]}`)
+	note(f, "Ideas/Ideas.md", "description: Loose thoughts.")
+	note(f, "Ideas/Hammer.md", "description: A tool for nails.")
+	r := searching(f, "run", "topics")
+	testing.expectf(t, r.code == 0 && r.err == "", "run exits %d: %s", r.code, r.err)
+	if testing.expect_value(t, len(s.requests), 1) {
+		testing.expect(t, !strings.contains(s.requests[0].body, "Hammer"), "a listed note is not sent")
+	}
+	testing.expect(t, !strings.contains(text_of(f, "Topics/Tools.md"), "Hammer"), "a listed note is not on the page")
 }

@@ -12,6 +12,7 @@ The steps, in their order:
 | `index` | `Index.md`: the areas and hubs, one line each with its number of notes |
 | `hubs` | a block at the end of each hub: its notes, one line each |
 | `topics` | `Topics/NAME.md` for each subject the vault names: the notes near it in meaning ([The topic pages](#the-topic-pages)) |
+| `check` | writes nothing: warns of what stays wrong, a red vault and failing embeddings ([The step check](#the-step-check)) |
 
 Two more steps run only when they are named, so the nightly run leaves them out:
 
@@ -37,7 +38,7 @@ ravnix-wiki --help
 | `--state DIR` | the lock and the list of uncommitted files; default `$XDG_STATE_HOME/ravnix-wiki`, else `~/.local/state/ravnix-wiki` |
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
-| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject |
+| `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject. The step `check` does nothing without it |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
 
@@ -94,6 +95,7 @@ wrong in `topics` alone stops only the step `topics`.
   "counted": [
     { "type": "recipe", "one": "recipe", "many": "recipes" }
   ],
+  "listed": ["Ideas"],
   "topics": [
     {
       "name": "Tools",
@@ -107,9 +109,10 @@ wrong in `topics` alone stops only the step `topics`.
 
 | Key | Is |
 | --- | --- |
-| `areas` | the folders at the root that hold the notes, in the order of `Index.md`; at least one, each one folder name, not `Topics` or `Log` |
+| `areas` | the folders at the root that hold the notes, in the order of `Index.md`; at least one, each one folder name, not `Topics`, `Log`, `archive` or `reports` |
 | `closed` | folders below an area where nobody but their owner writes: the folder is no hub, and the hub above it lists its notes; may be empty. One that does not exist, or is a link or a file, makes the steps fail, because a renamed folder would be open |
 | `counted` | the types of note that are counted instead of listed, with the words for one and for many; may be empty |
+| `listed` | root folders that are no areas but have a line in `Index.md`, below; each one folder name, not an area, `Topics` or `Log`, no name twice; may be empty or missing |
 | `topics` | the subjects with a page of their own, below; may be missing |
 
 ## Which notes, which hubs
@@ -177,6 +180,18 @@ One line per area and hub. The notes of a hub are in the block at the end of its
 - [[Kitchen]] (17 notes): Recipes and supplies.
   - [[Baking]] (16 notes): Doughs, ovens and times.
 ```
+
+A folder in `listed` gets one line under a heading of its own, `## Other folders`,
+after the last area: `- [[Ideas]] (3 notes): Loose thoughts.` It is counted as
+an area's folder is: the notes at any depth, without those in an `archive` folder
+and without those that have no description, and the folder's own note is not one
+of them. It is no area: no block is written into its folder note, and its notes
+are on no topic page. A listed folder that does not exist, or is a link or a file,
+makes the steps that read the notes fail, as for an area. One without a usable
+folder note (`NAME/NAME.md` with a description) has no line and gives a warning.
+Without `listed`, or with an empty list, there is no such heading and `Index.md`
+is as it was. A version of the tool from before this key refuses a configuration that has
+it, so add the key after the update, and take it out before you go back.
 
 An `Index.md` without `generated: ravnix-wiki` in its frontmatter is someone
 else's: the step fails and leaves it. A hub below another hub is indented by two
@@ -255,7 +270,18 @@ generated: ravnix-wiki
 The block follows the rules of a hub's: what a person writes around it stays, the
 heading and the description included. A page without `generated: ravnix-wiki` in
 its frontmatter is someone else's, and the step fails and leaves it. A subject that
-is taken out of the configuration leaves its page behind; delete it by hand.
+is taken out of the configuration leaves its page behind, and nobody maintains it
+then. The step warns about each such page, on standard error and in the night's log
+note, each night, also when the vault names no subject at all and without `--search`:
+
+```
+Warning: the topic page `Topics/Rope.md` has no subject in `.ravnix-wiki.json` any more.
+```
+
+A page counts when it has `generated: ravnix-wiki` in its frontmatter and its name is
+no subject's; other notes, conflicted copies and what is no file are left alone. The
+step deletes nothing: delete the page by hand, in Obsidian or with `ravnix-link obsidian
+delete`. A `Topics` that is no folder, or a page that cannot be read, fails the step.
 
 | Key | Is |
 | --- | --- |
@@ -270,13 +296,16 @@ night until someone corrects it: Obsidian renames a note in the notes and not in
 this file. A note that is superseded or lost its description counts as gone.
 
 **What is near.** The embedding server, the one of [the search](#the-search), gives
-a vector for each subject and for each note outside the closed folders. A note is
+a vector for each subject and for each note outside the closed folders, the listed ones and the `reports` folders. A note is
 sent as its name, its description and the first 500 characters of its text, without
 `%%` remarks, where both marks are there, and without this tool's block; a subject as a line that names the task,
 then `NAME: SENTENCE`. The similarity of the two, less the average of all notes to
 that subject, must be 0.19, or 0.13 when a word in the note's name or description
 begins with the subject's name (less the `s` of a plural). An area's own note is
-about everything there and is never listed, unless `also` names it.
+about everything there and is never listed, unless `also` names it. A note in a folder named
+`reports`, at any depth, is on no page, not even when `also` names it: a report tells
+what a piece of work did, and no subject is about it. It stays in the numbers of the hubs
+and in `counted`, like any other note.
 
 The two limits were measured with Qwen3 Embedding 0.6B on one vault of about 630
 notes, with ten subjects. Another model needs its own. No model writes on the page.
@@ -285,6 +314,29 @@ The notes are sent anew each night, 32 in a request; 630 take 15 seconds. When t
 server cannot be reached within a second, answers with an error, does not give a
 vector for each text, or needs more than five minutes in all, the step fails at
 once and the pages stay as they are until the next night.
+
+## The step `check`
+
+`refresh` tells a red vault and failing embeddings when they start. The night's run
+tells what still stands, in the log note, where the digest reads it. It needs `--search`
+and does nothing without it. It writes no note, and runs last, so what the other steps
+wrote is checked too. It runs the vault's check once (`check` in [the configuration of
+the search](#the-configuration-of-the-search)) and reads `embed-failing` in the state
+directory ([`refresh`](#refresh)). Each is one warning, on standard error and in the log
+note, and no failure:
+
+```
+Warning: the vault's check found 2 errors, the first: `ERROR  Plan Gamma has a stale progress`.
+Warning: the embeddings have failed in 12 runs since 2026-12-19 10:00: `qmd embed: no`.
+```
+
+A red check with one error says `found 1 error`; one that is red without a line
+`ERROR` says `the vault's check is red: ` and its `SUMMARY` line. The quoted line is a
+code span of at most 300 bytes without square brackets, so the log note gets no link,
+tag or comment from it. It can hold the names and words of notes, and from the log note
+they reach the search index and the digest's model. A check that did not work (it did not
+start, took longer than two minutes, or failed without a `SUMMARY` line) fails the step
+with the reason, as for `refresh`.
 
 ## The digest
 
@@ -310,7 +362,11 @@ forgotten, and told again if it comes back.
 A line is `- HH:MM TEXT`, with the lines below it that start with a blank. Its
 moment is the day in the file's name and the time in the line, compared as text:
 from seven days before the end on, and before the end. What this tool wrote itself
-does not count (`Source: ravnix-wiki` in the line). Frontmatter, other text, a
+does not count (`Source: ravnix-wiki` in the line), but for its trouble: a line that
+also holds a warning (`Warning: `), a failed step (`step NAME failed: `) or a skipped
+file (`skipped: a conflicted copy is beside it.`) is news, and counts. The
+prompt asks the model to tell each such line in one plain sentence, in words about the
+vault and not about the script. Frontmatter, other text, a
 conflicted copy and a symlink are passed over. A log note of the seven days that
 cannot be read fails the step.
 
@@ -476,21 +532,50 @@ A timer starts it every minute. One after the other:
 
 1. It writes qmd's `index.yml` when what it would write has changed. A file that
    indexes another directory is not from this tool: it is left alone, and the run
-   fails.
+   fails. What somebody added with `qmd context add` is taken over into the new file:
+   the text for everything (`global_context`) and those of each collection
+   (`context`). A line on standard error names them. The texts of a collection that is
+   gone are dropped, and the line names that collection. When texts were taken over,
+   `qmd context list` loads the new file once. If qmd fails, and loads the file without
+   the texts, somebody wrote one in a form that qmd cannot read: then they are dropped, the
+   file with them is kept as `qmd-config-refused` in the state directory, and the line says
+   so and why. If qmd fails for another reason (it does not start, its database is locked),
+   the texts stay, the run fails, and the next one tries again. A run killed while it
+   tries the file without them can leave them in `qmd-config-refused` alone.
 2. `qmd update` reads the notes, and `qmd embed` gets an embedding for each new
    passage from the server at `embed`. That server gets the notes' text.
 3. When something changed, the step `index` runs as a run of its own, with its lock,
    log line and commit. `hubs` never does, since it writes into notes.
-4. Then the vault's own check runs. When it fails, its lines that start with `ERROR`
-   or `SUMMARY` go to standard error.
+4. Then the vault's own check runs. When it is red, its lines that start with
+   `ERROR` or `SUMMARY` go to standard error, once, unless the step `index` keeps
+   failing: then the check runs again in every run, and is told again.
 
-Without a change it prints nothing. It exits 1 when qmd fails, when passages are
-left without an embedding, or when the check fails. Those passages are tried again
-a minute later, and the keyword search has their notes already.
+Without a change it prints nothing. It exits 1 when `qmd update` fails, when the
+step `index` fails, or when the check did not work.
+
+Embeddings that fail are no failure of the run: the keyword search has the notes
+already, and `qmd embed` tries again a minute later. The first run without them prints
+the reason and writes the file `embed-failing` in the state directory. The runs after
+it only raise its number, and the first good one prints that number and the moment and
+removes the file. There are two kinds of failure: `qmd embed` fails, or it leaves
+passages out. When one follows the other, its reason is printed and kept, and moment
+and number go on. A `qmd embed` that finds another one at work, somebody's own perhaps,
+exits 0 without asking the server: such a run is neither a failure nor the end of one,
+and says nothing. The file has three lines:
+
+```
+2026-12-19 10:00
+12
+qmd embed exited with status 1: error: Remote model request failed
+```
+
+A red check is no failure of the refresh: it says that somebody's note is wrong. The
+check did not work when it did not start, took longer than two minutes, or failed
+without a `SUMMARY` line.
 
 qmd tells of a change once. So the mark `refresh-owed` in the state directory stays
 until steps 3 and 4 went well, and every run does them again while it is there: after
-a busy lock, after a kill, and as long as the check is red. The log note gets a line
+a busy lock, after a kill, and as long as the check does not work. The log note gets a line
 only when `Index.md` was written. It is indexed too, and a line about a failure would
 be the change that starts the next run, every minute.
 
@@ -500,12 +585,16 @@ be the change that starts the next run, every minute.
 | --- | --- |
 | `wiki` | the areas of `.ravnix-wiki.json` and the folders in `also` |
 | `archive` | every folder named `archive` in those and in `records` |
+| `reports` | every folder named `reports` in those and in `records` |
 | `log` | `Log/` |
 | `records` | the folders in `records`; without any, there is no such collection |
 | `raw` | the conversations that `ravnix-raw` keeps, outside the vault; only with `raw` set. Its paths start below that directory |
 
 `search` asks `wiki` alone unless `-c` names others. A note in an `archive` folder is
-in `archive` alone. Drawings (`*.excalidraw.md`) and conflicted copies are in none.
+in `archive` alone, and one in a `reports` folder in `reports` alone; where one of these
+folders lies in the other, `archive` has the note. A report tells what a piece of work
+did and repeats the notes it changed, so dozens of them would crowd those notes out of
+the answers. Drawings (`*.excalidraw.md`) and conflicted copies are in none.
 Folders decide, and not the frontmatter, because qmd filters only by a `qmd.metadata`
 block of its own. So a note with `status: superseded` outside an `archive` folder is
 found like any other.
@@ -558,13 +647,30 @@ card free for a moment, and a search in that moment has its own model loaded. Th
 next request then waits for the router to make room again. A job that names its next
 model without unloading the last leaves no such gap.
 
+The router's list also cannot show a program that uses the same card outside the
+router, a transcription server for example. The search does not know that it is at work
+and asks the model all the same. That costs time, not memory: the two share the card's
+cores, both are slower, and a search that takes too long goes without the model. It
+holds only as long as that program keeps its memory all the time, so that a model loads
+into what is left. One that takes memory only while it works can find it gone.
+
 Every search with a model adds one line to `search-log` in the state directory: the
-moment, and `model` with its seconds or `plain` with the reason. It names no question.
-A model that cannot start has a reason of its own there. To count them:
+moment, `model` with its seconds or `plain` with the reason, a tab, and the question
+on one line, cut at 500 bytes. A model that cannot start has a reason of its own there.
+To count them:
 
 ```
-cut -d' ' -f3- ~/.local/state/ravnix-wiki/search-log | sed 's/^model .*/model/' | sort | uniq -c
+cut -f1 ~/.local/state/ravnix-wiki/search-log | cut -d' ' -f3- | sed 's/^model .*/model/' | sort | uniq -c
 ```
+
+**The file holds questions in clear text**, whoever asked them, an agent as well. They
+are there because a question whose search failed is the best test case there is. Only
+its owner may read the file (mode 0600), and the first search of a day drops the lines
+of the days that are more than 30 days ago. The last ones stay until the next search.
+Such a search writes the file anew as `.search-log.part` beside it. When it is killed
+meanwhile, that file stays with the questions in it until the next time lines are
+dropped. So delete both to be rid of them, `search-log` and `.search-log.part`;
+`search-log.lock` is always empty.
 
 ### The configuration of the search
 
@@ -573,11 +679,11 @@ A JSON file, written by `modules/glue/wiki.nix`. All keys but the last are neede
 | Key | Is |
 | --- | --- |
 | `qmd` | the program |
-| `check` | the vault's check, a program without arguments that exits 0 when all is well |
+| `check` | the vault's check, a program without arguments that exits 0 when all is well. When something is wrong, it exits with another status and prints one line `ERROR …` for each error and one line `SUMMARY …` at its end |
 | `embed` | the base of an OpenAI-compatible API, `#`, and the model's name |
 | `rerank`, `expand` | the files of qmd's two other models, or `null`. Only a `qmd query` by hand uses them, and with `null` it downloads its own |
-| `also` | folders at the vault's root that are searched beside the areas |
-| `records` | folders at the vault's root that are searched only by name |
+| `also` | folders at the vault's root that are searched beside the areas; not `archive` or `reports`, whose notes would be in no collection |
+| `records` | folders at the vault's root that are searched only with `-c records` |
 | `raw` | the directory of `ravnix-raw`'s conversations, an absolute path, or `null` |
 | `modelUrl`, `model` | the router that has the model, without `/v1`, and the model's name; both `null` search without one |
 | `modelTimeoutMs` (5000) | optional; the tests set it |
@@ -685,9 +791,15 @@ names it. Tests pass their own list of steps to `run`.
   failed", as a server that is down does, and no note is named.
 - **qmd refuses a word after a dash** (`mount -a`) in a question by meaning, with a
   stack trace. `search` takes the dashes away.
+- **A line of qmd's `--files` cannot be taken apart.** A context follows the path after
+  a comma, and both may hold commas, quotes and line breaks. So `search` always asks qmd
+  for `--json`, which took the same time in ten runs of each.
 - **qmd rewrites `index.yml` in its own form**, so `refresh` compares what it would
   write with what it wrote last, in `qmd-config` in the state directory. An edit by
-  hand stays until the next real change and is then lost.
+  hand stays until the next real change and is then lost, but for the contexts.
+- **A folder `reports` at the root is in no collection** when `records` names it: that
+  collection leaves it out, and `reports` wants it below another folder. In the areas and
+  in `also` the name is refused.
 - **Guessing what is code costs text.** The first version ignored markers in
   fenced code blocks. A fence that opens on a list item's line turned code and
   text around for the rest of the note: an example was overwritten, and a block

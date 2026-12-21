@@ -102,6 +102,29 @@ a_topic_page_lists_the_near_notes_by_area :: proc(t: ^testing.T) {
 }
 
 @(test)
+the_notes_of_a_reports_folder_are_on_no_topic_page :: proc(t: ^testing.T) {
+	f := topic_fixture(t)
+	defer fixture_destroy(f)
+	s := server_start(t, {{status = 200, body = vectors(f, ..NEARNESS)}})
+	defer server_stop(s)
+	shed(f, s.port)
+	// Not even a name in `also` puts a report on a page, and that name is no
+	// missing note. One is in a folder below a note's folder too.
+	topics(f, `{"name": "Tools", "sentence": "What one works with in the garden.", "also": ["Bread", "Mowing"], "not": ["Rake"]}`)
+	note(f, "Garden/reports/Mowing.md", "description: A tool for the lawn.")
+	note(f, "Garden/reports/2026/Digging.md", "description: Spades and tools.")
+	note(f, "Kitchen/Bread/reports/Proofing.md", "description: Dough and tools.")
+	r := searching(f, "run", "topics")
+	testing.expectf(t, r.code == 0 && r.err == "", "run exits %d: %s", r.code, r.err)
+	page := strings.concatenate({PAGE_HEAD, topic_block(f, 3, SHED_GARDEN, SHED_KITCHEN), "\n"}, f.a)
+	expect_text(f, PAGE, page)
+	if testing.expect_value(t, len(s.requests), 1) {
+		body := s.requests[0].body
+		testing.expect(t, !strings.contains(body, "Mowing") && !strings.contains(body, "Digging") && !strings.contains(body, "Proofing"), "a report is not sent")
+	}
+}
+
+@(test)
 a_topic_page_keeps_what_a_person_wrote :: proc(t: ^testing.T) {
 	f := topic_fixture(t)
 	defer fixture_destroy(f)
@@ -306,4 +329,84 @@ a_name_counts_where_a_word_begins_with_it :: proc(t: ^testing.T) {
 	testing.expect(t, !wiki.names_subject("DNS", "The DN of an entry"))
 	testing.expect(t, wiki.names_subject("Übung", "Viele übungen am Tag"))
 	testing.expect(t, wiki.names_subject("Networking basics", "networking basic"))
+}
+
+GONE :: "the topic page `Topics/Rope.md` has no subject in `.ravnix-wiki.json` any more"
+
+@(test)
+a_page_without_a_subject_is_a_warning_and_stays :: proc(t: ^testing.T) {
+	f := topic_fixture(t)
+	defer fixture_destroy(f)
+	s := server_start(t, {{status = 200, body = vectors(f, ..NEARNESS)}})
+	defer server_stop(s)
+	shed(f, s.port)
+	gone := "---\ndescription: \"The notes about Rope, from every area.\"\ngenerated: ravnix-wiki\n---\n\n# Rope\n\nMine.\n"
+	raw(f, "Topics/Rope.md", gone)
+	// Not its own: no mark, the mark in the text, a conflicted copy, a folder.
+	raw(f, "Topics/Mine.md", "---\ndescription: Mine.\n---\n\nText.\n")
+	raw(f, "Topics/Body.md", "---\ndescription: Mine.\n---\n\ngenerated: ravnix-wiki\n")
+	raw(f, "Topics/Rope (conflicted copy 2026-12-19).md", gone)
+	raw(f, "Topics/Notes.txt", gone)
+	make_dir(f, in_vault(f, "Topics/Old.md"))
+	r := searching(f, "run", "topics")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: " + GONE + "\n")
+	testing.expect_value(t, r.out, "03:30 [[Tools]]: written. Warning: " + GONE + ". Source: ravnix-wiki (topics).\n")
+	expect_text(f, "Topics/Rope.md", gone)
+
+	// It is said again each night.
+	r = searching(f, "run", "topics")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.out, "03:30 Warning: " + GONE + ". Source: ravnix-wiki (topics).\n")
+}
+
+@(test)
+a_page_without_a_subject_is_told_when_the_vault_names_none :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	config(f)
+	note(f, "Garden/Garden.md", "description: All of it.")
+	// There is no --search here either.
+	testing.expect_value(t, run_steps(f, "topics").code, 0)
+	testing.expect(t, !os.exists(in_vault(f, "Topics")), "no folder is made")
+
+	for page in ([]string{"Rope", "Cord"}) {
+		raw(f, strings.concatenate({"Topics/", page, ".md"}, f.a), "---\ndescription: Old.\ngenerated: ravnix-wiki\n---\n")
+	}
+	r := run_steps(f, "topics")
+	testing.expect_value(t, r.code, 0)
+	CORD :: "the topic page `Topics/Cord.md` has no subject in `.ravnix-wiki.json` any more"
+	testing.expect_value(t, r.err, "ravnix-wiki: " + CORD + "\nravnix-wiki: " + GONE + "\n")
+	testing.expect_value(t, r.out, "03:30 Warning: " + CORD + ". Warning: " + GONE + ". Source: ravnix-wiki (topics).\n")
+	testing.expect(t, os.exists(in_vault(f, "Topics/Rope.md")) && os.exists(in_vault(f, "Topics/Cord.md")), "nothing is deleted")
+
+	// An empty list names none either, and a subject that is there is no news.
+	config(f, `{"areas":["Garden"],"closed":[],"counted":[],"topics":[]}`)
+	r = run_steps(f, "topics")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "ravnix-wiki: " + CORD + "\nravnix-wiki: " + GONE + "\n")
+}
+
+@(test)
+a_topics_folder_that_is_no_folder_fails_the_step :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	config(f)
+	note(f, "Garden/Garden.md", "description: All of it.")
+	write_file(f, in_vault(f, "Topics"), "a file\n")
+	r := run_steps(f, "topics")
+	testing.expect_value(t, r.code, 1)
+	testing.expectf(t, strings.contains(r.err, "Topics is not a directory"), "it says %s", r.err)
+}
+
+@(test)
+a_wrong_topic_list_tells_of_no_page_without_a_subject :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	topics(f, `7`)
+	note(f, "Garden/Garden.md", "description: All of it.")
+	raw(f, "Topics/Rope.md", "---\ngenerated: ravnix-wiki\n---\n")
+	r := run_steps(f, "topics")
+	testing.expect_value(t, r.code, 1)
+	testing.expectf(t, !strings.contains(r.err, "Rope"), "it says %s", r.err)
 }

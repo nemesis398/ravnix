@@ -243,6 +243,51 @@ a_rerun_writes_only_what_grew :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_shorter_source_is_reported_once_per_state :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer done(f)
+	full := join(f, typed(f, 1, "Hello"), answered(f, 2, said(f, "Hi.")), typed(f, 3, "And the pears?"))
+	put(f, SOURCE, full)
+	_ = capture(f)
+	note := get(f, NOTE + ".md")
+	side := get(f, NOTE + ".json")
+
+	put(f, SOURCE, typed(f, 1, "Hello"))
+	r := capture(f)
+	testing.expect_value(t, r.code, 0)
+	testing.expect(t, strings.contains(r.err, "holds less"))
+	testing.expect_value(t, get(f, NOTE + ".md"), note)
+
+	// The same state is not reported again.
+	r = capture(f)
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, r.out, "")
+
+	// Another state, still shorter, is reported once more.
+	put(f, SOURCE, join(f, typed(f, 1, "Hello"), answered(f, 2, said(f, "Hi."))))
+	r = capture(f)
+	testing.expect(t, strings.contains(r.err, "holds less"))
+	r = capture(f)
+	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, get(f, NOTE + ".md"), note)
+
+	// What is said of the source the note was made from stays as it was.
+	after := get(f, NOTE + ".json")
+	for key in ([]string{`"sourceBytes": `, `"sourceSha256": `, `"noteSha256": `, `"messages": 3`}) {
+		testing.expectf(t, strings.contains(after, key), "%s is gone", key)
+	}
+	testing.expect(t, strings.contains(after, "shortSeenBytes"))
+	testing.expect(t, !strings.contains(side, "shortSeen"))
+
+	// One that grew past the note is written as before.
+	put(f, SOURCE, join(f, full, typed(f, 4, "Plums too.")))
+	r = capture(f)
+	testing.expect_value(t, r.out, "1 session written\n")
+	testing.expect(t, strings.contains(get(f, NOTE + ".md"), "Plums too."))
+}
+
+@(test)
 sessions_without_a_person_are_left_out :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer done(f)
