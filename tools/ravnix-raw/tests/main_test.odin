@@ -1,6 +1,7 @@
 package ravnix_raw_tests
 
 import "base:runtime"
+import "core:encoding/json"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
@@ -251,6 +252,9 @@ a_shorter_source_is_reported_once_per_state :: proc(t: ^testing.T) {
 	_ = capture(f)
 	note := get(f, NOTE + ".md")
 	side := get(f, NOTE + ".json")
+	// Keys of a newer version.
+	newer :: "{\n  \"tags\": [\"pears\", 7],\n  \"zone\": {\"offset\": -1.5},"
+	put(f, NOTE + ".json", strings.concatenate({newer, strings.trim_prefix(side, "{")}, f.a))
 
 	put(f, SOURCE, typed(f, 1, "Hello"))
 	r := capture(f)
@@ -279,6 +283,17 @@ a_shorter_source_is_reported_once_per_state :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, strings.contains(after, "shortSeenBytes"))
 	testing.expect(t, !strings.contains(side, "shortSeen"))
+	kept, kept_err := json.parse_string(after, .JSON, true, f.a)
+	made, _ := json.parse_string(side, .JSON, true, f.a)
+	testing.expect_value(t, kept_err, nil)
+	for key, value in made.(json.Object) {
+		testing.expect_value(t, fmt.aprint(kept.(json.Object)[key], allocator = f.a), fmt.aprint(value, allocator = f.a))
+	}
+	tags, _ := kept.(json.Object)["tags"].(json.Array)
+	testing.expect_value(t, len(tags), 2)
+	zone, _ := kept.(json.Object)["zone"].(json.Object)
+	offset, _ := zone["offset"].(json.Float)
+	testing.expect_value(t, offset, -1.5)
 
 	// One that grew past the note is written as before.
 	put(f, SOURCE, join(f, full, typed(f, 4, "Plums too.")))
