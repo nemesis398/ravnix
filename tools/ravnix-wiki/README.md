@@ -517,12 +517,16 @@ be the change that starts the next run, every minute.
 | --- | --- |
 | `wiki` | the areas of `.ravnix-wiki.json` and the folders in `also` |
 | `archive` | every folder named `archive` in those and in `records` |
+| `reports` | every folder named `reports` in those and in `records` |
 | `log` | `Log/` |
 | `records` | the folders in `records`; without any, there is no such collection |
 | `raw` | the conversations that `ravnix-raw` keeps, outside the vault; only with `raw` set. Its paths start below that directory |
 
 `search` asks `wiki` alone unless `-c` names others. A note in an `archive` folder is
-in `archive` alone. Drawings (`*.excalidraw.md`) and conflicted copies are in none.
+in `archive` alone, and one in a `reports` folder in `reports` alone; where one of these
+folders lies in the other, `archive` has the note. A report tells what a piece of work
+did and repeats the notes it changed, so dozens of them would crowd those notes out of
+the answers. Drawings (`*.excalidraw.md`) and conflicted copies are in none.
 Folders decide, and not the frontmatter, because qmd filters only by a `qmd.metadata`
 block of its own. So a note with `status: superseded` outside an `archive` folder is
 found like any other.
@@ -594,7 +598,7 @@ A JSON file, written by `modules/glue/wiki.nix`. All keys but the last are neede
 | `embed` | the base of an OpenAI-compatible API, `#`, and the model's name |
 | `rerank`, `expand` | the files of qmd's two other models, or `null`. Only a `qmd query` by hand uses them, and with `null` it downloads its own |
 | `also` | folders at the vault's root that are searched beside the areas |
-| `records` | folders at the vault's root that are searched only by name |
+| `records` | folders at the vault's root that are searched only with `-c records` |
 | `raw` | the directory of `ravnix-raw`'s conversations, an absolute path, or `null` |
 | `modelUrl`, `model` | the router that has the model, without `/v1`, and the model's name; both `null` search without one |
 | `modelTimeoutMs` (5000) | optional; the tests set it |

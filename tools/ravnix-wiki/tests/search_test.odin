@@ -113,11 +113,16 @@ collections:
   wiki:
     path: "%s"
     pattern: "Garden/**/*.md,Kitchen/**/*.md,Private/**/*.md,Plans/**/*.md"
-    ignore: ["**/archive/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
+    ignore: ["**/archive/**", "**/reports/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
   archive:
     path: "%s"
     pattern: "Garden/**/archive/**/*.md,Kitchen/**/archive/**/*.md,Private/**/archive/**/*.md,Plans/**/archive/**/*.md,Old/**/archive/**/*.md"
     ignore: ["**/*.excalidraw.md", "**/*conflicted copy*"]
+    includeByDefault: false
+  reports:
+    path: "%s"
+    pattern: "Garden/**/reports/**/*.md,Kitchen/**/reports/**/*.md,Private/**/reports/**/*.md,Plans/**/reports/**/*.md,Old/**/reports/**/*.md"
+    ignore: ["**/archive/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
     includeByDefault: false
   log:
     path: "%s"
@@ -127,9 +132,10 @@ collections:
   records:
     path: "%s"
     pattern: "Old/**/*.md"
-    ignore: ["**/archive/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
+    ignore: ["**/archive/**", "**/reports/**", "**/*.excalidraw.md", "**/*conflicted copy*"]
     includeByDefault: false
 `,
+		f.vault,
 		f.vault,
 		f.vault,
 		f.vault,
@@ -391,13 +397,13 @@ search_takes_collections_a_number_and_json :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)
 	defer fixture_destroy(f)
 	write_file(f, join(f, "qmd-query-out"), "[{\"file\": \"x\"}]\n")
-	r := searching(f, "search", "-n", "12", "-c", "archive", "-c", "records", "--json", "--", "--help\nme")
+	r := searching(f, "search", "-n", "12", "-c", "archive", "-c", "records", "-c", "reports", "--json", "--", "--help\nme")
 	testing.expectf(t, r.code == 0, "search exits 0: %s", r.err)
 	testing.expect_value(t, r.out, "[{\"file\": \"x\"}]\n")
 	testing.expect_value(
 		t,
 		qmd_calls(f)[0],
-		"query\nvec: help me\nlex: help me\n--no-rerank\n--json\n-n\n12\n-c\narchive\n-c\nrecords\n",
+		"query\nvec: help me\nlex: help me\n--no-rerank\n--json\n-n\n12\n-c\narchive\n-c\nrecords\n-c\nreports\n",
 	)
 }
 

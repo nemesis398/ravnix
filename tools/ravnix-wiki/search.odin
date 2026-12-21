@@ -17,7 +17,7 @@ QUERY_TIMEOUT :: time.Minute
 MAX_PRINTED :: 4 * 1024 * 1024
 
 QMD_HEADER :: "# Written by ravnix-wiki refresh. A change here is lost.\n"
-COLLECTIONS :: [5]string{"wiki", "archive", "log", "records", "raw"}
+COLLECTIONS :: [6]string{"wiki", "archive", "log", "records", "reports", "raw"}
 LAST_CONFIG_NAME :: "qmd-config"
 OWED_NAME :: "refresh-owed"
 DEFAULT_NUMBER :: 10
@@ -381,9 +381,11 @@ qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (te
 	if model, given := c.expand.?; given {
 		fmt.sbprintf(&b, "  generate: \"%s\"\n", model)
 	}
-	collection :: proc(b: ^strings.Builder, name, vault, pattern: string, archives, default: bool) {
+	// left_out are the patterns of what another collection holds, each with a
+	// comma after it.
+	collection :: proc(b: ^strings.Builder, name, vault, pattern, left_out: string, default := false) {
 		fmt.sbprintf(b, "  %s:\n    path: \"%s\"\n    pattern: \"%s\"\n", name, vault, pattern)
-		fmt.sbprintf(b, "    ignore: [%s%s]\n", "" if archives else `"**/archive/**", `, DRAWINGS_AND_COPIES)
+		fmt.sbprintf(b, "    ignore: [%s%s]\n", left_out, DRAWINGS_AND_COPIES)
 		if !default {
 			strings.write_string(b, "    includeByDefault: false\n")
 		}
@@ -396,14 +398,17 @@ qmd_config_text :: proc(c: Search_Config, areas: []string, vault: string) -> (te
 		return strings.join(list, ",")
 	}
 	strings.write_string(&b, "collections:\n")
-	collection(&b, "wiki", vault, patterns(searched[:], "/**/*.md"), false, true)
-	collection(&b, "archive", vault, patterns(all[:], "/**/archive/**/*.md"), true, false)
-	collection(&b, "log", vault, "Log/**/*.md", true, false)
+	ARCHIVES :: `"**/archive/**", `
+	REPORTS :: `"**/reports/**", `
+	collection(&b, "wiki", vault, patterns(searched[:], "/**/*.md"), ARCHIVES + REPORTS, true)
+	collection(&b, "archive", vault, patterns(all[:], "/**/archive/**/*.md"), "")
+	collection(&b, "reports", vault, patterns(all[:], "/**/reports/**/*.md"), ARCHIVES)
+	collection(&b, "log", vault, "Log/**/*.md", "")
 	if len(c.records) > 0 {
-		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), false, false)
+		collection(&b, "records", vault, patterns(c.records, "/**/*.md"), ARCHIVES + REPORTS)
 	}
 	if raw, given := c.raw.?; given {
-		collection(&b, "raw", raw, "**/*.md", true, false)
+		collection(&b, "raw", raw, "**/*.md", "")
 	}
 	return strings.to_string(b), ""
 }

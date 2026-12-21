@@ -30,7 +30,7 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--dig
                    takes the embedding server from it
   --dry-run        run the steps and write only the log line
   -n NUMBER        at most this many notes (default: 10)
-  -c COLLECTION    wiki (the default), archive, log, records or raw`
+  -c COLLECTION    wiki (the default), archive, log, records, reports or raw`
 
 Environment :: struct {
 	state_home:   string, // XDG_STATE_HOME
