@@ -40,8 +40,9 @@ spawn_mutex: sync.Mutex
 // goes nowhere: pam_exec would drop it anyway.
 run_popup :: proc(command, env: []string, input: string, timeout: time.Duration, allocator: runtime.Allocator) -> (res: Popup_Result) {
 	// A popup that exits before it reads its input must not kill this
-	// process with SIGPIPE.
-	_ = posix.sigignore(.SIGPIPE)
+	// process with SIGPIPE. A handler that does nothing sees to that; the
+	// popup would inherit an ignored signal.
+	posix.signal(.SIGPIPE, proc "c" (_: posix.Signal) {})
 
 	stdin_r, stdin_w, stdout_r, stdout_w: ^os.File
 	process: os.Process
@@ -121,9 +122,10 @@ run_popup :: proc(command, env: []string, input: string, timeout: time.Duration,
 	if res.timed_out || res.too_much {
 		_ = os.process_kill(process)
 	}
-	state, _ := os.process_wait(process)
+	state, werr := os.process_wait(process)
 	res.elapsed = time.tick_since(start)
-	res.exit_code = state.exit_code
+	// Nobody knows how it ended, so what it printed is no answer.
+	res.exit_code = state.exit_code if werr == nil else -1
 	res.stdout = out[:]
 	res.storage = ([^]byte)(raw_data(out))[:cap(out)]
 	return
