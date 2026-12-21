@@ -217,7 +217,8 @@ Short_Seen :: struct {
 
 // remember_short adds the state of a source that holds less than its note to
 // the sidecar of the note. Every other key stays, one that a newer version
-// wrote too.
+// wrote too, since the note stays as well. A note that is made anew gets a new
+// sidecar.
 remember_short :: proc(before: Kept, bytes, modified: i64) -> string {
 	path := strings.concatenate({before.base, ".json"})
 	data, read_err := os.read_entire_file(path, context.allocator)

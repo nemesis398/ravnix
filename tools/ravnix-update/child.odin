@@ -46,8 +46,9 @@ TICK :: time.Second
 // input in pieces that fit the pipe, so a child that never reads cannot stall
 // the write, and a child that is gone does not kill this process: SIGPIPE has
 // a handler that does nothing. Ignoring it would pass on to the programs this
-// one starts, and a handler does not. With a tick, the poll waits no longer than until the next one is
-// due, and one that is due is called however busy the child keeps the poll.
+// one starts, and a handler does not. With a tick, the poll waits no longer
+// than until the next one is due, and one that is due is called however busy
+// the child keeps the poll.
 run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_output: int, allocator := context.allocator, dir := "", env: []string = nil, tick: proc(data: rawptr) = nil, tick_data: rawptr = nil) -> (res: Child_Result) {
 	posix.signal(.SIGPIPE, proc "c" (_: posix.Signal) {})
 

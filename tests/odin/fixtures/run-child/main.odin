@@ -1,6 +1,7 @@
-// Every tool that starts programs has its own runner (tools/README.md: a tool
-// is one directory). This program asks each of them the same two questions,
-// so a fault that was fixed in one is not left in another. The signal
+// Six tools start their programs through runners that are copies of each other
+// (tools/README.md: a tool is one directory). This program asks each of them
+// the same two questions, so a fault that was fixed in one is not left in
+// another. The signal
 // dispositions belong to the process, which is why this is no @(test)
 // procedure: the test runner runs those in threads of one process.
 package run_child_check
