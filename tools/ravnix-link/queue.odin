@@ -1011,8 +1011,9 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 	// for it, also while the laptop is away since. "" when something else
 	// holds the stream, or nothing does.
 	obsidian_hold := ""
-	// The request that holds the vault's stream though the laptop is there.
-	vault_holder := ""
+	// The request that holds the vault's stream, and the one that holds
+	// everything for the laptop. "" when it is the laptop that is away.
+	vault_holder, laptop_holder := "", ""
 	seen := make(map[string]struct{}, a)
 	reply_timeout := or_default(cfg.reply_timeout_ms, DEFAULT_REPLY_TIMEOUT)
 	for e in snap.entries {
@@ -1085,8 +1086,12 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 		}
 		if laptop_blocked {
 			out.pending += 1
+			if laptop_holder != "" {
+				out.waits[strings.clone(r.id, context.temp_allocator)] = fmt.tprintf("runs after %s, which waits", laptop_holder)
+			}
 			if in_vault {
 				vault_blocked = true
+				vault_holder = laptop_holder
 				obsidian_hold = describe(r) if waits_for_obsidian(rec, has) else ""
 			}
 			continue
@@ -1170,6 +1175,7 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 				vault_holder = describe(r)
 			} else {
 				laptop_blocked = true
+				laptop_holder = describe(r)
 			}
 		}
 	}

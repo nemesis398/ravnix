@@ -313,6 +313,23 @@ an_operation_the_laptop_cannot_run_yet_says_so :: proc(t: ^testing.T) {
 	}
 }
 
+// One that has no xdg-open holds what comes after the open, too.
+@(test)
+what_waits_behind_an_open_the_laptop_cannot_run_names_it :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	f.server.xdg_open = join(f, "bin", "gone")
+	start_daemon(f)
+	r := cli(f, "open", "https://example.org/a")
+	testing.expect(t, contains(r.err, "is queued, and runs once the laptop can"), r.err)
+	for args in ([][]string{{"open", "https://example.org/b"}, {"obsidian", "move", "path=Notizen/a.md", "to=Archiv"}, {"obsidian", "move", "path=Notizen/b.md", "to=Archiv"}, {"notify", "Fertig"}}) {
+		r = cli(f, ..args)
+		testing.expect_value(t, r.code, 0)
+		testing.expect(t, !contains(r.err, "away"), r.err)
+		testing.expect(t, contains(r.err, "is queued, and runs after "), r.err)
+	}
+}
+
 // The sync does not bring it: after SYNC_WAIT the commit goes ahead and
 // says so; the path git does not find is the rename's, which a late sync
 // may still bring, so the commit is tried again.

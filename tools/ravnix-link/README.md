@@ -425,7 +425,7 @@ agent there:
 
 ## Tests and bench
 
-`ravnix-link-tests` runs 114 tests. The protocol: every kind round-trips with
+`ravnix-link-tests` runs 121 tests. The protocol: every kind round-trips with
 spaces, umlauts and an en dash in its paths; a 10 MB body, a line of 64 KiB
 and one byte, NUL, control characters, invalid UTF-8, lone surrogates,
 unknown keys and kinds, a key twice, deep nesting, trailing bytes, bad IDs
