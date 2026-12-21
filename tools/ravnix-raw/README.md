@@ -59,8 +59,8 @@ directories 0700), and their directory belongs in no synced folder.
 
 The sidecar holds the size and the time of the source, so a run reads only what
 changed. A session that grew is written again under its first name. A source that
-holds fewer messages than its note is left, with a message, and one that is gone
-keeps its note. The sidecar is written last, so a run that is killed between the two
+holds fewer messages than its note is left, with a message once per state of the
+source (see `shortSeenBytes`), and one that is gone keeps its note. The sidecar is written last, so a run that is killed between the two
 files writes both again.
 
 | Key of the sidecar | Is |
@@ -70,6 +70,7 @@ files writes both again.
 | `messages`, `masked`, `unreadableLines` | what was found in it; `masked` counts different secrets |
 | `sourcePath`, `sourceBytes`, `sourceModified`, `sourceSha256` | the transcript it was made from |
 | `noteSha256` | the Markdown file |
+| `shortSeenBytes`, `shortSeenModified` | optional: the size and time of a source that held less than the note, when it was reported; a sidecar without them is read as before |
 
 ## Exit codes
 

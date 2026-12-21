@@ -24,6 +24,9 @@ Kept :: struct {
 	bytes:    i64,
 	modified: i64,
 	messages: int,
+	// The state of a source that held less than the note, when it was reported.
+	short_bytes:    i64,
+	short_modified: i64,
 }
 
 Outcome :: enum {
@@ -109,6 +112,9 @@ try_session :: proc(o: Options, env: Environment, source: Source, session, path:
 	if is_kept && before.bytes == info.size && before.modified == modified {
 		return .Nothing, ""
 	}
+	if is_kept && before.short_bytes == info.size && before.short_modified == modified {
+		return .Nothing, "" // reported before, and not changed since
+	}
 	data, read_err := os.read_entire_file(path, context.allocator)
 	if read_err != nil {
 		return .Failed, os.error_string(read_err)
@@ -121,6 +127,10 @@ try_session :: proc(o: Options, env: Environment, source: Source, session, path:
 		return .Failed, "none of its messages has a time"
 	}
 	if is_kept && talk.messages < before.messages {
+		// Only the sidecar changes, and only by the state it reports.
+		if why := remember_short(before, info.size, modified); why != "" {
+			return .Failed, why
+		}
 		return .Nothing, "it holds less than the note made from it, which stays"
 	}
 
@@ -198,10 +208,37 @@ Sidecar :: struct {
 	noteSha256:      string,
 }
 
-sidecar_text :: proc(s: Sidecar) -> string {
+// remember_short adds the state of a source that holds less than its note to
+// the sidecar of the note, and leaves every other key as it is.
+remember_short :: proc(before: Kept, bytes, modified: i64) -> string {
+	path := strings.concatenate({before.base, ".json"})
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {
+		return fmt.aprintf("cannot read %s: %s", path, os.error_string(read_err))
+	}
+	s: Sidecar
+	if err := json.unmarshal(data, &s); err != nil {
+		return fmt.aprintf("cannot read %s: %v", path, err)
+	}
+	return replace_file(path, sidecar_text(s, {bytes, modified}))
+}
+
+// The optional keys of a sidecar: the state of a shorter source that was
+// reported, so it is reported once. A sidecar that never saw one has neither.
+Short_Seen :: struct {
+	shortSeenBytes:    i64,
+	shortSeenModified: i64,
+}
+
+// sidecar_text writes the keys of s, and seen after them when it is not zero.
+sidecar_text :: proc(s: Sidecar, seen := Short_Seen{}) -> string {
 	data, err := json.marshal(s, {pretty = true, use_spaces = true, spaces = 2})
 	assert(err == nil)
-	return strings.concatenate({string(data), "\n"})
+	text := string(data)
+	if seen != {} {
+		text = strings.concatenate({strings.trim_suffix(text, "\n}"), fmt.aprintf(",\n  \"shortSeenBytes\": %d,\n  \"shortSeenModified\": %d\n}", seen.shortSeenBytes, seen.shortSeenModified)})
+	}
+	return strings.concatenate({text, "\n"})
 }
 
 // read_sidecars finds what is kept of a source, by session.
@@ -222,11 +259,15 @@ read_sidecars :: proc(out, source: string) -> map[string]Kept {
 		if read_err != nil || json.unmarshal(data, &s) != nil || s.session == "" {
 			continue // as if there were none, so it is written again
 		}
+		seen: Short_Seen
+		_ = json.unmarshal(data, &seen) // absent in a sidecar that never saw one
 		kept[s.session] = {
 			base     = strings.clone(strings.trim_suffix(info.fullpath, ".json")),
 			bytes    = s.sourceBytes,
 			modified = s.sourceModified,
 			messages = s.messages,
+			short_bytes    = seen.shortSeenBytes,
+			short_modified = seen.shortSeenModified,
 		}
 	}
 	return kept
