@@ -582,6 +582,13 @@ card free for a moment, and a search in that moment has its own model loaded. Th
 next request then waits for the router to make room again. A job that names its next
 model without unloading the last leaves no such gap.
 
+The router's list also cannot show a program that uses the same card outside the
+router, a transcription server for example. The search does not know that it is at work
+and asks the model all the same. That costs time, not memory: the two share the card's
+cores, both are slower, and a search that takes too long goes without the model. It
+holds only as long as that program keeps its memory all the time, so that a model loads
+into what is left. One that takes memory only while it works can find it gone.
+
 Every search with a model adds one line to `search-log` in the state directory: the
 moment, `model` with its seconds or `plain` with the reason, a tab, and the question
 on one line, cut at 500 bytes. A model that cannot start has a reason of its own there.
