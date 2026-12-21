@@ -109,7 +109,7 @@ wrong in `topics` alone stops only the step `topics`.
 
 | Key | Is |
 | --- | --- |
-| `areas` | the folders at the root that hold the notes, in the order of `Index.md`; at least one, each one folder name, not `Topics` or `Log` |
+| `areas` | the folders at the root that hold the notes, in the order of `Index.md`; at least one, each one folder name, not `Topics`, `Log`, `archive` or `reports` |
 | `closed` | folders below an area where nobody but their owner writes: the folder is no hub, and the hub above it lists its notes; may be empty. One that does not exist, or is a link or a file, makes the steps fail, because a renamed folder would be open |
 | `counted` | the types of note that are counted instead of listed, with the words for one and for many; may be empty |
 | `listed` | root folders that are no areas but have a line in `Index.md`, below; each one folder name, not an area, `Topics` or `Log`, no name twice; may be empty or missing |
@@ -667,7 +667,7 @@ A JSON file, written by `modules/glue/wiki.nix`. All keys but the last are neede
 | `check` | the vault's check, a program without arguments that exits 0 when all is well. When something is wrong, it exits with another status and prints one line `ERROR …` for each error and one line `SUMMARY …` at its end |
 | `embed` | the base of an OpenAI-compatible API, `#`, and the model's name |
 | `rerank`, `expand` | the files of qmd's two other models, or `null`. Only a `qmd query` by hand uses them, and with `null` it downloads its own |
-| `also` | folders at the vault's root that are searched beside the areas |
+| `also` | folders at the vault's root that are searched beside the areas; not `archive` or `reports`, whose notes would be in no collection |
 | `records` | folders at the vault's root that are searched only with `-c records` |
 | `raw` | the directory of `ravnix-raw`'s conversations, an absolute path, or `null` |
 | `modelUrl`, `model` | the router that has the model, without `/v1`, and the model's name; both `null` search without one |
@@ -782,6 +782,9 @@ names it. Tests pass their own list of steps to `run`.
 - **qmd rewrites `index.yml` in its own form**, so `refresh` compares what it would
   write with what it wrote last, in `qmd-config` in the state directory. An edit by
   hand stays until the next real change and is then lost, but for the contexts.
+- **A folder `reports` at the root is in no collection** when `records` names it: that
+  collection leaves it out, and `reports` wants it below another folder. In the areas and
+  in `also` the name is refused.
 - **Guessing what is code costs text.** The first version ignored markers in
   fenced code blocks. A fence that opens on a list item's line turned code and
   text around for the rest of the note: an example was overwritten, and a block

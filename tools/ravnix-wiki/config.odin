@@ -78,7 +78,7 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 		if strings.contains_rune(area, '/') {
 			return {}, fmt.tprintf("the area %q is not one folder name", area)
 		}
-		if problem := folder_problem(area); problem != "" {
+		if problem := searched_root_problem(area); problem != "" {
 			return {}, fmt.tprintf("the area %q: %s", area, problem)
 		}
 		if area == "Topics" || area == "Log" {
@@ -298,6 +298,13 @@ folder_problem :: proc(name: string) -> string {
 		return "a control character"
 	}
 	return ""
+}
+
+// searched_root_problem is folder_problem for a folder at the vault's root that
+// the collection wiki has. That one leaves out every folder named reports, and
+// the collection reports wants one below such a root.
+searched_root_problem :: proc(name: string) -> string {
+	return "it is a folder of reports, whose notes no collection would have" if name == "reports" else folder_problem(name)
 }
 
 has_control :: proc(text: string) -> bool {

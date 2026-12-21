@@ -107,9 +107,9 @@ parse_search_config :: proc(text: string) -> (c: Search_Config, why: string) {
 	if c.records, why = string_list(object, "records"); why != "" {
 		return {}, why
 	}
-	for list in ([2][]string{c.also, c.records}) {
+	for list, i in ([2][]string{c.also, c.records}) {
 		for folder in list {
-			if why = folder_problem(folder); why != "" {
+			if why = searched_root_problem(folder) if i == 0 else folder_problem(folder); why != "" {
 				return {}, fmt.tprintf("the folder %q: %s", folder, why)
 			}
 		}

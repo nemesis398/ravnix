@@ -464,6 +464,33 @@ a_folder_name_that_is_a_pattern_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !os.exists(qmd_config(f)))
 }
 
+// The collections leave out what is in a folder named reports, and give it to a
+// collection that wants another folder above it.
+@(test)
+a_folder_of_reports_at_the_root_is_not_searched :: proc(t: ^testing.T) {
+	for name in ([]string{"archive", "reports"}) {
+		f := search_fixture(t, {"also", fmt.tprintf(`["Plans", "%s"]`, name)})
+		defer fixture_destroy(f)
+		for command in ([][]string{{"refresh"}, {"search", "bread"}}) {
+			r := searching(f, ..command)
+			testing.expect_value(t, r.code, 1)
+			testing.expectf(t, strings.contains(r.err, fmt.tprintf("the folder %q: ", name)), "it says %s", r.err)
+		}
+		testing.expect(t, !os.exists(qmd_config(f)))
+	}
+}
+
+@(test)
+a_folder_of_reports_below_an_area_is_like_any_other :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	c, why := wiki.parse_config(`{"areas": ["Garden"], "closed": ["Garden/reports"], "counted": []}`)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, len(c.closed), 1)
+	testing.expect_value(t, wiki.hub_shape_problem("Garden/reports/reports.md"), "")
+}
+
 @(test)
 search_asks_by_meaning_and_by_the_words_with_a_digit :: proc(t: ^testing.T) {
 	f := indexed_fixture(t)

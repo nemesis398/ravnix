@@ -256,6 +256,8 @@ a_wrong_configuration_stops_both_steps :: proc(t: ^testing.T) {
 		`{"areas": [".obsidian"], "closed": [], "counted": []}`,
 		`{"areas": ["Garden", "Topics"], "closed": [], "counted": []}`,
 		`{"areas": ["Log"], "closed": [], "counted": []}`,
+		`{"areas": ["Garden", "archive"], "closed": [], "counted": []}`,
+		`{"areas": ["Garden", "reports"], "closed": [], "counted": []}`,
 		`{"areas": ["Garden"], "closed": ["Garden"], "counted": []}`,
 		`{"areas": ["Garden"], "closed": ["Kitchen/Shut"], "counted": []}`,
 		`{"areas": ["Garden"], "closed": ["Garden/Shut/"], "counted": []}`,
