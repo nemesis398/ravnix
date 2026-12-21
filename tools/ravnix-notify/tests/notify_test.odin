@@ -580,6 +580,22 @@ a_curlrc_is_not_read :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+output_past_the_limit_in_the_final_read_is_too_much :: proc(t: ^testing.T) {
+	// The child prints 20000 bytes and exits at once. When the pipes and the
+	// pidfd are ready together, the loop reads one piece of 4096, below the limit,
+	// and the rest comes in the final read. That depends on timing, so it is tried
+	// many times.
+	for _ in 0 ..< 300 {
+		res := notify.run_child({"/bin/sh", "-c", "head -c 20000 /dev/zero"}, nil, 10 * time.Second, 5000)
+		defer delete(res.stdout)
+		defer delete(res.stderr)
+		if !res.too_much {
+			testing.fail_now(t, "the limit was not checked after the final read")
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Retries
 

@@ -154,6 +154,8 @@ run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_
 			// What it wrote before it exited is in the pipes.
 			drain(&stdout_r, &out, buf[:])
 			drain(&stderr_r, &errb, buf[:])
+			// What it left there counts too.
+			res.too_much = len(out) + len(errb) > max_output
 			break poll
 		}
 	}
