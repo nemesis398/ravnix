@@ -64,6 +64,32 @@ let
       }
     ];
   };
+  folderRoot = path: {
+    ravnix.printing.skra.folderRoots = [
+      {
+        name = "Home";
+        inherit path;
+      }
+    ];
+  };
+  asn = attrs: {
+    ravnix.printing.skra.asnRange = lib.mkForce (
+      {
+        from = 100;
+        to = 200;
+      }
+      // attrs
+    );
+  };
+  titleAi = attrs: {
+    ravnix.printing.skra.titleAi = lib.mkForce (
+      {
+        url = "https://api.example.org/v1";
+        model = "small";
+      }
+      // attrs
+    );
+  };
   nextcloud = attrs: { ravnix.nextcloud = attrs; };
   mail = attrs: { ravnix.mail.main = attrs; };
   sender =
@@ -120,6 +146,63 @@ let
         }
       ];
     };
+    "a folder root relative to nothing" = folderRoot "Documents";
+    "a folder root that is the ~ of another user" = folderRoot "~bob/";
+    "a folder root in the store" = folderRoot "${builtins.storeDir}/scans";
+    "a folder root without a name" = {
+      ravnix.printing.skra.folderRoots = [
+        {
+          name = "";
+          path = "~/";
+        }
+      ];
+    };
+    "two folder roots of one name" = {
+      ravnix.printing.skra.folderRoots = [
+        {
+          name = "Home";
+          path = "~/";
+        }
+        {
+          name = "Home";
+          path = "/mnt/nas";
+        }
+      ];
+    };
+    "a label range from 0" = asn { from = 0; };
+    "a label range to 100000" = asn { to = 100000; };
+    "a label range of one number" = asn { to = 100; };
+    "a label range that runs backwards" = asn { to = 99; };
+    "a printed number two below the label range" = asn { printed = 98; };
+    "a printed number above the label range" = asn { printed = 201; };
+    "asnElsewhere given as a string" = {
+      ravnix.printing.skra.asnElsewhere = "yes";
+    };
+    "a title model over plain http on another machine" = titleAi {
+      url = "http://api.example.org/v1";
+    };
+    "a title model over http to a name that only starts like loopback" = titleAi {
+      url = "http://127.0.0.1.example.org/v1";
+    };
+    "a title model over http to a name that starts with localhost" = titleAi {
+      url = "http://localhost.example.org/v1";
+    };
+    "a title model address with a user name" = titleAi { url = "https://alice@api.example.org/v1"; };
+    "a title model address with a password" = titleAi {
+      url = "http://alice:secret@127.0.0.1:8080/v1";
+    };
+    "a title model address without a scheme" = titleAi { url = "api.example.org/v1"; };
+    "a title model address with another scheme" = titleAi { url = "ftp://api.example.org/v1"; };
+    "a title model address without a host" = titleAi { url = "https:///v1"; };
+    "a title model address with a space" = titleAi { url = "https://api.example.org/v 1"; };
+    "a title model address with a query" = titleAi { url = "https://api.example.org/v1?key=x"; };
+    "an empty title model" = titleAi { model = ""; };
+    "a title model of blanks" = titleAi { model = "  "; };
+    "a title token file relative to nothing" = titleAi { tokenFile = "title-token"; };
+    "a title token file in the store" = titleAi {
+      tokenFile = "${builtins.storeDir}/00000000000000000000000000000000-token";
+    };
+    "a title token file as a Nix path" = titleAi { tokenFile = ./malformed.nix; };
     "an empty name" = {
       ravnix.user.name = "";
     };
@@ -381,6 +464,30 @@ let
     };
     "a scan folder under the home with a space in it" = scanFolder "~/My Documents/Scans";
     "a scan folder on a mounted share" = scanFolder "/mnt/nas/Inbox";
+    "the home folder as a folder root" = folderRoot "~/";
+    "a folder root on a mounted share" = folderRoot "/mnt/nas";
+    "no folder root, which turns the picker off" = {
+      ravnix.printing.skra.folderRoots = [ ];
+    };
+    "a label range without a printed number" = asn { };
+    "a label range with nothing printed from it yet" = asn { printed = 99; };
+    "a label range that is used up" = asn { printed = 200; };
+    "the widest label range" = asn {
+      from = 1;
+      to = 99999;
+      printed = 0;
+    };
+    "labels printed elsewhere" = {
+      ravnix.printing.skra.asnElsewhere = true;
+    };
+    "a title model with a path and a port" = titleAi { url = "https://api.example.org:8443/openai/v1/"; };
+    "a title model over http on 127.0.0.1" = titleAi { url = "http://127.0.0.1:11434/v1"; };
+    "a title model over http on localhost" = titleAi { url = "http://localhost:11434/v1"; };
+    "a title model over http on ::1" = titleAi { url = "http://[::1]:11434/v1"; };
+    "a title model with a token file and a tag in its name" = titleAi {
+      model = "vendor/small:latest";
+      tokenFile = "~/.config/skra/title-token";
+    };
     "the template as it is" = { };
     "a name with umlauts" = {
       ravnix.user.name = "Zoë Ångström-Ünal";

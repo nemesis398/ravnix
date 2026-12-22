@@ -396,6 +396,22 @@
       # The folders a scan can be saved to, each as { name = …; path = …; };
       # empty for skrá's default, ~/Nextcloud/Documents/Scans.
       skra.scanFolders = [ ];
+      # Where the Scan tab's "another folder …" may go, each as
+      # { name = …; path = …; }. null for skrá's default, your home folder;
+      # [ ] turns the picker off.
+      skra.folderRoots = null;
+      # The archive serial numbers this machine prints labels for, as
+      # { from = 1; to = 9999; printed = 189; }, where printed, which may be
+      # left out, is the last number printed before skrá kept count. null has
+      # no label section.
+      skra.asnRange = null;
+      # true when another skrá prints the labels for your Paperless.
+      skra.asnElsewhere = false;
+      # A language model that suggests titles, as { url = …; model = …; },
+      # with tokenFile = … when it asks for a token: a file you make yourself
+      # with mode 0600. The url is https, or http to this machine, and the
+      # text of the page is sent there. null leaves it out.
+      skra.titleAi = null;
     };
 
     # The VPNs. Secrets stay in Bitwarden: only item names or ids go here,
