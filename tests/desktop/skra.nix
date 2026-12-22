@@ -3,18 +3,24 @@
 #
 #   1. What the module sets, read from an evaluated host: the socket on
 #      127.0.0.1:7631 and nowhere else, the service that it starts (with
-#      MemoryMax=256M, Restart=on-failure and NoNewPrivileges, as dist/ of
-#      skrá has them), the config.json with the queues of
-#      ravnix.printing.printers, the launcher, and what the switch turns off.
+#      MemoryMax=1G, Restart=on-failure, NoNewPrivileges and the PATH of the
+#      helper programs), the config.json with the queues of
+#      ravnix.printing.printers and each key only while its option is set, the
+#      launcher, and what the switch turns off. The pinned skrá does not know
+#      folder_roots, asn_range, asn_elsewhere and title_ai yet, so those are
+#      only read here and never handed to the program.
 #   2. The program, built by the package, run in the sandbox with the very
 #      config.json the module writes: it must accept the file (an unknown key
 #      is an error), answer on its loopback port, and refuse to listen on
 #      anything else. skra has no --help or --version: it starts serving at
-#      once, whatever its arguments.
+#      once, whatever its arguments. The service's Tesseract turns a page
+#      that lies on its side.
 #   3. A VM that runs it as the user's units: the socket is the only listener
 #      and starts the service on the first request, the page shows the
 #      declared queue read-only, the user holds the CUPS rights and the journal
-#      access the CUPS log needs, and the service exits again when idle.
+#      access the CUPS log needs, the service finds the helper programs and
+#      keeps the user manager's directories on its PATH, and it exits again
+#      when idle.
 #
 # The VM imports common, printing and skra, not nixosModules.desktop: it needs
 # no Sway. common brings home-manager, which the units and the config are.
@@ -80,6 +86,59 @@ let
     }
   ];
 
+  withAll = host [
+    {
+      ravnix.printing.skra = {
+        folderRoots = lib.mkForce [
+          {
+            name = "Home";
+            path = "~/";
+          }
+          {
+            name = "Household";
+            path = "/mnt/nas/household";
+          }
+        ];
+        asnRange = lib.mkForce {
+          from = 1;
+          to = 9999;
+          printed = 189;
+        };
+        asnElsewhere = lib.mkForce true;
+        titleAi = lib.mkForce {
+          url = "https://api.example.org/v1";
+          model = "small";
+          tokenFile = "~/.config/skra/title-token";
+        };
+      };
+    }
+  ];
+  # The values that are set and still write less: an empty list stays an empty
+  # list, and what may be left out is left out.
+  withBare = host [
+    {
+      ravnix.printing.skra = {
+        folderRoots = lib.mkForce [ ];
+        asnRange = lib.mkForce {
+          from = 1;
+          to = 9999;
+        };
+        titleAi = lib.mkForce {
+          url = "http://127.0.0.1:11434/v1";
+          model = "small";
+        };
+      };
+    }
+  ];
+
+  # The service's PATH, from its Environment.
+  pathOf =
+    h:
+    let
+      found = lib.filter (lib.hasPrefix "PATH=") (list ((serviceOf h).Service.Environment or [ ]));
+    in
+    if found == [ ] then "" else lib.removePrefix "PATH=" (lib.head found);
+
   list = x: if builtins.isList x then x else [ x ];
   expect = ok: message: lib.optional (!ok) message;
   failures =
@@ -110,7 +169,57 @@ let
     ++ expect (
       !lib.hasInfix ".local/bin" (builtins.toJSON (serviceOf plain))
     ) "the service names ~/.local/bin"
-    ++ expect ((serviceOf plain).Service.MemoryMax or null == "256M") "MemoryMax is not 256M"
+    ++ expect ((serviceOf plain).Service.MemoryMax or null == "1G") "MemoryMax is not 1G"
+    ++ expect (lib.all (dir: lib.elem dir (lib.splitString ":" (pathOf plain))) [
+      "/run/wrappers/bin"
+      "/etc/profiles/per-user/%u/bin"
+      "/run/current-system/sw/bin"
+    ]) "the service's PATH lacks the system's and the user's programs: ${pathOf plain}"
+    # The new keys, in skrá's own spelling. The first config above shows that
+    # none is there while its option is unset.
+    ++ expect (
+      (configOf withAll).folder_roots or null == [
+        {
+          name = "Home";
+          path = "~/";
+        }
+        {
+          name = "Household";
+          path = "/mnt/nas/household";
+        }
+      ]
+    ) "folder_roots is not the option's list, in its order"
+    ++ expect (
+      (configOf withAll).asn_range or null == {
+        from = 1;
+        to = 9999;
+        printed = 189;
+      }
+    ) "asn_range is not the option's three numbers"
+    ++ expect ((configOf withAll).asn_elsewhere or null == true) "asn_elsewhere is not true"
+    ++ expect (
+      (configOf withAll).title_ai or null == {
+        url = "https://api.example.org/v1";
+        model = "small";
+        token_file = "~/.config/skra/title-token";
+      }
+    ) "title_ai is not the option's address, model and token file"
+    ++ expect (
+      (configOf withBare).folder_roots or null == [ ]
+    ) "an empty folderRoots is not the empty list folder_roots"
+    ++ expect (
+      (configOf withBare).asn_range or null == {
+        from = 1;
+        to = 9999;
+      }
+    ) "asn_range without printed is not from and to alone"
+    ++ expect (!(configOf withBare ? asn_elsewhere)) "asn_elsewhere is written while it is false"
+    ++ expect (
+      (configOf withBare).title_ai or null == {
+        url = "http://127.0.0.1:11434/v1";
+        model = "small";
+      }
+    ) "title_ai without a token file is not the address and model alone"
     ++ expect ((serviceOf plain).Service.Restart or null == "on-failure") "Restart is not on-failure"
     ++ expect ((serviceOf plain).Service.NoNewPrivileges or null == true) "NoNewPrivileges is not set"
     ++ expect ((serviceOf plain).Service.Type or null == "simple") "the service is not Type=simple"
@@ -190,8 +299,11 @@ let
           package
           pkgs.curl
           pkgs.go
+          pkgs.imagemagick
         ];
         config = configFileOf plain;
+        servicePath = pathOf plain;
+        font = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf";
         withPaperless = configFileOf withPaperless;
         launcher = lib.findFirst (p: lib.getName p == "skra.desktop") null plain.config.environment.systemPackages;
       }
@@ -217,6 +329,16 @@ let
         go version -m "$(command -v skra)" | grep -qF 'build	CGO_ENABLED=1' ||
           fail "skra is built without cgo: $(go version -m "$(command -v skra)" | grep CGO || echo 'no CGO_ENABLED line')"
 
+        [ "$failed" = 0 ] || exit 1
+
+        # Turning a page upright is Tesseract's --psm 0, which needs its
+        # orientation data besides the two languages.
+        magick -size 1200x800 xc:white -font "$font" -pointsize 40 -fill black \
+          -annotate +60+100 "$(for _ in $(seq 9); do echo 'The quick brown fox jumps over the lazy dog.'; done)" \
+          -rotate 90 "$TMPDIR/sideways.png"
+        PATH="$servicePath:$PATH" tesseract "$TMPDIR/sideways.png" stdout --psm 0 >"$TMPDIR/osd" ||
+          fail "tesseract --psm 0 failed"
+        grep -qx 'Rotate: 270' "$TMPDIR/osd" || fail "tesseract did not turn the page: $(cat "$TMPDIR/osd")"
         [ "$failed" = 0 ] || exit 1
 
         export HOME=$TMPDIR/home USER=tester
@@ -350,9 +472,26 @@ let
         page = as_user("curl -fsS http://127.0.0.1:7631/")
         assert "skr" in page, page[:300]
         as_user("systemctl --user is-active skra.service")
-        assert as_user("systemctl --user show -p MemoryMax --value skra.service").strip() == str(256 * 1024 * 1024)
+        assert as_user("systemctl --user show -p MemoryMax --value skra.service").strip() == str(1024 * 1024 * 1024)
         assert as_user("systemctl --user show -p NoNewPrivileges --value skra.service").strip() == "yes"
         assert as_user("systemctl --user show -p Restart --value skra.service").strip() == "on-failure"
+
+      with subtest("the service finds the helper programs and keeps the manager's PATH"):
+        pid = as_user("systemctl --user show -p MainPID --value skra.service").strip()
+        environ = machine.succeed("tr '\\0' '\\n' < /proc/" + pid + "/environ")
+        path = [line[5:] for line in environ.splitlines() if line.startswith("PATH=")][0]
+        # What the service had before it named a PATH of its own: the user
+        # manager's. /nix/profile is what an unset XDG_STATE_HOME leaves of
+        # ''${XDG_STATE_HOME}/nix/profile, a directory nobody has.
+        manager = [line[5:] for line in as_user("systemctl --user show-environment").splitlines() if line.startswith("PATH=")][0]
+        lost = set(manager.split(":")) - set(path.split(":")) - {"/nix/profile/bin"}
+        assert not lost, "not on the service's PATH: " + str(lost) + " of " + manager
+        inside = "env PATH=" + shlex.quote(path) + " "
+        for program in ["tesseract", "ZXingReader", "pdftoppm", "pdfinfo", "journalctl"]:
+          as_user(inside + "${pkgs.runtimeShell} -c 'command -v " + program + "'")
+        langs = as_user(inside + "tesseract --list-langs").split()
+        assert "deu" in langs and "eng" in langs and "osd" in langs, langs
+        assert "fra" not in langs, langs
 
       with subtest("the config is the one the module wrote, and the queue is declared"):
         cfg = as_user("cat ~/.config/skra/config.json")

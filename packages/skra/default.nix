@@ -33,13 +33,13 @@
 }:
 buildGoModule {
   pname = "skra";
-  version = "0-unstable-2026-12-13";
+  version = "0-unstable-2026-12-22";
 
   src = fetchFromGitHub {
     owner = "nemesis398";
     repo = "skra";
-    rev = "edd572a8df66cc978fa2a53e22965306e0a341ef";
-    hash = "sha256-SCwQK8Jqqo/CFFSLNhWs1HbFNuko0nhuk+IXs75IuoU=";
+    rev = "7d30fbd556ecf88c7ab449c6447666c7b4c40cc8";
+    hash = "sha256-Tf9W8YtSVLQVWYHF2LdpXy4cdMwUHAx37MrFjgeF/MM=";
   };
 
   vendorHash = "sha256-VmhKOkE1pcpkFkZ2VH43DOsZ7MBUFcacG5Kanzf8+eE=";

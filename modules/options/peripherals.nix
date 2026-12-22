@@ -82,6 +82,15 @@ let
     description = "absolute path or one that starts with ~/, as a string, outside the Nix store";
   };
 
+  # A folder may be the home itself, which skraPath, made for a file or a
+  # folder below it, does not take.
+  skraFolderPath = types.either (types.enum [ "~/" ]) skraPath;
+
+  # One line of text, as a name must be: skrá refuses a blank one.
+  skraLine = types.strMatching "[^[:space:]]([^\n]*[^[:space:]])?" // {
+    description = "one line of text without white space at its ends";
+  };
+
   skraPaperless = types.submodule {
     options = {
       url = mkOption {
@@ -115,19 +124,86 @@ let
   skraScanFolder = types.submodule {
     options = {
       name = mkOption {
-        type = types.strMatching "[^[:space:]]([^\n]*[^[:space:]])?" // {
-          description = "one line of text without white space at its ends";
-        };
+        type = skraLine;
         example = "Scans";
         description = "The name the Scan tab shows for the folder.";
       };
 
       path = mkOption {
-        type = skraPath;
+        type = skraFolderPath;
         example = "~/Documents/Scans";
         description = ''
           The folder: an absolute path, or one that starts with `~/`. skrá
           makes it on the first save. It needs a file system with hard links.
+        '';
+      };
+    };
+  };
+
+  # An archive serial number on a label: skrá prints at most five digits.
+  skraSerial = types.ints.between 1 99999;
+
+  skraAsnRange = types.submodule {
+    options = {
+      from = mkOption {
+        type = skraSerial;
+        example = 1;
+        description = "The first archive serial number of the range.";
+      };
+
+      to = mkOption {
+        type = skraSerial;
+        example = 9999;
+        description = "The last archive serial number of the range, which holds at least the 189 numbers of one label sheet.";
+      };
+
+      printed = mkOption {
+        type = types.nullOr (types.ints.between 0 99999);
+        default = null;
+        example = 189;
+        description = ''
+          The last number you had printed before skrá kept count, from
+          `from - 1` (none yet) to `to`; null when there was none.
+        '';
+      };
+    };
+  };
+
+  skraTitleAi = types.submodule {
+    options = {
+      url = mkOption {
+        # https to any host, because the text of the page travels there, or
+        # plain http to this machine; no user name, password, query or
+        # fragment. As for Paperless, skrá takes a little more, and whatever
+        # passes here, it takes too.
+        type =
+          types.strMatching "(https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|http://(localhost|127([.](25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}|\\[::1]))(:[0-9]{1,5})?(/([A-Za-z0-9._~:@+,;=-]|%[0-9A-Fa-f]{2})*)*"
+          // {
+            description = "https URL, or an http URL of this machine (localhost, 127.x.x.x or [::1]), with an optional port and path and no user name";
+          };
+        example = "https://api.example.org/v1";
+        description = ''
+          The address of a model that speaks the OpenAI chat API: `https`, or
+          `http` to this machine. No user name or password: the address is
+          written into the Nix store.
+        '';
+      };
+
+      model = mkOption {
+        type = skraLine;
+        example = "small";
+        description = "The name of the model to ask, as the address knows it.";
+      };
+
+      tokenFile = mkOption {
+        type = types.nullOr skraPath;
+        default = null;
+        example = "~/.config/skra/title-token";
+        description = ''
+          The file that holds the API token for the address; null when it
+          asks for none. You make it once, before the first rebuild with it,
+          with mode 0600, as the Paperless token file. skrá does not start
+          while the file is missing, empty or open to others.
         '';
       };
     };
@@ -257,6 +333,54 @@ in
         folder `~/Nextcloud/Documents/Scans`.
       '';
     };
+
+    skra.folderRoots = mkOption {
+      type = types.nullOr (types.listOf skraScanFolder);
+      default = null;
+      example = lib.literalExpression ''
+        [
+          { name = "Home"; path = "~/"; }
+          { name = "Household"; path = "/mnt/nas/household"; }
+        ]
+      '';
+      description = ''
+        Where the Scan tab's picker *another folder …* may go: a scan can be
+        saved to any folder below these that is not hidden. null leaves skrá's
+        own default, one root `Home` at `~/`; an empty list turns the picker
+        off.
+      '';
+    };
+
+    skra.asnRange = mkOption {
+      type = types.nullOr skraAsnRange;
+      default = null;
+      example = lib.literalExpression "{ from = 1; to = 9999; printed = 189; }";
+      description = ''
+        The archive serial numbers this skrá prints labels for; null leaves
+        out the label section. Give each machine that prints labels a range of
+        its own, or only one of them a range.
+      '';
+    };
+
+    skra.asnElsewhere = mkOption {
+      type = types.bool;
+      default = false;
+      example = true;
+      description = ''
+        Another skrá prints the labels for your Paperless; the Settings tab
+        then says so.
+      '';
+    };
+
+    skra.titleAi = mkOption {
+      type = types.nullOr skraTitleAi;
+      default = null;
+      example = lib.literalExpression ''{ url = "http://127.0.0.1:11434/v1"; model = "small"; }'';
+      description = ''
+        A language model that suggests a title for a scan from the text of its
+        page, which is sent there; null turns the suggestion by a model off.
+      '';
+    };
   };
 
   options.ravnix.vpn = {
@@ -283,15 +407,39 @@ in
     };
   };
 
-  # A scan names its folder to skrá, which does not start on a name twice.
+  # What the types cannot say, since it lies between two values: skrá does not
+  # start on a folder name twice (a scan names its folder to it), nor on a
+  # label range that runs backwards or a printed number outside of it.
   config.assertions =
     let
-      names = map (folder: folder.name) config.ravnix.printing.skra.scanFolders;
+      inherit (config.ravnix.printing) skra;
+      uniqueNames =
+        option: folders:
+        let
+          names = map (folder: folder.name) folders;
+        in
+        {
+          assertion = lib.allUnique names;
+          message = "ravnix.printing.skra.${option} has a name twice: ${lib.concatStringsSep ", " names}. Give each folder a name of its own.";
+        };
     in
     [
-      {
-        assertion = lib.allUnique names;
-        message = "ravnix.printing.skra.scanFolders has a name twice: ${lib.concatStringsSep ", " names}. Give each folder a name of its own.";
-      }
-    ];
+      (uniqueNames "scanFolders" skra.scanFolders)
+      (uniqueNames "folderRoots" (lib.optionals (skra.folderRoots != null) skra.folderRoots))
+    ]
+    ++ lib.optionals (skra.asnRange != null) (
+      let
+        inherit (skra.asnRange) from to printed;
+      in
+      [
+        {
+          assertion = to - from + 1 >= 189;
+          message = "ravnix.printing.skra.asnRange: from ${toString from} to ${toString to} holds fewer than the 189 numbers of one label sheet.";
+        }
+        {
+          assertion = printed == null || (printed >= from - 1 && printed <= to);
+          message = "ravnix.printing.skra.asnRange.printed: ${toString printed} is not between ${toString (from - 1)} and ${toString to}.";
+        }
+      ]
+    );
 }

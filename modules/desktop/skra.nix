@@ -7,9 +7,16 @@
 # Nothing runs while the page is closed: only the socket is wanted, and the
 # service has no [Install] section. The service exits after skrá's idle_exit
 # (five minutes by default, and only when systemd started it) and the socket
-# starts it again. MemoryMax=256M, Restart=on-failure and NoNewPrivileges are
+# starts it again. MemoryMax=1G, Restart=on-failure and NoNewPrivileges are
 # the units' own. Under socket activation skrá refuses a socket that is not
 # TCP on 127.0.0.1, and the module never names another address.
+#
+# The helper programs skrá looks up on its PATH: tesseract (German, English
+# and the orientation data that turning a page upright needs), ZXingReader
+# (packages/zxing-reader) and Poppler's pdftoppm and pdfinfo. The unit's PATH
+# is these and then the directories the user manager's PATH holds, taken from
+# environment.profiles, so journalctl and whatever else the service finds by
+# name stays where it was.
 #
 # ~/.config/skra/config.json holds what NixOS knows and nothing else:
 #
@@ -26,9 +33,17 @@
 #                       its start while the file is missing, empty or open to
 #                       others, and says so in its journal
 #   scan_folders        ravnix.printing.skra.scanFolders
+#   folder_roots        ravnix.printing.skra.folderRoots; an empty list is
+#                       written as one and turns skrá's folder picker off
+#   asn_range           ravnix.printing.skra.asnRange
+#   asn_elsewhere       ravnix.printing.skra.asnElsewhere, only when true
+#   title_ai            ravnix.printing.skra.titleAi; its token file follows
+#                       the rules of the Paperless one
 #
-# The last two are left out while their options are unset: skrá refuses an
-# empty scan_folders, and without the key it has a default of its own.
+# Each key from paperless on is left out while its option is unset: skrá
+# refuses an empty scan_folders, without scan_folders and folder_roots it has
+# defaults of its own, and a skrá older than a key refuses the file that names
+# it.
 #
 # The presets for scans and prints are the user's: skrá writes
 # ~/.config/skra/presets.json itself at its first start and on every change on
@@ -69,6 +84,30 @@ let
   package = pkgs.ravnix.skra;
   appId = import ../../lib/webapp-app-id.nix { inherit lib; };
   url = "http://127.0.0.1:7631/";
+
+  helpers = [
+    # osd is no language: it is the data of --psm 0, which turns pages.
+    (pkgs.tesseract.override {
+      enableLanguages = [
+        "eng"
+        "deu"
+        "osd"
+      ];
+    })
+    pkgs.poppler-utils
+    pkgs.ravnix.zxing-reader
+  ];
+  # A unit expands no $HOME or $USER, but has specifiers for them.
+  profileDir =
+    profile:
+    lib.replaceStrings [ "$HOME" "$USER" "\${XDG_STATE_HOME}" ] [ "%h" "%u" "%S" ] profile + "/bin";
+  path = lib.concatStringsSep ":" (
+    [
+      (lib.makeBinPath helpers)
+      "/run/wrappers/bin"
+    ]
+    ++ map profileDir config.environment.profiles
+  );
 in
 {
   config = lib.mkIf cfg.skra.enable {
@@ -117,6 +156,23 @@ in
           // lib.optionalAttrs (cfg.skra.scanFolders != [ ]) {
             scan_folders = map (folder: { inherit (folder) name path; }) cfg.skra.scanFolders;
           }
+          // lib.optionalAttrs (cfg.skra.folderRoots != null) {
+            folder_roots = map (folder: { inherit (folder) name path; }) cfg.skra.folderRoots;
+          }
+          // lib.optionalAttrs (cfg.skra.asnRange != null) {
+            asn_range = lib.filterAttrs (_: number: number != null) {
+              inherit (cfg.skra.asnRange) from to printed;
+            };
+          }
+          // lib.optionalAttrs cfg.skra.asnElsewhere { asn_elsewhere = true; }
+          // lib.optionalAttrs (cfg.skra.titleAi != null) {
+            title_ai = {
+              inherit (cfg.skra.titleAi) url model;
+            }
+            // lib.optionalAttrs (cfg.skra.titleAi.tokenFile != null) {
+              token_file = cfg.skra.titleAi.tokenFile;
+            };
+          }
         );
 
         systemd.user.sockets.skra = {
@@ -135,10 +191,12 @@ in
           Service = {
             Type = "simple";
             ExecStart = lib.getExe package;
-            # Idle it stays under 50 MB; saving a page as PNG, or turned as
-            # JPEG, holds the decoded page and a copy: about 110 MB at 600 dpi
-            # on A4, twice that on A3. The limit is the one of dist/.
-            MemoryMax = "256M";
+            Environment = [ "PATH=${path}" ];
+            # Idle it stays under 50 MB. The helper programs that read a page
+            # run in the service's cgroup and count too: an A3 page in color at
+            # 600 dpi took 665 MB at its peak, measured on 2026-12-22. The limit
+            # is the one of dist/.
+            MemoryMax = "1G";
             Restart = "on-failure";
             NoNewPrivileges = true;
           };
