@@ -154,7 +154,7 @@ let
       to = mkOption {
         type = skraSerial;
         example = 9999;
-        description = "The last archive serial number of the range, above `from`.";
+        description = "The last archive serial number of the range, which holds at least the 189 numbers of one label sheet.";
       };
 
       printed = mkOption {
@@ -433,8 +433,8 @@ in
       in
       [
         {
-          assertion = from < to;
-          message = "ravnix.printing.skra.asnRange: from ${toString from} must be below to ${toString to}.";
+          assertion = to - from + 1 >= 189;
+          message = "ravnix.printing.skra.asnRange: from ${toString from} to ${toString to} holds fewer than the 189 numbers of one label sheet.";
         }
         {
           assertion = printed == null || (printed >= from - 1 && printed <= to);

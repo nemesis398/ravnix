@@ -76,7 +76,7 @@ let
     ravnix.printing.skra.asnRange = lib.mkForce (
       {
         from = 100;
-        to = 200;
+        to = 300;
       }
       // attrs
     );
@@ -171,10 +171,10 @@ let
     };
     "a label range from 0" = asn { from = 0; };
     "a label range to 100000" = asn { to = 100000; };
-    "a label range of one number" = asn { to = 100; };
+    "a label range one number short of a sheet" = asn { to = 287; };
     "a label range that runs backwards" = asn { to = 99; };
     "a printed number two below the label range" = asn { printed = 98; };
-    "a printed number above the label range" = asn { printed = 201; };
+    "a printed number above the label range" = asn { printed = 301; };
     "asnElsewhere given as a string" = {
       ravnix.printing.skra.asnElsewhere = "yes";
     };
@@ -471,7 +471,8 @@ let
     };
     "a label range without a printed number" = asn { };
     "a label range with nothing printed from it yet" = asn { printed = 99; };
-    "a label range that is used up" = asn { printed = 200; };
+    "a label range that is used up" = asn { printed = 300; };
+    "a label range of exactly one sheet" = asn { to = 288; };
     "the widest label range" = asn {
       from = 1;
       to = 99999;
