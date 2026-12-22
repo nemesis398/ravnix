@@ -24,6 +24,9 @@ file lands in the world-readable Nix store, so it holds note names only.
 
 - the vault and the baseline are resolved as above; the user's vault path and
   the stow-symlink lookup are gone;
+- zero rows are not reported for a base that filters on `this.file`, which the
+  command line cannot answer;
+- `markdownlint-cli2` is one of the package's tools, for the memory lint;
 - comments that named the user are neutral.
 
 shellcheck passes without a change; `bashOptions = [ ]` because the script
@@ -48,7 +51,7 @@ and `date` are stand-ins in front of the script's own tools
 (accepted links, the reference count), the run of the
 memory lint (missing, crashing, reporting), the exemption of `AI/specs` and
 `AI/plans` from the link checks and of `Log` from the unresolved-link check,
-names Windows cannot hold (each refused
+the zero-row warning of a base, names Windows cannot hold (each refused
 character, a control character, a trailing space or dot, a device name, and
 clean names with an en dash and umlauts), vault and baseline resolution, and
 a start with an empty environment.

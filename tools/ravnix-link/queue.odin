@@ -116,6 +116,7 @@ Flushed :: struct {
 	laptop:                               bool, // the daemon answered
 	busy:                                 bool, // another delivery held the lock
 	outcomes:                             map[string]Record,
+	waits:                                map[string]string, // what a pending request waits for, by id, unless it is the laptop
 }
 
 clock :: proc(cfg: Config) -> time.Time {
@@ -970,6 +971,7 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 	// The outcomes outlive the arena: they are the caller's, in its
 	// allocator, as temporary memory.
 	out.outcomes = make(map[string]Record, context.temp_allocator)
+	out.waits = make(map[string]string, context.temp_allocator)
 
 	if why = ensure_dir(cfg.state); why != "" {
 		return
@@ -1009,6 +1011,9 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 	// for it, also while the laptop is away since. "" when something else
 	// holds the stream, or nothing does.
 	obsidian_hold := ""
+	// The request that holds the vault's stream, and the one that holds
+	// everything for the laptop. "" when it is the laptop that is away.
+	vault_holder, laptop_holder := "", ""
 	seen := make(map[string]struct{}, a)
 	reply_timeout := or_default(cfg.reply_timeout_ms, DEFAULT_REPLY_TIMEOUT)
 	for e in snap.entries {
@@ -1051,6 +1056,7 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 			if !commit_step(cfg, r, rec, has, &expects, &out, ahead) {
 				vault_blocked = true
 				obsidian_hold = ""
+				vault_holder = describe(r)
 				out.pending += 1
 			}
 			continue
@@ -1064,6 +1070,9 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 		in_vault := r.kind == .Obsidian
 		if in_vault && vault_blocked {
 			out.pending += 1
+			if vault_holder != "" {
+				out.waits[strings.clone(r.id, context.temp_allocator)] = fmt.tprintf("runs after %s, which waits", vault_holder)
+			}
 			continue
 		}
 		if !laptop_blocked && conn < 0 {
@@ -1077,8 +1086,12 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 		}
 		if laptop_blocked {
 			out.pending += 1
+			if laptop_holder != "" {
+				out.waits[strings.clone(r.id, context.temp_allocator)] = fmt.tprintf("runs after %s, which waits", laptop_holder)
+			}
 			if in_vault {
 				vault_blocked = true
+				vault_holder = laptop_holder
 				obsidian_hold = describe(r) if waits_for_obsidian(rec, has) else ""
 			}
 			continue
@@ -1140,6 +1153,7 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 				out.pending += 1
 				vault_blocked = true
 				obsidian_hold = describe(r)
+				vault_holder = obsidian_hold
 				continue
 			}
 			created, _ := parse_timestamp(r.created)
@@ -1155,10 +1169,13 @@ flush :: proc(cfg: Config) -> (out: Flushed, why: string) {
 			// A missing obsidian holds the vault's requests, not the opens
 			// and notifications; a missing xdg-open or notify-send holds
 			// every request for the laptop.
+			out.waits[strings.clone(r.id, context.temp_allocator)] = "runs once the laptop can"
 			if in_vault {
 				vault_blocked = true
+				vault_holder = describe(r)
 			} else {
 				laptop_blocked = true
+				laptop_holder = describe(r)
 			}
 		}
 	}
@@ -1250,8 +1267,9 @@ compact :: proc(cfg: Config, size_read: i64) {
 }
 
 // submit queues r, delivers what waits, and says how r came out; the
-// string is the error of a failed request, why r was refused, or for a
-// commit that runs again, when and why.
+// string is the error of a failed request, why r was refused, for a commit
+// that runs again, when and why, or what a queued one waits for when that is
+// not the laptop.
 submit :: proc(cfg: Config, r: Request) -> (Outcome, string) {
 	if why := enqueue(cfg, r); why != "" {
 		return .Refused, why
@@ -1295,7 +1313,7 @@ outcome_of :: proc(cfg: Config, id: string, out: Flushed) -> (Outcome, string) {
 		return .Retrying, fmt.tprintf("%s; it runs again at %s", rec.error, rec.next)
 	}
 	if !found || !is_final(rec.status) {
-		return .Queued, ""
+		return .Queued, out.waits[id]
 	}
 	#partial switch rec.status {
 	case .Done:

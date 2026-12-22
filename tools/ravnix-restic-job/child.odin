@@ -48,10 +48,11 @@ CHUNK :: 4096
 //
 // One poll over the pipes, the child's pidfd and stop drives it all, writing
 // the input in pieces that fit the pipe, so a child that never reads cannot
-// stall the write, and a child that is gone does not kill this process
-// (SIGPIPE is ignored).
+// stall the write, and a child that is gone does not kill this process:
+// SIGPIPE has a handler that does nothing. Ignoring it would pass on to the
+// programs this one starts, and a handler does not.
 run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_output: int, allocator := context.allocator, dir := "", env: []string = nil, stop := linux.Fd(-1), grace := 10 * time.Second) -> (res: Child_Result) {
-	_ = posix.sigignore(.SIGPIPE)
+	posix.signal(.SIGPIPE, proc "c" (_: posix.Signal) {})
 
 	stdin_r, stdin_w, stdout_r, stdout_w, stderr_r, stderr_w: ^os.File
 	process: os.Process
@@ -202,8 +203,9 @@ run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_
 		res.killed = true
 		_ = os.process_kill(process)
 	}
-	state, _ := os.process_wait(process)
-	res.exit_code = state.exit_code
+	state, werr := os.process_wait(process)
+	// Nobody knows how it ended, so it did not end well.
+	res.exit_code = state.exit_code if werr == nil else -1
 	res.stdout = out[:]
 	res.stderr = errb[:]
 	return

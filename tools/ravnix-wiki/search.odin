@@ -170,7 +170,8 @@ refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault
 		fmt.fprintfln(out, "%d %s in the search index", changes, "change" if changes == 1 else "changes")
 	}
 	if changes > 0 || owed {
-		if after := after_change(c, p, env, steps, vault, out, errf); after != 0 {
+		after, later := after_change(c, p, env, steps, vault, out, errf)
+		if after != 0 || later {
 			return max(code, after)
 		}
 	}
@@ -182,8 +183,10 @@ refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault
 }
 
 // after_change runs the step index, as a run of its own with its lock, log
-// line and commit, and then the vault's check.
-after_change :: proc(c: Search_Config, p: Parsed, env: Environment, steps: []Step, vault: string, out, errf: ^os.File) -> int {
+// line and commit, and then the vault's check. The night's run may hold the
+// lock for longer than index waits. That is no failure: later is true, and the
+// change stays owed.
+after_change :: proc(c: Search_Config, p: Parsed, env: Environment, steps: []Step, vault: string, out, errf: ^os.File) -> (code: int, later: bool) {
 	args := make([dynamic]string)
 	append(&args, "--vault", vault)
 	if p.state_given {
@@ -195,7 +198,11 @@ after_change :: proc(c: Search_Config, p: Parsed, env: Environment, steps: []Ste
 	append(&args, "run", "index")
 	env := env
 	env.quiet = true
-	code := run(args[:], env, steps, out, errf)
+	code = run(args[:], env, steps, out, errf)
+	if code == EX_TEMPFAIL {
+		warn_err(errf, "the next refresh writes the index")
+		code, later = 0, true
+	}
 
 	// A red vault is told once and is no failure of this run.
 	verdict := run_check(c.check)
@@ -209,7 +216,7 @@ after_change :: proc(c: Search_Config, p: Parsed, env: Environment, steps: []Ste
 		warn_err(errf, "%s", verdict.broken)
 		code = max(code, 1)
 	}
-	return code
+	return
 }
 
 // qmd_problem is child_problem for qmd, which colors its output and says what

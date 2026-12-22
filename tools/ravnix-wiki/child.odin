@@ -1,6 +1,5 @@
 // The programs a digest starts: rbw, curl and notify. run_child is the one of
-// tools/ravnix-notify/child.odin, but for what it does about SIGPIPE and about
-// a wait that fails.
+// tools/ravnix-notify/child.odin, but for a drain with limits.
 package ravnix_wiki
 
 import "core:fmt"

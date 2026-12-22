@@ -355,13 +355,18 @@ else
   # nothing is stale), while an error means the base itself cannot be read.
   # A reader needs to tell those apart at a glance. Both stay WARN, not
   # ERROR, same as before.
+  #
+  # A base that filters on this.file shows the notes around the one it is
+  # embedded in. base:query has no such note, so it returns zero rows whatever
+  # the vault holds, and the count says nothing. An error still does.
   while IFS= read -r -d '' b; do
     out=$(obsidian base:query path="${b#./}" format=paths </dev/null 2>/dev/null)
     if [[ "$out" == Error:* ]]; then
       warn "base:query failed for $b: $out"
     else
       rows=$(printf '%s' "$out" | grep -c .)
-      [ "$rows" -eq 0 ] && warn "base returns zero rows: $b"
+      [ "$rows" -eq 0 ] && ! grep -q 'this\.file' "$b" &&
+        warn "base returns zero rows: $b"
     fi
   done < <(find . -name '*.base' -not -path '*/.*/*' -print0)
 fi

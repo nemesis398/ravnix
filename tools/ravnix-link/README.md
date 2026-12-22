@@ -65,7 +65,9 @@ commits that failed for good, until `dismiss` clears them.
 Each command makes a request with a fresh UUID and the time, appends it to
 the queue and delivers what waits, at once. When the laptop is there, the
 command waits for the daemon's reply and exits with it; when it is away, it
-says the request is queued and exits 0.
+says the request is queued and exits 0. An Obsidian operation behind a commit or
+another operation that still waits is queued too, and the command names the one
+it waits for.
 
 - **`open URL|PATH`.** A URL of `http`, `https` or `mailto`, the scheme in
   lower case, or a path, which is made absolute against the working
@@ -423,7 +425,7 @@ agent there:
 
 ## Tests and bench
 
-`ravnix-link-tests` runs 114 tests. The protocol: every kind round-trips with
+`ravnix-link-tests` runs 121 tests. The protocol: every kind round-trips with
 spaces, umlauts and an en dash in its paths; a 10 MB body, a line of 64 KiB
 and one byte, NUL, control characters, invalid UTF-8, lone surrogates,
 unknown keys and kinds, a key twice, deep nesting, trailing bytes, bad IDs

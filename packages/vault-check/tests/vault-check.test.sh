@@ -89,7 +89,7 @@ case "${1:-}" in
                 done <<< "$STUB_UNRESOLVED"
               fi
               exit "${STUB_UNRESOLVED_RC:-0}" ;;
-  base:query) : ;;
+  base:query) case "$*" in *Broken*) echo "Error: broken base" ;; esac ;;
 esac
 exit 0
 EOF
@@ -633,6 +633,34 @@ else ok "$CASE"; fi
 CASE="with no baseline anywhere the WARN names the path that was looked at"
 bare VAULT_DIR=@SB@/vault VAULT_CHECK_BASELINE= XDG_CONFIG_HOME=@SB@/nowhere
 if   has_not "^WARN  *baseline missing: .*/nowhere/ravnix/vault-check.baseline"; then bad "the missing baseline has to be named with its path"
+else ok "$CASE"; fi
+
+# --- bases that filter on the note showing them ------------------------------
+# base:query has no note to show a base in, so a filter on this.file matches
+# nothing from the command line, and zero rows says nothing about the base.
+
+base_with() {
+  mkdir -p "$SB/vault"
+  printf 'filters:\n  and:\n    - %s\n' "$2" > "$SB/vault/$1"
+}
+
+hub_base()        { base_with Members.base 'list(project).contains(this.file)'; }
+plain_base()      { base_with Stale.base 'status == "stale"'; }
+broken_hub_base() { base_with Broken.base 'file.inFolder(this.file.folder)'; }
+
+CASE="a base that filters on this.file may return zero rows"
+run 2026-W33 "" hub_base
+if   has "base returns zero rows"; then bad "the hub base must not be reported"
+else ok "$CASE"; fi
+
+CASE="any other base with zero rows is still reported"
+run 2026-W33 "" plain_base
+if   has_not "^WARN  *base returns zero rows: ./Stale.base"; then bad "the empty base has to be named"
+else ok "$CASE"; fi
+
+CASE="a broken base that filters on this.file is still reported"
+run 2026-W33 "" broken_hub_base
+if   has_not "^WARN  *base:query failed for ./Broken.base"; then bad "the CLI's error has to be shown"
 else ok "$CASE"; fi
 
 # --- summary ---------------------------------------------------------------
