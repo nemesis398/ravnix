@@ -169,7 +169,7 @@ refresh :: proc(p: Parsed, env: Environment, steps: []Step, vault: string, vault
 	if changes > 0 {
 		fmt.fprintfln(out, "%d %s in the search index", changes, "change" if changes == 1 else "changes")
 	}
-	if changes > 0 || owed {
+	if (changes > 0 || owed) && !p.index_only {
 		after, later := after_change(c, p, env, steps, vault, out, errf)
 		if after != 0 || later {
 			return max(code, after)
