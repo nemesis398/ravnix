@@ -1126,6 +1126,9 @@
         readAhead = false;
       };
       idle = "10min";
+      # Let the model think before it answers: better answers, some seconds
+      # later. `ask --think` and `ask --quick` switch it for one question.
+      think = false;
       key = null;
     };
 
