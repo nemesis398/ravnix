@@ -1104,6 +1104,27 @@
     # own is for.
     desktop.radial.menu = null;
 
+    # ask, on the laptop: it answers questions about the vault, link.vault,
+    # with a model on the machine itself, without a network. enable needs both
+    # files, each an absolute path in a string to a GGUF file that lies on the
+    # laptop, for example "/home/alice/.local/share/ask/model.gguf", and args
+    # are further arguments of its llama-server. A model leaves memory after
+    # idle without a request. key is a Sway key that opens ask, for example
+    # "$mod+i". Set enable in the laptop's own module: the server refuses it.
+    ask = {
+      enable = false;
+      embed = {
+        file = null;
+        args = [ ];
+      };
+      model = {
+        file = null;
+        args = [ ];
+      };
+      idle = "10min";
+      key = null;
+    };
+
     # What the small scripts (packages/NAME) need of you, besides what they
     # read from claude.skillValues above (web.searxngUrl for searx, vault.root
     # for vault-check and the Anki deck builders, nextcloud.root
