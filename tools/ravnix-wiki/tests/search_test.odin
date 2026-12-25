@@ -400,6 +400,60 @@ refresh_after_a_change_writes_the_index_and_checks_the_vault :: proc(t: ^testing
 	testing.expect_value(t, text_of(f, "Kitchen/Kitchen.md"), kitchen_before)
 }
 
+@(test)
+refresh_index_only_runs_qmd_and_nothing_after_a_change :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "qmd-update-out"), CHANGED)
+	write_file(f, join(f, "qmd-embed-out"), EMBEDDED)
+	before := snapshot_tree(f, f.vault)
+	r := searching(f, "refresh", "--index-only")
+	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
+	testing.expect_value(t, r.out, "4 changes in the search index\n")
+	testing.expect_value(t, r.err, "")
+	calls := qmd_calls(f)
+	testing.expect_value(t, len(calls), 2)
+	if len(calls) == 2 {
+		testing.expect_value(t, calls[0], "update\n")
+		testing.expect_value(t, calls[1], "embed\n")
+	}
+	// No step index, no commit and no check.
+	testing.expect(t, !os.exists(join(f, "check-log")))
+	testing.expect_value(t, len(commit_calls(f)), 0)
+	expect_snapshots_equal(t, before, snapshot_tree(f, f.vault))
+	testing.expect(t, !os.exists(join(f, "state", wiki.OWED_NAME)))
+}
+
+@(test)
+refresh_index_only_clears_the_mark_of_a_run_that_ended_early :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	write_file(f, join(f, "qmd-update-out"), CHANGED)
+	write_file(f, join(f, "qmd-update-fail"), "qmd: made-up trouble\n")
+	testing.expect_value(t, searching(f, "refresh", "--index-only").code, 1)
+	testing.expect(t, os.exists(join(f, "state", wiki.OWED_NAME)))
+
+	expect_no_err(f, os.remove(join(f, "qmd-update-fail")), "mend qmd")
+	write_file(f, join(f, "qmd-update-out"), UNCHANGED)
+	r := searching(f, "refresh", "--index-only")
+	testing.expectf(t, r.code == 0, "refresh exits 0: %s", r.err)
+	testing.expect(t, !os.exists(join(f, "state", wiki.OWED_NAME)))
+	testing.expect(t, !os.exists(join(f, "vault", "Index.md")))
+	testing.expect(t, !os.exists(join(f, "check-log")))
+}
+
+@(test)
+refresh_takes_nothing_but_index_only_once :: proc(t: ^testing.T) {
+	f := search_fixture(t)
+	defer fixture_destroy(f)
+	for args in ([][]string{{"refresh", "--now"}, {"refresh", "--index-only", "--index-only"}, {"refresh", "--index-only", "x"}}) {
+		r := searching(f, ..args)
+		testing.expect_value(t, r.code, wiki.EX_USAGE)
+		testing.expect(t, strings.contains(r.err, "refresh takes only --index-only"), r.err)
+	}
+	testing.expect_value(t, len(qmd_calls(f)), 0)
+}
+
 // The night's run may hold the lock for longer than a refresh waits. The
 // change stays owed, and the next refresh writes the index.
 @(test)

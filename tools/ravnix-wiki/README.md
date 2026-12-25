@@ -26,7 +26,7 @@ and `search` asks it ([The search](#the-search)).
 
 ```
 ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
-ravnix-wiki --vault DIR --search FILE refresh
+ravnix-wiki --vault DIR --search FILE refresh [--index-only]
 ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
 ravnix-wiki --vault DIR steps
 ravnix-wiki --help
@@ -39,6 +39,7 @@ ravnix-wiki --help
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
 | `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject. The step `check` does nothing without it |
+| `--index-only` | `refresh` updates the index and does nothing after it ([below](#refresh---index-only)) |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
 
@@ -579,6 +580,18 @@ until steps 3 and 4 went well, and every run does them again while it is there: 
 a busy lock, after a kill, and as long as the check does not work. The log note gets a line
 only when `Index.md` was written. It is indexed too, and a line about a failure would
 be the change that starts the next run, every minute.
+
+### `refresh --index-only`
+
+For a host that searches a vault and must not write into it: a second machine with a
+synced copy, or one that only reads. Steps 1 and 2 above run as described, with the
+same exit status and the same note about failing embeddings. Steps 3 and 4 do not: no
+step `index`, no commit and no check, so nothing in the vault changes.
+
+The mark `refresh-owed` is still set while a run works and stays after one that ends
+early. The next good run removes it, although nothing came after the change. So do not
+use one state directory for runs with and without the flag: a run with it would drop
+what a run without it still owes.
 
 ### The collections
 
