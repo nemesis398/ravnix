@@ -48,6 +48,7 @@ in
     ./workbench.nix
     ./backdrop.nix
     ./radial.nix
+    ./ask.nix
     ./backup.nix
     ./backup-local.nix
     ./monitoring.nix
