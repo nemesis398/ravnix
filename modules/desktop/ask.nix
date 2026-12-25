@@ -78,14 +78,14 @@ let
       what = "the model that answers ask";
       port = 8099;
       behind = 18099;
-      inherit (cfg.model) file args;
+      inherit (cfg.model) file args readAhead;
       own = [ ];
     };
     embed = {
       what = "the embedding model of ask";
       port = 8081;
       behind = 18081;
-      inherit (cfg.embed) file args;
+      inherit (cfg.embed) file args readAhead;
       own = [
         "--embedding"
         "--alias"
@@ -98,7 +98,16 @@ let
 
   # Until the server answers, or until it has ended. It prints nothing, so the
   # last error in the unit's journal stays the server's own.
+  # With a file as its second argument it reads that file meanwhile, in eight
+  # parts at once, so the server finds it in memory instead of fetching it from
+  # the disk page by page.
   waitForHealth = pkgs.writeShellScript "ask-wait-for-server" ''
+    if [ -n "''${2:-}" ]; then
+      part=$(($(${pkgs.coreutils}/bin/stat -c %s -- "$2") / 8 / 1048576 + 1))
+      for i in 0 1 2 3 4 5 6 7; do
+        ${pkgs.coreutils}/bin/dd if="$2" of=/dev/null bs=1M skip=$((i * part)) count=$part status=none &
+      done
+    fi
     while kill -0 "$MAINPID" 2>/dev/null; do
       ${lib.getExe pkgs.curl} -fs --noproxy '*' --max-time 2 -o /dev/null "http://127.0.0.1:$1/health" && exit 0
       ${pkgs.coreutils}/bin/sleep 0.2
@@ -180,7 +189,13 @@ let
             "localhost"
           ]
         );
-        ExecStartPost = "${waitForHealth} ${toString s.behind}";
+        ExecStartPost = command (
+          [
+            "${waitForHealth}"
+            (toString s.behind)
+          ]
+          ++ lib.optional s.readAhead (toString s.file)
+        );
         TimeoutStartSec = 120;
       }
       // sandbox;
