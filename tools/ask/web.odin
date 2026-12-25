@@ -873,17 +873,5 @@ best_windows :: proc(question: string, pages: []Note, budget: int) -> []Passage 
 			start = after_runes(page.text, start, WINDOW_STEP)
 		}
 	}
-	picked: [dynamic]Passage
-	per_page: map[string]int
-	used := 0
-	for passage in passages(question, windows[:], max(int)) {
-		size := count_runes(passage.text)
-		if per_page[passage.source.place] == PER_PAGE || used + size > budget {
-			continue
-		}
-		per_page[passage.source.place] += 1
-		used += size
-		append(&picked, passage)
-	}
-	return picked[:]
+	return within_budget(passages(question, windows[:], max(int)), PER_PAGE, budget)
 }

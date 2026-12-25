@@ -164,15 +164,7 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 		return 0
 	}
 	answer, problem := print_answer(out, c, build_messages(p.question, found), &stop)
-	if answer.text != "" {
-		fmt.fprint(out.file, "\n" if strings.has_suffix(answer.text, "\n") else "\n\n")
-	}
-	if problem != "" {
-		fmt.fprintln(errf.file, problem)
-	}
-	if answer.cut_off {
-		print_dim(out, fmt.tprintf("The answer ends here because it reached %d tokens.", MAX_TOKENS))
-	}
+	print_answer_end(out, errf.file, answer, problem)
 	print_sources(out, sources)
 	if problem != "" || answer.stopped {
 		return 1

@@ -30,6 +30,20 @@ print_sources :: proc(o: Output, sources: []Source) {
 	}
 }
 
+// print_answer_end closes what print_answer printed with an empty line, and
+// says why the answer is not whole. problem goes to errf.
+print_answer_end :: proc(o: Output, errf: ^os.File, answer: Answer, problem: string) {
+	if answer.text != "" {
+		fmt.fprint(o.file, "\n" if strings.has_suffix(answer.text, "\n") else "\n\n")
+	}
+	if problem != "" {
+		fmt.fprintln(errf, problem)
+	}
+	if answer.cut_off {
+		print_dim(o, fmt.tprintf("The answer ends here because it reached %d tokens.", MAX_TOKENS))
+	}
+}
+
 // print_time prints how long an answer took; took is since the question.
 print_time :: proc(o: Output, answer: Answer, took: time.Duration) {
 	b: strings.Builder

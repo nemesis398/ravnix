@@ -6,6 +6,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
@@ -183,28 +184,20 @@ answer_in_chat :: proc(chat: ^Chat, question: string) {
 		print_dim(chat.out, "Stopped.")
 		return
 	}
-	found := make([dynamic]Passage)
-	append(&found, ..notes)
-	append(&found, ..pages)
+	found := slice.concatenate([][]Passage{notes, pages})
 	if len(found) == 0 {
 		if why == "" {
 			print_nothing(chat.out, searched)
 		}
 		return
 	}
-	keep_sources(chat, sources_of(found[:]))
+	keep_sources(chat, sources_of(found))
 
-	answer, problem := print_answer(chat.out, chat.config, build_messages(question, found[:], chat.talk[:]), stop)
+	answer, problem := print_answer(chat.out, chat.config, build_messages(question, found, chat.talk[:]), stop)
 	if answer.text != "" {
-		fmt.fprint(chat.out.file, "\n" if strings.has_suffix(answer.text, "\n") else "\n\n")
 		keep_talk(chat, question, answer.text)
 	}
-	if problem != "" {
-		fmt.fprintln(chat.out.file, problem)
-	}
-	if answer.cut_off {
-		print_dim(chat.out, fmt.tprintf("The answer ends here because it reached %d tokens.", MAX_TOKENS))
-	}
+	print_answer_end(chat.out, chat.out.file, answer, problem)
 	if answer.stopped {
 		print_dim(chat.out, "Stopped.")
 	}

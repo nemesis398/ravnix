@@ -67,18 +67,23 @@ passages :: proc(question: string, notes: []Note, budget: int) -> []Passage {
 		}
 	}
 	rank(pieces[:], counts[:], sizes[:], asked)
+	return within_budget(pieces[:], PER_SOURCE, budget)
+}
 
+// within_budget takes the passages in their order, at most most of one source,
+// and leaves out each that no longer fits into budget characters.
+within_budget :: proc(ranked: []Passage, most, budget: int) -> []Passage {
 	picked: [dynamic]Passage
 	per_source: map[string]int
 	used := 0
-	for piece in pieces {
-		size := count_runes(piece.text)
-		if per_source[piece.source.place] == PER_SOURCE || used + size > budget {
+	for passage in ranked {
+		size := count_runes(passage.text)
+		if per_source[passage.source.place] == most || used + size > budget {
 			continue
 		}
-		per_source[piece.source.place] += 1
+		per_source[passage.source.place] += 1
 		used += size
-		append(&picked, piece)
+		append(&picked, passage)
 	}
 	return picked[:]
 }
