@@ -39,8 +39,9 @@ print_answer_end :: proc(o: Output, errf: ^os.File, answer: Answer, problem: str
 	if problem != "" {
 		fmt.fprintln(errf, problem)
 	}
-	if answer.cut_off {
-		print_dim(o, fmt.tprintf("The answer ends here because it reached %d tokens.", MAX_TOKENS))
+	if answer.cut_off && !(answer.thought && answer.text == "") {
+		limit := answer.limit if answer.limit > 0 else MAX_TOKENS
+		print_dim(o, fmt.tprintf("The answer ends here because it reached %d tokens.", limit))
 	}
 }
 
@@ -65,24 +66,28 @@ print_nothing :: proc(o: Output, question: string) {
 // A model that is there needs some time to read the material, too.
 LOADING_AFTER :: 3 * time.Second
 
-// A Printer is the context.user_ptr of print_piece and print_wait, which are
-// the on_text and the on_wait of stream_answer. When nobody reads the output
-// any more, it sets stop.
+// A Printer is the context.user_ptr of print_piece, print_wait and print_think,
+// which are the on_text, on_wait and on_thought of stream_answer. When nobody
+// reads the output any more, it sets stop.
 Printer :: struct {
-	out:     Output,
-	stop:    ^bool,
-	loading: int, // the seconds that stand on the screen, or 0
+	out:             Output,
+	stop:            ^bool,
+	shown:           bool, // the waiting line stands on the screen
+	thinking:        bool, // a thought has come
+	showed_thinking: bool, // the waiting line says that it thinks
+	seconds:         int, // the seconds the waiting line says
 }
 
 // print_answer asks the model and prints the answer as it comes. Until then a
-// terminal shows how long the model has been loading, in a line that goes.
+// terminal shows how long the model has been loading, or thinking, in a line
+// that goes with the first word.
 print_answer :: proc(o: Output, c: Config, messages: []Message, stop: ^bool) -> (answer: Answer, why: string) {
 	printer := Printer {
 		out  = o,
 		stop = stop,
 	}
 	context.user_ptr = &printer
-	answer, why = stream_answer(c, messages, print_piece, stop, print_wait if o.dim else nil)
+	answer, why = stream_answer(c, messages, print_piece, stop, print_wait if o.dim else nil, print_think if o.dim else nil)
 	end_loading(&printer)
 	return
 }
@@ -95,18 +100,30 @@ print_piece :: proc(piece: string) {
 	}
 }
 
+print_think :: proc() {
+	p := cast(^Printer)context.user_ptr
+	p.thinking = true
+}
+
 print_wait :: proc(waited: time.Duration) {
 	p := cast(^Printer)context.user_ptr
 	seconds := int(waited / time.Second)
-	if waited >= LOADING_AFTER && seconds != p.loading {
-		p.loading = seconds
+	switch {
+	case p.thinking:
+		if p.shown && p.showed_thinking && seconds == p.seconds {
+			return
+		}
+		p.shown, p.showed_thinking, p.seconds = true, true, seconds
+		fmt.fprintf(p.out.file, "\r\x1b[J\x1b[2mthinking, %d s\x1b[0m", seconds)
+	case waited >= LOADING_AFTER && (!p.shown || p.showed_thinking || seconds != p.seconds):
+		p.shown, p.showed_thinking, p.seconds = true, false, seconds
 		fmt.fprintf(p.out.file, "\r\x1b[J\x1b[2mloading the model, %d s\x1b[0m", seconds)
 	}
 }
 
 end_loading :: proc(p: ^Printer) {
-	if p.loading > 0 {
-		p.loading = 0
+	if p.shown {
+		p.shown, p.showed_thinking = false, false
 		fmt.fprint(p.out.file, "\r\x1b[J")
 	}
 }
