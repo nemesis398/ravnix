@@ -76,7 +76,8 @@ other end but SIGKILL and a crash, the terminal is as it was.
 
 ## The web
 
-With `--web`, the notes and the web get 6,000 characters each.
+With `--web`, the web is asked first and gets 6,000 of the 12,000 characters at
+most. The notes get the rest, which is all of them when the web finds nothing.
 
 1. The question goes to one search after the other, until one finds something:
    1. SearXNG, the user's own, through `searx`. It has 5 seconds, and is left out

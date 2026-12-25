@@ -133,7 +133,19 @@ run :: proc(args: []string, env: Environment, out, errf: ^os.File) -> int {
 ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int {
 	started := time.tick_now()
 	stop: bool
-	found, told, why := gather(c, state, p.question, BUDGET / 2 if p.web else BUDGET)
+	pages, notes: []Passage
+	told, why: string
+	if p.web {
+		// Whatever the web did not give, the notes can still answer.
+		pages, told, why = gather_web(c, p.question, WEB_BUDGET, &stop)
+		if told != "" {
+			print_dim(errf, told)
+		}
+		if why != "" {
+			print_dim(errf, why)
+		}
+	}
+	notes, told, why = gather(c, state, p.question, left_beside(pages))
 	if told != "" {
 		print_dim(errf, told)
 	}
@@ -141,18 +153,7 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 		fmt.fprintln(errf.file, why)
 		return 1
 	}
-	if p.web {
-		// Whatever the web did not give, the notes can still answer.
-		pages: []Passage
-		pages, told, why = gather_web(c, p.question, BUDGET / 2, &stop)
-		if told != "" {
-			print_dim(errf, told)
-		}
-		if why != "" {
-			print_dim(errf, why)
-		}
-		found = slice.concatenate([][]Passage{found, pages})
-	}
+	found := slice.concatenate([][]Passage{notes, pages})
 	if len(found) == 0 {
 		// What the web did not give is told above.
 		print_nothing(out, p.question)

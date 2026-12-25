@@ -267,6 +267,37 @@ notes_and_web_share_the_material :: proc(t: ^testing.T) {
 }
 
 @(test)
+what_the_web_does_not_give_the_notes_fill :: proc(t: ^testing.T) {
+	model := server_start(t, {status = 200, pieces = {`data: {"choices":[{"index":0,"delta":{"content":"In spring."}}]}` + "\n\n", END}})
+	defer server_stop(model)
+	f := fixture(t, model.port)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	s := site_start(t, {{path = "/a", body = PUMP}})
+	defer site_stop(s)
+	ask.fake_hosts = {{name = "page.example", port = s.port}}
+	defer ask.fake_hosts = nil
+	for name in ([]string{"A.md", "B.md", "C.md"}) {
+		note(f, name, strings.repeat("The note of the pump needs oil. ", 400))
+	}
+	put(f, "search-out", "A.md\nB.md\nC.md\n")
+	with_searx(f)
+	run_web(f, "When does the pump need oil?")
+	run_web(f, "--web", "When does the pump need oil?") // no search finds anything
+	put(f, "searx-out", hits(f, "http://page.example/a"))
+	run_web(f, "--web", "When does the pump need oil?") // one short page
+	bodies := asked_of(model)
+	if testing.expect_value(t, len(bodies), 3) {
+		alone, with_none, with_one := strings.count(bodies[0], "The note of"), strings.count(bodies[1], "The note of"), strings.count(bodies[2], "The note of")
+		testing.expect(t, alone > 300)
+		testing.expect_value(t, with_none, alone)
+		testing.expectf(t, with_one > 3 * alone / 4 && with_one < alone, "%d of %d lines of notes beside one page", with_one, alone)
+		page := strings.index(bodies[2], "Web page at page.example")
+		testing.expect(t, page > strings.last_index(bodies[2], "The note of"), "the page stands before the notes")
+	}
+}
+
+@(test)
 without_internet_the_notes_answer_alone :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)

@@ -42,6 +42,18 @@ Web :: struct {
 	own:   []net.Address, // of this machine
 }
 
+// WEB_BUDGET is what the web gets of BUDGET at most. It is asked first, so that
+// the notes get what it did not fill, which left_beside says.
+WEB_BUDGET :: BUDGET / 2
+
+left_beside :: proc(pages: []Passage) -> int {
+	left := BUDGET
+	for page in pages {
+		left -= count_runes(page.text)
+	}
+	return left
+}
+
 // gather_web finds the material for a question on the web, in at most budget
 // characters. told is a line for the user: which search answered, or that there
 // is nothing from the web. why says that the web was not even asked. In both

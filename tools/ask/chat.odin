@@ -167,17 +167,12 @@ answer_in_chat :: proc(chat: ^Chat, question: string) {
 
 	pages, notes: []Passage
 	told, why: string
-	budget := BUDGET
 	if web {
-		// The web gets half of the room at most, and the notes what is left.
-		pages, told, why = gather_web(chat.config, question, BUDGET / 2, stop)
+		pages, told, why = gather_web(chat.config, question, WEB_BUDGET, stop)
 		tell(chat, told, why)
-		for page in pages {
-			budget -= count_runes(page.text)
-		}
 	}
 	if !sync.atomic_load(stop) {
-		notes, told, why = gather(chat.config, chat.state, searched, budget, stop)
+		notes, told, why = gather(chat.config, chat.state, searched, left_beside(pages), stop)
 		tell(chat, told, why)
 	}
 	if sync.atomic_load(stop) {
