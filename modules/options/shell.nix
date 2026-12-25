@@ -61,6 +61,7 @@ let
     "HERDR_PANE_ID"
     "SWAYSOCK"
     "I3SOCK"
+    "NO_COLOR"
     # The rbw item of LanguageTool's login. The login itself
     # (LANGUAGETOOL_USERNAME, LANGUAGETOOL_API_KEY) is a secret and may be one.
     "LANGUAGETOOL_RBW_ITEM"
