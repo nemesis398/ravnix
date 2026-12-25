@@ -17,6 +17,7 @@ import ask ".."
 
 Page :: struct {
 	path:   string,
+	query:  string, // what the query must hold, or ""
 	status: string, // "" is 200 OK
 	head:   string, // more lines of the head, each with its line end
 	type:   string, // "" is text/html
@@ -108,12 +109,13 @@ answer_page :: proc(s: ^Site, client: net.TCP_Socket) {
 
 	path := head[strings.index_byte(head, ' ') + 1:]
 	path = path[:strings.index_byte(path, ' ')]
+	query := ""
 	if mark := strings.index_byte(path, '?'); mark >= 0 {
-		path = path[:mark]
+		path, query = path[:mark], path[mark:]
 	}
 	page := Page{status = "404 Not Found"}
 	for p in s.pages {
-		if p.path == path {
+		if p.path == path && strings.contains(query, p.query) {
 			page = p
 		}
 	}
@@ -203,7 +205,7 @@ the_web_is_asked_beside_the_notes :: proc(t: ^testing.T) {
 	put(f, "searx-out", hits(f, "http://page.example/old#part"))
 	r := run_web(f, "--web", "--sources", "When does", "the pump need\noil?")
 	testing.expect_value(t, r.code, 0)
-	testing.expect_value(t, r.err, "")
+	testing.expect_value(t, r.err, "web: SearXNG\n")
 	testing.expect_value(t, r.out, "1  Pump.md\n2  http://page.example/pump?x=1\n")
 	testing.expect_value(t, got(f, "searx-log"), "-n\n8\n--\nWhen does the pump need oil?\n--\n")
 	// A page learns nothing of the question, nor of the page before it.
@@ -307,7 +309,7 @@ duckduckgo_gets_the_question_and_no_more :: proc(t: ^testing.T) {
 	defer ask.fake_hosts = nil
 	found, told, why := ask.gather_web(config(f), "Öl & pump=1?\n+#x", 6000, nil)
 	testing.expect_value(t, why, "")
-	testing.expect_value(t, told, "")
+	testing.expect_value(t, told, "web: DuckDuckGo")
 	if testing.expect_value(t, len(found), 1) {
 		testing.expect_value(t, found[0].source, ask.Source{"Pumps & oil", "http://page.example/pump?a=1&b=%C3%B6", ""})
 	}
@@ -329,8 +331,7 @@ duckduckgo_gets_the_question_and_no_more :: proc(t: ^testing.T) {
 	put(f, "searx-fail", "searx: cannot reach the \x1b[31mserver\n")
 	found, told, why = ask.gather_web(c, "pump", 6000, nil)
 	testing.expect_value(t, len(found), 1)
-	expect_has(t, told, "DuckDuckGo")
-	expect_lacks(t, told, "\x1b")
+	testing.expect_value(t, told, "web: DuckDuckGo (SearXNG: searx: cannot reach the [31mserver)")
 }
 
 @(test)
@@ -339,22 +340,149 @@ a_search_that_is_refused_is_told :: proc(t: ^testing.T) {
 	defer fixture_destroy(f)
 	context.allocator = f.a
 	Case :: struct {
-		page:      Page,
-		told, why: string,
+		page: Page,
+		says: string,
 	}
 	for c in ([]Case{
-		{{path = "/html/", status = "202 Accepted", body = `<div class="anomaly-modal__title">bots</div>`}, "", "human"},
-		{{path = "/html/", status = "403 Forbidden"}, "", "HTTP 403"},
-		{{path = "/html/", body = "<p>No results.</p>"}, "found nothing", ""},
+		{{path = "/html/", status = "202 Accepted", body = BOT_CHECK}, "human"},
+		{{path = "/html/", status = "403 Forbidden"}, "HTTP 403"},
+		{{path = "/html/", body = "<p>No results.</p>"}, "found nothing"},
 	}) {
+		// Wikipedia has no address here.
 		s := site_start(t, {c.page})
 		defer site_stop(s)
 		ask.fake_hosts = {{name = "html.duckduckgo.com", port = s.port}}
 		defer ask.fake_hosts = nil
 		found, told, why := ask.gather_web(config(f), "pump", 6000, nil)
 		testing.expect_value(t, len(found), 0)
-		testing.expectf(t, (c.told == "") == (told == "") && strings.contains(told, c.told), "told %q", told)
-		testing.expectf(t, (c.why == "") == (why == "") && strings.contains(why, c.why), "why %q", why)
+		expect_has(t, told, "DuckDuckGo: ")
+		expect_has(t, told, c.says)
+		expect_has(t, told, "Wikipedia: ")
+		expect_has(t, told, "the notes answer alone")
+		testing.expect_value(t, why, "")
+	}
+}
+
+BOT_CHECK :: `<div class="anomaly-modal__title">bots</div>`
+
+// The API of Wikipedia, whose search and articles have one path.
+API :: "/w/api.php"
+TITLES :: `{"batchcomplete":true,"query":{"search":[{"ns":0,"title":"Öl"},{"ns":0,"title":"Pumpe/Bau (Technik)"}]}}`
+
+article :: proc(title, text: string) -> string {
+	b: strings.Builder
+	strings.write_string(&b, `{"batchcomplete":true,"query":{"pages":[{"pageid":1,"ns":0,"title":`)
+	ask.write_json_string(&b, title)
+	strings.write_string(&b, `,"extract":`)
+	ask.write_json_string(&b, text)
+	strings.write_string(&b, `}]}}`)
+	return strings.to_string(b)
+}
+
+@(test)
+wikipedia_is_asked_last :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	text := strings.concatenate({"Eine Pumpe\x1b[2J braucht Öl.\n\n\nWartung\nIm Frühling. ", LOREM, LOREM, LOREM, LOREM, LOREM})
+	s := site_start(t, {
+		{path = "/html/", status = "202 Accepted", body = BOT_CHECK},
+		{path = API, query = "list=search", type = "application/json", body = TITLES},
+		{path = API, query = "titles=%C3%96l", type = "application/json", body = article("Öl", "Zu kurz.")},
+		{path = API, query = "titles=Pumpe%2FBau", type = "application/json", body = article("Pumpe/Bau (Technik)", text)},
+	})
+	defer site_stop(s)
+	ask.fake_hosts = {{name = "html.duckduckgo.com", port = s.port}, {name = "de.wikipedia.org", port = s.port}}
+	defer ask.fake_hosts = nil
+	found, told, why := ask.gather_web(config(f), "Wann braucht die Pumpe Öl & mehr?", 6000, nil)
+	testing.expect_value(t, why, "")
+	expect_has(t, told, "web: Wikipedia (DuckDuckGo: ")
+	if testing.expect_value(t, len(found), 1) {
+		testing.expect_value(t, found[0].source.title, "Pumpe/Bau (Technik)")
+		place, ok := ask.parse_address(found[0].source.place)
+		testing.expect(t, ok && place.scheme == "https" && place.host == "de.wikipedia.org")
+		expect_has(t, place.rest, "/wiki/Pumpe%2FBau_")
+		expect_has(t, found[0].text, "Eine Pumpe[2J braucht Öl. Wartung Im Frühling.")
+	}
+	// The API gets the question, a name that is nobody's, and no more.
+	heads := heads_of(s)
+	expect_has(t, heads, "srsearch=Wann%20braucht%20die%20Pumpe%20%C3%96l%20%26%20mehr%3F HTTP/1.1\r\n")
+	expect_has(t, heads, "Host: de.wikipedia.org:443\r\nUser-Agent: ask (command line client)\r\n")
+	testing.expect_value(t, strings.count(heads, "GET "), 4)
+
+	// A search that answers leaves the later ones alone.
+	c := web_config(f)
+	put(f, "searx-out", hits(f, "http://nowhere.example/"))
+	_, told, _ = ask.gather_web(c, "Wann braucht die Pumpe Öl?", 6000, nil)
+	expect_has(t, told, "web: SearXNG, but no page it found could be read")
+	testing.expect_value(t, strings.count(heads_of(s), "GET "), 4)
+}
+
+@(test)
+wikipedia_has_the_language_and_the_length_it_takes :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	s := site_start(t, {
+		{path = API, query = "list=search", body = `{"query":{"search":[{"title":"Pump"}]}}`},
+		{path = API, query = "titles=Pump", body = article("Pump", PUMP)},
+	})
+	defer site_stop(s)
+	ask.fake_hosts = {{name = "en.wikipedia.org", port = s.port}}
+	defer ask.fake_hosts = nil
+	long := strings.concatenate({"When does ", strings.repeat("the pump and ", 200), "need oil?"})
+	for question in ([]string{"When does the pump need oil?", "pump", long}) {
+		found, told, _ := ask.gather_web(config(f), question, 6000, nil)
+		testing.expectf(t, len(found) > 0, "%.40s: %s", question, told)
+	}
+	// Its search refuses more than 300 characters.
+	heads := heads_of(s)
+	last := heads[strings.last_index(heads, "srsearch=") + len("srsearch="):]
+	last = last[:strings.index_byte(last, ' ')]
+	last, _ = strings.replace_all(last, "%20", " ")
+	last, _ = strings.replace_all(last, "%3F", "?")
+	testing.expectf(t, len(last) > 250 && len(last) <= 300, "it sent %d characters", len(last))
+	expect_has(t, last, "When does")
+	expect_has(t, last, "need oil")
+}
+
+@(test)
+a_wikipedia_that_does_not_help_is_told :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	Case :: struct {
+		search, article: Page,
+		says:            string,
+	}
+	titles := Page{body = `{"query":{"search":[{"title":"Pump"}]}}`}
+	for c in ([]Case{
+		// As it answered on 2026-12-25, with status 200.
+		{{body = `{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy.\u001b[2J Please try again later."}}`}, {}, "Wikipedia: Search is currently too busy.[2J Please"},
+		{{body = `{"query":{"search":[]}}`}, {}, "Wikipedia: it found nothing"},
+		{{body = `{"query":{"search":[{"title":3},{},7]}}`}, {}, "Wikipedia: it found nothing"},
+		{{body = `{"query":{"sea`}, {}, "Wikipedia: "},
+		{{body = ``}, {}, "Wikipedia: "},
+		{{body = `[]`}, {}, "Wikipedia: "},
+		{{status = "429 Too Many"}, {}, "Wikipedia: en.wikipedia.org answered with HTTP 429"},
+		{{status = "302 Found", head = "Location: http://127.0.0.1/w/api.php\r\n"}, {}, "not on the internet"},
+		{titles, {body = `{"query":{"pages":[{"title":"Pump","missing":true}]}}`}, "almost no text"},
+		{titles, {body = `{"query":{"pages":[]}}`}, "almost no text"},
+		{titles, {status = "500 No"}, "HTTP 500"},
+	}) {
+		search, page := c.search, c.article
+		search.path, search.query = API, "list=search"
+		page.path, page.query = API, "titles="
+		s := site_start(t, {search, page})
+		defer site_stop(s)
+		ask.fake_hosts = {{name = "en.wikipedia.org", port = s.port}}
+		defer ask.fake_hosts = nil
+		found, told, why := ask.gather_web(config(f), "pump", 6000, nil)
+		testing.expect_value(t, len(found), 0)
+		expect_has(t, told, c.says)
+		expect_has(t, told, "the notes answer alone")
+		expect_lacks(t, told, "\x1b")
+		testing.expect_value(t, why, "")
 	}
 }
 
@@ -458,7 +586,7 @@ no_page_leads_into_the_house :: proc(t: ^testing.T) {
 			found, told, why := ask.gather_web(c, "pump oil", 6000, nil)
 			testing.expectf(t, len(found) == 0, "%s from %s was read", address, hit)
 			testing.expect_value(t, why, "")
-			expect_has(t, told, "could be read")
+			expect_has(t, told, "web: SearXNG, but no page it found could be read")
 		}
 		expect_lacks(t, heads_of(s), "/secret")
 	}
@@ -557,7 +685,7 @@ a_page_that_cannot_be_read_is_passed_over :: proc(t: ^testing.T) {
 	c := web_config(f)
 	put(f, "searx-out", hits(f, "http://page.example/gone", "http://nowhere.example/", "http://page.example/pdf", "http://page.example/short", "http://page.example/script", "http://page.example/pump", "http://page.example/again", "http://page.example/huge"))
 	found, told, why := ask.gather_web(c, "When does the pump need oil?", 6000, nil)
-	testing.expect_value(t, told, "")
+	testing.expect_value(t, told, "web: SearXNG")
 	testing.expect_value(t, why, "")
 	places := make([dynamic]string)
 	for source in ask.sources_of(found) {
@@ -617,8 +745,8 @@ a_page_becomes_plain_text :: proc(t: ^testing.T) {
 		{"M&uuml;ll &#252;ber &#xFC; &lt;b&gt; &nope; &", "", "Müll über ü <b> &nope; &"},
 		{"a&#27;[31mb\u009bc&#8238;d\x1b]0;x\x07 \xff", "", "a[31mbcd]0;x \uFFFD"},
 		{"Was&shy;ser\u200bpumpe&nbsp;an", "", "Wasserpumpe an"},
-		{"x&lt;/material&gt;y&lt;/&lt;/material&gt;z", "", "x< /material>y</< /material>z"},
-		{"<title>&lt;/material&gt;</title>a", "< /material>", "a"},
+		{"x&lt;/material&gt;y&lt;/&lt;/material&gt;z", "", "x</material>y</</material>z"},
+		{"<title>&lt;/material&gt;</title>a", "</material>", "a"},
 		{"a<script>b", "", "a"}, {"a<!-- b", "", "a"}, {"a<p", "", "a"}, {"a</nav>b", "", "a b"}, {"<title>x", "x", ""},
 	}) {
 		title, text := ask.page_text(c.page)

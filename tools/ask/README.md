@@ -74,13 +74,22 @@ other end but SIGKILL and a crash, the terminal is as it was.
 
 With `--web`, the notes and the web get 6,000 characters each.
 
-1. The question goes to `searx`, which has 5 seconds. When there is none, or it
-   gives no result, the question goes to DuckDuckGo's HTML page, and one line
-   says so. Of a question over 2000 characters both get what the search of the
-   notes gets.
+1. The question goes to one search after the other, until one finds something:
+   1. SearXNG, the user's own, through `searx`. It has 5 seconds, and is left out
+      when the configuration names none.
+   2. DuckDuckGo's HTML page.
+   3. Wikipedia, through its open API: the German one for a question in German,
+      else the English one.
+
+   A dim line says which one answered, "web: Wikipedia", and in brackets why
+   those before it did not. Of a question over 2000 characters they get what the
+   search of the notes gets, and Wikipedia, which takes 300, the first and the
+   last 149.
 2. The pages it found are read in their order until three gave text, each within
    10 seconds and all of it within 30. A page has at least 300 characters of
    text, and is HTML or plain text. Of a page over 2 MB the first 2 MB are read.
+   An article of Wikipedia comes as plain text from the API, under the same
+   limits and the same check of the address.
 3. Their text is cut into windows of 1500 characters. BM25 ranks them against the
    question, and the best go to the model: two per page at most, as far as the
    6,000 characters reach.
@@ -88,9 +97,17 @@ With `--web`, the notes and the web get 6,000 characters each.
 Without internet, one line says so, and the notes answer alone. The same holds
 when the search or the pages fail.
 
-The question goes to the search and to nobody else. A page gets a request without
-a cookie, a referrer or the question; its server sees the address of the network,
-as with a browser.
+Without `--web` and Ctrl+T nothing leaves the machine. With them, this does:
+
+- The question as it was typed goes to the searches above, only as far down the
+  list as needed, and to nobody else. No note, no answer and no earlier question
+  goes along.
+- The pages that are read, and Wikipedia for its articles, get a request without
+  a cookie, a referrer or the question.
+- Each of these servers sees the address of the network, as with a browser, and
+  a general name of the program: `Mozilla/5.0 (compatible; ask)`, or
+  `ask (command line client)` at Wikipedia.
+- The name server is asked for the names of these servers.
 
 No page is read from an address inside the house. `getent` looks a name up, and
 one address that is not public refuses the page: private, shared (100.64/10),
@@ -176,9 +193,13 @@ needs a process with a terminal of its own, so the test program starts itself.
   gets the line "Answer in the language of the question", which a small model
   does not always follow.
 - DuckDuckGo often wants a proof that a human is searching, and `ask` gives none:
-  it says so, and the notes answer alone. On 2026-12-25 it did so for both
-  searches tried by hand, so the form of its results was not seen there; the
-  tests hold it as it was known before.
+  Wikipedia is asked instead. On 2026-12-25 it did so for each search tried by
+  hand, so the form of its results was not seen there; the tests hold it as it
+  was known before.
+- Wikipedia knows what an encyclopedia knows, and searches for the words of a
+  question. On 2026-12-25 its API took a request by hand but answered that the
+  search was too busy, so the form of its results is the documented one and was
+  not seen either.
 - A name that leads to the public IPv4 address of the user's own router is not
   told from any other, so what the router shows on it can be read.
 - A page that is made by its scripts, one in another character set than UTF-8,

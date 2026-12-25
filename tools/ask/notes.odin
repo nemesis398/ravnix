@@ -173,16 +173,17 @@ find_notes :: proc(c: Config, question: string, stop: ^bool = nil) -> (notes: []
 	return list[:], ""
 }
 
-// search_text is a question on one line. Of a long one it holds the two ends,
-// where a pasted text has its question.
-search_text :: proc(question: string) -> string {
+// search_text is a question on one line, in at most most characters. Of a longer
+// one it holds the two ends, where a pasted text has its question.
+search_text :: proc(question: string, most := SEARCH_CHARACTERS) -> string {
 	line := strings.join(strings.fields(question), " ")
 	length := count_runes(line)
-	if length <= SEARCH_CHARACTERS {
+	if length <= most {
 		return line
 	}
-	head := after_runes(line, 0, SEARCH_CHARACTERS / 2)
-	tail := after_runes(line, 0, length - SEARCH_CHARACTERS / 2)
+	half := (most - 1) / 2 // a space stands between them
+	head := after_runes(line, 0, half)
+	tail := after_runes(line, 0, length - half)
 	return strings.concatenate({line[:head], " ", line[tail:]})
 }
 

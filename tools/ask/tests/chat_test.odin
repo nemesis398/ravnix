@@ -320,7 +320,7 @@ ctrl_t_adds_the_web_once :: proc(t: ^testing.T) {
 	// The prompt that stays says that this one went to the web, too.
 	ask_it(c, "")
 	expect_has(t, screen(c), "\nask + web › water\n")
-	expect_has(t, screen(c), "\n1  Garden/Apples.md\n2  http://page.example/pump\n")
+	expect_has(t, screen(c), "\nweb: SearXNG\nTen liters.\n\n1  Garden/Apples.md\n2  http://page.example/pump\n")
 	ask_it(c, "water")
 	testing.expect_value(t, got(f, "searx-log"), "-n\n8\n--\nwater\n--\n")
 	testing.expect_value(t, strings.count(heads_of(s), "GET "), 1)

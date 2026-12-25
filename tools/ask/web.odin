@@ -4,6 +4,7 @@
 package ask
 
 import "core:encoding/entity"
+import "core:encoding/json"
 import "core:fmt"
 import "core:net"
 import "core:strconv"
@@ -30,6 +31,10 @@ WEB_TIME :: 30 * time.Second // for all of it; then the pages that are there mus
 DUCKDUCKGO :: Web_Address{"https", "html.duckduckgo.com", 443, "/html/?q="}
 CLIENT :: "Mozilla/5.0 (compatible; ask)"
 
+WIKIPEDIA :: ".wikipedia.org" // after the language
+WIKIPEDIA_CLIENT :: "ask (command line client)" // it wants no name of a browser
+WIKIPEDIA_CHARACTERS :: 300 // of a question; its search refuses more
+
 @(private)
 Web :: struct {
 	stop:  ^bool, // may be nil
@@ -38,8 +43,9 @@ Web :: struct {
 }
 
 // gather_web finds the material for a question on the web, in at most budget
-// characters. told is a line for the user, also when there is no internet; why
-// says what failed. In both cases the notes can still answer. A stop ends it
+// characters. told is a line for the user: which search answered, or that there
+// is nothing from the web. why says that the web was not even asked. In both
+// cases the notes can still answer. A stop ends it
 // early, and then the caller looks at its own stop first.
 gather_web :: proc(c: Config, question: string, budget: int, stop: ^bool) -> (found: []Passage, told, why: string) {
 	w := Web {
@@ -58,8 +64,8 @@ gather_web :: proc(c: Config, question: string, budget: int, stop: ^bool) -> (fo
 	}
 	w.own = own[:]
 
-	hits: []string
-	hits, told, why = find_pages(&w, c, question)
+	hits: []Hit
+	hits, told = find_pages(&w, c, question)
 	pages: [dynamic]Note
 	last := "there was no time left"
 	next: for hit in hits {
@@ -82,9 +88,9 @@ gather_web :: proc(c: Config, question: string, budget: int, stop: ^bool) -> (fo
 		return nil, "", ""
 	}
 	if len(hits) > 0 && len(pages) == 0 {
-		told = fmt.tprintf("No page that the web search found could be read (%s), so the notes answer alone.", last)
+		told = fmt.tprintf("%s, but no page it found could be read (%s), so the notes answer alone.", told, last)
 	}
-	return best_windows(question, pages[:], budget), told, why
+	return best_windows(question, pages[:], budget), told, ""
 }
 
 @(private)
@@ -105,61 +111,139 @@ time_left :: proc(until: time.Tick) -> time.Duration {
 // ---------------------------------------------------------------------------
 // The search
 
-// find_pages asks the user's SearXNG, and DuckDuckGo when that gives nothing.
+// A Hit is a page that a search found. The text of an article of Wikipedia
+// comes from the API and not from its address.
 @(private)
-find_pages :: proc(w: ^Web, c: Config, question: string) -> (hits: []string, told, why: string) {
-	text := search_text(clean(question))
-	refused := ""
-	if searx, has_searx := c.searx.?; has_searx {
-		// timeout ends the curl of searx as well (notes.odin).
-		limit := fmt.tprintf("%.0f", time.duration_seconds(SEARX_TIME))
-		number := fmt.tprintf("%d", HITS)
-		res := run_child({TIMEOUT, "--kill-after=1", limit, searx, "-n", number, "--", text}, nil, SEARX_TIME + 3 * time.Second, MAX_PRINTED, {stop = w.stop})
-		if res.stopped {
-			return nil, "", ""
-		}
-		refused = child_problem("searx", res)
-		if res.exit_code == 124 || res.exit_code == 137 {
-			refused = fmt.tprintf("no answer within %s s", limit)
-		}
-		if refused == "" {
-			if hits = searx_hits(string(res.stdout)); len(hits) > 0 {
-				return hits, "", ""
-			}
-			refused = "it found nothing"
-		}
-	}
+Hit :: struct {
+	address: string,
+	article: string, // its title, or "" for any other page
+}
 
+// find_pages asks one search after the other until one finds something: the
+// user's SearXNG, DuckDuckGo, and Wikipedia, which answers programs as well.
+// told names the one that did, and why the others did not.
+@(private)
+find_pages :: proc(w: ^Web, c: Config, question: string) -> (hits: []Hit, told: string) {
+	bare := clean(question)
+	refused: [dynamic]string
+	answered :: proc(name: string, refused: []string) -> string {
+		return fmt.tprintf("web: %s (%s)", name, strings.join(refused, "; ")) if len(refused) > 0 else fmt.tprintf("web: %s", name)
+	}
+	problem: string
+	if searx, has_searx := c.searx.?; has_searx {
+		hits, problem = ask_searx(w, searx, search_text(bare))
+		if problem == "" || is_stopped(w) {
+			return hits, answered("SearXNG", refused[:])
+		}
+		append(&refused, strings.concatenate({"SearXNG: ", problem}))
+	}
+	away, wikipedia_away: bool
+	hits, problem, away = ask_duckduckgo(w, search_text(bare))
+	if problem == "" || is_stopped(w) {
+		return hits, answered("DuckDuckGo", refused[:])
+	}
+	append(&refused, strings.concatenate({"DuckDuckGo: ", problem}))
+	hits, problem, wikipedia_away = ask_wikipedia(w, search_text(bare, WIKIPEDIA_CHARACTERS), language_of(bare))
+	if problem == "" || is_stopped(w) {
+		return hits, answered("Wikipedia", refused[:])
+	}
+	append(&refused, strings.concatenate({"Wikipedia: ", problem}))
+	if away && wikipedia_away {
+		return nil, "No internet, so the notes answer alone."
+	}
+	return nil, fmt.tprintf("Nothing from the web (%s), so the notes answer alone.", strings.join(refused[:], "; "))
+}
+
+FOUND_NOTHING :: "it found nothing"
+
+@(private)
+ask_searx :: proc(w: ^Web, searx, text: string) -> (hits: []Hit, problem: string) {
+	// timeout ends the curl of searx as well (notes.odin).
+	limit := fmt.tprintf("%.0f", time.duration_seconds(SEARX_TIME))
+	number := fmt.tprintf("%d", HITS)
+	res := run_child({TIMEOUT, "--kill-after=1", limit, searx, "-n", number, "--", text}, nil, SEARX_TIME + 3 * time.Second, MAX_PRINTED, {stop = w.stop})
+	if res.exit_code == 124 || res.exit_code == 137 {
+		return nil, fmt.tprintf("no answer within %s s", limit)
+	}
+	if problem = child_problem("searx", res); problem != "" {
+		return nil, problem
+	}
+	hits = searx_hits(string(res.stdout))
+	return hits, FOUND_NOTHING if len(hits) == 0 else ""
+}
+
+// offline says that nobody answered, here and in ask_wikipedia.
+@(private)
+ask_duckduckgo :: proc(w: ^Web, text: string) -> (hits: []Hit, problem: string, offline: bool) {
 	address := DUCKDUCKGO
 	query, _, _ := entity.percent_encode(text)
 	address.rest = strings.concatenate({address.rest, query})
-	reply, _, problem, offline := get_page(w, address)
-	if is_stopped(w) {
-		return nil, "", ""
+	reply: Reply
+	if reply, _, problem, offline = get_page(w, address); problem != "" {
+		return nil, problem, offline
 	}
-	if offline {
-		return nil, "No internet, so the notes answer alone.", ""
+	if hits = duckduckgo_hits(reply.body); len(hits) > 0 {
+		return hits, "", false
 	}
+	if reply.status != 200 || strings.contains(reply.body, "anomaly") {
+		return nil, "it wants a proof that a human is searching", false
+	}
+	return nil, FOUND_NOTHING, false
+}
+
+// ask_wikipedia searches the text of the articles, in German for a question in
+// German and else in English.
+@(private)
+ask_wikipedia :: proc(w: ^Web, text, language: string) -> (hits: []Hit, problem: string, offline: bool) {
+	host := strings.concatenate({"de" if language == "German" else "en", WIKIPEDIA})
+	object: json.Object
+	object, problem, offline = ask_api(w, host, fmt.tprintf("list=search&srinfo=&srprop=&srlimit=%d&srsearch=", HITS), text)
 	if problem != "" {
-		return nil, "", fmt.tprintf("The web search did not work: %s", problem)
+		return nil, problem, offline
 	}
-	if hits = duckduckgo_hits(reply.body); len(hits) == 0 {
-		if reply.status != 200 || strings.contains(reply.body, "anomaly") {
-			return nil, "", "DuckDuckGo wants a proof that a human is searching, so there is nothing from the web."
+	list: [dynamic]Hit
+	found, _ := object["search"].(json.Array)
+	for value in found {
+		result, _ := value.(json.Object)
+		title, _ := result["title"].(json.String)
+		if title == "" {
+			continue
 		}
-		return nil, "The web search found nothing, so the notes answer alone.", ""
+		underlined, _ := strings.replace_all(title, " ", "_")
+		name, _, _ := entity.percent_encode(underlined)
+		append(&list, Hit{strings.concatenate({"https://", host, "/wiki/", name}), title})
 	}
-	if refused != "" {
-		told = fmt.tprintf("SearXNG did not help (%s), so DuckDuckGo was asked.", refused)
+	return list[:], FOUND_NOTHING if len(list) == 0 else "", false
+}
+
+// ask_api makes one request to the API of a Wikipedia. The last of the
+// parameters gets value. The API tells an error with the status 200, too.
+@(private)
+ask_api :: proc(w: ^Web, host, parameters, value: string) -> (query: json.Object, problem: string, offline: bool) {
+	encoded, _, _ := entity.percent_encode(value)
+	address := Web_Address{"https", host, 443, strings.concatenate({"/w/api.php?action=query&format=json&formatversion=2&", parameters, encoded})}
+	reply: Reply
+	if reply, _, problem, offline = get_page(w, address); problem != "" {
+		return nil, problem, offline
 	}
-	return hits, told, ""
+	answer, err := json.parse_string(strings.to_valid_utf8(reply.body, "\uFFFD"), .JSON, true)
+	object, is_object := answer.(json.Object)
+	if err != nil || !is_object {
+		return nil, fmt.tprintf("%s gave no answer that can be read", host), false
+	}
+	if failed, has_failed := object["error"].(json.Object); has_failed {
+		info, _ := failed["info"].(json.String)
+		return nil, one_line(info) if info != "" else fmt.tprintf("%s answered with an error", host), false
+	}
+	query, _ = object["query"].(json.Object)
+	return query, "", false
 }
 
 // searx_hits reads the numbered list of searx. The address of a hit stands on
 // the line after its number; a title or a snippet may hold others.
 @(private)
-searx_hits :: proc(printed: string) -> []string {
-	hits: [dynamic]string
+searx_hits :: proc(printed: string) -> []Hit {
+	hits: [dynamic]Hit
 	rest := printed
 	for line in strings.split_lines_iterator(&rest) {
 		number, _, title := strings.partition(line, ". ")
@@ -167,7 +251,7 @@ searx_hits :: proc(printed: string) -> []string {
 			continue
 		}
 		address := strings.split_lines_iterator(&rest) or_break
-		append(&hits, strings.trim_space(address))
+		append(&hits, Hit{address = strings.trim_space(address)})
 	}
 	return hits[:]
 }
@@ -175,8 +259,8 @@ searx_hits :: proc(printed: string) -> []string {
 // duckduckgo_hits finds the links of the results, which hold the address of
 // the page as uddg=. Those of the advertisements lead to DuckDuckGo itself.
 @(private)
-duckduckgo_hits :: proc(page: string) -> []string {
-	hits: [dynamic]string
+duckduckgo_hits :: proc(page: string) -> []Hit {
+	hits: [dynamic]Hit
 	rest := page
 	next: for len(hits) < HITS {
 		at := strings.index(rest, "uddg=")
@@ -192,11 +276,11 @@ duckduckgo_hits :: proc(page: string) -> []string {
 		}
 		full := address_text(address)
 		for hit in hits {
-			if hit == full {
+			if hit.address == full {
 				continue next
 			}
 		}
-		append(&hits, full)
+		append(&hits, Hit{address = full})
 	}
 	return hits[:]
 }
@@ -503,7 +587,7 @@ fetch :: proc(w: ^Web, address: Web_Address, until: time.Tick) -> (reply: Reply,
 			"--proto",
 			"=http,https",
 			"--user-agent",
-			CLIENT,
+			WIKIPEDIA_CLIENT if strings.has_suffix(a.host, WIKIPEDIA) else CLIENT,
 			"--max-time",
 			fmt.tprintf("%.3f", time.duration_seconds(left)),
 			"--resolve",
@@ -568,22 +652,18 @@ parse_reply :: proc(text: string) -> (reply: Reply, ok: bool) {
 
 // read_page gets a page as a note, with its address as the path.
 @(private)
-read_page :: proc(w: ^Web, hit: string) -> (page: Note, problem: string) {
-	address, ok := parse_address(hit)
+read_page :: proc(w: ^Web, hit: Hit) -> (page: Note, problem: string) {
+	address, ok := parse_address(hit.address)
 	if !ok {
 		return {}, "the search gave no address of the web"
 	}
-	reply: Reply
-	if reply, page.path, problem, _ = get_page(w, address); problem != "" {
-		return {}, problem
+	if hit.article != "" {
+		page, problem = read_article(w, address.host, hit)
+	} else {
+		page, problem = read_any(w, address)
 	}
-	switch reply.type {
-	case "text/html", "application/xhtml+xml":
-		page.title, page.text = page_text(reply.body)
-	case "text/plain":
-		page.text = plain(reply.body)
-	case:
-		return {}, fmt.tprintf("%s gave no text", address.host)
+	if problem != "" {
+		return {}, problem
 	}
 	if count_runes(page.text) < READABLE {
 		return {}, fmt.tprintf("%s gave almost no text", address.host)
@@ -592,6 +672,40 @@ read_page :: proc(w: ^Web, hit: string) -> (page: Note, problem: string) {
 		page.title = address.host
 	}
 	return page, ""
+}
+
+@(private)
+read_any :: proc(w: ^Web, address: Web_Address) -> (page: Note, problem: string) {
+	reply: Reply
+	if reply, page.path, problem, _ = get_page(w, address); problem != "" {
+		return
+	}
+	switch reply.type {
+	case "text/html", "application/xhtml+xml":
+		page.title, page.text = page_text(reply.body)
+	case "text/plain":
+		page.text = plain(reply.body)
+	case:
+		problem = fmt.tprintf("%s gave no text", address.host)
+	}
+	return
+}
+
+@(private)
+read_article :: proc(w: ^Web, host: string, hit: Hit) -> (page: Note, problem: string) {
+	object: json.Object
+	object, problem, _ = ask_api(w, host, "prop=extracts&explaintext=1&exsectionformat=plain&titles=", hit.article)
+	if problem != "" {
+		return
+	}
+	page.path = hit.address
+	page.title = clip(plain(hit.article), 300)
+	if pages, _ := object["pages"].(json.Array); len(pages) > 0 {
+		article, _ := pages[0].(json.Object)
+		extract, _ := article["extract"].(json.String)
+		page.text = plain(extract)
+	}
+	return
 }
 
 // What is left out of a page: the parts around its text, and those that a
@@ -733,16 +847,13 @@ raw_size :: proc(text, name: string) -> int {
 	return len(text)
 }
 
-// plain is a text from the web on one line, cleaned, without the marks that
-// only say where a word may break, and without the end of the material
-// (build_messages).
+// plain is a text from the web on one line, cleaned, and without the marks that
+// only say where a word may break.
 @(private)
 plain :: proc(text: string) -> string {
 	bare, _ := strings.replace_all(clean(text), "\u00ad", "")
 	bare, _ = strings.replace_all(bare, "\u200b", "")
-	bare = strings.join(strings.fields(bare), " ")
-	bare, _ = strings.replace_all(bare, "</material", "< /material")
-	return bare
+	return strings.join(strings.fields(bare), " ")
 }
 
 // best_windows picks what fits into budget characters, best first, and at most
