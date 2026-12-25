@@ -228,6 +228,7 @@ let
     modelUrl = "http://127.0.0.1:${toString servers.model.port}";
     searx = if searxng == "" then null else lib.getExe pkgs.ravnix.searx;
     open = lib.getExe' pkgs.xdg-utils "xdg-open";
+    inherit (cfg) think;
   };
 
   index = {

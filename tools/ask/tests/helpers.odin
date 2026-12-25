@@ -21,6 +21,7 @@ Fixture :: struct {
 	silence:   int, // ms
 	open:      string, // the program that opens a link
 	searx:     string, // the program that searches the web, or ""
+	think:     bool, // whether the configuration asks the model to think
 	site:      int, // the port of page.example in a chat, or 0 (web_test.odin)
 }
 
@@ -79,8 +80,8 @@ note :: proc(f: ^Fixture, path, text: string) {
 
 config_text :: proc(f: ^Fixture) -> string {
 	return fmt.aprintf(
-		`{{"wiki":"%s/wiki","search":"search.json","vault":"%s/vault","modelUrl":"http://127.0.0.1:%d","searx":%s,"open":"%s","nvidiaSmi":"%s/nvidia-smi","journalctl":"%s/journalctl","refreshMs":%d,"silenceMs":%d}}`,
-		f.dir, f.dir, f.port, fmt.aprintf(`"%s"`, f.searx, allocator = f.a) if f.searx != "" else "null", f.open, f.dir, f.dir, f.refresh, f.silence,
+		`{{"wiki":"%s/wiki","search":"search.json","vault":"%s/vault","modelUrl":"http://127.0.0.1:%d","searx":%s,"open":"%s","nvidiaSmi":"%s/nvidia-smi","journalctl":"%s/journalctl","refreshMs":%d,"silenceMs":%d,"think":%s}}`,
+		f.dir, f.dir, f.port, fmt.aprintf(`"%s"`, f.searx, allocator = f.a) if f.searx != "" else "null", f.open, f.dir, f.dir, f.refresh, f.silence, "true" if f.think else "false",
 		allocator = f.a,
 	)
 }
@@ -131,6 +132,15 @@ expect_lacks :: proc(t: ^testing.T, text, part: string, loc := #caller_location)
 said :: proc(f: ^Fixture, text: string) -> string {
 	b := strings.builder_make(f.a)
 	strings.write_string(&b, `data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":`)
+	ask.write_json_string(&b, text)
+	strings.write_string(&b, "}}]}\n\n")
+	return strings.to_string(b)
+}
+
+// The pieces of a thought, as llama-server sends them before the answer.
+thought :: proc(f: ^Fixture, text: string) -> string {
+	b := strings.builder_make(f.a)
+	strings.write_string(&b, `data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":`)
 	ask.write_json_string(&b, text)
 	strings.write_string(&b, "}}]}\n\n")
 	return strings.to_string(b)

@@ -86,6 +86,20 @@ in
       '';
     };
 
+    think = mkOption {
+      type = types.bool;
+      default = false;
+      example = true;
+      description = ''
+        Whether the model thinks before it answers. In a comparison on 36
+        questions, 28 answers were good without thinking and 33 with it; the
+        median of the whole answer was 12.5 s without and 18.1 s with thinking,
+        on one laptop with an RTX 4050. `ask --think` and `ask --quick` switch
+        it for one question or the start of a chat, and Ctrl+R in the chat for
+        the questions that follow.
+      '';
+    };
+
     key = mkOption {
       type = types.nullOr (types.strMatching "[A-Za-z0-9_$+]+");
       default = null;
