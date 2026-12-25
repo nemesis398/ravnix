@@ -10,7 +10,8 @@
 #     within seconds, is not started over and over, and the next request after
 #     the cause is gone works;
 #   - a server that is killed does not leave a dead port behind;
-#   - a server writes nothing in the home but its cache;
+#   - a server writes nothing in the home but its cache, and does not reach the
+#     user's systemd or D-Bus;
 #   - ask itself, with ravnix-wiki and qmd, answers from a note of the vault and
 #     names it.
 #
@@ -146,6 +147,9 @@ pkgs.testers.runNixOSTest {
       assert told["wrote"] == {CACHE: True, "/home/" + USER: False, VAULT: False, "/tmp": True}, told
       assert machine.execute("ls /tmp/llama-was-here")[0] != 0, "the server shares /tmp"
       assert told["no_new_privileges"] == "1", told
+      # systemd-run over one of these would start a program without the sandbox.
+      assert told["reached"] == [], told
+      as_user("test -S $XDG_RUNTIME_DIR/bus && test -S $XDG_RUNTIME_DIR/systemd/private")
       assert machine.succeed("stat -c %a " + CACHE + "/llama-was-here").strip() == "600"
 
     with subtest("after the idle time the server is gone, and the next request starts it again"):

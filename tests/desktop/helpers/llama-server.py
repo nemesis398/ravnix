@@ -14,6 +14,7 @@
 import http.server
 import json
 import os
+import socket
 import sys
 import threading
 
@@ -47,6 +48,15 @@ def can_write(folder):
         return False
 
 
+def can_reach(path):
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(path)
+            return True
+    except OSError:
+        return False
+
+
 def own_state():
     home = os.path.expanduser("~")
     with open("/proc/self/status") as file:
@@ -54,6 +64,11 @@ def own_state():
     return {
         "args": args,
         "wrote": {folder: can_write(folder) for folder in [cache, home, f"{home}/notes", "/tmp"]},
+        "reached": [
+            name
+            for name in ["bus", "systemd/private"]
+            if can_reach(f"/run/user/{os.getuid()}/{name}")
+        ],
         "no_new_privileges": status["NoNewPrivs"],
     }
 

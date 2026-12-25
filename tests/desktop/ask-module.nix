@@ -228,6 +228,7 @@ let
     PrivateTmp = true;
     ProtectSystem = "strict";
     ProtectHome = "read-only";
+    InaccessiblePaths = "%t";
     RestrictAddressFamilies = "AF_INET AF_INET6 AF_UNIX";
     RestrictNamespaces = true;
     RestrictSUIDSGID = true;

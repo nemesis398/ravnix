@@ -36,7 +36,7 @@ let
         Further arguments of the `llama-server` that runs ${what}, one string
         each: which device, how many layers on it, the size of the context.
         The file, the address, the port and who may ask are set by ravnix, after
-        these. The server can read your home, and writes only `~/.cache/ask`.
+        these. The server can read your home, and in it writes only `~/.cache/ask`.
       '';
     };
   };

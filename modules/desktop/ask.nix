@@ -34,8 +34,10 @@
 # where other programs of the user could read it.
 #
 # A server reads model files from strangers in C++, so it runs in a sandbox: it
-# writes its cache and a /tmp of its own, and nothing else. What the sandbox
-# leaves out:
+# writes its cache, a /tmp of its own and /dev/shm, and no other file. The
+# directory with the sockets of the user's session is out of its reach, since
+# anyone who gets to systemd or D-Bus there starts a unit without a sandbox.
+# What the sandbox leaves out:
 #   PrivateDevices, MemoryDenyWriteExecute  the driver of the graphics card
 #                                           needs its devices and makes code
 #   ProtectHome=tmpfs, ProcSubset=pid       the user's arguments may name files
@@ -109,6 +111,7 @@ let
     PrivateTmp = true;
     ProtectSystem = "strict";
     ProtectHome = "read-only";
+    InaccessiblePaths = "%t";
     RestrictAddressFamilies = "AF_INET AF_INET6 AF_UNIX";
     RestrictNamespaces = true;
     RestrictSUIDSGID = true;
