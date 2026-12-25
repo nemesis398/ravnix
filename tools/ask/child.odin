@@ -31,7 +31,7 @@ Watch :: struct {
 	// none of it.
 	on_output: proc(data: rawptr, piece: []byte),
 	data:      rawptr,
-	// Kills the child once it is true. A signal handler may set it.
+	// Ends the child once it is true. A signal handler may set it.
 	stop:      ^bool,
 	// Kills the child, as timeout does, when it prints nothing for so long.
 	silence:   time.Duration,
@@ -39,6 +39,8 @@ Watch :: struct {
 
 // How often a stop is looked for, when no signal ends the wait.
 STOP_EVERY :: 100 * time.Millisecond
+// How long a child that is asked to end may take.
+STOP_LIMIT :: 2 * time.Second
 
 // Starting a process changes what its siblings inherit, and Odin says the
 // call is not thread safe; so two runs in one process, as in the tests,
@@ -202,10 +204,19 @@ run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_
 	}
 	close_files(stdin_w, stdout_r, stderr_r)
 
-	if res.timed_out || res.too_much || res.stopped {
+	if res.timed_out || res.too_much {
 		_ = os.process_kill(process)
 	}
-	state, werr := wait_for_exit(process, time.Minute)
+	if res.stopped {
+		// A program such as timeout passes this on to those below it, which a
+		// kill would leave at work.
+		posix.kill(posix.pid_t(process.pid), .SIGTERM)
+	}
+	state, werr := wait_for_exit(process, STOP_LIMIT if res.stopped else time.Minute)
+	if werr == .Timeout && res.stopped {
+		_ = os.process_kill(process)
+		state, werr = wait_for_exit(process, time.Minute)
+	}
 	// Nobody knows how it ended, so it did not end well.
 	res.exit_code = state.exit_code if werr == nil else -1
 	// Ctrl+C ends the child as well, which may be seen before the stop is.

@@ -19,6 +19,7 @@ Fixture :: struct {
 	port:      int, // of the model's server; 9 is one that nobody listens on
 	refresh:   int, // ms
 	silence:   int, // ms
+	open:      string, // the program that opens a link
 }
 
 fixture :: proc(t: ^testing.T, port := 9) -> ^Fixture {
@@ -28,6 +29,7 @@ fixture :: proc(t: ^testing.T, port := 9) -> ^Fixture {
 	f.port = port
 	f.refresh = 20_000
 	f.silence = 20_000
+	f.open = "xdg-open"
 	if virtual.arena_init_growing(&f.arena) != nil {
 		testing.fail_now(t, "no memory for the fixture's arena")
 	}
@@ -38,7 +40,7 @@ fixture :: proc(t: ^testing.T, port := 9) -> ^Fixture {
 		testing.fail_now(t, "cannot make the test's directory under TMPDIR")
 	}
 	f.dir = dir
-	for name in ([]string{"wiki", "nvidia-smi", "journalctl"}) {
+	for name in ([]string{"wiki", "nvidia-smi", "journalctl", "open"}) {
 		testing.expect_value(t, os.symlink(#directory + "/fake.sh", in_dir(f, name)), nil)
 	}
 	testing.expect_value(t, os.make_directory(in_dir(f, "vault")), nil)
@@ -75,8 +77,8 @@ note :: proc(f: ^Fixture, path, text: string) {
 
 config_text :: proc(f: ^Fixture) -> string {
 	return fmt.aprintf(
-		`{{"wiki":"%s/wiki","search":"search.json","vault":"%s/vault","modelUrl":"http://127.0.0.1:%d","searx":null,"open":"xdg-open","nvidiaSmi":"%s/nvidia-smi","journalctl":"%s/journalctl","refreshMs":%d,"silenceMs":%d}}`,
-		f.dir, f.dir, f.port, f.dir, f.dir, f.refresh, f.silence,
+		`{{"wiki":"%s/wiki","search":"search.json","vault":"%s/vault","modelUrl":"http://127.0.0.1:%d","searx":null,"open":"%s","nvidiaSmi":"%s/nvidia-smi","journalctl":"%s/journalctl","refreshMs":%d,"silenceMs":%d}}`,
+		f.dir, f.dir, f.port, f.open, f.dir, f.dir, f.refresh, f.silence,
 		allocator = f.a,
 	)
 }

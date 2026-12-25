@@ -6,6 +6,7 @@ comes from a `llama-server`, and both listen on `127.0.0.1` only.
 
 ```
 ask [--web] [--sources] [--config FILE] [--] QUESTION...
+ask [--web] [--config FILE]
 ask --help
 ```
 
@@ -14,7 +15,7 @@ ask --help
 | `--web` | also search the web. Not built yet: it says so and exits with 1 |
 | `--sources` | print the notes the search found, and ask no model |
 | `--config FILE` | the configuration; default `/etc/xdg/ravnix/ask.json` |
-| `QUESTION...` | up to 20,000 characters. Options stand before it; the first word that is none begins the question |
+| `QUESTION...` | up to 20,000 characters. Options stand before it; the first word that is none begins the question. Without one, `ask` opens a chat |
 
 It exits with 0 when the question was answered, also with "the vault holds
 nothing about this", with 1 when something failed, and with 64 for a wrong call.
@@ -23,6 +24,33 @@ The answer appears as it is written. Below it stand the notes it was given, with
 their numbers, and the time to the first word, the speed and the time in all.
 These lines are dim on a terminal, unless `NO_COLOR` is set. When the model
 fails, the notes are listed all the same.
+
+## The chat
+
+`ask` without a question asks for one, answers it, and asks for the next. It
+needs a terminal that can move its cursor, and exits with 64 without one. It
+stays in the normal screen, so scrolling and copying work as everywhere.
+
+| Key or line | Does |
+| --- | --- |
+| Left, Right, Home, End, Ctrl+A, Ctrl+E | move the cursor |
+| Up, Down | go through the earlier questions, also those of other chats |
+| Ctrl+U, Ctrl+W | delete to the start, or the word before the cursor |
+| Ctrl+T | adds the web to the next question, or not; the prompt says `ask + web ›` |
+| Ctrl+C | stops the search or the answer; at the prompt it empties the line |
+| `/1` | opens source 1 of the last answer: a note in Obsidian, a page in the browser |
+| `/new` | forgets the talk |
+| `/quit`, or Ctrl+D on an empty line | leaves |
+
+Pasted text is one question, whatever its lines. What is typed during an answer
+is there at the next prompt. The last two questions and answers go along with a
+question, each cut to 2000 characters and without their material. A question of
+fewer than five words is searched together with the one before it; the web gets
+only what was typed. With the web on, pages and notes share the 12,000
+characters, and the pages get half of them at most.
+
+SIGTERM and SIGHUP end the chat with 143 and 129. After them, as after every
+other end but SIGKILL and a crash, the terminal is as it was.
 
 ## How a question is answered
 
@@ -46,8 +74,9 @@ that turn the direction of the text. The prompt says that the material is data,
 but a small model may still follow an instruction it finds in a note. It can
 only write text: `ask` gives it no tool, and runs and opens nothing it answers.
 
-The vault is only read. The one file `ask` writes is `indexed` in
-`$XDG_STATE_HOME/ask`, else `~/.local/state/ask`: the time of the last refresh.
+The vault is only read. `ask` writes two files, in `$XDG_STATE_HOME/ask`, else
+`~/.local/state/ask`: `indexed` holds the time of the last refresh, and
+`history` the last 500 to 1000 questions of the chats, for the user's eyes only.
 `modelUrl` must be on `127.0.0.1`, and `curl` is told to use no proxy.
 
 ## The configuration
@@ -61,12 +90,12 @@ A JSON object. An unknown key is an error.
 | `vault` | the vault |
 | `modelUrl` | `http://127.0.0.1:PORT` of the model's server, without `/v1` |
 | `searx` | the program that searches the web, or `null` |
-| `open` | the program that opens a link |
+| `open` | the program that opens a link of the chat |
 | `refreshMs` | the limit of a refresh; default 5000, and 0 makes none |
 | `silenceMs` | how long the model may say nothing; default 150000, since its server may take two minutes to start |
 | `nvidiaSmi`, `journalctl` | these two programs; by default the ones in `PATH` |
 
-`searx` and `open` are read and not used yet.
+`searx` is read and not used yet.
 
 ## When the model does not answer
 
@@ -80,6 +109,9 @@ the journal of the user unit `ask-model-server.service` of the last ten minutes.
 | --- | --- |
 | `main.odin` | the arguments, and one question from start to end |
 | `config.odin` | the configuration |
+| `chat.odin` | the chat: the talk, the commands, opening a source, the history |
+| `line.odin` | the chat's line: the terminal, the signals, the keys, the drawing |
+| `web.odin` | the web, which is not built yet |
 | `notes.odin` | the refresh, the search, and reading a note |
 | `passages.odin` | cutting and ranking |
 | `model.odin` | the request, the stream, and why there is no model |
@@ -88,10 +120,22 @@ the journal of the user unit `ask-model-server.service` of the last ten minutes.
 | `child.odin` | the programs it starts |
 
 Everything is allocated in the arena that `run` makes, and nothing is freed by
-itself.
+itself. In the chat, each question has an arena of its own, and only the talk,
+the sources and the history are kept in the one of `run`.
+
+The tests drive the chat through a pseudo terminal (`tests/terminal.odin`). It
+needs a process with a terminal of its own, so the test program starts itself.
 
 ## Known limits
 
+- The chat says when `open` cannot be started, but not when nothing opens the
+  link, because it does not wait for that program.
+- After the window became narrower, the chat takes it that the terminal has
+  broken the rows again. In one that cuts them, a part of the line stays
+  on the screen above it.
+- A character that the terminal draws with another width than Unicode gives it,
+  as with some emoji, puts the cursor beside its place until the line is done.
+- Nothing is on the screen while the model loads, up to two minutes.
 - The language is told from German and English words. A question in another one
   gets the line "Answer in the language of the question", which a small model
   does not always follow.

@@ -21,6 +21,7 @@ Script :: struct {
 	pieces: []string, // each is a chunk of its own, 20 ms after the one before
 	cut:    bool, // close without the end of the stream
 	hang:   bool, // after the pieces, say nothing until the server stops
+	once:   bool, // hang only for the first request, and only while it is there
 }
 
 Server :: struct {
@@ -113,6 +114,7 @@ answer :: proc(s: ^Server, client: net.TCP_Socket) {
 	}
 	sync.lock(&s.mutex)
 	append(&s.asked, strings.clone(string(buf[head_end + 4:])))
+	hang := s.script.hang && !(s.script.once && len(s.asked) > 1)
 	sync.unlock(&s.mutex)
 
 	send(client, fmt.tprintf("HTTP/1.1 %d Fake\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n", s.script.status))
@@ -122,8 +124,18 @@ answer :: proc(s: ^Server, client: net.TCP_Socket) {
 		send(client, "\r\n")
 		time.sleep(20 * time.Millisecond)
 	}
-	for s.script.hang && !sync.atomic_load(&s.stop) {
-		time.sleep(5 * time.Millisecond)
+	if s.script.once {
+		net.set_option(client, .Receive_Timeout, 5 * time.Millisecond)
+	}
+	for hang && !sync.atomic_load(&s.stop) {
+		if !s.script.once {
+			time.sleep(5 * time.Millisecond)
+		} else if n, err := net.recv_tcp(client, chunk[:]); err == nil && n == 0 {
+			break // the client has gone
+		}
+	}
+	if s.script.once && !hang {
+		send(client, fmt.tprintf("%x\r\n%s\r\n", len(END), END))
 	}
 	if !s.script.cut {
 		send(client, "0\r\n\r\n")

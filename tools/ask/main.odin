@@ -11,6 +11,7 @@ EX_USAGE :: 64
 MAX_QUESTION :: 20_000 // characters; with the material it fits the model's 16384 tokens
 
 USAGE :: `usage: ask [--web] [--sources] [--config FILE] [--] QUESTION...
+       ask [--web] [--config FILE]     a chat in the terminal
        ask --help
 
   --web          also search the web; only the question is sent
@@ -21,6 +22,7 @@ Environment :: struct {
 	state_home: string, // XDG_STATE_HOME
 	home:       string, // HOME
 	no_color:   bool, // NO_COLOR is set, or the terminal is a dumb one
+	input:      ^os.File, // where a chat is typed, or nil
 }
 
 Parsed :: struct {
@@ -29,6 +31,7 @@ Parsed :: struct {
 	web:      bool,
 	sources:  bool,
 	help:     bool,
+	chat:     bool, // there is no question, so ask for one
 }
 
 parse_args :: proc(args: []string) -> (p: Parsed, problem: string) {
@@ -63,6 +66,10 @@ parse_args :: proc(args: []string) -> (p: Parsed, problem: string) {
 	}
 	if p.config == "" {
 		p.config = CONFIG_PATH
+	}
+	if i == len(args) && !p.sources {
+		p.chat = true
+		return p, ""
 	}
 	p.question = strings.trim_space(clean(strings.join(args[i:], " ")))
 	return p, question_problem(p.question)
@@ -108,6 +115,9 @@ run :: proc(args: []string, env: Environment, out, errf: ^os.File) -> int {
 	if p.help {
 		fmt.fprintln(out, USAGE)
 		return 0
+	}
+	if p.chat {
+		return open_chat(p, env, out, errf)
 	}
 	if p.web {
 		fmt.fprintln(errf, "ask: --web is not built yet")
@@ -173,6 +183,8 @@ main :: proc() {
 		state_home = get("XDG_STATE_HOME"),
 		home       = get("HOME"),
 		no_color   = get("NO_COLOR") != "" || get("TERM") == "dumb",
+		// A dumb terminal cannot move its cursor.
+		input      = os.stdin if get("TERM") != "dumb" else nil,
 	}
 	os.exit(run(os.args[1:], env, os.stdout, os.stderr))
 }

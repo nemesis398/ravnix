@@ -1,6 +1,6 @@
 #!/bin/sh
 # The stand-in for the programs that ask starts. A test links it into its own
-# directory as wiki, nvidia-smi or journalctl. It adds its arguments to
+# directory as wiki, nvidia-smi, journalctl or open. It adds its arguments to
 # NAME-log, one per line, ending each call with "--". Then the files beside the
 # link say what it does: WHAT-out is printed, WHAT-fail is printed as an error
 # with exit status 1, and with WHAT-slow a child of it waits two seconds and
