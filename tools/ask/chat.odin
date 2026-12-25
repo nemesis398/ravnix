@@ -21,7 +21,7 @@ SHORT_WORDS :: 5 // a question of fewer is searched with the one before it
 HISTORY :: 500 // lines
 HISTORY_NAME :: "history"
 
-HELP :: "Ctrl+T adds the web to the next question. /1 opens source 1, /new forgets the talk, /quit or Ctrl+D leaves."
+HELP :: "Ctrl+T adds the web to the next question. Ctrl+R switches thinking for the questions that follow. /1 opens source 1, /new forgets the talk, /quit or Ctrl+D leaves."
 
 Chat :: struct {
 	config:   Config,
@@ -69,6 +69,12 @@ open_chat :: proc(p: Parsed, env: Environment, out, errf: ^os.File) -> int {
 	chat.editor.terminal = &terminal
 	chat.editor.out = chat.out
 	chat.editor.web = p.web
+	chat.editor.think = c.think
+	if p.think {
+		chat.editor.think = true
+	} else if p.quick {
+		chat.editor.think = false
+	}
 	chat.editor.history = read_history(chat.state)
 	print_dim(chat.out, HELP)
 	for {
@@ -154,6 +160,7 @@ answer_in_chat :: proc(chat: ^Chat, question: string) {
 	}
 	web := chat.editor.web
 	chat.editor.web = false
+	think := chat.editor.think
 
 	// A Ctrl+C for the answer before this one is over; a signal that ends the
 	// program is not.
@@ -188,7 +195,9 @@ answer_in_chat :: proc(chat: ^Chat, question: string) {
 	}
 	keep_sources(chat, sources_of(found))
 
-	answer, problem := print_answer(chat.out, chat.config, build_messages(question, found, chat.talk[:]), stop)
+	config := chat.config
+	config.think = think
+	answer, problem := print_answer(chat.out, config, build_messages(question, found, chat.talk[:]), stop)
 	if answer.text != "" {
 		keep_talk(chat, question, answer.text)
 	}

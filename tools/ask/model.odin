@@ -13,6 +13,7 @@ PROMPT :: #load("prompt.md", string)
 MARK :: "material" // the marks around the material start with it
 
 MAX_TOKENS :: 500
+THINK_TOKENS :: 2500
 MAX_ANSWER :: 16 * 1024 * 1024 // bytes of the stream, about 200 for each token
 ANSWER_TIMEOUT :: 10 * time.Minute
 SHORT_QUESTION :: 1000 // characters; one that is longer is asked once, not twice
@@ -35,7 +36,9 @@ Message :: struct {
 Answer :: struct {
 	text:       string, // cleaned; also what came before a problem or a stop
 	stopped:    bool, // the caller ended it
-	cut_off:    bool, // it reached MAX_TOKENS
+	cut_off:    bool, // it reached limit
+	thought:    bool, // the model thought before it answered
+	limit:      int, // the max_tokens that was in force
 	first_word: time.Duration, // from the request on
 	tokens:     int, // 0 when the server did not say
 	per_second: f64,
@@ -113,9 +116,23 @@ unmarked :: proc(text: string) -> string {
 	return strings.to_string(b)
 }
 
+// token_limit is the most tokens an answer may have. Thinking gets more,
+// since the thought itself is made of them.
+token_limit :: proc(think: bool) -> int {
+	return THINK_TOKENS if think else MAX_TOKENS
+}
+
+// stream_limit bounds the stream's bytes. Thinking gets as much more as its
+// tokens allow, so a long thought does not run into the answer's bound, and
+// both stay bounded.
+stream_limit :: proc(think: bool) -> int {
+	return MAX_ANSWER * THINK_TOKENS / MAX_TOKENS if think else MAX_ANSWER
+}
+
 // request_body has the settings that were measured with Qwen4 without
-// thinking.
-request_body :: proc(messages: []Message) -> string {
+// thinking. With thinking it uses the settings measured with it, and the rest
+// stays as it was.
+request_body :: proc(messages: []Message, think := false) -> string {
 	names := [Role]string {
 		.System    = "system",
 		.User      = "user",
@@ -128,11 +145,20 @@ request_body :: proc(messages: []Message) -> string {
 		write_json_string(&b, strings.to_valid_utf8(message.content, "\uFFFD"))
 		strings.write_byte(&b, '}')
 	}
-	fmt.sbprintf(
-		&b,
-		`],"stream":true,"max_tokens":%d,"temperature":0.7,"top_p":0.8,"top_k":20,"min_p":0.01,"presence_penalty":1.5,"chat_template_kwargs":{{"enable_thinking":false}}}}`,
-		MAX_TOKENS,
-	)
+	if think {
+		fmt.sbprintf(
+			&b,
+			`],"stream":true,"max_tokens":%d,"temperature":0.6,"top_p":0.95,"top_k":20,"min_p":0.01,"presence_penalty":1.5,"chat_template_kwargs":{{"enable_thinking":true}}}}`,
+			THINK_TOKENS,
+		)
+	} else {
+		// Byte for byte what ask sent before there was thinking.
+		fmt.sbprintf(
+			&b,
+			`],"stream":true,"max_tokens":%d,"temperature":0.7,"top_p":0.8,"top_k":20,"min_p":0.01,"presence_penalty":1.5,"chat_template_kwargs":{{"enable_thinking":false}}}}`,
+			MAX_TOKENS,
+		)
+	}
 	return strings.to_string(b)
 }
 
@@ -158,39 +184,53 @@ curl_request :: proc(url, body: string) -> string {
 
 @(private)
 Stream :: struct {
-	line:     [dynamic]byte, // the last one, as far as it came
-	text:     strings.Builder,
-	answer:   Answer,
-	on_text:  proc(piece: string),
-	on_wait:  proc(waited: time.Duration),
-	started:  time.Tick,
-	finished: bool,
-	problem:  string, // what the server said of an error
+	line:       [dynamic]byte, // the last one, as far as it came
+	text:       strings.Builder,
+	answer:     Answer,
+	on_text:    proc(piece: string),
+	on_wait:    proc(waited: time.Duration),
+	on_thought: proc(),
+	started:    time.Tick,
+	finished:   bool,
+	thinking:   bool, // a thought has come
+	problem:    string, // what the server said of an error
 }
 
 // stream_answer asks the model and hands each piece of the answer to on_text,
-// cleaned, as it comes. on_text runs in the caller's context, so
-// context.user_ptr reaches it; it may be nil. A stop that becomes true ends
-// the answer, also before its first word, and is no problem. why is a sentence
-// for the user when the answer is not whole. Until the first word, on_wait
-// hears several times a second how long that has taken; it may be nil.
-stream_answer :: proc(c: Config, messages: []Message, on_text: proc(piece: string), stop: ^bool, on_wait: proc(waited: time.Duration) = nil) -> (answer: Answer, why: string) {
+// cleaned, as it comes. Thoughts are not answer: they go nowhere, and only
+// on_thought hears that they have begun. on_text and on_thought run in the
+// caller's context, so context.user_ptr reaches them; they may be nil. A stop
+// that becomes true ends the answer, also before its first word, and is no
+// problem. why is a sentence for the user when the answer is not whole. Until
+// the first word, on_wait hears several times a second how long that has
+// taken; it may be nil.
+stream_answer :: proc(
+	c: Config,
+	messages: []Message,
+	on_text: proc(piece: string),
+	stop: ^bool,
+	on_wait: proc(waited: time.Duration) = nil,
+	on_thought: proc() = nil,
+) -> (answer: Answer, why: string) {
 	s := Stream {
-		on_text = on_text,
-		on_wait = on_wait,
-		started = time.tick_now(),
+		on_text    = on_text,
+		on_wait    = on_wait,
+		on_thought = on_thought,
+		started    = time.tick_now(),
 	}
-	request := curl_request(c.model_url, request_body(messages))
+	request := curl_request(c.model_url, request_body(messages, c.think))
 	res := run_child(
 		{CURL, "-q", "-K", "-"},
 		transmute([]u8)request,
 		ANSWER_TIMEOUT,
-		MAX_ANSWER,
+		stream_limit(c.think),
 		{on_output = take_output, on_wait = take_wait, data = &s, stop = stop, silence = c.silence},
 	)
 	answer = s.answer
 	answer.text = strings.to_string(s.text)
 	answer.stopped = res.stopped
+	answer.thought = s.thinking
+	answer.limit = token_limit(c.think)
 	if res.stopped {
 		return answer, ""
 	}
@@ -202,7 +242,12 @@ stream_answer :: proc(c: Config, messages: []Message, on_text: proc(piece: strin
 	case answer.text != "" || (status == "200" && s.problem != ""):
 		why = "The answer broke off"
 	case status == "200":
+		if s.finished && answer.cut_off && s.thinking {
+			return answer, fmt.tprintf("The model used all %d tokens for thinking and gave no answer.", answer.limit)
+		}
 		return answer, "The model gave no answer." if s.finished else "The answer broke off."
+	case res.timed_out && s.thinking:
+		return answer, "The model thought for too long and gave no answer." if time.tick_since(s.started) >= ANSWER_TIMEOUT else "The model fell silent while it was thinking."
 	case res.timed_out:
 		return answer, server_problem(c, fmt.tprintf("The model said nothing within %v s.", time.duration_seconds(c.silence)))
 	case status == "000":
@@ -270,6 +315,12 @@ take_line :: proc(s: ^Stream, line: string) {
 	}
 	choice, _ := choices[0].(json.Object)
 	delta, _ := choice["delta"].(json.Object)
+	if reasoning, has_thought := delta["reasoning_content"].(json.String); has_thought && reasoning != "" && !s.thinking {
+		s.thinking = true
+		if s.on_thought != nil {
+			s.on_thought()
+		}
+	}
 	content, _ := delta["content"].(json.String)
 	piece := clean(content)
 	if strings.builder_len(s.text) == 0 {

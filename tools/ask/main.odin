@@ -9,13 +9,15 @@ import "core:strings"
 import "core:time"
 
 EX_USAGE :: 64
-MAX_QUESTION :: 20_000 // characters; with the material it fits the model's 16384 tokens
+MAX_QUESTION :: 20_000 // characters; with the material, the talk and a thought it fits the model's 16384 tokens
 
-USAGE :: `usage: ask [--web] [--sources] [--config FILE] [--] QUESTION...
-       ask [--web] [--config FILE]     a chat in the terminal
+USAGE :: `usage: ask [--web] [--think|--quick] [--sources] [--config FILE] [--] QUESTION...
+       ask [--web] [--think|--quick] [--config FILE]     a chat in the terminal
        ask --help
 
   --web          also search the web; only the question is sent
+  --think        let the model think before it answers
+  --quick        let it answer without thinking (the default unless think is set)
   --sources      print what the search found, without the model
   --config FILE  the configuration (default: ` + CONFIG_PATH + `)`
 
@@ -30,6 +32,8 @@ Parsed :: struct {
 	question: string,
 	config:   string,
 	web:      bool,
+	think:    bool,
+	quick:    bool,
 	sources:  bool,
 	help:     bool,
 	chat:     bool, // there is no question, so ask for one
@@ -44,6 +48,16 @@ parse_args :: proc(args: []string) -> (p: Parsed, problem: string) {
 			return p, ""
 		case "--web":
 			p.web = true
+		case "--think":
+			if p.quick {
+				return p, "--think and --quick cannot be used together"
+			}
+			p.think = true
+		case "--quick":
+			if p.think {
+				return p, "--think and --quick cannot be used together"
+			}
+			p.quick = true
 		case "--sources":
 			p.sources = true
 		case "--config":
@@ -131,6 +145,12 @@ run :: proc(args: []string, env: Environment, out, errf: ^os.File) -> int {
 // ask_once answers one question. The sources stand below the answer also when
 // the model gave none: they are what the user can read instead.
 ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int {
+	config := c
+	if p.think {
+		config.think = true
+	} else if p.quick {
+		config.think = false
+	}
 	started := time.tick_now()
 	stop: bool
 	pages, notes: []Passage
@@ -167,7 +187,7 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 		print_sources(out, sources)
 		return 0
 	}
-	answer, problem := print_answer(out, c, build_messages(p.question, found), &stop)
+	answer, problem := print_answer(out, config, build_messages(p.question, found), &stop)
 	print_answer_end(out, errf.file, answer, problem)
 	print_sources(out, sources)
 	if problem != "" || answer.stopped {

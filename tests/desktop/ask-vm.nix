@@ -134,7 +134,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("the first request starts the server, waits for it and is answered"):
       args = ask(8099)
-      assert args == ["-m", MODELS + "/model.gguf", "--host", "127.0.0.1", "--port", "18099", "--offline", "--no-ui", "--no-slots", "--cors-origins", "localhost"], args
+      assert args == ["-m", MODELS + "/model.gguf", "--reasoning-format", "deepseek", "--host", "127.0.0.1", "--port", "18099", "--offline", "--no-ui", "--no-slots", "--cors-origins", "localhost"], args
       assert state("ask-model-server.service") == "active"
       assert state("ask-embed-server.service") == "inactive", "one model started the other"
       listeners = machine.succeed("ss -Hltn '( sport = :8099 or sport = :18099 or sport = :8081 )'")

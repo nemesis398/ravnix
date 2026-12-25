@@ -81,6 +81,7 @@ let
     };
     idle = "3s";
     key = "$mod+i";
+    think = true;
   };
   searched = host [
     {
@@ -265,6 +266,7 @@ let
     ++ expect "refusals without enable" (refusals off) [ ]
     ++ expect "ravnix.ask.idle by default" off.config.ravnix.ask.idle "10min"
     ++ expect "ravnix.ask.key by default" off.config.ravnix.ask.key null
+    ++ expect "ravnix.ask.think by default" off.config.ravnix.ask.think false
 
     # On.
     ++ expect "refusals of a whole host" (refusals plain) [ ]
@@ -288,6 +290,8 @@ let
         (llama plain)
         "-m"
         "/home/alice/.local/share/ask/a model 100%%.gguf"
+        "--reasoning-format"
+        "deepseek"
       ]
       ++ own "18099";
     }
@@ -320,6 +324,8 @@ let
         "/home/alice/.local/share/ask/a model 100%%.gguf"
         "-ot"
         "a$$b c"
+        "--reasoning-format"
+        "deepseek"
       ]
       ++ own "18099";
     }
@@ -369,9 +375,12 @@ let
         "open"
         "search"
         "searx"
+        "think"
         "vault"
         "wiki"
       ]
+      ++ expect "think off" (json plain).think false
+      ++ expect "think on" (json set).think true
       ++ expect "wiki" (json plain).wiki (discard (lib.getExe plain.pkgs.ravnix.ravnix-wiki))
       ++ expect "vault" (json plain).vault "/home/alice/notes"
       ++ expect "modelUrl" (json plain).modelUrl "http://127.0.0.1:8099"

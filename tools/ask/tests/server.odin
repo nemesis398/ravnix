@@ -19,6 +19,7 @@ import "core:time"
 Script :: struct {
 	status: int,
 	pieces: []string, // each is a chunk of its own, 20 ms after the one before
+	gaps:   []time.Duration, // after each piece; a missing or zero one is 20 ms
 	cut:    bool, // close without the end of the stream
 	hang:   bool, // after the pieces, say nothing until the server stops
 	wait:   time.Duration, // before anything is sent
@@ -122,11 +123,15 @@ answer :: proc(s: ^Server, client: net.TCP_Socket) {
 		time.sleep(5 * time.Millisecond)
 	}
 	send(client, fmt.tprintf("HTTP/1.1 %d Fake\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n", s.script.status))
-	for piece in s.script.pieces {
+	for piece, i in s.script.pieces {
 		send(client, fmt.tprintf("%x\r\n", len(piece)))
 		send(client, piece)
 		send(client, "\r\n")
-		time.sleep(20 * time.Millisecond)
+		pause := 20 * time.Millisecond
+		if i < len(s.script.gaps) && s.script.gaps[i] > 0 {
+			pause = s.script.gaps[i]
+		}
+		time.sleep(pause)
 	}
 	if s.script.once {
 		net.set_option(client, .Receive_Timeout, 5 * time.Millisecond)

@@ -37,7 +37,18 @@ talk :: proc(f: ^Fixture, script: Script = {}, args: []string = nil, columns := 
 	f.port = s.port
 	f.open = in_dir(f, "open")
 	t := term_start(f, ..args, columns = columns, height = height)
-	see_end(t, "ask + web › " if len(args) > 0 else "ask › ")
+	web, think := false, f.think
+	for a in args {
+		switch a {
+		case "--web":
+			web = true
+		case "--think":
+			think = true
+		case "--quick":
+			think = false
+		}
+	}
+	see_end(t, ask.prompt_text(web, think))
 	return {t, s}
 }
 
@@ -50,7 +61,7 @@ quit :: proc(t: Talk, loc := #caller_location) {
 
 // ask_it types a question and waits for the whole answer and the next prompt.
 @(private = "file")
-ask_it :: proc(t: Talk, question: string, loc := #caller_location) {
+ask_it :: proc(t: Talk, question: string, prompt := "ask › ", loc := #caller_location) {
 	before := strings.count(screen(t), " s in all")
 	keys(t, question)
 	keys(t, "\r")
@@ -61,7 +72,7 @@ ask_it :: proc(t: Talk, question: string, loc := #caller_location) {
 		}
 		read_term(t, 50)
 	}
-	see_end(t, " s in all\nask › ", loc)
+	see_end(t, strings.concatenate({" s in all\n", prompt}), loc)
 }
 
 // messages_of gives the messages of the request at a place, "role: text".
@@ -345,6 +356,131 @@ ctrl_t_adds_the_web_once :: proc(t: ^testing.T) {
 }
 
 @(test)
+ctrl_r_switches_thinking_for_the_questions_that_follow :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	c := talk(f)
+	ask_it(c, "water")
+	keys(c, "\x12")
+	see_end(c, "\nask + think › ")
+	ask_it(c, "water", "ask + think › ")
+	ask_it(c, "water", "ask + think › ")
+	keys(c, "\x14")
+	see_end(c, "\nask + web + think › ")
+	keys(c, "\x14")
+	see_end(c, "\nask + think › ")
+	ask_it(c, "water", "ask + think › ")
+	keys(c, "\x12")
+	see_end(c, "\nask › ")
+	ask_it(c, "water")
+	bodies := asked_of(c.server)
+	if !testing.expect_value(t, len(bodies), 5) {
+		quit(c)
+		return
+	}
+	for wanted, i in ([]bool{false, true, true, true, false}) {
+		value, err := json.parse_string(bodies[i], .JSON, true)
+		testing.expect_value(t, err, nil)
+		kwargs := value.(json.Object)["chat_template_kwargs"].(json.Object)
+		testing.expectf(t, kwargs["enable_thinking"].(json.Boolean) == wanted, "question %d", i)
+	}
+	quit(c)
+}
+
+@(test)
+thoughts_stay_out_of_the_output_and_the_talk :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	script := Script{status = 200, pieces = {thought(f, "SECRET THOUGHT "), said(f, "Ten liters."), END}}
+	c := talk(f, script, args = {"--think"})
+	ask_it(c, "water", "ask + think › ")
+	ask_it(c, "why", "ask + think › ")
+	expect_lacks(t, screen(c), "SECRET")
+	messages := messages_of(c, 1)
+	if testing.expect_value(t, len(messages), 4) {
+		testing.expect_value(t, messages[2], "assistant: Ten liters.")
+	}
+	bodies := asked_of(c.server)
+	if testing.expect_value(t, len(bodies), 2) {
+		expect_lacks(t, bodies[0], "SECRET")
+		expect_lacks(t, bodies[1], "SECRET")
+	}
+	quit(c)
+}
+
+@(test)
+the_chat_starts_with_think_or_quick :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	f.think = true
+	c := talk(f)
+	see_end(c, "\nask + think › ")
+	ask_it(c, "water", "ask + think › ")
+	bodies := asked_of(c.server)
+	if testing.expect_value(t, len(bodies), 1) {
+		value, _ := json.parse_string(bodies[0], .JSON, true)
+		testing.expect_value(t, value.(json.Object)["chat_template_kwargs"].(json.Object)["enable_thinking"].(json.Boolean), true)
+	}
+	quit(c)
+
+	c = talk(f, args = {"--quick"})
+	see_end(c, "\nask › ")
+	ask_it(c, "water")
+	bodies = asked_of(c.server)
+	if testing.expect_value(t, len(bodies), 1) {
+		value, _ := json.parse_string(bodies[0], .JSON, true)
+		testing.expect_value(t, value.(json.Object)["chat_template_kwargs"].(json.Object)["enable_thinking"].(json.Boolean), false)
+	}
+	quit(c)
+
+	f.think = false
+	c = talk(f, args = {"--think"})
+	see_end(c, "\nask + think › ")
+	ask_it(c, "water", "ask + think › ")
+	bodies = asked_of(c.server)
+	if testing.expect_value(t, len(bodies), 1) {
+		value, _ := json.parse_string(bodies[0], .JSON, true)
+		testing.expect_value(t, value.(json.Object)["chat_template_kwargs"].(json.Object)["enable_thinking"].(json.Boolean), true)
+	}
+	quit(c)
+}
+
+@(test)
+the_chat_says_that_the_model_thinks :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	script := Script {
+		status = 200,
+		wait   = 3100 * time.Millisecond,
+		pieces = {thought(f, "Hmm "), said(f, "Ten liters."), END},
+		gaps   = {2000 * time.Millisecond},
+	}
+	c := talk(f, script, args = {"--think"})
+	keys(c, "water\r")
+	see_end(c, "\nask + think › water\nloading the model, 3 s")
+	see_end(c, "thinking, 3 s")
+	expect_has(t, string(c.raw[:]), "\x1b[2mthinking, 3 s\x1b[0m")
+	see_end(c, "thinking, 4 s")
+	see_end(c, " s in all\nask + think › ")
+	expect_has(t, screen(c), "\nask + think › water\nTen liters.\n\n1  Garden/Apples.md\n")
+	expect_lacks(t, screen(c), "thinking,")
+	quit(c)
+
+	c = talk(f, {status = 200, pieces = {thought(f, "Hmm ")}, hang = true, once = true}, args = {"--think"})
+	start := time.tick_now()
+	keys(c, "water\r")
+	see(c, "thinking, ")
+	keys(c, "\x03")
+	see_end(c, "\nask + think › water\nStopped.\n1  Garden/Apples.md\nask + think › ")
+	testing.expect(t, time.tick_since(start) < 5 * time.Second)
+	quit(c)
+}
+
+@(test)
 ctrl_c_stops_the_answer_and_not_the_chat :: proc(t: ^testing.T) {
 	f := ready(t, 0)
 	defer fixture_destroy(f)
@@ -471,12 +607,12 @@ a_long_line_is_drawn_in_rows :: proc(t: ^testing.T) {
 	// A key in the middle changes these rows and none above them.
 	keys(c, strings.repeat(LEFT, 14))
 	keys(c, "-")
-	see_end(c, "lk, /quit or Ctrl+D \nleaves.\nask › abcdefghijkl-\nmnopqrstuvwxyz")
+	see_end(c, "w forgets the talk, \n/quit or Ctrl+D leav\nes.\nask › abcdefghijkl-\nmnopqrstuvwxyz")
 	// More rows than the window has: the part with the cursor.
 	keys(c, "\x05")
 	keys(c, strings.repeat("0123456789", 9))
 	see(c, "\n2345678901234567890\n123456789")
-	expect_has(t, screen(c), "/quit or Ctrl+D \nleaves.\n")
+	expect_has(t, screen(c), "/quit or Ctrl+D leav\nes.\n")
 	keys(c, "\x01")
 	see(c, "\nask › abcdefghijkl-\n")
 	// All of it stays when it is asked.
@@ -529,6 +665,14 @@ rows_and_the_cursor :: proc(t: ^testing.T) {
 	// A window without room does no harm.
 	rows, _, _ := ask.lay_out("abc", 3, 12, 1, context.temp_allocator)
 	testing.expect_value(t, len(rows), 2)
+}
+
+@(test)
+the_prompt_gives_way_in_a_narrow_window :: proc(t: ^testing.T) {
+	testing.expect_value(t, ask.prompt_text(true, true, 24), "ask + web + think › ")
+	testing.expect_value(t, ask.prompt_text(true, true, 23), "› ")
+	testing.expect_value(t, ask.prompt_text(false, true, 20), "› ")
+	testing.expect_value(t, ask.prompt_text(false, false, 20), "ask › ")
 }
 
 @(test)

@@ -69,6 +69,161 @@ the_request_is_as_measured :: proc(t: ^testing.T) {
 	expect_has(t, bodies[1], "Answer in English.")
 }
 
+REQUEST_QUICK :: `{"messages":[{"role":"user","content":"Hi"}],"stream":true,"max_tokens":500,"temperature":0.7,"top_p":0.8,"top_k":20,"min_p":0.01,"presence_penalty":1.5,"chat_template_kwargs":{"enable_thinking":false}}`
+REQUEST_THINK :: `{"messages":[{"role":"user","content":"Hi"}],"stream":true,"max_tokens":2500,"temperature":0.6,"top_p":0.95,"top_k":20,"min_p":0.01,"presence_penalty":1.5,"chat_template_kwargs":{"enable_thinking":true}}`
+
+@(test)
+thinking_changes_the_request_and_quick_keeps_it :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	messages := []ask.Message{{.User, "Hi"}}
+	testing.expect_value(t, ask.request_body(messages), REQUEST_QUICK)
+	testing.expect_value(t, ask.request_body(messages, true), REQUEST_THINK)
+}
+
+@(test)
+the_flags_override_the_configured_think :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	s := server_start(t, {status = 200, pieces = {said(f, "Ja."), END}})
+	defer server_stop(s)
+	f.port = s.port
+	Case :: struct {
+		config:  bool,
+		args:    []string,
+		think:   bool,
+		max:     i64,
+		temperature, top_p: f64,
+	}
+	f.think = true
+	r := run(f, "--quick", "apples")
+	testing.expect_value(t, r.code, 0)
+	r = run(f, "apples")
+	testing.expect_value(t, r.code, 0)
+	f.think = false
+	r = run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 0)
+	r = run(f, "apples")
+	testing.expect_value(t, r.code, 0)
+	bodies := asked_of(s)
+	if !testing.expect_value(t, len(bodies), 4) {
+		return
+	}
+	for c, i in ([]Case{
+		{true, {"--quick"}, false, 500, 0.7, 0.8},
+		{true, {}, true, 2500, 0.6, 0.95},
+		{false, {"--think"}, true, 2500, 0.6, 0.95},
+		{false, {}, false, 500, 0.7, 0.8},
+	}) {
+		value, err := json.parse_string(bodies[i], .JSON, true)
+		testing.expect_value(t, err, nil)
+		object := value.(json.Object)
+		kwargs := object["chat_template_kwargs"].(json.Object)
+		testing.expectf(t, kwargs["enable_thinking"].(json.Boolean) == c.think, "case %d: think", i)
+		testing.expectf(t, object["max_tokens"].(json.Integer) == c.max, "case %d: max_tokens", i)
+		testing.expectf(t, object["temperature"].(json.Float) == c.temperature, "case %d: temperature", i)
+		testing.expectf(t, object["top_p"].(json.Float) == c.top_p, "case %d: top_p", i)
+		testing.expectf(t, object["top_k"].(json.Integer) == 20, "case %d: top_k", i)
+		testing.expectf(t, object["min_p"].(json.Float) == 0.01, "case %d: min_p", i)
+		testing.expectf(t, object["presence_penalty"].(json.Float) == 1.5, "case %d: presence_penalty", i)
+	}
+}
+
+@(test)
+a_thought_is_not_the_first_word :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	f.think = true
+	s := server_start(t, {
+		status = 200,
+		pieces = {thought(f, "Let me think. "), thought(f, "Still thinking. "), said(f, "Ten "), said(f, "liters."), END},
+		gaps   = {300 * time.Millisecond, 0, 0, 0, 0},
+	})
+	defer server_stop(s)
+	f.port = s.port
+	heard := Heard{}
+	context.user_ptr = &heard
+	answer, why := ask.stream_answer(config(f), ask.build_messages("why", nil), proc(piece: string) {
+		h := cast(^Heard)context.user_ptr
+		strings.write_string(&h.text, piece)
+	}, &heard.stop)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, answer.text, "Ten liters.")
+	testing.expect_value(t, strings.to_string(heard.text), "Ten liters.")
+	testing.expect(t, answer.thought)
+	testing.expect(t, answer.first_word >= 250 * time.Millisecond)
+	expect_lacks(t, answer.text, "think")
+	expect_lacks(t, strings.to_string(heard.text), "think")
+}
+
+@(test)
+a_thought_that_uses_all_tokens_is_told :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	end := `data: {"choices":[{"finish_reason":"length","index":0,"delta":{}}]}` + "\n\ndata: [DONE]\n\n"
+	s := server_start(t, {status = 200, pieces = {thought(f, "Hmm. "), end}})
+	defer server_stop(s)
+	f.port = s.port
+	r := run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.out, "1  Garden/Apples.md\n")
+	testing.expect_value(t, r.err, "The model used all 2500 tokens for thinking and gave no answer.\n")
+	testing.expect_value(t, strings.count(r.err, "\n"), 1)
+	expect_lacks(t, r.out, "first word")
+}
+
+@(test)
+a_thought_that_breaks_off_is_told :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	f.silence = 700
+	s := server_start(t, {status = 200, pieces = {thought(f, "Hmm. ")}, hang = true})
+	defer server_stop(s)
+	f.port = s.port
+	r := run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.err, "The model fell silent while it was thinking.\n")
+
+	failing := server_start(t, {status = 200, pieces = {thought(f, "Hmm. "), `data: {"error":{"code":500,"message":"out of memory"}}` + "\n\n"}})
+	defer server_stop(failing)
+	f.port = failing.port
+	r = run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.err, "The answer broke off: out of memory\n")
+}
+
+@(test)
+what_counts_as_a_thought :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	Case :: struct {
+		reasoning: string, // as JSON
+		thought:   bool,
+	}
+	for c in ([]Case{{`null`, false}, {`""`, false}, {`"Hmm."`, true}}) {
+		// The thought and the answer in one piece.
+		piece := strings.concatenate({`data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":`, c.reasoning, `,"content":"Ten."}}]}`, "\n\n"})
+		s := server_start(t, {status = 200, pieces = {piece, END}})
+		defer server_stop(s)
+		f.port = s.port
+		stop: bool
+		answer, why := ask.stream_answer(config(f), ask.build_messages("why", nil), nil, &stop)
+		testing.expect_value(t, why, "")
+		testing.expect_value(t, answer.text, "Ten.")
+		testing.expectf(t, answer.thought == c.thought, "%s: thought is %v", c.reasoning, answer.thought)
+	}
+}
+
+@(test)
+a_thought_may_be_longer_than_an_answer :: proc(t: ^testing.T) {
+	testing.expect_value(t, ask.stream_limit(false), ask.MAX_ANSWER)
+	testing.expect_value(t, ask.stream_limit(true), 5 * ask.MAX_ANSWER)
+}
+
 @(test)
 the_talk_before_goes_along :: proc(t: ^testing.T) {
 	f := fixture(t)
@@ -181,6 +336,21 @@ a_stream_that_is_cut_is_told :: proc(t: ^testing.T) {
 }
 
 @(test)
+thoughts_are_not_printed :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	s := server_start(t, {status = 200, pieces = {thought(f, "SECRET THOUGHT "), said(f, "Ten liters."), END}})
+	defer server_stop(s)
+	f.port = s.port
+	r := run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 0)
+	testing.expect(t, strings.has_prefix(r.out, "Ten liters.\n\n"))
+	expect_lacks(t, r.out, "SECRET")
+	expect_lacks(t, r.err, "SECRET")
+}
+
+@(test)
 escape_sequences_do_nothing :: proc(t: ^testing.T) {
 	f := ready(t, 0)
 	defer fixture_destroy(f)
@@ -235,8 +405,16 @@ an_answer_at_its_limit_says_so :: proc(t: ^testing.T) {
 	f.port = s.port
 	r := run(f, "apples")
 	testing.expect_value(t, r.code, 0)
-	expect_has(t, r.out, "500 tokens")
+	expect_has(t, r.out, "The answer ends here because it reached 500 tokens.")
 	expect_lacks(t, r.out, "tokens/s")
+
+	s2 := server_start(t, {status = 200, pieces = {thought(f, "Hmm. "), said(f, "Ten"), end}})
+	defer server_stop(s2)
+	f.port = s2.port
+	r = run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 0)
+	expect_has(t, r.out, "The answer ends here because it reached 2500 tokens.")
+	expect_lacks(t, r.out, "reached 500 tokens")
 }
 
 SMI :: `<nvidia_smi_log><gpu id="1"><fb_memory_usage><total>6141 MiB</total><used>2300 MiB</used><free>3841 MiB</free></fb_memory_usage>

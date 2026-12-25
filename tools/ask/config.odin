@@ -28,6 +28,7 @@ Config :: struct {
 	journalctl: string,
 	refresh:    time.Duration, // the limit of a refresh before a search; 0: none is made
 	silence:    time.Duration, // how long the model may say nothing
+	think:      bool, // whether the model thinks before it answers
 }
 
 read_config :: proc(path: string) -> (c: Config, why: string) {
@@ -50,7 +51,7 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 	if err != nil || !is_object {
 		return {}, "it holds no JSON object"
 	}
-	known := []string{"wiki", "search", "vault", "modelUrl", "searx", "open", "nvidiaSmi", "journalctl", "refreshMs", "silenceMs"}
+	known := []string{"wiki", "search", "vault", "modelUrl", "searx", "open", "nvidiaSmi", "journalctl", "refreshMs", "silenceMs", "think"}
 	keys: for key in object {
 		for name in known {
 			if key == name {
@@ -72,6 +73,7 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 	c.refresh = duration_field(object, "refreshMs", 5 * time.Second, &why)
 	// The unit of the server may take two minutes to start.
 	c.silence = duration_field(object, "silenceMs", 150 * time.Second, &why)
+	c.think = bool_field(object, "think", false, &why)
 	if why == "" && !is_on_this_machine(c.model_url) {
 		why = "modelUrl is not http://127.0.0.1:PORT, and the notes stay on this machine"
 	}
@@ -112,4 +114,15 @@ duration_field :: proc(object: json.Object, key: string, default: time.Duration,
 		why^ = fmt.tprintf("%s is no whole number from 0 to 600000", key)
 	}
 	return time.Duration(number) * time.Millisecond
+}
+
+bool_field :: proc(object: json.Object, key: string, default: bool, why: ^string) -> bool {
+	if key not_in object {
+		return default
+	}
+	value, is_bool := object[key].(json.Boolean)
+	if why^ == "" && !is_bool {
+		why^ = fmt.tprintf("%s is not true or false", key)
+	}
+	return bool(value)
 }

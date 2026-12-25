@@ -9,7 +9,7 @@ import ask ".."
 bad_usage_is_64 :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)
-	for args in ([][]string{{}, {"--"}, {" \n"}, {"--wbe", "why"}, {"--config"}, {"--config", ""}, {"--config", "a", "--config", "b", "why"}}) {
+	for args in ([][]string{{}, {"--"}, {" \n"}, {"--wbe", "why"}, {"--config"}, {"--config", ""}, {"--config", "a", "--config", "b", "why"}, {"--think", "--quick", "why"}, {"--quick", "--think", "why"}, {"--think", "--quick"}}) {
 		r := run_plain(f, ..args)
 		testing.expectf(t, r.code == 64, "%v gave %d", args, r.code)
 		testing.expectf(t, strings.has_prefix(r.err, "ask: "), "%v said %q", args, r.err)
@@ -50,6 +50,7 @@ a_bad_configuration_is_told :: proc(t: ^testing.T) {
 		{`"search":"search.json"`, `"search":""`, "search"},
 		{`"searx":null`, `"searx":3`, "searx"},
 		{`"refreshMs":20000`, `"refreshMs":-1`, "refreshMs"},
+		{`"think":false`, `"think":"yes"`, "think"},
 		{`http://127.0.0.1:9`, `http://192.0.2.7:9`, "modelUrl"},
 		{`http://127.0.0.1:9`, `http://127.0.0.1:9@example.org`, "modelUrl"},
 		{`xdg-open`, "\xff", "UTF-8"},
@@ -68,4 +69,14 @@ a_bad_configuration_is_told :: proc(t: ^testing.T) {
 	c, why := ask.parse_config(good)
 	testing.expect_value(t, why, "")
 	testing.expect_value(t, c.searx, nil)
+	testing.expect_value(t, c.think, false)
+	// An old configuration without the key does not think.
+	old, _ := strings.replace(good, `,"think":false`, ``, 1)
+	c, why = ask.parse_config(old)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, c.think, false)
+	on, _ := strings.replace(good, `"think":false`, `"think":true`, 1)
+	c, why = ask.parse_config(on)
+	testing.expect_value(t, why, "")
+	testing.expect_value(t, c.think, true)
 }

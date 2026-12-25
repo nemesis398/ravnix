@@ -79,7 +79,12 @@ let
       port = 8099;
       behind = 18099;
       inherit (cfg.model) file args readAhead;
-      own = [ ];
+      # Thoughts come in a field of their own, whatever args says: ask neither
+      # prints nor keeps them.
+      own = [
+        "--reasoning-format"
+        "deepseek"
+      ];
     };
     embed = {
       what = "the embedding model of ask";
@@ -228,6 +233,7 @@ let
     modelUrl = "http://127.0.0.1:${toString servers.model.port}";
     searx = if searxng == "" then null else lib.getExe pkgs.ravnix.searx;
     open = lib.getExe' pkgs.xdg-utils "xdg-open";
+    inherit (cfg) think;
   };
 
   index = {
