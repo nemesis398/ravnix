@@ -151,7 +151,10 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 	}
 	if why != "" {
 		fmt.fprintln(errf.file, why)
-		return 1
+		// What the web gave was asked for already, so it answers alone.
+		if len(pages) == 0 {
+			return 1
+		}
 	}
 	found := slice.concatenate([][]Passage{notes, pages})
 	if len(found) == 0 {

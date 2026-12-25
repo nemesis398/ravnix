@@ -335,6 +335,28 @@ without_internet_the_notes_answer_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.out, "The vault holds nothing about this.\n")
 }
 
+@(test)
+without_the_notes_the_web_answers_alone :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	s := site_start(t, {{path = "/pump", body = PUMP}})
+	defer site_stop(s)
+	ask.fake_hosts = {{name = "page.example", port = s.port}}
+	defer ask.fake_hosts = nil
+	with_searx(f)
+	put(f, "search-fail", "ravnix-wiki: there is no index\n")
+	put(f, "searx-out", hits(f, "http://page.example/pump"))
+	r := run_web(f, "--web", "--sources", "Where is the pump?")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.out, "1  http://page.example/pump\n")
+	expect_has(t, r.err, "there is no index")
+	put(f, "searx-out", "")
+	r = run_web(f, "--web", "--sources", "Where is the pump?")
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.out, "")
+}
+
 // ---------------------------------------------------------------------------
 // The search
 

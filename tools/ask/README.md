@@ -149,7 +149,8 @@ origin, to one that a browser marks as cross-site, and to one for another host
 name, which is how a page would use a name of its own that leads to `127.0.0.1`.
 With `--no-slots` they do not show what they work on. The check
 `desktop-ask-server` holds the real `llama-server` to this. They also run in a
-sandbox, in which they can write their cache alone.
+sandbox: in the home they can write their cache alone, and they do not reach the
+sockets of the user's session, where they could start a program outside it.
 
 ## The configuration
 
