@@ -6,17 +6,22 @@ comes from a `llama-server`, and both listen on `127.0.0.1` only. With `--web`,
 and only then, it also searches the web.
 
 ```
-ask [--web] [--sources] [--config FILE] [--] QUESTION...
-ask [--web] [--config FILE]
+ask [--web] [--think|--quick] [--sources] [--config FILE] [--] QUESTION...
+ask [--web] [--think|--quick] [--config FILE]
 ask --help
 ```
 
 | Argument | Is |
 | --- | --- |
 | `--web` | also search the web; only the question is sent |
+| `--think` | let the model think before it answers, for one question or the start of a chat |
+| `--quick` | let it answer without thinking, for one question or the start of a chat |
 | `--sources` | print the notes and the web pages the search found, and ask no model |
 | `--config FILE` | the configuration; default `/etc/xdg/ravnix/ask.json` |
 | `QUESTION...` | up to 20,000 characters. Options stand before it; the first word that is none begins the question. Without one, `ask` opens a chat |
+
+`--think` and `--quick` together are a wrong call. Without either, the
+configuration's `think` decides.
 
 It exits with 0 when the question was answered, also with "the vault holds
 nothing about this", with 1 when something failed, and with 64 for a wrong call.
@@ -27,8 +32,10 @@ These lines are dim on a terminal, unless `NO_COLOR` is set. When the model
 fails, the notes are listed all the same.
 
 After a restart the model may load for up to two minutes. When no word has come
-after 3 seconds, a dim line counts them, "loading the model, 12 s", and goes with
-the first word. It is on a terminal only.
+after 3 seconds, a dim line counts them, "loading the model, 12 s". Once the
+model has begun to think, the line says "thinking, 7 s", counted from the
+request, and it goes with the first word of the answer. Before the first thought
+it says what it said without thinking. It is on a terminal only.
 
 ## The chat
 
@@ -42,17 +49,21 @@ stays in the normal screen, so scrolling and copying work as everywhere.
 | Up, Down | go through the earlier questions, also those of other chats |
 | Ctrl+U, Ctrl+W | delete to the start, or the word before the cursor |
 | Ctrl+T | adds the web to the next question, or not; the prompt says `ask + web ›` |
-| Ctrl+C | stops the search or the answer; at the prompt it empties the line |
+| Ctrl+R | switches thinking for the questions that follow, or not; the prompt says `ask + think ›`, or `ask + web + think ›` with the web |
+| Ctrl+C | stops the search, the thought or the answer; at the prompt it empties the line |
 | `/1` | opens source 1 of the last answer: a note in Obsidian, a page in the browser |
 | `/new` | forgets the talk |
 | `/quit`, or Ctrl+D on an empty line | leaves |
 
 Pasted text is one question, whatever its lines. What is typed during an answer
-is there at the next prompt. The last two questions and answers go along with a
-question, each cut to 2000 characters and without their material. A question of
-fewer than five words is searched together with the one before it; the web gets
-only what was typed. With the web on, pages and notes share the 12,000
-characters, and the pages get half of them at most.
+is there at the next prompt. Ctrl+T holds for the next question only, while
+Ctrl+R keeps thinking as it was switched for every question after it. `--think`
+and `--quick` set the state the chat starts with. The last two questions and
+answers go along with a question, each cut to 2000 characters and without their
+material. A question of fewer than five words is searched together with the one
+before it; the web gets only what was typed. With the web on, pages and notes
+share the 12,000 characters, and the pages get half of them at most. Thoughts
+are never kept in the talk and never go along with the next question.
 
 SIGTERM and SIGHUP end the chat with 143 and 129. After them, as after every
 other end but SIGKILL and a crash, the terminal is as it was.
@@ -73,6 +84,19 @@ other end but SIGKILL and a crash, the terminal is as it was.
    for each question, and whatever looks like such a mark in a title or a text is
    broken. The last line names the language to answer in, which the program tells
    from the words of the question.
+
+Without thinking the request is what it always was: `max_tokens` 500,
+`temperature` 0.7, `top_p` 0.8, `top_k` 20, `min_p` 0.01, `presence_penalty`
+1.5, and `enable_thinking` false. With thinking it asks for `max_tokens` 2500,
+`temperature` 0.6, `top_p` 0.95 and `enable_thinking` true; the rest stays.
+
+The server sends its thoughts as `reasoning_content`, before the answer in
+`content`. Thoughts are never printed, never kept in the talk, never sent with
+the next question, and never counted as the first word: the time to the first
+word is that of the answer. A cut answer says which limit was in force. If the
+thought used all 2500 tokens and no answer came, one line says so, `ask` exits
+with 1, and the notes are listed as after any failure. In the server's
+arguments, `llama-server --reasoning-budget N` bounds the thought.
 
 ## The web
 
@@ -166,6 +190,7 @@ A JSON object. An unknown key is an error.
 | `open` | the program that opens a link of the chat |
 | `refreshMs` | the limit of a refresh; default 5000, and 0 makes none |
 | `silenceMs` | how long the model may say nothing; default 150000, since its server may take two minutes to start |
+| `think` | whether the model thinks before it answers; default `false`, and a configuration without the key does not think |
 | `nvidiaSmi`, `journalctl` | these two programs; by default the ones in `PATH` |
 
 ## When the model does not answer
@@ -211,7 +236,8 @@ needs a process with a terminal of its own, so the test program starts itself.
   on the screen above it.
 - A character that the terminal draws with another width than Unicode gives it,
   as with some emoji, puts the cursor beside its place until the line is done.
-- With `NO_COLOR` or on a `dumb` terminal, nothing says that the model loads.
+- With `NO_COLOR` or on a `dumb` terminal, nothing says that the model loads
+  or thinks.
 - The line about loading is there as well when a loaded model needs more than 3
   seconds to read the material, since the server does not tell the two apart.
 - The language is told from German and English words. A question in another one
