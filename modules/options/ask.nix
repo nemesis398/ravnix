@@ -11,7 +11,7 @@ let
   ravnix = import ./types.nix { inherit lib; };
   cfg = config.ravnix.ask;
 
-  # The two models and their servers, which have the same two settings each.
+  # The two models and their servers, which have the same settings each.
   server = what: example: {
     file = mkOption {
       type = types.nullOr ravnix.absolutePath;
@@ -37,6 +37,19 @@ let
         each: which device, how many layers on it, the size of the context.
         The file, the address, the port and who may ask are set by ravnix, after
         these. The server can read your home, and in it writes only `~/.cache/ask`.
+      '';
+    };
+
+    readAhead = mkOption {
+      type = types.bool;
+      default = false;
+      example = true;
+      description = ''
+        Whether the whole `file` is read into memory while the server starts.
+        Without it, a large model whose layers stay in RAM is fetched from the
+        disk piece by piece during the first answer: with 13 GB the first word
+        came after 54 seconds, and with it after 25. It needs that much free
+        memory, and of a model in several files it reads only `file`.
       '';
     };
   };
@@ -87,10 +100,10 @@ in
   # me.nix that both hosts read would switch nothing on there, without a word.
   # NixOS alone says it (environment is its own), or home-manager, which gets
   # the same values, would say it a second time.
-  config.assertions = lib.optional (
-    options ? environment && cfg.enable && config.ravnix.shape == "server"
-  ) {
-    assertion = false;
-    message = "ravnix.ask.enable is for the laptop: the server has no ask. Set it in the laptop's own module, not in one that both hosts read.";
-  };
+  config.assertions =
+    lib.optional (options ? environment && cfg.enable && config.ravnix.shape == "server")
+      {
+        assertion = false;
+        message = "ravnix.ask.enable is for the laptop: the server has no ask. Set it in the laptop's own module, not in one that both hosts read.";
+      };
 }

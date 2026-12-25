@@ -1116,10 +1116,14 @@
       embed = {
         file = null;
         args = [ ];
+        readAhead = false;
       };
       model = {
         file = null;
         args = [ ];
+        # Read the whole file into memory while the server starts. Worth it
+        # for a large model whose layers stay in RAM.
+        readAhead = false;
       };
       idle = "10min";
       key = null;

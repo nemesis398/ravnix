@@ -73,6 +73,7 @@ let
       ];
     };
     model = files.model // {
+      readAhead = true;
       args = [
         "-ot"
         "a$b c"
@@ -156,7 +157,8 @@ let
   has = name: h: h.config.environment.etc ? ${name};
   etcName = "xdg/ravnix/ask.json";
   jsonFile = h: h.config.environment.etc.${etcName}.source;
-  json = h: builtins.fromJSON (builtins.unsafeDiscardStringContext h.config.environment.etc.${etcName}.text);
+  json =
+    h: builtins.fromJSON (builtins.unsafeDiscardStringContext h.config.environment.etc.${etcName}.text);
   packaged = h: lib.any (p: lib.getName p == "ask") (homeOf h).home.packages;
   keyFile = "sway/config.d/60-ask.conf";
 
@@ -179,6 +181,7 @@ let
       behind,
       idle,
       args,
+      ahead ? [ ],
     }:
     let
       socket = (unitsOf h).sockets."ask-${name}";
@@ -195,16 +198,26 @@ let
         "127.0.0.1:${behind}"
       ])
     )
-    ++ expect "${name}: the proxy requires" (lib.toList proxy.Unit.Requires) [ "ask-${name}-server.service" ]
-    ++ expect "${name}: the proxy comes after" (lib.toList proxy.Unit.After) [ "ask-${name}-server.service" ]
+    ++ expect "${name}: the proxy requires" (lib.toList proxy.Unit.Requires) [
+      "ask-${name}-server.service"
+    ]
+    ++ expect "${name}: the proxy comes after" (lib.toList proxy.Unit.After) [
+      "ask-${name}-server.service"
+    ]
     ++ lib.optional (proxy ? Install) "${name}: the proxy starts without a request"
-    ++ expect "${name}: the server's command" (discard (commandOf h "ask-${name}-server")) (discard (command args))
+    ++ expect "${name}: the server's command" (discard (commandOf h "ask-${name}-server")) (
+      discard (command args)
+    )
     ++ expect "${name}: the server stops when unneeded" model.Unit.StopWhenUnneeded true
     ++ expect "${name}: the server's time to load" model.Service.TimeoutStartSec 120
     ++ expect "${name}: a failed start drops what waits" socket.Socket.FlushPending true
-    ++ expect "${name}: the proxy ends with its server" (lib.toList proxy.Unit.BindsTo) [ "ask-${name}-server.service" ]
+    ++ expect "${name}: the proxy ends with its server" (lib.toList proxy.Unit.BindsTo) [
+      "ask-${name}-server.service"
+    ]
     ++ expect "${name}: the proxy has no start limit" (proxy.Unit.StartLimitIntervalSec or null) 0
-    ++ lib.optional (!lib.hasSuffix " ${behind}" post) "${name}: ExecStartPost does not wait for port ${behind}: ${post}"
+    ++ lib.optional (
+      !lib.hasSuffix (discard " ${command ([ behind ] ++ ahead)}") post
+    ) "${name}: ExecStartPost does not wait for port ${behind}, or reads the wrong file: ${post}"
     ++ lib.optional (model ? Install) "${name}: the server starts without a request"
     ++ lib.optional (model.Service ? Restart) "${name}: the server restarts by itself"
     ++ expect "${name}: the sandbox" (builtins.intersectAttrs sandbox model.Service) sandbox;
@@ -300,6 +313,7 @@ let
       port = "8099";
       behind = "18099";
       idle = "3s";
+      ahead = [ "/home/alice/.local/share/ask/a model 100%%.gguf" ];
       args = [
         (llama set)
         "-m"
@@ -328,7 +342,9 @@ let
     }
 
     # The index.
-    ++ expect "the index only on mains power" (unitsOf plain).services.ask-index.Unit.ConditionACPower true
+    ++
+      expect "the index only on mains power" (unitsOf plain).services.ask-index.Unit.ConditionACPower
+        true
     ++ expect "the index is one run" (unitsOf plain).services.ask-index.Service.Type "oneshot"
     ++ lib.optional (
       !lib.hasSuffix ''"refresh" "--index-only"'' (discard (commandOf plain "ask-index"))
@@ -338,8 +354,12 @@ let
         discard (commandOf plain "ask-index")
       )
     ) "the index does not run ravnix-wiki on the vault: ${commandOf plain "ask-index"}"
-    ++ expect "the index's times" (lib.toList (unitsOf plain).timers.ask-index.Timer.OnCalendar) [ "*:0/15" ]
-    ++ expect "the index's timer is wanted by" (unitsOf plain).timers.ask-index.Install.WantedBy [ "timers.target" ]
+    ++ expect "the index's times" (lib.toList (unitsOf plain).timers.ask-index.Timer.OnCalendar) [
+      "*:0/15"
+    ]
+    ++ expect "the index's timer is wanted by" (unitsOf plain).timers.ask-index.Install.WantedBy [
+      "timers.target"
+    ]
 
     # ask.json.
     ++ lib.optional (!has etcName plain) "no /etc/${etcName}"
@@ -364,30 +384,39 @@ let
     )
 
     # The key.
-    ++ lib.optional ((homeOf plain).xdg.configFile ? ${keyFile}) "a key is bound while ravnix.ask.key is null"
-    ++ expect "the binding" (((homeOf set).xdg.configFile.${keyFile} or { }).text or null) "bindsym $mod+i exec ghostty-float -e ask\n"
+    ++ lib.optional (
+      (homeOf plain).xdg.configFile ? ${keyFile}
+    ) "a key is bound while ravnix.ask.key is null"
+    ++ expect "the binding" (((homeOf set).xdg.configFile.${keyFile} or { }).text or null
+    ) "bindsym $mod+i exec ghostty-float -e ask\n"
 
     # What is refused.
     ++ expect "refusals without files" (lib.length (refusals noFiles)) 2
     ++ expect "refusals without the model's file" (lib.length (refusals noModel)) 1
     ++ expect "refusals without a vault" (lib.length (refusals noVault)) 1
     ++ expect "refusals on the server" (lib.length (refusals server)) 1
-    ++ expect "refusals of the server shape with the desktop module" (lib.length (refusals serverShape)) 1
-    ++ lib.concatMap
-      (
-        value:
-        lib.optional (builtins.tryEval (
-          builtins.deepSeq (host [ { ravnix.ask = lib.mapAttrs (_: lib.mkForce) value; } ]).config.ravnix.ask true
-        )).success "accepted: ${builtins.toJSON value}"
-      )
-      [
-        { embed.file = "models/embed.gguf"; }
-        { model.args = "-ngl 99"; }
-        { idle = "soon"; }
-        { idle = "0"; }
-        { key = "$mod+i exec rm"; }
-        { key = "$mod+i\nexec rm"; }
-      ];
+    ++ expect "refusals of the server shape with the desktop module" (lib.length (
+      refusals serverShape
+    )) 1
+    ++
+      lib.concatMap
+        (
+          value:
+          lib.optional
+            (builtins.tryEval (
+              builtins.deepSeq (host [ { ravnix.ask = lib.mapAttrs (_: lib.mkForce) value; } ]).config.ravnix.ask
+                true
+            )).success
+            "accepted: ${builtins.toJSON value}"
+        )
+        [
+          { embed.file = "models/embed.gguf"; }
+          { model.args = "-ngl 99"; }
+          { idle = "soon"; }
+          { idle = "0"; }
+          { key = "$mod+i exec rm"; }
+          { key = "$mod+i\nexec rm"; }
+        ];
 
   expectedSearch =
     h: also: records:
