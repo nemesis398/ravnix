@@ -154,10 +154,8 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 		found = slice.concatenate([][]Passage{found, pages})
 	}
 	if len(found) == 0 {
-		// The model could say no more, and would have to be loaded for it.
 		// What the web did not give is told above.
-		german := language_of(p.question) == "German"
-		fmt.fprintln(out.file, "Dazu steht nichts im Vault." if german else "The vault holds nothing about this.")
+		print_nothing(out, p.question)
 		return 0
 	}
 	sources := sources_of(found)
@@ -165,9 +163,7 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 		print_sources(out, sources)
 		return 0
 	}
-	printer := Printer{out, &stop}
-	context.user_ptr = &printer
-	answer, problem := stream_answer(c, build_messages(p.question, found), print_piece, &stop)
+	answer, problem := print_answer(out, c, build_messages(p.question, found), &stop)
 	if answer.text != "" {
 		fmt.fprint(out.file, "\n" if strings.has_suffix(answer.text, "\n") else "\n\n")
 	}

@@ -368,6 +368,29 @@ ctrl_c_stops_the_search_too :: proc(t: ^testing.T) {
 }
 
 @(test)
+the_chat_says_that_the_model_loads :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	c := talk(f, {status = 200, wait = 5500 * time.Millisecond, pieces = {said(f, "Ten liters."), END}})
+	keys(c, "water\r")
+	see_end(c, "\nask › water\nloading the model, 3 s")
+	expect_has(t, string(c.raw[:]), "\x1b[2mloading the model, 3 s\x1b[0m")
+	see_end(c, "\nask › water\nloading the model, 4 s")
+	see_end(c, " s in all\nask › ")
+	expect_has(t, screen(c), "\nask › water\nTen liters.\n\n1  Garden/Apples.md\n")
+	quit(c)
+
+	// A stop takes the line away, too.
+	c = talk(f, {status = 200, hang = true, once = true})
+	keys(c, "water\r")
+	see_end(c, "\nloading the model, 3 s")
+	keys(c, "\x03")
+	see_end(c, "\nask › water\nStopped.\n1  Garden/Apples.md\nask › ")
+	quit(c)
+}
+
+@(test)
 problems_do_not_end_the_chat :: proc(t: ^testing.T) {
 	f := ready(t, 0)
 	defer fixture_destroy(f)

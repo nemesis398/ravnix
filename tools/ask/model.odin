@@ -162,6 +162,7 @@ Stream :: struct {
 	text:     strings.Builder,
 	answer:   Answer,
 	on_text:  proc(piece: string),
+	on_wait:  proc(waited: time.Duration),
 	started:  time.Tick,
 	finished: bool,
 	problem:  string, // what the server said of an error
@@ -171,10 +172,12 @@ Stream :: struct {
 // cleaned, as it comes. on_text runs in the caller's context, so
 // context.user_ptr reaches it; it may be nil. A stop that becomes true ends
 // the answer, also before its first word, and is no problem. why is a sentence
-// for the user when the answer is not whole.
-stream_answer :: proc(c: Config, messages: []Message, on_text: proc(piece: string), stop: ^bool) -> (answer: Answer, why: string) {
+// for the user when the answer is not whole. Until the first word, on_wait
+// hears several times a second how long that has taken; it may be nil.
+stream_answer :: proc(c: Config, messages: []Message, on_text: proc(piece: string), stop: ^bool, on_wait: proc(waited: time.Duration) = nil) -> (answer: Answer, why: string) {
 	s := Stream {
 		on_text = on_text,
+		on_wait = on_wait,
 		started = time.tick_now(),
 	}
 	request := curl_request(c.model_url, request_body(messages))
@@ -183,7 +186,7 @@ stream_answer :: proc(c: Config, messages: []Message, on_text: proc(piece: strin
 		transmute([]u8)request,
 		ANSWER_TIMEOUT,
 		MAX_ANSWER,
-		{on_output = take_output, data = &s, stop = stop, silence = c.silence},
+		{on_output = take_output, on_wait = take_wait, data = &s, stop = stop, silence = c.silence},
 	)
 	answer = s.answer
 	answer.text = strings.to_string(s.text)
@@ -213,6 +216,14 @@ stream_answer :: proc(c: Config, messages: []Message, on_text: proc(piece: strin
 		return answer, fmt.tprintf("%s: %s", why, s.problem)
 	}
 	return answer, strings.concatenate({why, "."})
+}
+
+@(private)
+take_wait :: proc(data: rawptr) {
+	s := cast(^Stream)data
+	if s.on_wait != nil && strings.builder_len(s.text) == 0 {
+		s.on_wait(time.tick_since(s.started))
+	}
 }
 
 @(private)

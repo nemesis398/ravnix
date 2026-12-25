@@ -41,16 +41,58 @@ print_time :: proc(o: Output, answer: Answer, took: time.Duration) {
 	print_dim(o, strings.to_string(b))
 }
 
-// A Printer is the context.user_ptr of print_piece, which is an on_text of
-// stream_answer. When nobody reads the output any more, it sets stop.
+// print_nothing is the answer when there is no material: the model could say
+// no more, and would have to be loaded for it.
+print_nothing :: proc(o: Output, question: string) {
+	german := language_of(question) == "German"
+	fmt.fprintln(o.file, "Dazu steht nichts im Vault." if german else "The vault holds nothing about this.")
+}
+
+// A model that is there needs some time to read the material, too.
+LOADING_AFTER :: 3 * time.Second
+
+// A Printer is the context.user_ptr of print_piece and print_wait, which are
+// the on_text and the on_wait of stream_answer. When nobody reads the output
+// any more, it sets stop.
 Printer :: struct {
-	out:  Output,
-	stop: ^bool,
+	out:     Output,
+	stop:    ^bool,
+	loading: int, // the seconds that stand on the screen, or 0
+}
+
+// print_answer asks the model and prints the answer as it comes. Until then a
+// terminal shows how long the model has been loading, in a line that goes.
+print_answer :: proc(o: Output, c: Config, messages: []Message, stop: ^bool) -> (answer: Answer, why: string) {
+	printer := Printer {
+		out  = o,
+		stop = stop,
+	}
+	context.user_ptr = &printer
+	answer, why = stream_answer(c, messages, print_piece, stop, print_wait if o.dim else nil)
+	end_loading(&printer)
+	return
 }
 
 print_piece :: proc(piece: string) {
 	p := cast(^Printer)context.user_ptr
+	end_loading(p)
 	if _, err := os.write(p.out.file, transmute([]u8)piece); err != nil {
 		sync.atomic_store(p.stop, true)
+	}
+}
+
+print_wait :: proc(waited: time.Duration) {
+	p := cast(^Printer)context.user_ptr
+	seconds := int(waited / time.Second)
+	if waited >= LOADING_AFTER && seconds != p.loading {
+		p.loading = seconds
+		fmt.fprintf(p.out.file, "\r\x1b[J\x1b[2mloading the model, %d s\x1b[0m", seconds)
+	}
+}
+
+end_loading :: proc(p: ^Printer) {
+	if p.loading > 0 {
+		p.loading = 0
+		fmt.fprint(p.out.file, "\r\x1b[J")
 	}
 }

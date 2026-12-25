@@ -357,6 +357,19 @@ a_reader_that_is_gone_ends_the_answer :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_file_does_not_hear_that_the_model_loads :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	s := server_start(t, {status = 200, wait = 3500 * time.Millisecond, pieces = {said(f, "Ja."), END}})
+	defer server_stop(s)
+	f.port = s.port
+	r := run(f, "apples")
+	testing.expect(t, strings.has_prefix(r.out, "Ja.\n\n1  Garden/Apples.md\n"))
+	testing.expect_value(t, r.err, "")
+}
+
+@(test)
 a_terminal_gets_dim_lines_and_a_file_none :: proc(t: ^testing.T) {
 	f := ready(t, 0)
 	defer fixture_destroy(f)

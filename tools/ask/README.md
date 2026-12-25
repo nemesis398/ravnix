@@ -26,6 +26,10 @@ their numbers, and the time to the first word, the speed and the time in all.
 These lines are dim on a terminal, unless `NO_COLOR` is set. When the model
 fails, the notes are listed all the same.
 
+After a restart the model may load for up to two minutes. When no word has come
+after 3 seconds, a dim line counts them, "loading the model, 12 s", and goes with
+the first word. It is on a terminal only.
+
 ## The chat
 
 `ask` without a question asks for one, answers it, and asks for the next. It
@@ -188,7 +192,9 @@ needs a process with a terminal of its own, so the test program starts itself.
   on the screen above it.
 - A character that the terminal draws with another width than Unicode gives it,
   as with some emoji, puts the cursor beside its place until the line is done.
-- Nothing is on the screen while the model loads, up to two minutes.
+- With `NO_COLOR` or on a `dumb` terminal, nothing says that the model loads.
+- The line about loading is there as well when a loaded model needs more than 3
+  seconds to read the material, since the server does not tell the two apart.
 - The language is told from German and English words. A question in another one
   gets the line "Answer in the language of the question", which a small model
   does not always follow.

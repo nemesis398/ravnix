@@ -186,16 +186,13 @@ answer_in_chat :: proc(chat: ^Chat, question: string) {
 	append(&found, ..pages)
 	if len(found) == 0 {
 		if why == "" {
-			german := language_of(searched) == "German"
-			fmt.fprintln(chat.out.file, "Dazu steht nichts im Vault." if german else "The vault holds nothing about this.")
+			print_nothing(chat.out, searched)
 		}
 		return
 	}
 	keep_sources(chat, sources_of(found[:]))
 
-	printer := Printer{chat.out, stop}
-	context.user_ptr = &printer
-	answer, problem := stream_answer(chat.config, build_messages(question, found[:], chat.talk[:]), print_piece, stop)
+	answer, problem := print_answer(chat.out, chat.config, build_messages(question, found[:], chat.talk[:]), stop)
 	if answer.text != "" {
 		fmt.fprint(chat.out.file, "\n" if strings.has_suffix(answer.text, "\n") else "\n\n")
 		keep_talk(chat, question, answer.text)

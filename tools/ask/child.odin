@@ -30,6 +30,8 @@ Watch :: struct {
 	// Gets the standard output as it comes, with data; then the result holds
 	// none of it.
 	on_output: proc(data: rawptr, piece: []byte),
+	// Is called again and again, with a stop every STOP_EVERY at the latest.
+	on_wait:   proc(data: rawptr),
 	data:      rawptr,
 	// Ends the child once it is true. A signal handler may set it.
 	stop:      ^bool,
@@ -101,6 +103,9 @@ run_child :: proc(command: []string, input: []byte, timeout: time.Duration, max_
 		if watch.stop != nil && sync.atomic_load(watch.stop) {
 			res.stopped = true
 			break
+		}
+		if watch.on_wait != nil {
+			watch.on_wait(watch.data)
 		}
 		remaining := time.tick_diff(time.tick_now(), deadline)
 		if watch.silence > 0 {
