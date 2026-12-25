@@ -14,7 +14,7 @@ EX_CONFIG :: 78
 LOCK_WAIT_MS :: 60_000
 
 USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
-       ravnix-wiki --vault DIR --search FILE refresh
+       ravnix-wiki --vault DIR --search FILE refresh [--index-only]
        ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
        ravnix-wiki --vault DIR steps
        ravnix-wiki --help
@@ -29,6 +29,8 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--dig
   --search FILE    the configuration of refresh and search; the step topics
                    takes the embedding server from it
   --dry-run        run the steps and write only the log line
+  --index-only     refresh qmd's index and do nothing after it: no step index,
+                   no commit, no check
   -n NUMBER        at most this many notes (default: 10)
   -c COLLECTION    wiki (the default), archive, log, records, reports or raw`
 
@@ -61,6 +63,7 @@ Parsed :: struct {
 	search:       string,
 	question:     Question,
 	dry_run:      bool,
+	index_only:   bool,
 	step_names:   [dynamic]string,
 	help:         bool,
 }
@@ -138,8 +141,9 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 		p.command = .Steps
 		return p, 0
 	case "refresh":
-		if len(rest) != 0 {
-			return p, usage_error(errf, "refresh takes nothing")
+		p.index_only = len(rest) == 1 && rest[0] == "--index-only"
+		if len(rest) != 0 && !p.index_only {
+			return p, usage_error(errf, "refresh takes only --index-only")
 		}
 		p.command = .Refresh
 		return p, 0
