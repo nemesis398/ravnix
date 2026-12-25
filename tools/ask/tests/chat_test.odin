@@ -455,9 +455,9 @@ the_chat_says_that_the_model_thinks :: proc(t: ^testing.T) {
 	context.allocator = f.a
 	script := Script {
 		status = 200,
-		wait   = 3500 * time.Millisecond,
+		wait   = 3100 * time.Millisecond,
 		pieces = {thought(f, "Hmm "), said(f, "Ten liters."), END},
-		gaps   = {1500 * time.Millisecond},
+		gaps   = {2000 * time.Millisecond},
 	}
 	c := talk(f, script, args = {"--think"})
 	keys(c, "water\r")
@@ -665,6 +665,14 @@ rows_and_the_cursor :: proc(t: ^testing.T) {
 	// A window without room does no harm.
 	rows, _, _ := ask.lay_out("abc", 3, 12, 1, context.temp_allocator)
 	testing.expect_value(t, len(rows), 2)
+}
+
+@(test)
+the_prompt_gives_way_in_a_narrow_window :: proc(t: ^testing.T) {
+	testing.expect_value(t, ask.prompt_text(true, true, 24), "ask + web + think › ")
+	testing.expect_value(t, ask.prompt_text(true, true, 23), "› ")
+	testing.expect_value(t, ask.prompt_text(false, true, 20), "› ")
+	testing.expect_value(t, ask.prompt_text(false, false, 20), "ask › ")
 }
 
 @(test)

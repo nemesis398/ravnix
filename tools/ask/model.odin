@@ -246,6 +246,8 @@ stream_answer :: proc(
 			return answer, fmt.tprintf("The model used all %d tokens for thinking and gave no answer.", answer.limit)
 		}
 		return answer, "The model gave no answer." if s.finished else "The answer broke off."
+	case res.timed_out && s.thinking:
+		return answer, "The model thought for too long and gave no answer." if time.tick_since(s.started) >= ANSWER_TIMEOUT else "The model fell silent while it was thinking."
 	case res.timed_out:
 		return answer, server_problem(c, fmt.tprintf("The model said nothing within %v s.", time.duration_seconds(c.silence)))
 	case status == "000":

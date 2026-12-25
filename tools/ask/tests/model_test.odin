@@ -175,6 +175,56 @@ a_thought_that_uses_all_tokens_is_told :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_thought_that_breaks_off_is_told :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	f.silence = 700
+	s := server_start(t, {status = 200, pieces = {thought(f, "Hmm. ")}, hang = true})
+	defer server_stop(s)
+	f.port = s.port
+	r := run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.err, "The model fell silent while it was thinking.\n")
+
+	failing := server_start(t, {status = 200, pieces = {thought(f, "Hmm. "), `data: {"error":{"code":500,"message":"out of memory"}}` + "\n\n"}})
+	defer server_stop(failing)
+	f.port = failing.port
+	r = run(f, "--think", "apples")
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, r.err, "The answer broke off: out of memory\n")
+}
+
+@(test)
+what_counts_as_a_thought :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	Case :: struct {
+		reasoning: string, // as JSON
+		thought:   bool,
+	}
+	for c in ([]Case{{`null`, false}, {`""`, false}, {`"Hmm."`, true}}) {
+		// The thought and the answer in one piece.
+		piece := strings.concatenate({`data: {"choices":[{"finish_reason":null,"index":0,"delta":{"reasoning_content":`, c.reasoning, `,"content":"Ten."}}]}`, "\n\n"})
+		s := server_start(t, {status = 200, pieces = {piece, END}})
+		defer server_stop(s)
+		f.port = s.port
+		stop: bool
+		answer, why := ask.stream_answer(config(f), ask.build_messages("why", nil), nil, &stop)
+		testing.expect_value(t, why, "")
+		testing.expect_value(t, answer.text, "Ten.")
+		testing.expectf(t, answer.thought == c.thought, "%s: thought is %v", c.reasoning, answer.thought)
+	}
+}
+
+@(test)
+a_thought_may_be_longer_than_an_answer :: proc(t: ^testing.T) {
+	testing.expect_value(t, ask.stream_limit(false), ask.MAX_ANSWER)
+	testing.expect_value(t, ask.stream_limit(true), 5 * ask.MAX_ANSWER)
+}
+
+@(test)
 the_talk_before_goes_along :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)

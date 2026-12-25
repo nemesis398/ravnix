@@ -79,7 +79,12 @@ let
       port = 8099;
       behind = 18099;
       inherit (cfg.model) file args readAhead;
-      own = [ ];
+      # Thoughts come in a field of their own, whatever args says: ask neither
+      # prints nor keeps them.
+      own = [
+        "--reasoning-format"
+        "deepseek"
+      ];
     };
     embed = {
       what = "the embedding model of ask";

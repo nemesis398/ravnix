@@ -290,6 +290,8 @@ let
         (llama plain)
         "-m"
         "/home/alice/.local/share/ask/a model 100%%.gguf"
+        "--reasoning-format"
+        "deepseek"
       ]
       ++ own "18099";
     }
@@ -322,6 +324,8 @@ let
         "/home/alice/.local/share/ask/a model 100%%.gguf"
         "-ot"
         "a$$b c"
+        "--reasoning-format"
+        "deepseek"
       ]
       ++ own "18099";
     }

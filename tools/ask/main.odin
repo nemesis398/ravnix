@@ -9,7 +9,7 @@ import "core:strings"
 import "core:time"
 
 EX_USAGE :: 64
-MAX_QUESTION :: 20_000 // characters; with the material it fits the model's 16384 tokens
+MAX_QUESTION :: 20_000 // characters; with the material, the talk and a thought it fits the model's 16384 tokens
 
 USAGE :: `usage: ask [--web] [--think|--quick] [--sources] [--config FILE] [--] QUESTION...
        ask [--web] [--think|--quick] [--config FILE]     a chat in the terminal

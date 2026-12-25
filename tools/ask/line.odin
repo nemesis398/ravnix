@@ -562,8 +562,12 @@ lay_out :: proc(text: string, cursor, prompt, columns: int, allocator := context
 	return list[:], row, column
 }
 
-prompt_text :: proc(web: bool, think := false) -> string {
+// prompt_text says what is on. A window with no room beside that gets the sign
+// alone, for a prompt that fills its row would break the drawing.
+prompt_text :: proc(web: bool, think := false, columns := 80) -> string {
 	switch {
+	case columns < 24 && (web || think):
+		return "› "
 	case web && think:
 		return "ask + web + think › "
 	case web:
@@ -575,8 +579,8 @@ prompt_text :: proc(web: bool, think := false) -> string {
 }
 
 @(private = "file")
-write_prompt :: proc(e: ^Editor, b: ^strings.Builder) {
-	fmt.sbprint(b, ACCENT if e.out.dim else "", prompt_text(e.web, e.think), PLAIN if e.out.dim else "", sep = "")
+write_prompt :: proc(e: ^Editor, b: ^strings.Builder, columns: int) {
+	fmt.sbprint(b, ACCENT if e.out.dim else "", prompt_text(e.web, e.think, columns), PLAIN if e.out.dim else "", sep = "")
 }
 
 // write_erase clears the rows that were drawn. A window that is narrower now
@@ -604,7 +608,7 @@ draw :: proc(e: ^Editor) {
 	b := strings.builder_make(context.temp_allocator)
 	write_erase(e, &b, columns)
 	text := string(e.text[:])
-	rows, row, column := lay_out(text, e.cursor, count_runes(prompt_text(e.web, e.think)), columns, context.temp_allocator)
+	rows, row, column := lay_out(text, e.cursor, count_runes(prompt_text(e.web, e.think, columns)), columns, context.temp_allocator)
 	first := max(row - height + 1, 0)
 	last := min(first + height, len(rows)) - 1
 	for part, i in rows[first:last + 1] {
@@ -612,7 +616,7 @@ draw :: proc(e: ^Editor) {
 			strings.write_string(&b, "\r\n")
 		}
 		if first + i == 0 {
-			write_prompt(e, &b)
+			write_prompt(e, &b, columns)
 		}
 		strings.write_string(&b, text[part.start:part.end])
 		append(&e.drawn, part.width)
@@ -643,7 +647,7 @@ finish :: proc(e: ^Editor) {
 	columns, _ := size_of_terminal(e.terminal.fd)
 	b: strings.Builder
 	write_erase(e, &b, columns)
-	write_prompt(e, &b)
+	write_prompt(e, &b, columns)
 	fmt.sbprintf(&b, "%s\n", strings.trim_space(string(e.text[:])))
 	os.write_string(e.out.file, strings.to_string(b))
 }
