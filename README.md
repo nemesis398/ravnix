@@ -142,6 +142,7 @@ own that imports this one, starting from the template in `templates/default/`.
 | [`ravnix-rescue`](tools/ravnix-rescue) | The command of the rescue system on the second disk: opens huginn's disk, restores from the local backup or the NAS, and reinstalls huginn |
 | [`ravnix-link`](tools/ravnix-link) | Carries what the server wants from the desktop to the laptop, queued while it is away |
 | [`ravnix-wiki`](tools/ravnix-wiki) | Writes the generated parts of the notes vault at night, one run at a time, and commits them; posts a short digest of the day to Matrix; finds notes by meaning |
+| [`ask`](tools/ask) | Answers a question from the notes vault with a local model on the laptop's graphics card, offline, and names the notes it used |
 | [`ravnix-raw`](tools/ravnix-raw) | Keeps the conversations with the agents as Markdown, one file per session, with secrets masked |
 | [`ravnix-notify`](tools/ravnix-notify) | Posts a message to the Matrix room of a topic, so it reaches your phone with the lid closed |
 | [`ravnix-keyring-unlock`](tools/ravnix-keyring-unlock) | Opens the login keyring after a YubiKey tap at the greeter, with its password kept as a machine-bound systemd credential |

@@ -1,4 +1,4 @@
-// Six tools start their programs through runners that are copies of each other
+// Seven tools start their programs through runners that are copies of each other
 // (tools/README.md: a tool is one directory). This program asks each of them
 // the same two questions, so a fault that was fixed in one is not left in
 // another. The signal
@@ -11,6 +11,7 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
+import helper "../tools/ask"
 import roll "../tools/claude-roll"
 import notify "../tools/ravnix-notify"
 import job "../tools/ravnix-restic-job"
@@ -24,6 +25,10 @@ Runner :: struct {
 }
 
 RUNNERS := []Runner {
+	{"ask", proc(command: []string) -> (int, string) {
+		res := helper.run_child(command, nil, time.Minute, 4096)
+		return res.exit_code, string(res.stdout)
+	}},
 	{"claude-roll", proc(command: []string) -> (int, string) {
 		res := roll.run_child(command, nil, time.Minute, 4096)
 		return res.exit_code, string(res.stdout)

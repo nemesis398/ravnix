@@ -8,6 +8,7 @@ let
   inherit (import ../../lib/odin.nix { inherit pkgs lib; }) odin;
   tools = ../../tools;
   asked = [
+    "ask"
     "claude-roll"
     "ravnix-notify"
     "ravnix-restic-job"
