@@ -148,9 +148,43 @@ let
     != null
   ) (lib.splitString "\n" sshd.extraConfig);
 
+  # Users that are root by themselves or by a group: root, whoever has uid 0,
+  # and the members of wheel and of rootEquivalent. A user this configuration
+  # does not know counts as one.
+  leadsToRoot =
+    name:
+    let
+      other = config.users.users.${name} or null;
+      othersGroups = [
+        other.group
+      ]
+      ++ other.extraGroups
+      ++ lib.attrNames (lib.filterAttrs (_: g: lib.elem name g.members) config.users.groups);
+    in
+    other == null
+    || name == "root"
+    || other.uid == 0
+    || lib.intersectLists ([ "wheel" ] ++ rootEquivalent) othersGroups != [ ];
   # A sudoers text that lets someone in without a password: a NOPASSWD tag,
-  # or authentication turned off.
-  passwordless = text: lib.hasInfix "NOPASSWD" text || lib.hasInfix "!authenticate" text;
+  # or authentication turned off. One form of rule passes, because it leads
+  # to no root: one named user may start one program of the store, given with
+  # its full path and no wildcard, as one other named user who is not root by
+  # any door. A rule spelled in any other way does not pass, nor does any in
+  # a text with a line continued by a backslash, which could join two lines.
+  passwordless =
+    text:
+    let
+      passes =
+        line:
+        let
+          other = builtins.match "[a-z_][a-z0-9_-]*[[:space:]]+ALL=\\(([a-z_][a-z0-9_-]*)\\)[[:space:]]+NOPASSWD: /nix/store/[a-z0-9]{32}-[A-Za-z0-9/._+-]+[[:space:]]*" line;
+        in
+        other != null && !lib.hasInfix ".." line && !leadsToRoot (lib.head other);
+    in
+    lib.hasInfix "!authenticate" text
+    || lib.any (line: lib.hasInfix "NOPASSWD" line && !(passes line && !lib.hasInfix "\\\n" text)) (
+      lib.splitString "\n" text
+    );
   # pam_rssh, in the one form modules/glue/sk-sudo.nix gives it and no
   # other: only with a sudo key (ravnix.skAgent.keys, use = "sudo" or
   # "sudo-password"), and then only in sudo's PAM file, once, as nixpkgs'
@@ -403,11 +437,11 @@ in
     }
     {
       assertion = !(sudo.enable && (!sudo.wheelNeedsPassword || passwordless sudo.configFile));
-      message = "sudo lets someone in without a password (wheelNeedsPassword, a NOPASSWD rule, or !authenticate). On the server that makes the account root, and with it every agent; deploy as root instead (ravnix.server.deployKeys).";
+      message = "sudo lets someone in without a password (wheelNeedsPassword, a NOPASSWD rule, or !authenticate). Only a rule for one program of the store as one named user without a way to root may do that. On the server any other makes the account root, and with it every agent; deploy as root instead (ravnix.server.deployKeys).";
     }
     {
       assertion = !(sudoRs.enable && (!sudoRs.wheelNeedsPassword || passwordless sudoRs.configFile));
-      message = "sudo-rs lets someone in without a password (wheelNeedsPassword, a NOPASSWD rule, or !authenticate). On the server that makes the account root; deploy as root instead (ravnix.server.deployKeys).";
+      message = "sudo-rs lets someone in without a password (wheelNeedsPassword, a NOPASSWD rule, or !authenticate). Only a rule for one program of the store as one named user without a way to root may do that. On the server any other makes the account root; deploy as root instead (ravnix.server.deployKeys).";
     }
     {
       assertion =

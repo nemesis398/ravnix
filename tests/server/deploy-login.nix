@@ -10,7 +10,8 @@
 # settings or in its extra configuration); neither the account nor root has a password; Nix trusts
 # root alone and checks signatures (trusted-users, extra-trusted-users,
 # require-sigs, nix.extraOptions and no file it includes); no sudo, sudo-rs
-# or doas rule lets the account in without a password; sudo takes no
+# or doas rule lets the account in without a password, but for one form of
+# sudo rule that leads to a user without rights and to no root; sudo takes no
 # signature from the ssh agent; and the account is in no group that is
 # root by another door. Each assertion is shown to fire on a host that
 # breaks it. tests/server/deploy-login-vm.nix shows the same login on
@@ -69,6 +70,39 @@ let
   rootKeys = c: c.users.users.root.openssh.authorizedKeys;
   prefix = ''from="192.0.2.10,2001:db8::10",restrict'';
   skPrefix = "${prefix},verify-required";
+
+  # A user without rights, and a rule that lets the account start a program
+  # as that user without a password: the one form that may be.
+  helper = extra: {
+    users.users.helper = {
+      isSystemUser = true;
+      group = "helper";
+    }
+    // extra;
+    users.groups.helper = { };
+  };
+  program = "${pkgs.hello}/bin/hello";
+  asHelper = {
+    users = [ user ];
+    runAs = "helper";
+    commands = [
+      {
+        command = program;
+        options = [ "NOPASSWD" ];
+      }
+    ];
+  };
+  helperRule =
+    extra: rule:
+    lib.recursiveUpdate (helper extra) { security.sudo.extraRules = [ (asHelper // rule) ]; };
+  asHelperRuns = command: {
+    commands = [
+      {
+        inherit command;
+        options = [ "NOPASSWD" ];
+      }
+    ];
+  };
 
   # A host that breaks one promise, and the words its message must hold.
   breaks = {
@@ -179,6 +213,80 @@ let
           ];
         }
       ];
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as a user in wheel" = {
+      module = helperRule { extraGroups = [ "wheel" ]; } { };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as a user in docker, as a member of the group" = {
+      module = lib.recursiveUpdate (helperRule { } { }) { users.groups.docker.members = [ "helper" ]; };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as a user with uid 0" = {
+      module = helperRule { uid = 0; } { };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as root by name" = {
+      module = helperRule { } { runAs = "root"; };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as a user nobody declares" = {
+      module = helperRule { } { runAs = "nobody-knows"; };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as a user or any group" = {
+      module = helperRule { } { runAs = "helper:ALL"; };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as one of two users" = {
+      module = helperRule { } { runAs = "helper,root"; };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule as a user by number" = {
+      module = helperRule { } { runAs = "#0"; };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule for a group" = {
+      module = helperRule { } {
+        users = [ ];
+        groups = [ "users" ];
+      };
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule for every program of a user" = {
+      module = helperRule { } (asHelperRuns "ALL");
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule for a program outside the store" = {
+      module = helperRule { } (asHelperRuns "/home/${user}/bin/x");
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule for a path that leaves the store" = {
+      module = helperRule { } (asHelperRuns "${pkgs.hello}/../../../home/${user}/x");
+      says = "sudo lets someone in";
+    };
+    "a NOPASSWD rule with a wildcard" = {
+      module = helperRule { } (asHelperRuns "/nix/store/*/bin/hello");
+      says = "sudo lets someone in";
+    };
+    "a second rule behind the first" = {
+      module = helperRule { } (asHelperRuns "${program}, (root) NOPASSWD: ${program}");
+      says = "sudo lets someone in";
+    };
+    "a line continued into the rule" = {
+      module = lib.recursiveUpdate (helperRule { } { }) {
+        security.sudo.extraConfig = "Defaults env_keep+=X \\\nDefaults env_keep+=Y";
+      };
+      says = "sudo lets someone in";
+    };
+    "one good rule beside one for root" = {
+      module = lib.recursiveUpdate (helper { }) {
+        security.sudo.extraRules = [
+          asHelper
+          (asHelper // { runAs = "root"; })
+        ];
+      };
       says = "sudo lets someone in";
     };
     "NOPASSWD in sudo's extra configuration" = {
@@ -311,6 +419,9 @@ let
     ++ lib.optional shape.services.openssh.authorizedKeysInHomedir "sshd reads keys from ~/.ssh/authorized_keys"
     ++ lib.optional (failed { } != [ ]) "the shape alone fails its own assertions: ${toString (failed { })}"
     ++ lib.optional (failed deploys != [ ]) "a host with deploy keys and addresses fails: ${toString (failed deploys)}"
+    ++ lib.optional (
+      failed (helperRule { } { }) != [ ]
+    ) "a rule that leads to a user without rights fails: ${toString (failed (helperRule { } { }))}"
     ++ lib.optional ((rootKeys withKeys).keys != [
       "${prefix} ${deployKey}"
       "${skPrefix} ${skKey}"
