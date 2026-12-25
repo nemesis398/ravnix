@@ -79,13 +79,18 @@ parse_config :: proc(text: string) -> (c: Config, why: string) {
 }
 
 is_on_this_machine :: proc(url: string) -> bool {
-	port := strings.trim_prefix(url, "http://127.0.0.1:")
-	for r in port {
-		if !unicode.is_digit(r) {
+	START :: "http://127.0.0.1:"
+	if !strings.has_prefix(url, START) || len(url) > len(START) + len("65535") {
+		return false
+	}
+	port := 0
+	for c in transmute([]u8)url[len(START):] {
+		if c < '0' || c > '9' {
 			return false
 		}
+		port = port * 10 + int(c - '0')
 	}
-	return port != ""
+	return port >= 1 && port <= 65535
 }
 
 // text_field and duration_field read one key, and give its problem to why

@@ -58,6 +58,13 @@ a_bad_configuration_is_told :: proc(t: ^testing.T) {
 		_, why := ask.parse_config(text)
 		expect_has(t, why, c.says)
 	}
+	// Whatever curl would read as another host than this one, or as no port.
+	for url in ([]string{"134744072", "http://127.0.0.1:٨٠٩٩", "http://127.0.0.1:0", "http://127.0.0.1:99999", "http://127.0.0.1:", "http://127.0.0.1", "http://127.0.0.1:000080", "http://127.0.0.1:80/v1", "http://127.0.0.1:+80", "HTTP://127.0.0.1:80", ""}) {
+		testing.expectf(t, !ask.is_on_this_machine(url), "%q is taken for this machine", url)
+	}
+	for url in ([]string{"http://127.0.0.1:1", "http://127.0.0.1:8099", "http://127.0.0.1:65535"}) {
+		testing.expectf(t, ask.is_on_this_machine(url), "%q is not taken for this machine", url)
+	}
 	c, why := ask.parse_config(good)
 	testing.expect_value(t, why, "")
 	testing.expect_value(t, c.searx, nil)
