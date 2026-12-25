@@ -6,13 +6,18 @@
 #                             when the graphics card is full
 #   anything else             after a second of loading, during which /health
 #                             answers 503, GET / answers with its own command
-#                             line
+#                             line and what its sandbox lets it do
 #
-# Each start adds a line to /tmp/llama-starts-PORT.
+# The "model" answers with the line about liters in what it is given, and two
+# texts are near each other when they share a word of SUBJECTS. Each start adds a
+# line to llama-starts-PORT in the unit's cache directory.
 import http.server
 import json
+import os
 import sys
 import threading
+
+SUBJECTS = ["apples", "water", "shears", "door"]
 
 args = sys.argv[1:]
 
@@ -22,7 +27,8 @@ def value(flag):
 
 
 model, host, port = value("-m"), value("--host"), int(value("--port"))
-with open(f"/tmp/llama-starts-{port}", "a") as log:
+cache = os.environ["CACHE_DIRECTORY"]
+with open(f"{cache}/llama-starts-{port}", "a") as log:
     log.write("start\n")
 with open(model) as file:
     if "broken" in file.read():
@@ -33,11 +39,59 @@ loaded = threading.Event()
 threading.Timer(1.0, loaded.set).start()
 
 
+def can_write(folder):
+    try:
+        with open(f"{folder}/llama-was-here", "w"):
+            return True
+    except OSError:
+        return False
+
+
+def own_state():
+    home = os.path.expanduser("~")
+    with open("/proc/self/status") as file:
+        status = dict(line.rstrip("\n").split(":\t", 1) for line in file if ":\t" in line)
+    return {
+        "args": args,
+        "wrote": {folder: can_write(folder) for folder in [cache, home, f"{home}/notes", "/tmp"]},
+        "no_new_privileges": status["NoNewPrivs"],
+    }
+
+
+def embeddings(asked):
+    texts = asked["input"] if isinstance(asked["input"], list) else [asked["input"]]
+    data = [
+        {"index": i, "embedding": [0.01] + [float(text.lower().count(word)) for word in SUBJECTS]}
+        for i, text in enumerate(texts)
+    ]
+    return json.dumps({"model": value("--alias"), "data": data}).encode()
+
+
+def answer(asked):
+    material = asked["messages"][-1]["content"].splitlines()
+    said = next((line for line in material if "liters" in line), "nothing")
+    pieces = [
+        {"choices": [{"index": 0, "delta": {"content": "The note says: "}}]},
+        {"choices": [{"index": 0, "delta": {"content": said}}]},
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+    ]
+    return ("".join(f"data: {json.dumps(p)}\n\n" for p in pieces) + "data: [DONE]\n\n").encode()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = json.dumps({"args": args}).encode()
+        self.reply(json.dumps(own_state()).encode(), "application/json")
+
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/embeddings":
+            self.reply(embeddings(asked), "application/json")
+        else:
+            self.reply(answer(asked), "text/event-stream")
+
+    def reply(self, body, kind):
         self.send_response(200 if loaded.is_set() else 503)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

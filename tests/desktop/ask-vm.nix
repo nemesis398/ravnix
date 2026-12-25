@@ -9,7 +9,10 @@
 #   - a server that ends at once (the graphics card is full) gives an error
 #     within seconds, is not started over and over, and the next request after
 #     the cause is gone works;
-#   - a server that is killed does not leave a dead port behind.
+#   - a server that is killed does not leave a dead port behind;
+#   - a server writes nothing in the home but its cache;
+#   - ask itself, with ravnix-wiki and qmd, answers from a note of the vault and
+#     names it.
 #
 # Whom the real llama-server answers is checks.desktop-ask-server.
 #
@@ -22,16 +25,14 @@
   ...
 }:
 let
-  user = (import ../../templates/default/me.nix).ravnix.user.username;
+  me = (import ../../templates/default/me.nix).ravnix;
+  user = me.user.username;
   idle = 3;
 
-  fakes = final: prev: {
+  fakes = final: _: {
     llama-cpp-vulkan = final.writeShellScriptBin "llama-server" ''
       exec ${final.python3}/bin/python3 ${./helpers/llama-server.py} "$@"
     '';
-    ravnix = prev.ravnix // {
-      ask = final.writeShellScriptBin "ask" "exit 0";
-    };
   };
 in
 pkgs.testers.runNixOSTest {
@@ -61,6 +62,8 @@ pkgs.testers.runNixOSTest {
         pkgs.curl
         pkgs.iproute2
       ];
+      # qmd runs on bun, which is large.
+      virtualisation.memorySize = 2048;
       system.stateVersion = "26.05";
     };
 
@@ -71,6 +74,8 @@ pkgs.testers.runNixOSTest {
 
     USER = "${user}"
     MODELS = "/home/" + USER + "/models"
+    CACHE = "/home/" + USER + "/.cache/ask"
+    VAULT = "${me.link.vault}"
 
     def as_user(cmd, check=True):
       script = "su - " + USER + " -c " + shlex.quote("export XDG_RUNTIME_DIR=/run/user/$(id -u); " + cmd)
@@ -81,10 +86,13 @@ pkgs.testers.runNixOSTest {
 
     def starts(port):
       # Without the file nothing has started; machine.succeed runs under pipefail.
-      return int(machine.succeed("cat /tmp/llama-starts-" + str(port) + " 2>/dev/null | wc -l || true"))
+      return int(machine.succeed("cat " + CACHE + "/llama-starts-" + str(port) + " 2>/dev/null | wc -l || true"))
+
+    def server(port):
+      return json.loads(as_user("curl -fsS --max-time 30 http://127.0.0.1:" + str(port) + "/"))
 
     def ask(port):
-      return json.loads(as_user("curl -fsS --max-time 30 http://127.0.0.1:" + str(port) + "/"))["args"]
+      return server(port)["args"]
 
     def listening(name):
       machine.wait_until_succeeds(
@@ -108,6 +116,12 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_unit("home-manager-" + USER + ".service")
     uid = machine.succeed("id -u " + USER).strip()
     machine.wait_for_unit("user@" + uid + ".service")
+    # The index has a subtest of its own; the timer may not run into it.
+    as_user("systemctl --user stop ask-index.timer ask-index.service")
+    as_user("mkdir -p " + VAULT + "/.obsidian " + VAULT + "/Garden && cd " + VAULT
+      + """ && echo '{"areas":["Garden"],"closed":[],"counted":[]}' >.ravnix-wiki.json"""
+      + " && printf '# Apples\\n\\nThe apples need ten liters of water a week.\\n' >Garden/Apples.md"
+      + " && printf '# Shears\\n\\nThe shears hang behind the door of the shed.\\n' >Garden/Shears.md")
     as_user("mkdir -p " + MODELS + " && echo weights > " + MODELS + "/model.gguf && echo weights > " + MODELS + "/embed.gguf")
 
     with subtest("nothing runs before the first request"):
@@ -126,6 +140,13 @@ pkgs.testers.runNixOSTest {
       for line in listeners.strip().splitlines():
         assert line.split()[3].startswith("127.0.0.1:"), listeners
       assert len(listeners.strip().splitlines()) == 3, listeners
+
+    with subtest("the server writes nothing but its cache, and gains no privilege"):
+      told = server(8099)
+      assert told["wrote"] == {CACHE: True, "/home/" + USER: False, VAULT: False, "/tmp": True}, told
+      assert machine.execute("ls /tmp/llama-was-here")[0] != 0, "the server shares /tmp"
+      assert told["no_new_privileges"] == "1", told
+      assert machine.succeed("stat -c %a " + CACHE + "/llama-was-here").strip() == "600"
 
     with subtest("after the idle time the server is gone, and the next request starts it again"):
       time.sleep(${toString idle} - 1)
@@ -180,5 +201,17 @@ pkgs.testers.runNixOSTest {
       time.sleep(1)
       ask(8099)
       assert state("ask-model-server.service") == "active"
+
+    with subtest("ask answers from a note, with both servers started by it"):
+      as_user("systemctl --user start ask-index.service")
+      for name in ["model", "embed"]:
+        gone("ask-" + name + "-server.service")
+      before = [starts(18099), starts(18081)]
+      status, out = as_user("ask How much water do the apples need? 2>&1", check=False)
+      assert status == 0, out
+      lines = out.splitlines()
+      assert "The note says: The apples need ten liters of water a week." in lines, out
+      assert "1  Garden/Apples.md" in lines, out
+      assert [starts(18099), starts(18081)] == [n + 1 for n in before], "ask did not start each server once"
   '';
 }

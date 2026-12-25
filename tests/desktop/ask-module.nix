@@ -206,7 +206,8 @@ let
     ++ expect "${name}: the proxy has no start limit" (proxy.Unit.StartLimitIntervalSec or null) 0
     ++ lib.optional (!lib.hasSuffix " ${behind}" post) "${name}: ExecStartPost does not wait for port ${behind}: ${post}"
     ++ lib.optional (model ? Install) "${name}: the server starts without a request"
-    ++ lib.optional (model.Service ? Restart) "${name}: the server restarts by itself";
+    ++ lib.optional (model.Service ? Restart) "${name}: the server restarts by itself"
+    ++ expect "${name}: the sandbox" (builtins.intersectAttrs sandbox model.Service) sandbox;
 
   own = port: [
     "--host"
@@ -219,6 +220,27 @@ let
     "--cors-origins"
     "localhost"
   ];
+
+  # The sandbox of the servers. It has no PrivateDevices: they need the graphics
+  # card.
+  sandbox = {
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    ProtectSystem = "strict";
+    ProtectHome = "read-only";
+    RestrictAddressFamilies = "AF_INET AF_INET6 AF_UNIX";
+    RestrictNamespaces = true;
+    RestrictSUIDSGID = true;
+    LockPersonality = true;
+    SystemCallArchitectures = "native";
+    UMask = "0077";
+    CacheDirectory = "ask";
+    CacheDirectoryMode = "0700";
+    Environment = [
+      "MESA_SHADER_CACHE_DIR=%C/ask"
+      "__GL_SHADER_DISK_CACHE_PATH=%C/ask"
+    ];
+  };
 
   failures =
     # Off: nothing.

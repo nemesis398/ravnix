@@ -33,6 +33,19 @@
 # server works on. There is no key: qmd takes one from its environment alone,
 # where other programs of the user could read it.
 #
+# A server reads model files from strangers in C++, so it runs in a sandbox: it
+# writes its cache and a /tmp of its own, and nothing else. What the sandbox
+# leaves out:
+#   PrivateDevices, MemoryDenyWriteExecute  the driver of the graphics card
+#                                           needs its devices and makes code
+#   ProtectHome=tmpfs, ProcSubset=pid       the user's arguments may name files
+#                                           in the home; the driver reads /proc
+#   IPAddressDeny, DeviceAllow              have no effect in a user's unit
+#   ProtectKernel*, ProtectClock            guard what a user may not touch
+#                                           anyway
+#   SystemCallFilter                        the driver's calls change with its
+#                                           version
+#
 # The index: ask-index.timer has ravnix-wiki refresh the laptop's own search
 # index every 15 minutes on mains power, with --index-only, so nothing is
 # written into the vault. Its search file holds the embedding server above and
@@ -91,6 +104,26 @@ let
     exit 1
   '';
 
+  sandbox = {
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    ProtectSystem = "strict";
+    ProtectHome = "read-only";
+    RestrictAddressFamilies = "AF_INET AF_INET6 AF_UNIX";
+    RestrictNamespaces = true;
+    RestrictSUIDSGID = true;
+    LockPersonality = true;
+    SystemCallArchitectures = "native";
+    UMask = "0077";
+    # The shaders the driver compiles, which would else be compiled at each start.
+    CacheDirectory = "ask";
+    CacheDirectoryMode = "0700";
+    Environment = [
+      "MESA_SHADER_CACHE_DIR=%C/ask"
+      "__GL_SHADER_DISK_CACHE_PATH=%C/ask"
+    ];
+  };
+
   units = name: s: {
     sockets."ask-${name}" = {
       Unit.Description = "Socket of ${s.what}";
@@ -146,7 +179,8 @@ let
         );
         ExecStartPost = "${waitForHealth} ${toString s.behind}";
         TimeoutStartSec = 120;
-      };
+      }
+      // sandbox;
     };
   };
 
