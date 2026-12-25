@@ -138,7 +138,17 @@ only write text: `ask` gives it no tool, and runs and opens nothing it answers.
 The vault is only read. `ask` writes two files, in `$XDG_STATE_HOME/ask`, else
 `~/.local/state/ask`: `indexed` holds the time of the last refresh, and
 `history` the last 500 to 1000 questions of the chats, for the user's eyes only.
-`modelUrl` must be on `127.0.0.1`, and `curl` is told to use no proxy.
+`modelUrl` must be `http://127.0.0.1:PORT` and nothing else, and `curl` is told
+to use no proxy.
+
+The two servers answer programs of this machine and no web page. By default
+`llama-server` answers a page in the user's browser as well and lets it read the
+answer, so the module (`modules/desktop/ask.nix`) starts both with
+`--cors-origins localhost`. They then answer 403 to a request with another
+origin, to one that a browser marks as cross-site, and to one for another host
+name, which is how a page would use a name of its own that leads to `127.0.0.1`.
+With `--no-slots` they do not show what they work on. The check
+`desktop-ask-server` holds the real `llama-server` to this.
 
 ## The configuration
 
@@ -187,6 +197,11 @@ needs a process with a terminal of its own, so the test program starts itself.
 
 ## Known limits
 
+- The servers have no key, so each program and each user of this machine can use
+  them. `qmd`, which `ravnix-wiki` runs, takes a key from its environment alone,
+  where other programs of the user could read it.
+- A web page gets no answer from a server, but its request still starts the
+  server, which then holds memory until the idle time is over.
 - The chat waits one second for `open`. When that program cannot be started or
   fails within it, the chat says so with the path; a later failure is not told.
 - After the window became narrower, the chat takes it that the terminal has

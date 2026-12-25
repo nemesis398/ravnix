@@ -26,6 +26,13 @@
 # proxy has no start limit, because a proxy that hits one takes its socket down
 # with it.
 #
+# Who may use a server: every program of this machine, and no web page. A page
+# in the user's browser can send requests to the loopback too, and by default
+# llama-server answers it. --cors-origins localhost refuses each request that
+# names another origin or another host, and --no-slots shows nobody what the
+# server works on. There is no key: qmd takes one from its environment alone,
+# where other programs of the user could read it.
+#
 # The index: ask-index.timer has ravnix-wiki refresh the laptop's own search
 # index every 15 minutes on mains power, with --index-only, so nothing is
 # written into the vault. Its search file holds the embedding server above and
@@ -132,6 +139,9 @@ let
             (toString s.behind)
             "--offline"
             "--no-ui"
+            "--no-slots"
+            "--cors-origins"
+            "localhost"
           ]
         );
         ExecStartPost = "${waitForHealth} ${toString s.behind}";

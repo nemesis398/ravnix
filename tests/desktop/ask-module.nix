@@ -215,6 +215,9 @@ let
     port
     "--offline"
     "--no-ui"
+    "--no-slots"
+    "--cors-origins"
+    "localhost"
   ];
 
   failures =
