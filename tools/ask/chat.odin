@@ -247,15 +247,24 @@ keep_sources :: proc(chat: ^Chat, sources: []Source) {
 // ---------------------------------------------------------------------------
 // The sources
 
+is_page :: proc(place: string) -> bool {
+	return strings.has_prefix(place, "https://") || strings.has_prefix(place, "http://")
+}
+
+// full_place is the address of a page, or the whole path of a note.
+full_place :: proc(vault, place: string) -> string {
+	return place if is_page(place) else strings.concatenate({strings.trim_right(vault, "/"), "/", place})
+}
+
 // link_to is the address of a page, or Obsidian's for a note.
 link_to :: proc(vault, place: string) -> string {
-	if strings.has_prefix(place, "https://") || strings.has_prefix(place, "http://") {
-		return place
+	full := full_place(vault, place)
+	if is_page(place) {
+		return full
 	}
 	b: strings.Builder
 	strings.write_string(&b, "obsidian://open?path=")
-	path := strings.concatenate({strings.trim_right(vault, "/"), "/", place})
-	for c in transmute([]u8)path {
+	for c in transmute([]u8)full {
 		switch c {
 		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '.', '_', '~':
 			strings.write_byte(&b, c)

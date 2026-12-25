@@ -84,7 +84,7 @@ messages_of :: proc(t: Talk, place: int) -> []string {
 @(private = "file")
 question_of :: proc(t: Talk, place: int) -> string {
 	messages := messages_of(t, place)
-	question, _, ok := strings.partition(strings.trim_prefix(messages[len(messages) - 1], "user: Question: "), "\n\n<material>")
+	question, _, ok := strings.partition(strings.trim_prefix(messages[len(messages) - 1], "user: Question: "), "\n\nWhat stands between <material-")
 	testing.expect(t.f.t, ok != "")
 	return question
 }

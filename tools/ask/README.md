@@ -63,9 +63,12 @@ other end but SIGKILL and a crash, the terminal is as it was.
 3. The notes are cut at their headings into pieces of at most 3000 characters.
    BM25 ranks them against the question, and the best go to the model: three per
    note at most, 12,000 characters in all.
-4. The model gets the rules in `prompt.md`, the pieces between `<material>` and
-   `</material>`, and the question before and after them. The last line names the
-   language to answer in, which the program tells from the words of the question.
+4. The model gets the rules in `prompt.md`, the pieces, and the question before
+   and after them. Above each piece stands its origin: a note, or a web page and
+   its host. The pieces stand between two marks with a random word that is new
+   for each question, and whatever looks like such a mark in a title or a text is
+   broken. The last line names the language to answer in, which the program tells
+   from the words of the question.
 
 ## The web
 
@@ -104,7 +107,8 @@ The tests need a server on loopback, which this check refuses. Their way in,
 
 A note, a web page, an error message and the answer are text from outside. Every control
 character but the newline and the tab is taken out of them, and so are the marks
-that turn the direction of the text. The prompt says that the material is data,
+that turn the direction of the text. The prompt says that the material is data
+and a web page the text of a stranger, to be named as one in the answer,
 but a small model may still follow an instruction it finds in a note or a page. It can
 only write text: `ask` gives it no tool, and runs and opens nothing it answers.
 
