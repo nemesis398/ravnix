@@ -134,6 +134,7 @@ Key :: enum {
 	Cut_To_Start,
 	Cut_Word,
 	Web,
+	Think,
 	Interrupt,
 	Leave,
 	Resize,
@@ -229,6 +230,8 @@ read_key :: proc(e: ^Editor) -> (key: Key, text: string) {
 		return .Backspace, ""
 	case '\r', '\n':
 		return .Enter, ""
+	case 0x12:
+		return .Think, ""
 	case 0x14:
 		return .Web, ""
 	case 0x15:
@@ -361,6 +364,7 @@ Editor :: struct {
 	terminal:  ^Terminal,
 	out:       Output,
 	web:       bool, // the next question also goes to the web
+	think:     bool, // the questions that follow let the model think
 	history:   [dynamic]string,
 	// The input that came and is not read yet.
 	input:     [4096]u8,
@@ -432,6 +436,8 @@ edit_question :: proc(e: ^Editor) -> (question: string, ok: bool) {
 			cut_text(e, word_before(e), e.cursor)
 		case .Web:
 			e.web = !e.web
+		case .Think:
+			e.think = !e.think
 		case .Interrupt:
 			cut_text(e, 0, len(e.text))
 			e.picked = len(e.history)
@@ -556,13 +562,21 @@ lay_out :: proc(text: string, cursor, prompt, columns: int, allocator := context
 	return list[:], row, column
 }
 
-prompt_text :: proc(web: bool) -> string {
-	return "ask + web › " if web else "ask › "
+prompt_text :: proc(web: bool, think := false) -> string {
+	switch {
+	case web && think:
+		return "ask + web + think › "
+	case web:
+		return "ask + web › "
+	case think:
+		return "ask + think › "
+	}
+	return "ask › "
 }
 
 @(private = "file")
 write_prompt :: proc(e: ^Editor, b: ^strings.Builder) {
-	fmt.sbprint(b, ACCENT if e.out.dim else "", prompt_text(e.web), PLAIN if e.out.dim else "", sep = "")
+	fmt.sbprint(b, ACCENT if e.out.dim else "", prompt_text(e.web, e.think), PLAIN if e.out.dim else "", sep = "")
 }
 
 // write_erase clears the rows that were drawn. A window that is narrower now
@@ -590,7 +604,7 @@ draw :: proc(e: ^Editor) {
 	b := strings.builder_make(context.temp_allocator)
 	write_erase(e, &b, columns)
 	text := string(e.text[:])
-	rows, row, column := lay_out(text, e.cursor, count_runes(prompt_text(e.web)), columns, context.temp_allocator)
+	rows, row, column := lay_out(text, e.cursor, count_runes(prompt_text(e.web, e.think)), columns, context.temp_allocator)
 	first := max(row - height + 1, 0)
 	last := min(first + height, len(rows)) - 1
 	for part, i in rows[first:last + 1] {
