@@ -9,6 +9,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:sys/linux"
 import "core:sys/posix"
 import "core:time"
 import "core:unicode"
@@ -111,9 +112,10 @@ take_line_of_chat :: proc(chat: ^Chat, line: string) -> bool {
 		case number < 1 || number > len(chat.sources):
 			print_dim(chat.out, fmt.tprintf("There is no source %s.", name))
 		case:
-			link := link_to(chat.config.vault, chat.sources[number - 1].place)
-			if problem := open_link(chat.config.open, link); problem != "" {
-				print_dim(chat.out, problem)
+			place := chat.sources[number - 1].place
+			if problem := open_link(chat.config.open, link_to(chat.config.vault, place)); problem != "" {
+				// With the path, the user can open it another way.
+				print_dim(chat.out, fmt.tprintf("Nothing opened %s: %s", full_place(chat.config.vault, place), problem))
 			}
 		}
 	}
@@ -272,52 +274,62 @@ link_to :: proc(vault, place: string) -> string {
 	return strings.to_string(b)
 }
 
-// open_link starts the program that opens a link and does not wait for it: the
-// link may start an application that stays. That gets a session of its own, so
-// neither a Ctrl+C nor the end of this terminal reaches it. problem is "" when
-// the program started; what comes of the link nobody tells.
+// How long the program that opens a link may take to fail.
+OPEN_LIMIT :: time.Second
+
+// open_link starts the program that opens a link. It has a session of its own,
+// so neither a Ctrl+C nor the end of this terminal reaches it, for it may be
+// the application itself, and stay. One that is still there after OPEN_LIMIT is
+// taken for that, and problem is ""; it is left alone, and when it ends before
+// the chat does, it stays in the list of the processes until then.
 open_link :: proc(program, link: string) -> (problem: string) {
+	name := program[strings.last_index_byte(program, '/') + 1:]
 	words := [3]cstring{strings.clone_to_cstring(program), strings.clone_to_cstring(link), nil}
-	// Between fork and exec the pipe closes when the program starts, and tells
-	// the reason when it does not.
-	pipe: [2]posix.FD
-	if posix.pipe(&pipe) != .OK {
-		return fmt.tprintf("Cannot start %s.", program)
+	// The pipe closes when the program starts, and tells the reason when it
+	// does not.
+	pipe: [2]linux.Fd
+	if e := linux.pipe2(&pipe, {.CLOEXEC}); e != .NONE {
+		return fmt.tprintf("cannot start %s: %v", name, e)
 	}
 	child := posix.fork()
 	if child == 0 {
 		posix.setsid()
-		if posix.fork() != 0 {
-			posix._exit(0)
-		}
-		posix.fcntl(pipe[1], .SETFD, posix.FD_CLOEXEC)
-		nothing := posix.open("/dev/null", {.RDWR})
+		nothing := posix.open("/dev/null", {.RDWR, .CLOEXEC})
 		for fd in 0 ..< 3 {
 			posix.dup2(nothing, posix.FD(fd))
 		}
 		posix.execvp(words[0], raw_data(words[:]))
 		errno := posix.errno()
-		posix.write(pipe[1], cast([^]u8)&errno, size_of(errno))
+		posix.write(posix.FD(pipe[1]), cast([^]u8)&errno, size_of(errno))
 		posix._exit(127)
 	}
-	posix.close(pipe[1])
-	defer posix.close(pipe[0])
+	linux.close(pipe[1])
+	defer linux.close(pipe[0])
 	if child < 0 {
-		return fmt.tprintf("Cannot start %s.", program)
+		return fmt.tprintf("cannot start %s: %s", name, posix.strerror(posix.errno()))
+	}
+	errno: posix.Errno
+	size := posix.read(posix.FD(pipe[0]), cast([^]u8)&errno, size_of(errno))
+	for size < 0 && posix.errno() == .EINTR {
+		size = posix.read(posix.FD(pipe[0]), cast([^]u8)&errno, size_of(errno))
 	}
 	status: i32
-	for posix.waitpid(child, &status, {}) < 0 && posix.errno() == .EINTR {}
-	errno: posix.Errno
-	for {
-		size := posix.read(pipe[0], cast([^]u8)&errno, size_of(errno))
-		if size < 0 && posix.errno() == .EINTR {
+	for start := time.tick_now(); time.tick_since(start) < OPEN_LIMIT; {
+		if posix.waitpid(child, &status, {.NOHANG}) != child {
+			time.sleep(10 * time.Millisecond)
 			continue
 		}
-		if size > 0 {
-			return fmt.tprintf("Cannot start %s: %s", program, posix.strerror(errno))
+		switch {
+		case size > 0:
+			return fmt.tprintf("cannot start %s: %s", name, posix.strerror(errno))
+		case !posix.WIFEXITED(status):
+			return fmt.tprintf("%s was ended by a signal", name)
+		case posix.WEXITSTATUS(status) != 0:
+			return fmt.tprintf("%s exited with status %d", name, posix.WEXITSTATUS(status))
 		}
 		return ""
 	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------

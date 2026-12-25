@@ -288,6 +288,23 @@ a_number_opens_its_source :: proc(t: ^testing.T) {
 	testing.expect_value(t, ask.link_to("/v/", "https://example.org/a?b=c"), "https://example.org/a?b=c")
 	testing.expect_value(t, ask.link_to("/v/", "A.md"), "obsidian://open?path=%2Fv%2FA.md")
 	expect_has(t, ask.open_link(in_dir(f, "nothing"), "x"), "nothing: No such file")
+	testing.expect_value(t, ask.open_link(in_dir(f, "open"), "x"), "")
+}
+
+@(test)
+a_link_that_nothing_opens_is_told :: proc(t: ^testing.T) {
+	f := ready(t, 0)
+	defer fixture_destroy(f)
+	context.allocator = f.a
+	c := talk(f, columns = 300)
+	ask_it(c, "water")
+	put(f, "open-fail", "no method available\n")
+	keys(c, "/1\r")
+	see_end(c, strings.concatenate({"\nNothing opened ", in_dir(f, "vault/Garden/Apples.md"), ": open exited with status 1\nask › "}))
+	testing.expect_value(t, os.remove(in_dir(f, "open")), nil)
+	keys(c, "/1\r")
+	see_end(c, strings.concatenate({"\nNothing opened ", in_dir(f, "vault/Garden/Apples.md"), ": cannot start open: No such file or directory\nask › "}))
+	quit(c)
 }
 
 @(test)

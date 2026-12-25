@@ -185,8 +185,8 @@ needs a process with a terminal of its own, so the test program starts itself.
 
 ## Known limits
 
-- The chat says when `open` cannot be started, but not when nothing opens the
-  link, because it does not wait for that program.
+- The chat waits one second for `open`. When that program cannot be started or
+  fails within it, the chat says so with the path; a later failure is not told.
 - After the window became narrower, the chat takes it that the terminal has
   broken the rows again. In one that cuts them, a part of the line stays
   on the screen above it.
