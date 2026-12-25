@@ -31,16 +31,6 @@ help_needs_no_configuration :: proc(t: ^testing.T) {
 }
 
 @(test)
-the_web_is_not_built_yet :: proc(t: ^testing.T) {
-	f := fixture(t)
-	defer fixture_destroy(f)
-	r := run(f, "--web", "why")
-	testing.expect_value(t, r.code, 1)
-	expect_has(t, r.err, "not built yet")
-	testing.expect_value(t, got(f, "wiki-log"), "")
-}
-
-@(test)
 a_bad_configuration_is_told :: proc(t: ^testing.T) {
 	f := fixture(t)
 	defer fixture_destroy(f)

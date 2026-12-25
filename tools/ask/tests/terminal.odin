@@ -6,6 +6,7 @@ package ask_tests
 import "base:runtime"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:sys/linux"
@@ -17,6 +18,7 @@ import ask ".."
 
 TERMINAL :: "ASK_TEST_TERMINAL"
 STATE :: "ASK_TEST_STATE"
+SITE :: "ASK_TEST_SITE"
 
 @(init)
 be_ask :: proc "contextless" () {
@@ -32,6 +34,11 @@ be_ask :: proc "contextless" () {
 		posix.dup2(fd, posix.FD(to))
 	}
 	posix.close(fd)
+	site := [1]ask.Fake_Host{{name = "page.example"}}
+	if port, ok := strconv.parse_int(os.get_env(SITE, context.allocator), 10); ok && port != 0 {
+		site[0].port = port
+		ask.fake_hosts = site[:]
+	}
 	os.exit(ask.run(os.args[1:], {state_home = os.get_env(STATE, context.allocator), input = os.stdin}, os.stdout, os.stderr))
 }
 
@@ -77,6 +84,7 @@ term_start :: proc(f: ^Fixture, args: ..string, columns := 70, height := 24) -> 
 	env := [?]string {
 		fmt.aprintf("%s=%s", TERMINAL, path),
 		fmt.aprintf("%s=%s", STATE, in_dir(f, "state")),
+		fmt.aprintf("%s=%d", SITE, f.site),
 		fmt.aprintf("PATH=%s", os.get_env("PATH", f.a)),
 	}
 	sync.guard(&ask.spawn_mutex)

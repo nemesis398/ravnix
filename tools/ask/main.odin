@@ -4,6 +4,7 @@ package ask
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:time"
 
@@ -119,10 +120,6 @@ run :: proc(args: []string, env: Environment, out, errf: ^os.File) -> int {
 	if p.chat {
 		return open_chat(p, env, out, errf)
 	}
-	if p.web {
-		fmt.fprintln(errf, "ask: --web is not built yet")
-		return 1
-	}
 	c, why := read_config(p.config)
 	if why != "" {
 		fmt.fprintfln(errf, "ask: %s", clean(why))
@@ -135,7 +132,8 @@ run :: proc(args: []string, env: Environment, out, errf: ^os.File) -> int {
 // the model gave none: they are what the user can read instead.
 ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int {
 	started := time.tick_now()
-	found, told, why := gather(c, state, p.question)
+	stop: bool
+	found, told, why := gather(c, state, p.question, BUDGET / 2 if p.web else BUDGET)
 	if told != "" {
 		print_dim(errf, told)
 	}
@@ -143,8 +141,21 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 		fmt.fprintln(errf.file, why)
 		return 1
 	}
+	if p.web {
+		// Whatever the web did not give, the notes can still answer.
+		pages: []Passage
+		pages, told, why = gather_web(c, p.question, BUDGET / 2, &stop)
+		if told != "" {
+			print_dim(errf, told)
+		}
+		if why != "" {
+			print_dim(errf, why)
+		}
+		found = slice.concatenate([][]Passage{found, pages})
+	}
 	if len(found) == 0 {
 		// The model could say no more, and would have to be loaded for it.
+		// What the web did not give is told above.
 		german := language_of(p.question) == "German"
 		fmt.fprintln(out.file, "Dazu steht nichts im Vault." if german else "The vault holds nothing about this.")
 		return 0
@@ -154,7 +165,6 @@ ask_once :: proc(c: Config, state: string, p: Parsed, out, errf: Output) -> int 
 		print_sources(out, sources)
 		return 0
 	}
-	stop: bool
 	printer := Printer{out, &stop}
 	context.user_ptr = &printer
 	answer, problem := stream_answer(c, build_messages(p.question, found), print_piece, &stop)

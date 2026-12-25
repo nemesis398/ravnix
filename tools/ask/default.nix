@@ -34,6 +34,7 @@ buildOdinTool {
   src = ./.;
   odinFlags = [
     "-define:CURL=${lib.getExe pkgs.curl}"
+    "-define:GETENT=${lib.getExe pkgs.getent}"
     "-define:TIMEOUT=${pkgs.coreutils}/bin/timeout"
   ];
   # It reads, cuts and ranks the notes in bench/vault, without the model.

@@ -2,7 +2,8 @@
 
 Answers a question about a notes vault with a model that runs on the same
 machine. It works offline: the notes are found by `ravnix-wiki`, the answer
-comes from a `llama-server`, and both listen on `127.0.0.1` only.
+comes from a `llama-server`, and both listen on `127.0.0.1` only. With `--web`,
+and only then, it also searches the web.
 
 ```
 ask [--web] [--sources] [--config FILE] [--] QUESTION...
@@ -12,8 +13,8 @@ ask --help
 
 | Argument | Is |
 | --- | --- |
-| `--web` | also search the web. Not built yet: it says so and exits with 1 |
-| `--sources` | print the notes the search found, and ask no model |
+| `--web` | also search the web; only the question is sent |
+| `--sources` | print the notes and the web pages the search found, and ask no model |
 | `--config FILE` | the configuration; default `/etc/xdg/ravnix/ask.json` |
 | `QUESTION...` | up to 20,000 characters. Options stand before it; the first word that is none begins the question. Without one, `ask` opens a chat |
 
@@ -66,12 +67,45 @@ other end but SIGKILL and a crash, the terminal is as it was.
    `</material>`, and the question before and after them. The last line names the
    language to answer in, which the program tells from the words of the question.
 
+## The web
+
+With `--web`, the notes and the web get 6,000 characters each.
+
+1. The question goes to `searx`, which has 5 seconds. When there is none, or it
+   gives no result, the question goes to DuckDuckGo's HTML page, and one line
+   says so. Of a question over 2000 characters both get what the search of the
+   notes gets.
+2. The pages it found are read in their order until three gave text, each within
+   10 seconds and all of it within 30. A page has at least 300 characters of
+   text, and is HTML or plain text. Of a page over 2 MB the first 2 MB are read.
+3. Their text is cut into windows of 1500 characters. BM25 ranks them against the
+   question, and the best go to the model: two per page at most, as far as the
+   6,000 characters reach.
+
+Without internet, one line says so, and the notes answer alone. The same holds
+when the search or the pages fail.
+
+The question goes to the search and to nobody else. A page gets a request without
+a cookie, a referrer or the question; its server sees the address of the network,
+as with a browser.
+
+No page is read from an address inside the house. `getent` looks a name up, and
+one address that is not public refuses the page: private, shared (100.64/10),
+loopback, link-local, multicast and reserved ranges, IPv4 inside IPv6, and the
+/56 around each IPv6 address of this machine. `curl` then connects to the
+addresses that were checked and asks no name server. It follows no redirect:
+`ask` checks each target the same way, five at most. The address of the SearXNG
+is the user's own setting and is not checked.
+
+The tests need a server on loopback, which this check refuses. Their way in,
+`fake_hosts` in `web.odin`, is compiled under `odin test` alone.
+
 ## What it trusts
 
-A note, an error message and the answer are text from outside. Every control
+A note, a web page, an error message and the answer are text from outside. Every control
 character but the newline and the tab is taken out of them, and so are the marks
 that turn the direction of the text. The prompt says that the material is data,
-but a small model may still follow an instruction it finds in a note. It can
+but a small model may still follow an instruction it finds in a note or a page. It can
 only write text: `ask` gives it no tool, and runs and opens nothing it answers.
 
 The vault is only read. `ask` writes two files, in `$XDG_STATE_HOME/ask`, else
@@ -95,8 +129,6 @@ A JSON object. An unknown key is an error.
 | `silenceMs` | how long the model may say nothing; default 150000, since its server may take two minutes to start |
 | `nvidiaSmi`, `journalctl` | these two programs; by default the ones in `PATH` |
 
-`searx` is read and not used yet.
-
 ## When the model does not answer
 
 `ask` looks at the graphics card with `nvidia-smi`. When less than 5 GB are free,
@@ -111,9 +143,9 @@ the journal of the user unit `ask-model-server.service` of the last ten minutes.
 | `config.odin` | the configuration |
 | `chat.odin` | the chat: the talk, the commands, opening a source, the history |
 | `line.odin` | the chat's line: the terminal, the signals, the keys, the drawing |
-| `web.odin` | the web, which is not built yet |
 | `notes.odin` | the refresh, the search, and reading a note |
 | `passages.odin` | cutting and ranking |
+| `web.odin` | the web search, the check of the addresses, and the text of a page |
 | `model.odin` | the request, the stream, and why there is no model |
 | `output.odin` | the dim lines |
 | `text.odin` | cleaning, the language, JSON |
@@ -139,6 +171,15 @@ needs a process with a terminal of its own, so the test program starts itself.
 - The language is told from German and English words. A question in another one
   gets the line "Answer in the language of the question", which a small model
   does not always follow.
+- DuckDuckGo often wants a proof that a human is searching, and `ask` gives none:
+  it says so, and the notes answer alone. On 2026-12-25 it did so for both
+  searches tried by hand, so the form of its results was not seen there; the
+  tests hold it as it was known before.
+- A name that leads to the public IPv4 address of the user's own router is not
+  told from any other, so what the router shows on it can be read.
+- A page that is made by its scripts, one in another character set than UTF-8,
+  and a host name with letters outside ASCII cannot be read. With a proxy as the
+  only way out, no page can.
 - While a refresh needs more than 5 seconds, every question waits those 5
   seconds and searches the old index. A run of `ravnix-wiki refresh` without a
   limit catches up.

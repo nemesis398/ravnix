@@ -20,6 +20,8 @@ Fixture :: struct {
 	refresh:   int, // ms
 	silence:   int, // ms
 	open:      string, // the program that opens a link
+	searx:     string, // the program that searches the web, or ""
+	site:      int, // the port of page.example in a chat, or 0 (web_test.odin)
 }
 
 fixture :: proc(t: ^testing.T, port := 9) -> ^Fixture {
@@ -77,8 +79,8 @@ note :: proc(f: ^Fixture, path, text: string) {
 
 config_text :: proc(f: ^Fixture) -> string {
 	return fmt.aprintf(
-		`{{"wiki":"%s/wiki","search":"search.json","vault":"%s/vault","modelUrl":"http://127.0.0.1:%d","searx":null,"open":"%s","nvidiaSmi":"%s/nvidia-smi","journalctl":"%s/journalctl","refreshMs":%d,"silenceMs":%d}}`,
-		f.dir, f.dir, f.port, f.open, f.dir, f.dir, f.refresh, f.silence,
+		`{{"wiki":"%s/wiki","search":"search.json","vault":"%s/vault","modelUrl":"http://127.0.0.1:%d","searx":%s,"open":"%s","nvidiaSmi":"%s/nvidia-smi","journalctl":"%s/journalctl","refreshMs":%d,"silenceMs":%d}}`,
+		f.dir, f.dir, f.port, fmt.aprintf(`"%s"`, f.searx, allocator = f.a) if f.searx != "" else "null", f.open, f.dir, f.dir, f.refresh, f.silence,
 		allocator = f.a,
 	)
 }
