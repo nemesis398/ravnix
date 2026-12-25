@@ -35,7 +35,6 @@ WIKIPEDIA :: ".wikipedia.org" // after the language
 WIKIPEDIA_CLIENT :: "ask (command line client)" // it wants no name of a browser
 WIKIPEDIA_CHARACTERS :: 300 // of a question; its search refuses more
 
-@(private)
 Web :: struct {
 	stop:  ^bool, // may be nil
 	until: time.Tick,
@@ -430,7 +429,6 @@ is_ip6 :: proc(address: net.Address) -> bool {
 }
 
 // A Pin holds the addresses that were checked, as curl's --resolve takes them.
-@(private)
 Pin :: struct {
 	addresses: string,
 	port:      int,
@@ -439,7 +437,6 @@ Pin :: struct {
 // pin finds the addresses of a host and checks each. One that is not public
 // refuses them all, for the next request might get that one. unknown says that
 // the host has no address, as every host without the internet.
-@(private)
 pin :: proc(w: ^Web, a: ^Web_Address, until: time.Tick) -> (p: Pin, problem: string, unknown: bool) {
 	p.port = a.port
 	listed := ""
@@ -466,6 +463,9 @@ pin :: proc(w: ^Web, a: ^Web_Address, until: time.Tick) -> (p: Pin, problem: str
 			res := run_child({GETENT, "ahosts", "--", a.host}, nil, time_left(until), MAX_PRINTED, {stop = w.stop})
 			if res.start_error != "" {
 				return p, child_problem("getent", res), false
+			}
+			if res.timed_out {
+				return p, fmt.tprintf("looking up %s took too long", a.host), false
 			}
 			listed = string(res.stdout)
 		}

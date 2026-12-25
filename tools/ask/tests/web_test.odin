@@ -6,6 +6,7 @@ package ask_tests
 
 import "base:runtime"
 import "core:fmt"
+import "core:mem/virtual"
 import "core:net"
 import "core:os"
 import "core:strings"
@@ -295,6 +296,19 @@ what_the_web_does_not_give_the_notes_fill :: proc(t: ^testing.T) {
 		page := strings.index(bodies[2], "Web page at page.example")
 		testing.expect(t, page > strings.last_index(bodies[2], "The note of"), "the page stands before the notes")
 	}
+}
+
+@(test)
+a_slow_name_server_is_not_a_missing_internet :: proc(t: ^testing.T) {
+	arena: virtual.Arena
+	defer virtual.arena_destroy(&arena)
+	context.allocator = virtual.arena_allocator(&arena)
+	w: ask.Web
+	// Of all names, this one alone reaches getent in a test; its time is over.
+	address := ask.Web_Address{"https", "localhost", 443, "/"}
+	_, problem, unknown := ask.pin(&w, &address, time.tick_now())
+	testing.expect_value(t, problem, "looking up localhost took too long")
+	testing.expect_value(t, unknown, false)
 }
 
 @(test)

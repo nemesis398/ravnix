@@ -115,12 +115,13 @@ Without `--web` and Ctrl+T nothing leaves the machine. With them, this does:
 - The name server is asked for the names of these servers.
 
 No page is read from an address inside the house. `getent` looks a name up, and
-one address that is not public refuses the page: private, shared (100.64/10),
-loopback, link-local, multicast and reserved ranges, IPv4 inside IPv6, and the
-/56 around each IPv6 address of this machine. `curl` then connects to the
-addresses that were checked and asks no name server. It follows no redirect:
-`ask` checks each target the same way, five at most. The address of the SearXNG
-is the user's own setting and is not checked.
+one address that is not public refuses the page. Not public are private, shared
+(100.64/10), loopback, link-local, multicast and reserved ranges, IPv4 inside
+IPv6, and the /56 around each IPv6 address of this machine. `curl` then connects
+to the addresses that were checked and asks no name server. A lookup that takes
+too long is told as that, and not as a missing internet. `ask` follows no
+redirect blindly: it checks each target the same way, five at most. The address
+of the SearXNG is the user's own setting and is not checked.
 
 The tests need a server on loopback, which this check refuses. Their way in,
 `fake_hosts` in `web.odin`, is compiled under `odin test` alone.
