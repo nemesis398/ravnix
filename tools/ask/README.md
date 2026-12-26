@@ -2,8 +2,9 @@
 
 Answers a question about a notes vault with a model that runs on the same
 machine. It works offline: the notes are found by `ravnix-wiki`, the answer
-comes from a `llama-server`, and both listen on `127.0.0.1` only. With `--web`,
-and only then, it also searches the web.
+comes from a `llama-server` or another server with the same interface, and both
+listen on `127.0.0.1` only. With `--web`, and only then, it also searches the
+web.
 
 ```
 ask [--web] [--think|--quick] [--sources] [--config FILE] [--] QUESTION...
@@ -177,8 +178,9 @@ sandbox: in the home they can write their cache alone, and they do not reach the
 sockets of the user's session, where they could start a program outside it.
 
 `ravnix.ask.model.command` puts another server in the place of the first one, in
-the same sandbox. Then the command itself has to listen on `127.0.0.1` alone and
-to refuse web pages; the check does not cover it.
+the same sandbox. Then the command itself has to listen on `127.0.0.1` alone, to
+refuse web pages, and to show nobody what it works on; the check does not cover
+it.
 
 ## The configuration
 

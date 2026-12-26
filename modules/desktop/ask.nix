@@ -108,14 +108,19 @@ let
 
   searchUrl = "http://127.0.0.1:${toString servers.embed.port}/v1#${embedName}";
 
-  # Until the server answers, or until it has ended. It prints nothing, so the
-  # last error in the unit's journal stays the server's own.
+  # Until the server answers, or until it has ended. It prints nothing but that
+  # the file is missing, so the last error in the unit's journal stays the
+  # server's own.
   # With a file as its second argument it reads that file meanwhile, in eight
   # parts at once, so the server finds it in memory instead of fetching it from
   # the disk page by page.
   waitForHealth = pkgs.writeShellScript "ask-wait-for-server" ''
     if [ -n "''${2:-}" ]; then
-      part=$(($(${pkgs.coreutils}/bin/stat -c %s -- "$2") / 8 / 1048576 + 1))
+      size=$(${pkgs.coreutils}/bin/stat -c %s -- "$2" 2>/dev/null) || {
+        echo "error: the model $2 is not there" >&2
+        exit 1
+      }
+      part=$((size / 8 / 1048576 + 1))
       for i in 0 1 2 3 4 5 6 7; do
         ${pkgs.coreutils}/bin/dd if="$2" of=/dev/null bs=1M skip=$((i * part)) count=$part status=none &
       done

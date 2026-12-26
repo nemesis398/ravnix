@@ -442,12 +442,19 @@ let
               builtins.deepSeq (host [ { ravnix.ask = lib.mapAttrs (_: lib.mkForce) value; } ]).config.ravnix.ask
                 true
             )).success
-            "accepted: ${builtins.toJSON value}"
+            "accepted: ${lib.generators.toPretty { multiline = false; } value}"
         )
         [
           { embed.file = "models/embed.gguf"; }
           { model.args = "-ngl 99"; }
           { model.command = [ "/bin/server" ]; }
+          # Two servers, which would else become one command line.
+          {
+            model = lib.mkMerge [
+              { command = _: [ "/bin/one" ]; }
+              { command = _: [ "/bin/two" ]; }
+            ];
+          }
           { idle = "soon"; }
           { idle = "0"; }
           { key = "$mod+i exec rm"; }

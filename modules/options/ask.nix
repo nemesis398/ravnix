@@ -76,22 +76,23 @@ in
     embed = server "the embedding model" "/home/alice/.local/share/ask/embed.gguf";
     model = server "the model that answers" "/home/alice/.local/share/ask/model.gguf" // {
       command = mkOption {
-        type = types.nullOr (types.functionTo (types.listOf types.str));
+        type = types.nullOr (types.uniq (types.functionTo (types.listOf types.str)));
         default = null;
         example = lib.literalExpression ''
-          port: [ "''${pkgs.vllm}/bin/vllm" "serve" "--host" "127.0.0.1" "--port" port ]
+          port: [ "/path/to/server" "--host" "127.0.0.1" "--port" port ]
         '';
         description = ''
           Another server in place of `llama-server`, for the model that answers:
           a function from the port, a string, to the whole command, one string
-          each. The server must answer `/health` with 200 once the model is
-          loaded, and `/v1/chat/completions` as `llama-server` does, thoughts in
-          `reasoning_content`. It runs in the same sandbox and stops after `idle`
-          like the other.
+          each. The server must answer `/health` with 200 as soon as the model is
+          loaded and not before, within two minutes, and `/v1/chat/completions`
+          as `llama-server` does, thoughts in `reasoning_content`. It runs in the
+          same sandbox and stops after `idle` like the other.
 
           Then `args` and the address that ravnix sets are not used: the command
-          itself has to listen on 127.0.0.1 alone and refuse web pages. `file`
-          is still needed, and `readAhead` reads it.
+          itself has to listen on 127.0.0.1 alone, refuse web pages, and show
+          nobody what the server works on. `file` is still needed, and
+          `readAhead` reads it.
         '';
       };
     };
