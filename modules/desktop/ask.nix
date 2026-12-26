@@ -9,7 +9,8 @@
 #   ask-model.socket          listens, so nothing runs until something asks
 #   ask-model.service         systemd-socket-proxyd in front of the server;
 #                             it exits after ravnix.ask.idle without a request
-#   ask-model-server.service  llama-server, on 18099; it starts with the proxy
+#   ask-model-server.service  llama-server, or ravnix.ask.model.command, on
+#                             18099; it starts with the proxy
 #                             and stops when no unit needs it any more, so the
 #                             proxy's exit frees the memory
 #
@@ -78,7 +79,12 @@ let
       what = "the model that answers ask";
       port = 8099;
       behind = 18099;
-      inherit (cfg.model) file args readAhead;
+      inherit (cfg.model)
+        file
+        args
+        readAhead
+        command
+        ;
       # Thoughts come in a field of their own, whatever args says: ask neither
       # prints nor keeps them.
       own = [
@@ -91,6 +97,7 @@ let
       port = 8081;
       behind = 18081;
       inherit (cfg.embed) file args readAhead;
+      command = null;
       own = [
         "--embedding"
         "--alias"
@@ -173,26 +180,30 @@ let
       };
       Service = {
         # The module's arguments come last and win over the user's, so the
-        # server cannot be moved off the loopback.
+        # server cannot be moved off the loopback. A command of the user's own
+        # (ravnix.ask.model.command) has to see to that itself.
         ExecStart = command (
-          [
-            (lib.getExe' pkgs.llama-cpp-vulkan "llama-server")
-            "-m"
-            (toString s.file)
-          ]
-          ++ s.args
-          ++ s.own
-          ++ [
-            "--host"
-            "127.0.0.1"
-            "--port"
-            (toString s.behind)
-            "--offline"
-            "--no-ui"
-            "--no-slots"
-            "--cors-origins"
-            "localhost"
-          ]
+          if s.command != null then
+            s.command (toString s.behind)
+          else
+            [
+              (lib.getExe' pkgs.llama-cpp-vulkan "llama-server")
+              "-m"
+              (toString s.file)
+            ]
+            ++ s.args
+            ++ s.own
+            ++ [
+              "--host"
+              "127.0.0.1"
+              "--port"
+              (toString s.behind)
+              "--offline"
+              "--no-ui"
+              "--no-slots"
+              "--cors-origins"
+              "localhost"
+            ]
         );
         ExecStartPost = command (
           [

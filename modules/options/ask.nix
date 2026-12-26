@@ -74,7 +74,27 @@ in
     };
 
     embed = server "the embedding model" "/home/alice/.local/share/ask/embed.gguf";
-    model = server "the model that answers" "/home/alice/.local/share/ask/model.gguf";
+    model = server "the model that answers" "/home/alice/.local/share/ask/model.gguf" // {
+      command = mkOption {
+        type = types.nullOr (types.functionTo (types.listOf types.str));
+        default = null;
+        example = lib.literalExpression ''
+          port: [ "''${pkgs.vllm}/bin/vllm" "serve" "--host" "127.0.0.1" "--port" port ]
+        '';
+        description = ''
+          Another server in place of `llama-server`, for the model that answers:
+          a function from the port, a string, to the whole command, one string
+          each. The server must answer `/health` with 200 once the model is
+          loaded, and `/v1/chat/completions` as `llama-server` does, thoughts in
+          `reasoning_content`. It runs in the same sandbox and stops after `idle`
+          like the other.
+
+          Then `args` and the address that ravnix sets are not used: the command
+          itself has to listen on 127.0.0.1 alone and refuse web pages. `file`
+          is still needed, and `readAhead` reads it.
+        '';
+      };
+    };
 
     idle = mkOption {
       type = types.strMatching "infinity|[1-9][0-9]*(ms|s|min|h)?( [1-9][0-9]*(ms|s|min|h))*";
@@ -92,8 +112,8 @@ in
       example = true;
       description = ''
         Whether the model thinks before it answers. In a comparison on 36
-        questions, 28 answers were good without thinking and 33 with it; the
-        median of the whole answer was 12.5 s without and 18.1 s with thinking,
+        questions, 32 answers were good without thinking and 32 with it; the
+        median of the whole answer was 12.4 s without and 17.9 s with thinking,
         on one laptop with an RTX 4050. `ask --think` and `ask --quick` switch
         it for one question or the start of a chat, and Ctrl+R in the chat for
         the questions that follow.
