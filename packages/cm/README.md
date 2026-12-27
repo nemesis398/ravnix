@@ -19,24 +19,37 @@ part of the prompt or a Claude Code option.
   is set and non-empty, otherwise from the Bitwarden item named by
   `ravnix.scripts.cm.minimaxItem` (the session variable `CM_MINIMAX_ITEM`).
   `cm` exports `ANTHROPIC_BASE_URL=https://api.minimax.io/anthropic`,
-  `ANTHROPIC_AUTH_TOKEN` with that key, `ANTHROPIC_MODEL`,
-  `ANTHROPIC_DEFAULT_SONNET_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` as
-  `MiniMax-M3.1-Flash[1m]`, `ANTHROPIC_DEFAULT_OPUS_MODEL` as `MiniMax-M4[1m]`,
-  and `CLAUDE_CODE_AUTO_COMPACT_WINDOW=524288`.
+  `ANTHROPIC_AUTH_TOKEN` with that key, `CLAUDE_CODE_AUTO_COMPACT_WINDOW=524288`
+  and these models (the MiniMax plan serves DeepSeek V4.1 Flash too):
+
+  | Variable | Model |
+  | --- | --- |
+  | `ANTHROPIC_MODEL` (the session's start) | `DeepSeek-Flash[1m]` |
+  | `ANTHROPIC_DEFAULT_FABLE_MODEL` | `MiniMax-M4[1m]` |
+  | `ANTHROPIC_DEFAULT_OPUS_MODEL` | `DeepSeek-Flash[1m]` |
+  | `ANTHROPIC_DEFAULT_SONNET_MODEL` | `DeepSeek-Flash[1m]` |
+  | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `MiniMax-M3.1-Flash[1m]` |
+
 - **DeepSeek, with a first `--deepseek`.** The flag is dropped. The key comes
   from `DEEPSEEK_API_KEY` when it is set and non-empty, otherwise from the
   Bitwarden item named by `ravnix.scripts.cm.deepseekItem` (the session
   variable `CM_DEEPSEEK_ITEM`). `cm` exports
   `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`, `ANTHROPIC_AUTH_TOKEN`
-  with that key, and all four model variables as `deepseek-flash`. No compact
+  with that key, and all five model variables as `deepseek-flash`. No compact
   window is set, and an inherited `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is removed.
+- **Both modes set `CLAUDE_CODE_AUTO_MODE_SERVER=0`, for now.** Neither
+  endpoint runs auto mode's server-side safety check, so without it auto mode
+  refuses every action that needs the check. With it, Claude Code asks the
+  session's own provider to judge the action, a weaker guard than Anthropic's.
+  Claude Code ignores the `0` from 2027-02-16
+  ([docs](https://code.claude.com/docs/en/auto-mode-classifier-billing)).
 - **Both modes** remove an inherited `ANTHROPIC_API_KEY`, `MINIMAX_API_KEY`,
   `DEEPSEEK_API_KEY`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
   `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_CUSTOM_HEADERS` and
   `ANTHROPIC_SMALL_FAST_MODEL`: the session sees neither mode's key outside
   `ANTHROPIC_AUTH_TOKEN`, and nothing sends it to another provider, adds a
   header or names a model the endpoint lacks. An inherited
-  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_MODEL` are
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and model variables are
   overridden. Both finish with `exec claude "$@"`.
 
 ## Errors and exit codes
@@ -74,8 +87,8 @@ prompt.
 ## Tests
 
 `tests/cm.test.sh`, the check `bin-cm`: `rbw` and `claude` are stand-ins.
-Covers the seven MiniMax values and the key from the item, the DeepSeek mode
-with its four models and no compact window, `MINIMAX_API_KEY` and
+Covers the nine MiniMax values and the key from the item, the DeepSeek mode
+with its models and no compact window, `MINIMAX_API_KEY` and
 `DEEPSEEK_API_KEY` winning over `rbw`, each mode ignoring the other mode's key
 variable, a set-but-empty key variable falling back to the vault, the removal
 of an inherited `ANTHROPIC_API_KEY`, both API key variables, and the provider,
