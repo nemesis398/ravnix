@@ -445,6 +445,8 @@ a_full_card_names_who_holds_it :: proc(t: ^testing.T) {
 	nobody, _ := strings.replace_all(SMI, "2253 MiB", "N/A")
 	nobody, _ = strings.replace_all(nobody, ">4 MiB", ">N/A")
 	testing.expect_value(t, ask.card_problem(nobody), "The model needs 5 GB of the graphics card, and only 3.8 GB are free.")
+	other, _ := strings.replace_all(nobody, "llama-server", "strata")
+	testing.expect_value(t, ask.card_problem(other), "The model needs 5 GB of the graphics card, and only 3.8 GB are free.")
 }
 
 @(test)
@@ -457,6 +459,10 @@ a_server_that_does_not_start_gives_its_last_error :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.code, 1)
 	testing.expect_value(t, r.err, "The model did not start: llama_model_load: error loading model: no [1msuch file\n")
 	expect_has(t, got(f, "journalctl-log"), "_SYSTEMD_USER_UNIT=ask-model-server.service\n")
+
+	put(f, "journalctl-out", "error: the pack is not there\nverify: captured the 512-token window (upload no error, sync no error)\n")
+	r = run(f, "apples")
+	testing.expect_value(t, r.err, "The model did not start: error: the pack is not there\n")
 
 	put(f, "journalctl-out", "")
 	r = run(f, "apples")

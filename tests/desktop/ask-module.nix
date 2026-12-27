@@ -83,6 +83,17 @@ let
     key = "$mod+i";
     think = true;
   };
+  # Another server for the model: its own command, and nothing of llama-server's.
+  other = enabled {
+    model = files.model // {
+      readAhead = true;
+      args = [ "-ngl" ];
+      command = port: [
+        "/bin/other server"
+        "--port=${port}"
+      ];
+    };
+  };
   searched = host [
     {
       ravnix.ask = lib.mapAttrs (_: lib.mkForce) ({ enable = true; } // files);
@@ -347,6 +358,21 @@ let
       ++ own "18081";
     }
 
+    ++ serverUnits other {
+      name = "model";
+      port = "8099";
+      behind = "18099";
+      idle = "10min";
+      ahead = [ "/home/alice/.local/share/ask/a model 100%%.gguf" ];
+      args = [
+        "/bin/other server"
+        "--port=18099"
+      ];
+    }
+    ++ expect "the embedding server beside another server" (commandOf other "ask-embed-server") (
+      commandOf plain "ask-embed-server"
+    )
+
     # The index.
     ++
       expect "the index only on mains power" (unitsOf plain).services.ask-index.Unit.ConditionACPower
@@ -416,11 +442,19 @@ let
               builtins.deepSeq (host [ { ravnix.ask = lib.mapAttrs (_: lib.mkForce) value; } ]).config.ravnix.ask
                 true
             )).success
-            "accepted: ${builtins.toJSON value}"
+            "accepted: ${lib.generators.toPretty { multiline = false; } value}"
         )
         [
           { embed.file = "models/embed.gguf"; }
           { model.args = "-ngl 99"; }
+          { model.command = [ "/bin/server" ]; }
+          # Two servers, which would else become one command line.
+          {
+            model = lib.mkMerge [
+              { command = _: [ "/bin/one" ]; }
+              { command = _: [ "/bin/two" ]; }
+            ];
+          }
           { idle = "soon"; }
           { idle = "0"; }
           { key = "$mod+i exec rm"; }

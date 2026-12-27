@@ -9,7 +9,8 @@
 #   ask-model.socket          listens, so nothing runs until something asks
 #   ask-model.service         systemd-socket-proxyd in front of the server;
 #                             it exits after ravnix.ask.idle without a request
-#   ask-model-server.service  llama-server, on 18099; it starts with the proxy
+#   ask-model-server.service  llama-server, or ravnix.ask.model.command, on
+#                             18099; it starts with the proxy
 #                             and stops when no unit needs it any more, so the
 #                             proxy's exit frees the memory
 #
@@ -78,7 +79,12 @@ let
       what = "the model that answers ask";
       port = 8099;
       behind = 18099;
-      inherit (cfg.model) file args readAhead;
+      inherit (cfg.model)
+        file
+        args
+        readAhead
+        command
+        ;
       # Thoughts come in a field of their own, whatever args says: ask neither
       # prints nor keeps them.
       own = [
@@ -91,6 +97,7 @@ let
       port = 8081;
       behind = 18081;
       inherit (cfg.embed) file args readAhead;
+      command = null;
       own = [
         "--embedding"
         "--alias"
@@ -101,14 +108,19 @@ let
 
   searchUrl = "http://127.0.0.1:${toString servers.embed.port}/v1#${embedName}";
 
-  # Until the server answers, or until it has ended. It prints nothing, so the
-  # last error in the unit's journal stays the server's own.
+  # Until the server answers, or until it has ended. It prints nothing but that
+  # the file is missing, so the last error in the unit's journal stays the
+  # server's own.
   # With a file as its second argument it reads that file meanwhile, in eight
   # parts at once, so the server finds it in memory instead of fetching it from
   # the disk page by page.
   waitForHealth = pkgs.writeShellScript "ask-wait-for-server" ''
     if [ -n "''${2:-}" ]; then
-      part=$(($(${pkgs.coreutils}/bin/stat -c %s -- "$2") / 8 / 1048576 + 1))
+      size=$(${pkgs.coreutils}/bin/stat -c %s -- "$2" 2>/dev/null) || {
+        echo "error: the model $2 is not there" >&2
+        exit 1
+      }
+      part=$((size / 8 / 1048576 + 1))
       for i in 0 1 2 3 4 5 6 7; do
         ${pkgs.coreutils}/bin/dd if="$2" of=/dev/null bs=1M skip=$((i * part)) count=$part status=none &
       done
@@ -173,26 +185,30 @@ let
       };
       Service = {
         # The module's arguments come last and win over the user's, so the
-        # server cannot be moved off the loopback.
+        # server cannot be moved off the loopback. A command of the user's own
+        # (ravnix.ask.model.command) has to see to that itself.
         ExecStart = command (
-          [
-            (lib.getExe' pkgs.llama-cpp-vulkan "llama-server")
-            "-m"
-            (toString s.file)
-          ]
-          ++ s.args
-          ++ s.own
-          ++ [
-            "--host"
-            "127.0.0.1"
-            "--port"
-            (toString s.behind)
-            "--offline"
-            "--no-ui"
-            "--no-slots"
-            "--cors-origins"
-            "localhost"
-          ]
+          if s.command != null then
+            s.command (toString s.behind)
+          else
+            [
+              (lib.getExe' pkgs.llama-cpp-vulkan "llama-server")
+              "-m"
+              (toString s.file)
+            ]
+            ++ s.args
+            ++ s.own
+            ++ [
+              "--host"
+              "127.0.0.1"
+              "--port"
+              (toString s.behind)
+              "--offline"
+              "--no-ui"
+              "--no-slots"
+              "--cors-origins"
+              "localhost"
+            ]
         );
         ExecStartPost = command (
           [

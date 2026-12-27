@@ -55,6 +55,7 @@ pkgs.testers.runNixOSTest {
         enable = lib.mkForce true;
         embed.file = lib.mkForce "/home/${user}/models/embed.gguf";
         model.file = lib.mkForce "/home/${user}/models/model.gguf";
+        model.readAhead = lib.mkForce true;
         idle = lib.mkForce "${toString idle}s";
       };
       # The user manager runs while someone is logged in; here nobody is.
@@ -181,6 +182,14 @@ pkgs.testers.runNixOSTest {
       assert state("ask-model.socket") == "active", as_user("systemctl --user status ask-model.socket", check=False)[1]
       journal = as_user("journalctl --user -u ask-model-server.service --no-pager")
       assert "failed to allocate" in journal, journal[-1500:]
+
+    with subtest("a model that is not there is named in the journal"):
+      machine.succeed("mv " + MODELS + "/model.gguf " + MODELS + "/away")
+      listening("model")
+      refused(8099)
+      journal = as_user("journalctl --user -u ask-model-server.service --no-pager")
+      assert "error: the model " + MODELS + "/model.gguf is not there" in journal, journal[-1500:]
+      machine.succeed("mv " + MODELS + "/away " + MODELS + "/model.gguf")
 
     with subtest("asking again and again keeps the socket, and it works once the cause is gone"):
       before = starts(18099)

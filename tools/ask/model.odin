@@ -403,7 +403,7 @@ card_problem :: proc(report: string) -> string {
 			name, _, _ := between(process, "<process_name>", "</process_name>")
 			name = name[strings.last_index_any(name, `/\`) + 1:]
 			used, _ := megabytes(process, "used_memory")
-			if used > holds && name != "" && !strings.contains(name, "llama-server") {
+			if used > holds && name != "" && !is_model_server(name) {
 				holder, holds = name, used
 			}
 		}
@@ -417,6 +417,13 @@ card_problem :: proc(report: string) -> string {
 	return fmt.tprintf("The model needs %d GB of the graphics card, and %s holds %.1f GB.", NEEDED_GB, clip(one_line(holder), 60), f64(holds) / 1024)
 }
 
+// is_model_server says whether a program on the card is the model's own server,
+// which never stands in its own way. Strata's engine is the one other than
+// llama-server that ask is known to run with.
+is_model_server :: proc(name: string) -> bool {
+	return strings.contains(name, "llama-server") || name == "strata"
+}
+
 megabytes :: proc(text, tag: string) -> (number: int, ok: bool) {
 	inside, _, found := between(text, fmt.tprintf("<%s>", tag), fmt.tprintf("</%s>", tag))
 	if !found || !strings.has_suffix(inside, " MiB") {
@@ -426,12 +433,13 @@ megabytes :: proc(text, tag: string) -> (number: int, ok: bool) {
 }
 
 // last_error finds the last line of a log that names an error. llama-server
-// ends with one that only says that it ends.
+// ends with one that only says that it ends, and Strata starts with one that
+// says "no error".
 last_error :: proc(log: string) -> (found: string) {
 	rest := log
 	for line in strings.split_lines_iterator(&rest) {
 		lower := strings.to_lower(line)
-		if (strings.contains(lower, "error") || strings.contains(lower, "failed")) && !strings.contains(lower, "exiting due to") {
+		if (strings.contains(lower, "error") || strings.contains(lower, "failed")) && !strings.contains(lower, "exiting due to") && !strings.contains(lower, "no error") {
 			found = line
 		}
 	}
