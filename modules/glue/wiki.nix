@@ -50,7 +50,11 @@ let
         ;
       model = cfg.digest.model.name;
       inherit (cfg.digest) topic;
-      notify = lib.getExe pkgs.ravnix.ravnix-notify;
+      notify =
+        if cfg.digest.poster == null then
+          lib.getExe pkgs.ravnix.ravnix-notify
+        else
+          toString cfg.digest.poster;
       rbw = lib.getExe' os.home-manager.users.${user}.programs.rbw.package "rbw";
     }
   );
@@ -128,7 +132,7 @@ in
             message = "ravnix.wiki.digest.enable needs ravnix.wiki.enable: set it too, or leave ravnix.wiki.digest.enable off.";
           }
           {
-            assertion = os.ravnix.matrix.rooms.${cfg.digest.topic}.roomId != null;
+            assertion = cfg.digest.poster != null || os.ravnix.matrix.rooms.${cfg.digest.topic}.roomId != null;
             message = "ravnix.wiki.digest.enable needs a room: set ravnix.matrix.rooms.${cfg.digest.topic}.roomId, or leave ravnix.wiki.digest.enable off.";
           }
           {

@@ -74,6 +74,20 @@ in
         description = "The topic of `ravnix.matrix.rooms` whose room gets the digest.";
       };
 
+      poster = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        example = lib.literalExpression ''pkgs.writeShellScript "keep-digest" "cat >~/digest.md"'';
+        description = ''
+          A program that takes the digest instead of `ravnix-notify`, for one
+          that goes into a file or another chat. It runs as
+          `PROGRAM --topic TOPIC -` with the message on standard input. Exit
+          status 0 says that the message is out, 75 that it may go out later;
+          any other leaves its lines to the next digest. With a program here
+          the digest needs no room. Null, the default, posts to the room.
+        '';
+      };
+
       model = {
         url = mkOption {
           type = types.strMatching ''https?://[^/[:cntrl:][:space:]"\][^[:cntrl:][:space:]"\]*'';
@@ -179,7 +193,9 @@ in
 
       model = {
         url = mkOption {
-          type = types.nullOr (types.strMatching ''https?://[^/[:cntrl:][:space:]"\][^[:cntrl:][:space:]"\]*'');
+          type = types.nullOr (
+            types.strMatching ''https?://[^/[:cntrl:][:space:]"\][^[:cntrl:][:space:]"\]*''
+          );
           default = null;
           example = "http://llm.example.org:8082";
           description = ''
