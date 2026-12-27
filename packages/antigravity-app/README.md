@@ -1,37 +1,37 @@
 # antigravity-app
 
 The Antigravity desktop App, the Electron window ("the Hub") in which the
-agent runs, from the `Antigravity.deb` that Google's App update manifest lists
-on its public `antigravity-hub` bucket. nixpkgs has no App; its
+agent runs, from the `Antigravity.AppImage` that Google's App update manifest
+lists on its public `antigravity-hub` bucket. nixpkgs has no App; its
 `antigravity-ide` is the VS Code fork, a different download and build. ravnix
 installs the App on the laptop shape through Task 2.3's
 `ravnix.antigravity.app.enable`.
 
-The pin is `pin.json`: version 2.41.1, URL
-`https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.1-6030960702128128/linux-x64/Antigravity.deb`,
-and the base64 SHA-512 of that `.deb` as the manifest gives it on 2026-12-16,
-`lW3EL7/GgxqqYe5QnX08VQhDG6Y12xXl2a34iFWizzxEUHcdEBojgccY42Mtwth4B3PV3ZlZMxaU9p3jbYN4UQ==`. A pin whose URL is not a
+The pin is `pin.json`: version, URL and the base64 SHA-512 of the AppImage, as
+the manifest gives them. Up to 2.41.3 the package was built from the `.deb`; since
+2.43.1 the manifest lists the AppImage alone, and only what it lists has a
+published hash. A pin whose URL is not a
 plain path under `https://storage.googleapis.com/antigravity-public/` is
 refused at evaluation with a message naming that prefix (`lib/antigravity-pin.nix`,
 shared with `antigravity-cli`).
 
 ## What the package does
 
-- Unpacks the `.deb` with `dpkg-deb -x`, copies `opt/Antigravity/` into
-  `lib/antigravity-app/` and installs the icon from
-  `usr/share/icons/hicolor/512x512/apps/antigravity.png`. It patches every ELF
-  with `autoPatchelfHook` (the Electron binary `antigravity`, `language_server`,
+- Unpacks the AppImage (`appimageTools.extract`, which never runs it), copies
+  its tree into `lib/antigravity-app/` without what makes it an AppImage
+  (`AppRun`, its menu entry, `usr/`), and installs the icon. It patches every ELF
+  with `autoPatchelfHook` (the Electron binary `antigravity-app`, `language_server`,
   `chrome_crashpad_handler`, `libffmpeg.so`, `libvk_swiftshader.so`,
   `libvulkan.so.1`), keeping the `$ORIGIN` rpath so the bundled
   `libffmpeg.so` is found. `libffmpeg.so` is the one dependency not in the
   store.
-- Deletes `resources/package-type` (the `.deb` ships it with the value `deb`)
-  so `electron-updater` falls back to its `AppImageUpdater` path, which is
+- Fails the build when there is a `resources/package-type`. The `.deb` had one,
+  and without it `electron-updater` takes its `AppImageUpdater` path, which is
   inert without `APPIMAGE`.
 - Installs `bin/antigravity-app`, a wrapper that seeds the App's updater
   switch off, unsets `APPIMAGE`, and adds `--ozone-platform-hint=auto` before
   the user's arguments (so a later flag the user passes wins). Sandbox flags:
-  no `--no-sandbox` is added. `chrome-sandbox` in the `.deb` is mode 0755 and
+  no `--no-sandbox` is added. `chrome-sandbox` is mode 0755 and
   cannot be setuid in the store, so Electron uses the user-namespace sandbox,
   which NixOS allows by default; a host that disables unprivileged user
   namespaces needs `--no-sandbox` passed by the user. The package was built
@@ -39,10 +39,11 @@ shared with `antigravity-cli`).
   display and no sign-in.
 - Writes `share/applications/antigravity-app.desktop` (`Name=Antigravity`,
   `Exec=<package>/bin/antigravity-app %U`, `Icon=antigravity-app`,
-  `StartupWMClass=Antigravity`, `MimeType=x-scheme-handler/antigravity;`,
-  `Categories=Development;`); the `.deb`'s own entry runs
-  `/opt/Antigravity/antigravity`, so the package replaces it with one pointing
-  at the wrapper. The 512x512 icon is installed from the `.deb` as
+  `StartupWMClass=antigravity-app`, `MimeType=x-scheme-handler/antigravity;`,
+  `Categories=Development;`); the AppImage's own entry runs
+  `AppRun --no-sandbox`, so the package replaces it with one pointing at the
+  wrapper. The App gives its windows the name of that entry (`desktopName` in its
+  `package.json`, since 2.43.1 at the latest). The icon is
   `share/icons/hicolor/512x512/apps/antigravity-app.png`.
 
 ### Theme injection (Task 2.8)
@@ -129,8 +130,8 @@ file that named `version: 2.41.1` and two entries under `files:`, each with
   (`size: 197684508`).
 
 So the source **publishes a hash**, but it is **base64 `sha512` for the
-AppImage and the .deb only**. The package's pin is the `.deb` entry
-(`pin.json` above); Task 2.7 checks a changed App pin against that entry in
+AppImage and the .deb only**. On 2026-12-27 the manifest of 2.43.1 listed the
+AppImage alone. The package's pin is the AppImage entry; Task 2.7 checks a changed App pin against that entry in
 `version`, `url` and `sha512`. **Not found:** any `sha256`, and any entry for
 `Antigravity.tar.gz` (the tarball URL from the download page). The
 `antigravity-hub-auto-updater` service also has `/releases`, which maps a
@@ -204,9 +205,8 @@ file is left alone), so a user's later choice in the App is kept.
   `getUpdateStatus` / `applyUpdate` (`dist/main.js`, `dist/updater.js`). The
   application menu adds "Check for Updates" **only on macOS**
   (`dist/menu.js`); on Linux it is not in the menu.
-- On Linux `electron-updater` chooses `AppImageUpdater` (the `.deb` ships
-  `resources/package-type` = `deb`, and the package deletes it, leaving the
-  AppImage path it can act on). `AppImageUpdater.isUpdaterActive()` returns
+- On Linux `electron-updater` chooses `AppImageUpdater` (the AppImage
+  has no `resources/package-type`, which would name another one). `AppImageUpdater.isUpdaterActive()` returns
   `false` and logs a warning when `APPIMAGE` is unset, so a store install can
   never download or replace itself; the wrapper also runs with `APPIMAGE`
   unset. If a host sets `APPIMAGE` for the App, that guard is gone and the

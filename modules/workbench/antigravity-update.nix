@@ -138,7 +138,7 @@ in
       type = types.strMatching "https://[^[:space:]]+";
       default = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-x64-linux.yml";
       internal = true;
-      description = "Google's App electron-updater manifest (its .deb entry is the App pin), fetched by root itself and by the user's prepare.";
+      description = "Google's App electron-updater manifest (its AppImage entry is the App pin), fetched by root itself and by the user's prepare.";
     };
 
     notify = mkOption {

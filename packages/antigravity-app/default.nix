@@ -1,25 +1,23 @@
 # The Antigravity desktop App ("the Hub", the Electron window in which the
-# agent runs), from the linux-x64 .deb Google's App manifest lists on its
-# public Storage bucket. nixpkgs has no App; its antigravity-ide is the VS
-# Code fork, a different download and build. README.md holds the facts Tasks
-# 2.7, 2.8 and 2.9 read: the App's update source, its settings directory, the
-# ~/.gemini files it reads, the switch that turns its updater off and how it
-# takes a theme.
+# agent runs), from the linux-x64 AppImage that Google's App manifest lists on
+# its public Storage bucket (until 2.41.3 it listed a .deb as well). nixpkgs has
+# no App; its antigravity-ide is the VS Code fork, a different download and
+# build. README.md holds the facts Tasks 2.7, 2.8 and 2.9 read: the App's update
+# source, its settings directory, the ~/.gemini files it reads, the switch that
+# turns its updater off and how it takes a theme.
 #
-# The .deb is unpacked with dpkg-deb -x: opt/Antigravity is the Electron tree
-# and usr/share holds the icon. autoPatchelf patches the ELFs, the .deb's
-# resources/package-type marker is deleted so electron-updater falls back to
-# AppImageUpdater, and the wrapper sets the App's updater off by seeding
-# autoCheckForUpdates into app_storage.json (unless the user already set it),
-# unsets APPIMAGE so AppImageUpdater stays inactive, and adds
-# --ozone-platform-hint=auto. No --no-sandbox is added: the store's
+# The AppImage is unpacked and never run: its root is the Electron tree, and
+# usr/share holds the icon. autoPatchelf patches the ELFs, and the wrapper sets
+# the App's updater off by seeding autoCheckForUpdates into app_storage.json
+# (unless the user already set it), unsets APPIMAGE so AppImageUpdater stays
+# inactive, and adds --ozone-platform-hint=auto. No --no-sandbox is added: the store's
 # chrome-sandbox cannot be setuid, so the App uses the user-namespace sandbox,
 # as the other Chromium builds of ravnix do.
 {
   lib,
   stdenv,
   fetchurl,
-  dpkg,
+  appimageTools,
   autoPatchelfHook,
   makeWrapper,
   writeShellScript,
@@ -65,7 +63,7 @@
   libxcb,
   libxshmfence,
 
-  # { version; url; sha512; } of the .deb the App manifest lists;
+  # { version; url; sha512; } of the AppImage the App manifest lists;
   # lib.importJSON ./pin.json.
   pin ? lib.importJSON ./pin.json,
   # A stylesheet path (modules/desktop/antigravity-app-theme.nix) to inject
@@ -112,13 +110,15 @@ let
   # arguments.
   patchAsar = writeShellScript "antigravity-app-patch-asar" ''
     set -eu
-    export PATH="${lib.makeBinPath [
-      asar
-      coreutils
-      gawk
-      gnused
-      jq
-    ]}''${PATH:+:$PATH}"
+    export PATH="${
+      lib.makeBinPath [
+        asar
+        coreutils
+        gawk
+        gnused
+        jq
+      ]
+    }''${PATH:+:$PATH}"
     if [ "$#" -ne 2 ]; then
       printf 'usage: %s APP_ASAR CSS\n' "$0" >&2
       exit 2
@@ -215,25 +215,19 @@ stdenv.mkDerivation {
   pname = "antigravity-app";
   inherit (pin) version;
 
-  src = fetchurl {
-    url = pinRule.checkUrl "antigravity-app" pin.url;
-    hash = "sha512-" + pin.sha512;
+  src = appimageTools.extract {
+    pname = "antigravity-app";
+    inherit (pin) version;
+    src = fetchurl {
+      url = pinRule.checkUrl "antigravity-app" pin.url;
+      hash = "sha512-" + pin.sha512;
+    };
   };
 
   nativeBuildInputs = [
     autoPatchelfHook
-    dpkg
     makeWrapper
   ];
-
-  unpackPhase = ''
-    runHook preUnpack
-    mkdir -p unpacked
-    dpkg-deb -x "$src" unpacked
-    runHook postUnpack
-  '';
-
-  sourceRoot = "unpacked";
 
   buildInputs = [
     alsa-lib
@@ -278,21 +272,25 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
 
-    mkdir -p "$out/lib/antigravity-app" "$out/bin" \
-      "$out/share/applications" \
-      "$out/share/icons/hicolor/512x512/apps"
-    cp -a opt/Antigravity/. "$out/lib/antigravity-app/"
+    mkdir -p "$out/lib/antigravity-app" "$out/bin" "$out/share/applications"
+    icon=usr/share/icons/hicolor/512x512/apps/antigravity-app.png
+    install -Dm644 "$icon" "$out/share/icons/hicolor/512x512/apps/antigravity-app.png"
 
-    # The .deb marks itself as its deb package type; deleting the marker keeps
-    # electron-updater on its inert AppImage path, which needs no APPIMAGE.
-    rm -f "$out/lib/antigravity-app/resources/package-type"
+    # What makes an AppImage of the tree: its starter, its menu entry and
+    # libraries that nixpkgs has.
+    rm -r AppRun .DirIcon antigravity-app.desktop antigravity-app.png usr
+    cp -a . "$out/lib/antigravity-app/"
+
+    # A marker here would send electron-updater to another updater than its
+    # AppImage one, which does nothing without APPIMAGE.
+    if [ -e "$out/lib/antigravity-app/resources/package-type" ]; then
+      echo "antigravity-app: the AppImage has a resources/package-type now" >&2
+      exit 1
+    fi
 
     ${lib.optionalString (themeCss != null) ''
       ${patchAsar} "$out/lib/antigravity-app/resources/app.asar" "${themeCss}"
     ''}
-
-    install -Dm644 usr/share/icons/hicolor/512x512/apps/antigravity.png \
-      "$out/share/icons/hicolor/512x512/apps/antigravity-app.png"
 
     cat > "$out/share/applications/antigravity-app.desktop" <<EOF
     [Desktop Entry]
@@ -305,17 +303,19 @@ stdenv.mkDerivation {
     Icon=antigravity-app
     Terminal=false
     StartupNotify=true
-    StartupWMClass=Antigravity
+    StartupWMClass=antigravity-app
     MimeType=x-scheme-handler/antigravity;
     Categories=Development;
     Keywords=antigravity;agent;ai;
     EOF
 
-    makeWrapper "$out/lib/antigravity-app/antigravity" "$out/bin/antigravity-app" \
-      --prefix PATH : "${lib.makeBinPath [
-        coreutils
-        jq
-      ]}" \
+    makeWrapper "$out/lib/antigravity-app/antigravity-app" "$out/bin/antigravity-app" \
+      --prefix PATH : "${
+        lib.makeBinPath [
+          coreutils
+          jq
+        ]
+      }" \
       --unset APPIMAGE \
       --run "${seedUpdaterOff} || true" \
       --add-flags "--ozone-platform-hint=auto"
@@ -324,7 +324,12 @@ stdenv.mkDerivation {
   '';
 
   passthru = {
-    inherit pin seedUpdaterOff patchAsar themeCss;
+    inherit
+      pin
+      seedUpdaterOff
+      patchAsar
+      themeCss
+      ;
   };
 
   meta = {

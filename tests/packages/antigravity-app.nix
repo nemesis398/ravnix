@@ -1,8 +1,8 @@
-# antigravity-app (packages/antigravity-app): the desktop App's .deb builds,
+# antigravity-app (packages/antigravity-app): the desktop App's AppImage builds,
 # its Electron binary and language server have their ELF interpreter in the
 # store, the version in the packaged app.asar's package.json is the pin's, the
-# desktop entry's Exec points into the package, the deb's package-type marker
-# is gone, and a pin with a URL outside the accepted prefix is refused at
+# desktop entry's Exec points into the package, no package-type marker is
+# there, and a pin with a URL outside the accepted prefix is refused at
 # evaluation with a message naming it.
 {
   self,
@@ -34,10 +34,10 @@ let
     );
 
   badUrls = [
-    "https://example.invalid/antigravity-app/${version}/linux-x64/Antigravity.deb"
-    "${acceptedPrefix}../other-bucket/Antigravity.deb"
-    "${acceptedPrefix}antigravity-app/./x/Antigravity.deb"
-    "${acceptedPrefix}antigravity-app/x%2F..%2Fy.deb"
+    "https://example.invalid/antigravity-app/${version}/linux-x64/Antigravity.AppImage"
+    "${acceptedPrefix}../other-bucket/Antigravity.AppImage"
+    "${acceptedPrefix}antigravity-app/./x/Antigravity.AppImage"
+    "${acceptedPrefix}antigravity-app/x%2F..%2Fy.AppImage"
     "${acceptedPrefix}"
   ];
 in
@@ -70,7 +70,7 @@ pkgs.runCommand "packages-antigravity-app"
 
         # The wrapper and the two executables inside the unpacked tree.
         test -x "$package/bin/antigravity-app" || fail "bin/antigravity-app is missing or not executable"
-        test -x "$package/lib/antigravity-app/antigravity" || fail "lib/antigravity-app/antigravity is missing or not executable"
+        test -x "$package/lib/antigravity-app/antigravity-app" || fail "lib/antigravity-app/antigravity-app is missing or not executable"
         test -x "$package/lib/antigravity-app/resources/bin/language_server" \
           || fail "resources/bin/language_server is missing or not executable"
 
@@ -122,14 +122,14 @@ pkgs.runCommand "packages-antigravity-app"
           "$seedroot/add/Antigravity/app_storage.json" >/dev/null \
           || fail "the updater seed did not add autoCheckForUpdates to an existing object"
 
-        # The .deb's package-type marker is deleted so electron-updater stays
-        # on its inert AppImage path.
+        # Without a package-type marker electron-updater stays on its inert
+        # AppImage path.
         test ! -e "$package/lib/antigravity-app/resources/package-type" \
-          || fail "resources/package-type is still in the tree"
+          || fail "resources/package-type is in the tree"
 
         # Every ELF with an interpreter runs from the store's loader.
         for elf in \
-          "$package/lib/antigravity-app/antigravity" \
+          "$package/lib/antigravity-app/antigravity-app" \
           "$package/lib/antigravity-app/chrome_crashpad_handler" \
           "$package/lib/antigravity-app/resources/bin/language_server"; do
           interp=$(patchelf --print-interpreter "$elf")
@@ -145,6 +145,10 @@ pkgs.runCommand "packages-antigravity-app"
         asar extract-file "$package/lib/antigravity-app/resources/app.asar" package.json
         version=$(jq -r '.version // empty' package.json)
         [ "$version" = "${version}" ] || fail "app.asar names version '$version', the pin ${version}"
+
+        # The App names its windows after the desktop entry.
+        [ "$(jq -r .desktopName package.json)" = antigravity-app.desktop ] \
+          || fail "the App's desktopName is $(jq -r .desktopName package.json), and the entry is antigravity-app.desktop"
 
         # The desktop entry runs the wrapper in the package, validates, and the
         # icon it names is installed.
