@@ -92,6 +92,16 @@ let
       digest
     ]
   );
+  # A program of the user's takes the digest, so it needs no room.
+  poster = pkgs.writeShellScript "made-up-poster" "cat";
+  dPoster = build (
+    server
+    ++ [
+      on
+      digest
+      { ravnix.wiki.digest.poster = lib.mkForce poster; }
+    ]
+  );
   dNoWiki = build (
     server
     ++ [
@@ -291,6 +301,9 @@ let
     ++ check (noDigest dLaptop && none dLaptop) "the laptop has the digest, which is the server's"
     ++ check (failed d == failed m) "the digest is refused with a room and ravnix.wiki.enable"
     ++ check (refuses dNoRoom "ravnix.matrix.rooms.updates.roomId") "a digest without a room is not refused"
+    ++ check (
+      failed dPoster == failed m
+    ) "a digest that a program of the user's takes is refused without a room"
     ++ check (refuses dNoWiki "ravnix.wiki.digest.enable needs ravnix.wiki.enable") "a digest without ravnix.wiki.enable is not refused"
     ++ check (
       refuses dClear "ravnix.wiki.digest.model.keyItem" && refuses dClear "ravnix.wiki.digest.model.url"
@@ -394,6 +407,8 @@ pkgs.runCommand "glue-wiki-shapes" { nativeBuildInputs = [ pkgs.jq ]; } (
       jq -S '.notify |= sub(".*/"; "") | .rbw |= sub(".*/"; "")' "$file" >got
       jq -S . ${pkgs.writeText "digest-config" (builtins.toJSON digestConfig)} >want
       diff want got
+      file=$(grep -oP -- '--digest \K\S+' ${pkgs.writeText "poster-command" (textOf dPoster)})
+      test "$(jq -r .notify "$file")" = ${poster}
       file=$(grep -oP -- '--search \K\S+' ${pkgs.writeText "search-command" (textOf r)})
       jq -S '.qmd |= sub(".*/"; "")' "$file" >got
       jq -S . ${pkgs.writeText "search-config" (builtins.toJSON searchConfig)} >want

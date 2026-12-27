@@ -517,7 +517,7 @@ value of the wrong kind makes the step fail, and the message names the key.
 | `thinking` | the `type` of `thinking`, or `null` to leave it out. Claude Sonnet 5.5 refuses `disabled` and takes `between_tools` for "do not think first"; other models refuse that one |
 | `effort` | the `effort` of `output_config`, or `null` to leave it out |
 | `topic` | the topic of `ravnix-notify` |
-| `notify`, `rbw` | the programs |
+| `notify`, `rbw` | the programs; `ravnix.wiki.digest.poster` puts another one in the place of `ravnix-notify` |
 | `curl`, `timeoutSecs` (120), `retryMs` (30000), `rbwTimeoutMs` (30000) | optional; the tests set them |
 
 So a move to another model or room is a change here and not in the code.
