@@ -1124,6 +1124,11 @@
         # Read the whole file into memory while the server starts. Worth it
         # for a large model whose layers stay in RAM.
         readAhead = false;
+        # Another server in place of llama-server, as a function from the port
+        # to its whole command: port: [ "/path/to/server" "--port" port ]. It has
+        # to listen on 127.0.0.1 alone and refuse web pages. Null keeps
+        # llama-server.
+        command = null;
       };
       idle = "10min";
       # Let the model think before it answers: better answers, some seconds
