@@ -9,7 +9,7 @@ import roll ".."
 
 PIN_URL_PREFIX :: "https://storage.googleapis.com/antigravity-public/"
 PIN_CLI_URL :: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32/linux_amd64.tar.gz"
-PIN_APP_URL :: "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.39.0-1/linux-x64/antigravity_amd64.deb"
+PIN_APP_URL :: "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.39.0-1/linux-x64/antigravity_amd64.AppImage"
 
 // pin_json builds a pin file with the fields the caller gives.
 pin_json :: proc(
@@ -37,7 +37,7 @@ pin_running :: proc() -> roll.Pins {
 		},
 		app = {
 			version = "2.38.0",
-			url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.34.0-1/linux-x64/antigravity_amd64.deb",
+			url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.34.0-1/linux-x64/antigravity_amd64.AppImage",
 			sha512 = "app-sha512-2.38.0",
 		},
 	}
@@ -111,7 +111,7 @@ takes_a_cli_only_bump :: proc(t: ^testing.T) {
 			app_sha512 = running.app.sha512,
 		),
 	)
-	stale_app := roll.Manifest{version = "2.30.0", url = "https://example.invalid/a.deb", sha512 = "other"}
+	stale_app := roll.Manifest{version = "2.30.0", url = "https://example.invalid/a.AppImage", sha512 = "other"}
 	ok, reason := roll.validate_pins(running, candidate, pin_manifest(), stale_app)
 	testing.expectf(t, ok, "the CLI-only bump was refused: %s", reason)
 	testing.expect_value(t, reason, "")
@@ -241,9 +241,9 @@ refuses_a_url_outside_the_accepted_prefix :: proc(t: ^testing.T) {
 		{"cli plain http", pin_json(f, cli_url = "http://storage.googleapis.com/antigravity-public/x.tar.gz")},
 		{"cli lookalike host", pin_json(f, cli_url = "https://storage.googleapis.com/antigravity-public.evil/x.tar.gz")},
 		{"cli path escape", pin_json(f, cli_url = "https://storage.googleapis.com/antigravity-public/../elsewhere/x.tar.gz")},
-		{"app elsewhere", pin_json(f, app_url = "https://example.invalid/Antigravity.deb")},
-		{"app plain http", pin_json(f, app_url = "http://storage.googleapis.com/antigravity-public/x.deb")},
-		{"app lookalike host", pin_json(f, app_url = "https://storage.googleapis.com/antigravity-public.evil/x.deb")},
+		{"app elsewhere", pin_json(f, app_url = "https://example.invalid/Antigravity.AppImage")},
+		{"app plain http", pin_json(f, app_url = "http://storage.googleapis.com/antigravity-public/x.AppImage")},
+		{"app lookalike host", pin_json(f, app_url = "https://storage.googleapis.com/antigravity-public.evil/x.AppImage")},
 	}
 	for c in cases {
 		p := pin_parse(t, f, c.text)
@@ -290,7 +290,7 @@ refuses_an_app_pin_the_manifest_does_not_vouch_for :: proc(t: ^testing.T) {
 		{"another sha512", {version = "2.39.0", url = PIN_APP_URL, sha512 = "app-sha512-other"}, "sha512"},
 		{"empty manifest sha512", {version = "2.39.0", url = PIN_APP_URL, sha512 = ""}, "sha512"},
 		{"another version", {version = "2.40.0", url = PIN_APP_URL, sha512 = "app-sha512-2.39.0"}, "version"},
-		{"another url", {version = "2.39.0", url = PIN_URL_PREFIX + "other.deb", sha512 = "app-sha512-2.39.0"}, "URL"},
+		{"another url", {version = "2.39.0", url = PIN_URL_PREFIX + "other.AppImage", sha512 = "app-sha512-2.39.0"}, "URL"},
 	}
 	for c in cases {
 		ok, reason := roll.validate_pins(pin_running(), candidate, pin_manifest(), c.manifest)

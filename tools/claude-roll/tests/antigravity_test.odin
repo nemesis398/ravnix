@@ -12,9 +12,9 @@ import roll ".."
 AG_PREFIX :: "https://storage.googleapis.com/antigravity-public/"
 AG_CLI_URL_OLD :: AG_PREFIX + "antigravity-cli/1.5.31/linux_amd64.tar.gz"
 AG_CLI_URL :: AG_PREFIX + "antigravity-cli/1.5.32/linux_amd64.tar.gz"
-AG_APP_URL_OLD :: AG_PREFIX + "antigravity-hub/2.38.0-1/linux-x64/Antigravity.deb"
-AG_APP_URL :: AG_PREFIX + "antigravity-hub/2.39.0-1/linux-x64/Antigravity.deb"
-AG_APPIMAGE_URL :: AG_PREFIX + "antigravity-hub/2.39.0-1/linux-x64/Antigravity.AppImage"
+AG_APP_URL_OLD :: AG_PREFIX + "antigravity-hub/2.38.0-1/linux-x64/Antigravity.AppImage"
+AG_APP_URL :: AG_PREFIX + "antigravity-hub/2.39.0-1/linux-x64/Antigravity.AppImage"
+AG_DEB_URL :: AG_PREFIX + "antigravity-hub/2.39.0-1/linux-x64/Antigravity.deb"
 AG_CLI_MANIFEST_URL :: "https://forge/antigravity/cli.json"
 AG_APP_MANIFEST_URL :: "https://forge/antigravity/app.yml"
 AG_PINS :: "antigravity-pins.json"
@@ -84,22 +84,22 @@ ag_cli_manifest :: proc(
 ag_app_manifest :: proc(
 	f: ^Fixture,
 	version := "2.39.0",
-	deb_url := AG_APP_URL,
-	deb_sha512 := "app-sha512-2.39.0",
+	image_url := AG_APP_URL,
+	image_sha512 := "app-sha512-2.39.0",
 ) -> string {
 	return fmt.aprintf(
 		"version: %s\n" +
 		"files:\n" +
 		"  - url: %s\n" +
-		"    sha512: appimage-sha512-%s\n" +
-		"    size: 237976693\n" +
+		"    sha512: deb-sha512-%s\n" +
+		"    size: 197684508\n" +
 		"  - url: %s\n" +
 		"    sha512: %s\n" +
-		"    size: 197684508\n" +
+		"    size: 237976693\n" +
 		"path: Antigravity.AppImage\n" +
-		"sha512: appimage-sha512-%s\n" +
+		"sha512: %s\n" +
 		"releaseDate: '2026-12-16T00:00:00.000Z'\n",
-		version, AG_APPIMAGE_URL, version, deb_url, deb_sha512, version, allocator = f.a)
+		version, AG_DEB_URL, version, image_url, image_sha512, image_sha512, allocator = f.a)
 }
 
 ag_deployed :: proc(f: ^Fixture, pins: string) -> string {
@@ -281,25 +281,31 @@ parses_the_app_manifest :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.url, AG_APP_URL)
 	testing.expect_value(t, m.sha512, "app-sha512-2.39.0")
 
-	// Quoted values, CRLF line ends and the .deb entry first.
+	// As the manifest is since 2.43.1: the AppImage alone.
+	alone := "version: 2.43.1\nfiles:\n  - url: " + AG_APP_URL + "\n    sha512: image-sha\n    size: 1\npath: Antigravity.AppImage\nsha512: image-sha\n"
+	m, err = roll.parse_app_manifest(transmute([]byte)alone, f.a)
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, m, roll.Manifest{version = "2.43.1", url = AG_APP_URL, sha512 = "image-sha"})
+
+	// Quoted values, CRLF line ends and the AppImage first.
 	quoted := "version: '2.40.0'\r\n" +
 		"files:\r\n" +
-		"  - url: '" + AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb'\r\n" +
-		"    sha512: \"deb-sha\"\r\n" +
+		"  - url: '" + AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.AppImage'\r\n" +
+		"    sha512: \"image-sha\"\r\n" +
 		"    size: 1\r\n" +
-		"  - url: " + AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.AppImage\r\n" +
-		"    sha512: img-sha\r\n" +
+		"  - url: " + AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb\r\n" +
+		"    sha512: deb-sha\r\n" +
 		"    size: 2\r\n"
 	m, err = roll.parse_app_manifest(transmute([]byte)quoted, f.a)
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, m.version, "2.40.0")
-	testing.expect_value(t, m.sha512, "deb-sha")
-	testing.expect_value(t, m.url, AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb")
+	testing.expect_value(t, m.sha512, "image-sha")
+	testing.expect_value(t, m.url, AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.AppImage")
 
 	bad := []string{
 		"",
-		"files:\n  - url: " + AG_APPIMAGE_URL + "\n    sha512: x\nversion: 2.39.0\n",
-		"version: 2.39.0\nfiles:\n  - url: " + AG_APPIMAGE_URL + "\n    sha512: x\n",
+		"files:\n  - url: " + AG_DEB_URL + "\n    sha512: x\nversion: 2.39.0\n",
+		"version: 2.39.0\nfiles:\n  - url: " + AG_DEB_URL + "\n    sha512: x\n",
 		"version: 2.39.0\nfiles:\n  - url: " + AG_APP_URL + "\n",
 		"version: 2.39.0\nfiles:\n  - sha512: x\n",
 		"version: 2.39.0\nfiles:\n  - url: " + AG_APP_URL + "\n    sha512: \n",
@@ -397,7 +403,7 @@ root_stops_when_the_running_pins_are_current :: proc(t: ^testing.T) {
 	defer fixture_destroy(f)
 	fu := ag_fake(f)
 	fu.cli_manifest_body = ag_cli_manifest(f, version = "1.5.31", url = AG_CLI_URL_OLD, sha512 = "cli-sha512-1.5.31")
-	fu.app_manifest_body = ag_app_manifest(f, version = "2.38.0", deb_url = AG_APP_URL_OLD, deb_sha512 = "app-sha512-2.38.0")
+	fu.app_manifest_body = ag_app_manifest(f, version = "2.38.0", image_url = AG_APP_URL_OLD, image_sha512 = "app-sha512-2.38.0")
 	log := strings.builder_make(f.a)
 	outcome, status := update_retried(ag_root_config(f, fu, .Bump, &log))
 	testing.expect_value(t, outcome, roll.Update_Outcome.Current)
@@ -455,7 +461,7 @@ root_refuses_a_pin_that_lies :: proc(t: ^testing.T) {
 		case "cli-foreign":
 			fu.candidate = ag_pins_json(f, cli_url = "https://example.invalid/x.tar.gz")
 		case "app-escape":
-			fu.candidate = ag_pins_json(f, app_url = AG_PREFIX + "../elsewhere/Antigravity.deb")
+			fu.candidate = ag_pins_json(f, app_url = AG_PREFIX + "../elsewhere/Antigravity.AppImage")
 		case "cli-hash":
 			fu.candidate = ag_pins_json(f, cli_sha512 = "cli-sha512-other")
 		case "app-hash":
@@ -723,8 +729,8 @@ root_follow_waits_quietly_when_the_pin_is_older_than_the_manifest :: proc(t: ^te
 	fu.app_manifest_body = ag_app_manifest(
 		f,
 		version = "2.40.0",
-		deb_url = AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb",
-		deb_sha512 = "app-sha512-2.40.0",
+		image_url = AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.AppImage",
+		image_sha512 = "app-sha512-2.40.0",
 	)
 	log := strings.builder_make(f.a)
 	cfg := ag_root_config(f, fu, .Follow, &log)
@@ -741,7 +747,7 @@ root_follow_waits_quietly_when_the_pin_is_older_than_the_manifest :: proc(t: ^te
 
 	// The server's next push names the newer version: the next run takes it.
 	new_cli_url := AG_PREFIX + "antigravity-cli/1.5.33/linux_amd64.tar.gz"
-	new_app_url := AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb"
+	new_app_url := AG_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.AppImage"
 	fu.candidate = ag_pins_json(
 		f,
 		cli_version = "1.5.33",
@@ -827,7 +833,7 @@ prepare_keeps_a_component_the_manifests_did_not_move :: proc(t: ^testing.T) {
 	defer fixture_destroy(f)
 	fu := ag_fake(f)
 	fu.remote_pins = ag_running_json(f)
-	fu.app_manifest_body = ag_app_manifest(f, version = "2.38.0", deb_url = AG_APP_URL_OLD, deb_sha512 = "different")
+	fu.app_manifest_body = ag_app_manifest(f, version = "2.38.0", image_url = AG_APP_URL_OLD, image_sha512 = "different")
 	log := strings.builder_make(f.a)
 	status := roll.prepare(ag_prepare_config(f, fu, .Bump, &log))
 	testing.expect_value(t, status, 0)
@@ -1141,7 +1147,7 @@ antigravity_waits_for_another_update_to_release_the_shared_lock :: proc(t: ^test
 	defer fixture_destroy(f)
 	fu := ag_fake(f)
 	fu.cli_manifest_body = ag_cli_manifest(f, version = "1.5.31", url = AG_CLI_URL_OLD, sha512 = "cli-sha512-1.5.31")
-	fu.app_manifest_body = ag_app_manifest(f, version = "2.38.0", deb_url = AG_APP_URL_OLD, deb_sha512 = "app-sha512-2.38.0")
+	fu.app_manifest_body = ag_app_manifest(f, version = "2.38.0", image_url = AG_APP_URL_OLD, image_sha512 = "app-sha512-2.38.0")
 	log := strings.builder_make(f.a)
 	cfg := ag_root_config(f, fu, .Bump, &log)
 	_ = os.make_directory_all(cfg.state_dir)

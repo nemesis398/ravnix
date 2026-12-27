@@ -246,7 +246,7 @@ through `ravnix.antigravity.pins`. The two releases come from Google's
 manifests, which root fetches itself over HTTPS: the CLI's
 `manifests/linux_amd64.json` (`version`, `url`, `sha512` hex) and the App's
 electron-updater `manifest/latest-x64-linux.yml` (its `version` and the
-`.deb` entry of `files[]`, with `url` and `sha512` base64). A manifest that
+AppImage entry of `files[]`, with `url` and `sha512` base64). A manifest that
 cannot be reached or read ends the root run with 75, as an unreachable
 Claude Code manifest does.
 
@@ -283,7 +283,7 @@ again, as for any other 75. A lock held by anything else is not waited for.
      newer, with a URL that is a plain path under
      `https://storage.googleapis.com/antigravity-public/`; a changed CLI
      pin equals the CLI manifest's version, URL and sha512; a changed App
-     pin equals the `.deb` entry of the App manifest in version, URL and
+     pin equals the AppImage entry of the App manifest in version, URL and
      sha512. Anything else is refused, recorded in `result.json` and told.
      On the laptop, when the tip's pin file already equals the deployed
      pins (a merge commit or a commit after the pin commit can leave them

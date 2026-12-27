@@ -6,7 +6,7 @@
 // Root accepts a candidate when at least one pin changed, and every changed
 // pin has a newer version and a URL that is a plain path under
 // ACCEPTED_URL_PREFIX, the changed CLI pin is the one the CLI manifest root
-// fetched describes, and the changed App pin is the `.deb` entry of the App
+// fetched describes, and the changed App pin is the AppImage entry of the App
 // manifest root fetched. A pin identical to the running one in every field
 // stays as it is. Any other candidate is refused with the reason (README.md,
 // "The update").
@@ -37,7 +37,7 @@ Pin :: struct {
 // The CLI's pin, as its release manifest gives it.
 CLI_Pin :: Pin
 
-// The App's pin: the `.deb`'s version, URL and sha512, as its manifest gives it.
+// The App's pin: the AppImage's version, URL and sha512, as its manifest gives it.
 App_Pin :: Pin
 
 // The live pin file: both pins side by side.
@@ -47,7 +47,7 @@ Pins :: struct {
 }
 
 // A release manifest entry, as root fetches it itself: the CLI manifest's
-// root, or the `.deb` entry of the App's YAML manifest. The CLI's sha512 is
+// root, or the AppImage entry of the App's YAML manifest. The CLI's sha512 is
 // hex and the App's base64, so both are compared as opaque strings and never
 // converted.
 Manifest :: Pin
@@ -124,7 +124,7 @@ pin_string :: proc(obj: json.Object, key: string) -> (s: string, err: string) {
 }
 
 // validate_pins applies root's checks to a candidate pin file against the
-// pins the host runs, the CLI manifest root fetched itself, and the `.deb`
+// pins the host runs, the CLI manifest root fetched itself, and the AppImage
 // entry of the App manifest root fetched itself. A pin identical to the
 // running one is taken unchanged and not checked further; only a changed one
 // is checked.

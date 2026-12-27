@@ -79,7 +79,7 @@ Yaml_Entry :: struct {
 }
 
 // parse_app_manifest reads the App's electron-updater manifest (YAML): the
-// root's version, and the entry of files[] whose url ends in `.deb`, with
+// root's version, and the entry of files[] whose url ends in `.AppImage`, with
 // its url and sha512 (base64). Only the flat shape electron-updater writes
 // is read; anything else is refused.
 parse_app_manifest :: proc(data: []byte, allocator: runtime.Allocator = context.allocator) -> (m: Manifest, err: string) {
@@ -144,25 +144,25 @@ parse_app_manifest :: proc(data: []byte, allocator: runtime.Allocator = context.
 	found := -1
 	count := 0
 	for entry, i in entries {
-		if strings.has_suffix(entry.url, ".deb") {
+		if strings.has_suffix(entry.url, ".AppImage") {
 			found = i
 			count += 1
 		}
 	}
 	if count == 0 {
-		return m, "the App manifest lists no .deb entry"
+		return m, "the App manifest lists no AppImage"
 	}
 	if count > 1 {
-		return m, "the App manifest lists more than one .deb entry"
+		return m, "the App manifest lists more than one AppImage"
 	}
-	deb := entries[found]
-	if deb.url == "" {
-		return m, "the .deb entry has no url"
+	image := entries[found]
+	if image.url == "" {
+		return m, "the AppImage's entry has no url"
 	}
-	if deb.sha512 == "" {
-		return m, "the .deb entry has no sha512"
+	if image.sha512 == "" {
+		return m, "the AppImage's entry has no sha512"
 	}
-	return {version = version, url = deb.url, sha512 = deb.sha512}, ""
+	return {version = version, url = image.url, sha512 = image.sha512}, ""
 }
 
 @(private = "file")

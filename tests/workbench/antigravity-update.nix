@@ -394,7 +394,7 @@ pkgs.testers.runNixOSTest {
     PINS_FILE = "antigravity-pins.json"
     CLI_PREFIX = "https://storage.googleapis.com/antigravity-public/"
     CLI_URL = CLI_PREFIX + "antigravity-cli/1.5.32/linux_amd64.tar.gz"
-    APP_URL = CLI_PREFIX + "antigravity-hub/2.39.0-1/linux-x64/Antigravity.deb"
+    APP_URL = CLI_PREFIX + "antigravity-hub/2.39.0-1/linux-x64/Antigravity.AppImage"
 
 
     def as_user(machine, cmd, check=True):
@@ -420,7 +420,7 @@ pkgs.testers.runNixOSTest {
     def pins_json(cli_version="1.5.31", cli_url="", cli_sha="", app_version="2.38.0", app_url="", app_sha=""):
         cli_url = cli_url or (CLI_PREFIX + "antigravity-cli/" + cli_version + "/linux_amd64.tar.gz")
         cli_sha = cli_sha or ("cli-sha-" + cli_version)
-        app_url = app_url or (CLI_PREFIX + "antigravity-hub/" + app_version + "-1/linux-x64/Antigravity.deb")
+        app_url = app_url or (CLI_PREFIX + "antigravity-hub/" + app_version + "-1/linux-x64/Antigravity.AppImage")
         app_sha = app_sha or ("app-sha-" + app_version)
         return {"cli": {"version": cli_version, "url": cli_url, "sha512": cli_sha},
                 "app": {"version": app_version, "url": app_url, "sha512": app_sha}}
@@ -428,16 +428,13 @@ pkgs.testers.runNixOSTest {
 
     def manifests(cli_version, cli_sha, app_version, app_sha):
         cli_url = CLI_PREFIX + "antigravity-cli/" + cli_version + "/linux_amd64.tar.gz"
-        app_url = CLI_PREFIX + "antigravity-hub/" + app_version + "-1/linux-x64/Antigravity.deb"
+        app_url = CLI_PREFIX + "antigravity-hub/" + app_version + "-1/linux-x64/Antigravity.AppImage"
         cli = json.dumps({"version": cli_version, "url": cli_url, "sha512": cli_sha})
         yml = ("version: " + app_version + "\n"
                + "files:\n"
-               + "  - url: " + CLI_PREFIX + "antigravity-hub/" + app_version + "-1/linux-x64/Antigravity.AppImage\n"
-               + "    sha512: appimage-sha-" + app_version + "\n"
-               + "    size: 237976693\n"
                + "  - url: " + app_url + "\n"
                + "    sha512: " + app_sha + "\n"
-               + "    size: 197684508\n"
+               + "    size: 237976693\n"
                + "path: Antigravity.AppImage\n")
         forge.succeed("mkdir -p /srv/antigravity && printf %s " + shlex.quote(cli) + " > /srv/antigravity/cli.json && printf %s " + shlex.quote(yml) + " > /srv/antigravity/app.yml")
 
@@ -630,7 +627,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("a locked vault waits quietly and the retry switches once unlocked"):
         manifests("1.5.35", "cli-sha-1.5.35", "2.40.0", "app-sha-2.40.0")
-        next_pins = pins_json("1.5.35", CLI_PREFIX + "antigravity-cli/1.5.35/linux_amd64.tar.gz", "cli-sha-1.5.35", "2.40.0", CLI_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.deb", "app-sha-2.40.0")
+        next_pins = pins_json("1.5.35", CLI_PREFIX + "antigravity-cli/1.5.35/linux_amd64.tar.gz", "cli-sha-1.5.35", "2.40.0", CLI_PREFIX + "antigravity-hub/2.40.0-1/linux-x64/Antigravity.AppImage", "app-sha-2.40.0")
         push_file_commit(next_pins)
         as_user(huginn, "rbw lock")
         before = notes(huginn)
