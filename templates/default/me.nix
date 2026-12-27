@@ -210,6 +210,10 @@
         enable = false;
         time = "21:00";
         topic = "services";
+        # A program that takes the message instead of the room, for a digest
+        # that goes into a file or another chat, such as
+        # pkgs.writeShellScript "keep-digest" "cat >~/digest.md".
+        poster = null;
         # The server that writes the text. One of your own that answers the
         # same requests works too; null leaves a part of the request out. An
         # http address needs keyItem = null, so that no key goes out in clear.
