@@ -72,17 +72,28 @@ unset key item option
 if [[ $mode == deepseek ]]; then
     export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
     export ANTHROPIC_MODEL="deepseek-flash"
+    export ANTHROPIC_DEFAULT_FABLE_MODEL="deepseek-flash"
+    export ANTHROPIC_DEFAULT_OPUS_MODEL="deepseek-flash"
     export ANTHROPIC_DEFAULT_SONNET_MODEL="deepseek-flash"
     export ANTHROPIC_DEFAULT_HAIKU_MODEL="deepseek-flash"
-    export ANTHROPIC_DEFAULT_OPUS_MODEL="deepseek-flash"
     unset CLAUDE_CODE_AUTO_COMPACT_WINDOW
 else
+    # The MiniMax plan serves DeepSeek V4.1 Flash too, so one endpoint covers
+    # all four tiers. The session starts on the Opus tier's model.
     export ANTHROPIC_BASE_URL="https://api.minimax.io/anthropic"
-    export ANTHROPIC_MODEL="MiniMax-M3.1-Flash[1m]"
-    export ANTHROPIC_DEFAULT_SONNET_MODEL="MiniMax-M3.1-Flash[1m]"
+    export ANTHROPIC_MODEL="DeepSeek-Flash[1m]"
+    export ANTHROPIC_DEFAULT_FABLE_MODEL="MiniMax-M4[1m]"
+    export ANTHROPIC_DEFAULT_OPUS_MODEL="DeepSeek-Flash[1m]"
+    export ANTHROPIC_DEFAULT_SONNET_MODEL="DeepSeek-Flash[1m]"
     export ANTHROPIC_DEFAULT_HAIKU_MODEL="MiniMax-M3.1-Flash[1m]"
-    export ANTHROPIC_DEFAULT_OPUS_MODEL="MiniMax-M4[1m]"
     export CLAUDE_CODE_AUTO_COMPACT_WINDOW="524288"
 fi
+
+# For now: neither endpoint runs auto mode's server-side safety check, so
+# Claude Code refuses every action that needs it. 0 makes it check with a
+# classifier request to the session's own provider instead: the provider's
+# model then judges its own actions. Claude Code ignores the 0 from
+# 2027-02-16; remove this line then.
+export CLAUDE_CODE_AUTO_MODE_SERVER=0
 
 exec claude "$@"

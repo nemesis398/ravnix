@@ -87,10 +87,10 @@ asked() { grep -qxF -- "$1" "$SB/log"; }
 ran_claude() { [[ -e $SB/out.argv ]]; }
 child_argv() { if [[ -r $SB/out.argv ]]; then tr '\0' '|' <"$SB/out.argv"; fi; }
 child_cmdline() { if [[ -r $SB/out.cmdline ]]; then cat "$SB/out.cmdline"; fi; }
-# The ANTHROPIC_* and compact-window lines of the claude environment, sorted.
+# The ANTHROPIC_*, compact-window and auto-mode-server lines of the claude environment, sorted.
 claude_vars() {
     [[ -r $SB/out.env ]] || return 0
-    grep -E '^(ANTHROPIC_|CLAUDE_CODE_AUTO_COMPACT_WINDOW=)' "$SB/out.env" | sort || true
+    grep -E '^(ANTHROPIC_|CLAUDE_CODE_AUTO_COMPACT_WINDOW=|CLAUDE_CODE_AUTO_MODE_SERVER=)' "$SB/out.env" | sort || true
 }
 has_compact_window() { grep -q '^CLAUDE_CODE_AUTO_COMPACT_WINDOW=' "$SB/out.env" 2>/dev/null; }
 env_prefix() { [[ -r $SB/out.env ]] && grep -qE -- "^$1" "$SB/out.env"; }
@@ -99,11 +99,13 @@ expected_minimax=$(
     printf '%s\n' \
         'ANTHROPIC_AUTH_TOKEN=minimax-secret-1' \
         'ANTHROPIC_BASE_URL=https://api.minimax.io/anthropic' \
+        'ANTHROPIC_DEFAULT_FABLE_MODEL=MiniMax-M4[1m]' \
         'ANTHROPIC_DEFAULT_HAIKU_MODEL=MiniMax-M3.1-Flash[1m]' \
-        'ANTHROPIC_DEFAULT_OPUS_MODEL=MiniMax-M4[1m]' \
-        'ANTHROPIC_DEFAULT_SONNET_MODEL=MiniMax-M3.1-Flash[1m]' \
-        'ANTHROPIC_MODEL=MiniMax-M3.1-Flash[1m]' \
-        'CLAUDE_CODE_AUTO_COMPACT_WINDOW=524288' | sort
+        'ANTHROPIC_DEFAULT_OPUS_MODEL=DeepSeek-Flash[1m]' \
+        'ANTHROPIC_DEFAULT_SONNET_MODEL=DeepSeek-Flash[1m]' \
+        'ANTHROPIC_MODEL=DeepSeek-Flash[1m]' \
+        'CLAUDE_CODE_AUTO_COMPACT_WINDOW=524288' \
+        'CLAUDE_CODE_AUTO_MODE_SERVER=0' | sort
 )
 expected_minimax_k=${expected_minimax/minimax-secret-1/k}
 expected_minimax_own=${expected_minimax/minimax-secret-1/own-key}
@@ -112,10 +114,12 @@ expected_deepseek=$(
     printf '%s\n' \
         'ANTHROPIC_AUTH_TOKEN=deepseek-secret-2' \
         'ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic' \
+        'ANTHROPIC_DEFAULT_FABLE_MODEL=deepseek-flash' \
         'ANTHROPIC_DEFAULT_HAIKU_MODEL=deepseek-flash' \
         'ANTHROPIC_DEFAULT_OPUS_MODEL=deepseek-flash' \
         'ANTHROPIC_DEFAULT_SONNET_MODEL=deepseek-flash' \
-        'ANTHROPIC_MODEL=deepseek-flash' | sort
+        'ANTHROPIC_MODEL=deepseek-flash' \
+        'CLAUDE_CODE_AUTO_MODE_SERVER=0' | sort
 )
 expected_deepseek_d=${expected_deepseek/deepseek-secret-2/d}
 expected_deepseek_own=${expected_deepseek/deepseek-secret-2/own-deepseek-key}
@@ -124,11 +128,11 @@ echo "cm"
 
 # ── the two modes ──────────────────────────────────────────────────────────
 run CM_MINIMAX_ITEM="MiniMax item" --
-check "cm_minimax_env: the default run exports exactly the seven MiniMax values, the key from the table" \
+check "cm_minimax_env: the default run exports exactly the nine MiniMax values, the key from the table" \
     '[[ $rc == 0 && $(claude_vars) == "$expected_minimax" && ! -s $SB/seen ]] && asked "rbw unlocked" && asked "rbw get -- MiniMax item"'
 
 run CM_DEEPSEEK_ITEM="DeepSeek item" CLAUDE_CODE_AUTO_COMPACT_WINDOW=999 -- --deepseek -p x
-check "cm_deepseek_mode: --deepseek drops the flag, sets the DeepSeek base and four models, and no compact window" \
+check "cm_deepseek_mode: --deepseek drops the flag, sets the DeepSeek base, the models and the auto mode bypass, and no compact window" \
     '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek" && $(child_argv) == "-p|x|" ]] && ! has_compact_window && asked "rbw get -- DeepSeek item" && ! asked "rbw get -- MiniMax item"'
 
 # ── the key's sources ──────────────────────────────────────────────────────
@@ -178,12 +182,14 @@ check "cm_deepseek_env_hygiene: the DeepSeek claude environment has neither API 
     '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek_own" && ! -s $SB/log ]] && ! env_prefix "MINIMAX_API_KEY=" && ! env_prefix "DEEPSEEK_API_KEY=" && ! env_prefix "CLAUDE_CODE_USE_BEDROCK=" && ! env_prefix "CLAUDE_CODE_USE_VERTEX=" && ! env_prefix "CLAUDE_CODE_USE_FOUNDRY=" && ! env_prefix "ANTHROPIC_CUSTOM_HEADERS=" && ! env_prefix "ANTHROPIC_SMALL_FAST_MODEL="'
 
 run CM_MINIMAX_ITEM="MiniMax item" ANTHROPIC_AUTH_TOKEN=stale-token \
-    ANTHROPIC_BASE_URL=https://stale.example/anthropic ANTHROPIC_MODEL=stale-model -- -p hi
+    ANTHROPIC_BASE_URL=https://stale.example/anthropic ANTHROPIC_MODEL=stale-model \
+    ANTHROPIC_DEFAULT_FABLE_MODEL=stale-model CLAUDE_CODE_AUTO_MODE_SERVER=1 -- -p hi
 check "cm_inherited_anthropic_overridden: an inherited token, base URL and model are overridden in MiniMax mode" \
     '[[ $rc == 0 && $(claude_vars) == "$expected_minimax" ]]'
 
 run CM_DEEPSEEK_ITEM="DeepSeek item" ANTHROPIC_AUTH_TOKEN=stale-token \
-    ANTHROPIC_BASE_URL=https://stale.example/anthropic ANTHROPIC_MODEL=stale-model -- --deepseek -p x
+    ANTHROPIC_BASE_URL=https://stale.example/anthropic ANTHROPIC_MODEL=stale-model \
+    ANTHROPIC_DEFAULT_FABLE_MODEL=stale-model CLAUDE_CODE_AUTO_MODE_SERVER=1 -- --deepseek -p x
 check "cm_inherited_anthropic_overridden_deepseek: an inherited token, base URL and model are overridden in DeepSeek mode" \
     '[[ $rc == 0 && $(claude_vars) == "$expected_deepseek" ]]'
 
