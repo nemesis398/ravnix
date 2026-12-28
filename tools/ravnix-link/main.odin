@@ -876,6 +876,12 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 	if cfg.vault != "" {
 		expects, _ = read_expectations(cfg, context.temp_allocator)
 	}
+	sync_failure := ""
+	if cfg.sync != "" {
+		if text, fwhy := read_state(state_path(cfg, "sync-failure"), context.temp_allocator); fwhy == "" {
+			sync_failure = strings.trim_space(text)
+		}
+	}
 	// The first Obsidian operation that waits for Obsidian, so far.
 	held := ""
 	for e in waiting {
@@ -923,6 +929,9 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 						fmt.fprintfln(out, "      waits until the vault here has 1 file as the laptop wrote it (it waits for the sync)")
 					} else {
 						fmt.fprintfln(out, "      waits until the vault here has %d files as the laptop wrote them (it waits for the sync)", n)
+					}
+					if sync_failure != "" {
+						fmt.fprintfln(out, "      the sync failed: %s", sync_failure)
 					}
 				} else if time.diff(created, clock(cfg)) < SYNC_WAIT {
 					until := timestamp(time.time_add(created, SYNC_WAIT), context.temp_allocator)
