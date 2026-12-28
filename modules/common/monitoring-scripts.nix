@@ -14,11 +14,11 @@
 # Every secret goes from rbw to the program that needs it through a pipe:
 # the hub's token to the agent on its standard input (TOKEN_FILE=
 # /dev/stdin, which the agent reads once, when it starts), a push URL to
-# curl as its configuration on standard input (`-K -`), never as an
-# argument, which every process of the host could read in /proc. None is
-# exported, and no message prints one. While the vault is locked each
-# stops with status 75 before it asks for anything (../workbench/
-# unlocked.nix).
+# curl as its configuration on standard input (`-K -`, ./kuma-push.nix),
+# never as an argument, which every process of the host could read in
+# /proc. None is exported, and no message prints one. While the vault is
+# locked each stops with status 75 before it asks for anything
+# (../workbench/unlocked.nix).
 { lib, pkgs }:
 {
   rbw,
@@ -35,9 +35,14 @@
 let
   unlocked = what: import ../workbench/unlocked.nix { inherit rbw what; };
 
+  kuma = import ./kuma-push.nix;
+  # Shell text one step further in, as it stands inside a function.
+  inner = lib.replaceStrings [ "\n" ] [ "\n  " ];
+
   # read_url ITEM sets $url to the item's password, a push URL, or stops.
   # The value is never printed: its last part is the monitor's token.
-  # push STATUS MESSAGE sends one beat and returns curl's status.
+  # push STATUS MESSAGE sends one beat and returns curl's status
+  # (./kuma-push.nix, which the workbench's syncs share).
   pushing = ''
     read_url() {
       local item=$1
@@ -49,23 +54,9 @@ let
         echo "the item $item has no password: the monitor's push URL" >&2
         exit 1
       fi
-      # One line, no blank, no quote and no backslash, which curl's
-      # configuration would read as the end of the value or an escape, and
-      # no query or fragment: Kuma shows the URL with its own query
-      # (?status=up&msg=OK&ping=), whose status the beat's would follow,
-      # and Kuma would read the two as a list, not as up.
-      if [[ $url == *[[:space:]\"\\?#]* || ! $url =~ ^https?://[^/]+/. ]]; then
-        echo "the password of the item $item is no push URL (https://HOST/api/push/TOKEN, on one line, without the ?status=... Kuma shows after it); the value is not shown" >&2
-        exit 1
-      fi
+      ${inner (kuma.checkUrl "the password of the item $item")}
     }
-    # -q first: no ~/.curlrc, whose `verbose` would print the URL, token
-    # and all, to the journal.
-    push() {
-      printf 'url = "%s"\n' "$url" |
-        curl -q -fsS --max-time 20 -o /dev/null --retry 2 --retry-delay 3 \
-          --get --data-urlencode "status=$1" --data-urlencode "msg=$2" -K -
-    }
+    ${kuma.push}
   '';
 in
 {
