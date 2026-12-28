@@ -30,6 +30,11 @@
 #     of xdg-utils and libnotify, so every caller gets them.
 #   - `ravnix-link` knows the vault (ravnix.link.vault) and runs git from
 #     the store; the user's git configuration and the vault's hooks apply.
+#   - When the vault lies in a folder of ravnix.nextcloud, `ravnix-link` is
+#     given `--sync` with a wrapper that runs `ravnix-nextcloud-sync` for
+#     that folder: a commit from the laptop whose files are not here yet
+#     runs the sync instead of waiting for the timer
+#     (modules/workbench/nextcloud-sync.nix).
 #   - ravnix-link-deliver, a user unit from boot, delivers what waits as
 #     soon as the socket appears or the queue changes, and runs the queued
 #     vault commits. It has the user manager's environment, with only PATH
@@ -72,8 +77,46 @@ let
   tool = pkgs.ravnix.ravnix-link;
   profile = "/etc/profiles/per-user/${user}/bin";
   path = "${profile}:/run/current-system/sw/bin";
+  nextcloud = os.ravnix.nextcloud;
+  home = os.users.users.${user}.home;
 
-  # The server's ravnix-link: the tool with the vault and git.
+  # The Nextcloud folder whose local copy holds the vault, or null: of several
+  # that contain it, the longest (its local path is the same root plus the
+  # folder, as modules/workbench/nextcloud-sync.nix computes it).
+  syncFolder =
+    if nextcloud == null || cfg.vault == null then
+      null
+    else
+      let
+        root =
+          if nextcloud.localRoot != null then nextcloud.localRoot else "${home}/Nextcloud";
+        localOf = folder: if folder == "/" then root else "${root}${folder}";
+        holds =
+          folder:
+          let
+            local = localOf folder;
+          in
+          cfg.vault == local || lib.hasPrefix "${local}/" cfg.vault;
+        matches = lib.filter holds nextcloud.folders;
+      in
+      if matches == [ ] then
+        null
+      else
+        lib.head (
+          lib.sort (
+            a: b: lib.stringLength (localOf a) > lib.stringLength (localOf b)
+          ) matches
+        );
+
+  # The sync the server's ravnix-link runs for the vault's folder.
+  sync = pkgs.writeShellApplication {
+    name = "ravnix-link-sync";
+    text = ''
+      exec ${profile}/ravnix-nextcloud-sync ${lib.escapeShellArg syncFolder}
+    '';
+  };
+
+  # The server's ravnix-link: the tool with the vault, the sync and git.
   serverLink = pkgs.writeShellApplication {
     name = "ravnix-link";
     text = ''
@@ -82,6 +125,10 @@ let
           lib.optionals (cfg.vault != null) [
             "--vault"
             cfg.vault
+          ]
+          ++ lib.optionals (cfg.programs.sync != "") [
+            "--sync"
+            cfg.programs.sync
           ]
           ++ [
             "--git"
@@ -223,6 +270,18 @@ in
       internal = true;
       description = "The git that vault-commit runs on the server.";
     };
+    sync = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      internal = true;
+      description = ''
+        The program the server's ravnix-link runs instead of waiting for the
+        Nextcloud timer when a commit from the laptop names files its copy
+        does not have yet; "" runs none. On the server it is the wrapper that
+        runs ravnix-nextcloud-sync for the folder whose local copy holds the
+        vault, when the vault lies in one of ravnix.nextcloud.folders.
+      '';
+    };
     ssh = lib.mkOption {
       type = lib.types.str;
       default = lib.getExe' os.programs.ssh.package "ssh";
@@ -255,6 +314,7 @@ in
   config = lib.mkMerge [
     (lib.mkIf (os.ravnix.shape == "server") {
       ravnix.link.command = serverLink;
+      ravnix.link.programs.sync = lib.mkIf (syncFolder != null) (lib.mkDefault (lib.getExe sync));
       services.openssh.settings.StreamLocalBindUnlink = true;
       environment.systemPackages = serverPackages;
       home-manager.users.${user} = {

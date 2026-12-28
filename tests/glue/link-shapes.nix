@@ -41,6 +41,21 @@ let
     self.nixosModules.server
     { ravnix.link.vault = lib.mkForce null; }
   ];
+  # The server with the vault in a Nextcloud folder it syncs: ravnix-link gets
+  # the sync to run for that folder. The template's own folders are under
+  # ~/Nextcloud, which does not hold its vault; this one is the vault's parent.
+  withSync = build [
+    self.nixosModules.server
+    {
+      ravnix.nextcloud.folders = lib.mkForce [ "/${builtins.baseNameOf (builtins.dirOf vault)}" ];
+      ravnix.nextcloud.localRoot = lib.mkForce (builtins.dirOf (builtins.dirOf vault));
+    }
+  ];
+  # The server without Nextcloud: ravnix-link gets no sync.
+  noNextcloud = build [
+    self.nixosModules.server
+    { ravnix.nextcloud = lib.mkForce null; }
+  ];
 
   # The private flake's server has no allowUnfree: its link options must
   # evaluate without reading an unfree package (obsidian).
@@ -108,6 +123,19 @@ let
     ) notifySend) "the server's notify-send does not run the real one and forward"
     ++ check (lib.all (p: infix "--vault ${vault}" (text p)) link) "the server's ravnix-link does not know the vault"
     ++ check (lib.all (p: !infix "--vault" (text p)) (named "ravnix-link" noVault.config)) "a server without a vault still passes --vault"
+    # The vault's Nextcloud sync: the server's link runs it when the vault
+    # lies in a synced folder, and no link does when it does not or there is
+    # no Nextcloud.
+    ++ check (
+      lib.length (named "ravnix-link" withSync.config) == 1
+      && lib.all (p: infix "--sync" (text p)) (named "ravnix-link" withSync.config)
+    ) "the server's ravnix-link has no --sync when the vault is in a synced Nextcloud folder"
+    ++ check (
+      lib.all (p: !infix "--sync" (text p)) link
+    ) "the server's ravnix-link has --sync when the vault is in no synced folder"
+    ++ check (
+      lib.all (p: !infix "--sync" (text p)) (named "ravnix-link" noNextcloud.config)
+    ) "a server without Nextcloud has --sync"
     ++ check (lib.length (homeNamed "xdg-open" m) == 1) "the user's profile on the server has no xdg-open of the link"
     ++ check (lib.length (homeNamed "notify-send" m) == 1) "the user's profile on the server has no notify-send of the link"
     ++ check (deliver != null) "the server has no ravnix-link-deliver unit"
@@ -129,6 +157,9 @@ let
     ++ check (named "notify-send" h == [ ]) "the laptop's notify-send is the link's"
     ++ check (homeNamed "xdg-open" h == [ ]) "the laptop's user profile has the link's xdg-open"
     ++ check (lib.length (homeNamed "ravnix-link" h) == 1) "the laptop has no ravnix-link"
+    ++ check (
+      lib.all (p: !infix "--sync" (text p)) (homeNamed "ravnix-link" h)
+    ) "the laptop's ravnix-link has --sync"
     ++ check (daemon != null) "the laptop has no ravnix-link-daemon unit"
     ++ check (
       daemon != null && suffix " daemon" (execOf daemon)
