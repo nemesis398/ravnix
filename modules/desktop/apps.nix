@@ -60,7 +60,8 @@
 # The name must be exactly that, and the hash is
 # sha256-NoPdh+d5iFNyrpo1wabllNEvST5knnxpdAhynBRZR5s= (tests/desktop/apps.nix
 # checks both against nixpkgs, and the .deb that the Fedora laptop holds has
-# this hash). A newer Packet Tracer needs a newer nixpkgs, which knows its hash.
+# this hash). The version is pinned to 9.0.1 below: nixpkgs also knows 9.2.0,
+# which needs another download.
 #
 # --- Userstyles: one step in Stylus -------------------------------------------
 # The web sites are themed by Catppuccin userstyles in Stylus (docs/style.md).
@@ -378,7 +379,8 @@ in
     pkgs.xarchiver
     nextcloudClient
   ]
-  ++ lib.optional apps.packetTracer pkgs.cisco-packet-tracer_9;
+  # nixpkgs defaults to a newer release; see the manual step above.
+  ++ lib.optional apps.packetTracer (pkgs.cisco-packet-tracer_9.override { version = "9.0.1"; });
 
   # The link's daemon runs obsidian-cli of the Obsidian installed above, never
   # the Electron launcher beside it (modules/glue/link.nix, where the option
