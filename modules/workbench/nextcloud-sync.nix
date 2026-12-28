@@ -35,7 +35,9 @@
 # without arguments, as the timer starts it) in which every folder succeeded
 # sends one beat to an Uptime Kuma push monitor. A run that failed sends none,
 # and neither does a run for named folders, so Kuma reports the silence. A
-# beat that cannot be sent is a line in the journal, not a failed sync.
+# beat that cannot be sent is a line in the journal, not a failed sync. The
+# unit stays active until the beat is over, 5 s at most, and a
+# nextcloud-sync-now in that time joins the run whose sync is over.
 #
 # What stays out of the copy: ravnix.nextcloud.exclude, patterns the way the
 # desktop client reads them relative to the account root (default `.git`:
@@ -218,7 +220,8 @@ in
               done
               ${lib.optionalString beats ''
                 if [ "$all" -eq 1 ] && [ "$status" -eq 0 ]; then
-                  # The next run need not wait for the beat.
+                  # The unit is active until the beat is over, but a sync
+                  # by hand (ravnix-nextcloud-sync) need not wait for it.
                   flock -u 9
                   ${secretFile.beat cfg.heartbeatFile}
                 fi

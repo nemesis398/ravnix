@@ -112,7 +112,7 @@ with status 75 until someone runs `ai-unlock`. Two options for each of
   calendar the feeds as well. A failed sync sends none, so Kuma reports the
   silence. Give the monitor an interval longer than the timer's (five and
   fifteen minutes). A beat that cannot be sent is a line in the journal, and the
-  sync stays green.
+  sync stays green; it gets 5 s and one try.
 
 Both files are one line, yours, mode 0600 and no symbolic link. A unit refuses a
 password file that is not, with status 1 and a message that names the file and

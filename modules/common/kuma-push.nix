@@ -21,15 +21,16 @@
     fi'';
 
   # push STATUS MESSAGE sends one beat and returns curl's status, and 22, as
-  # curl does for a 4xx, for any other answer than a 2xx.
-  push = ''
+  # curl does for a 4xx, for any other answer than a 2xx. limits is curl's
+  # options for how long it may take and how often it tries.
+  push = limits: ''
     # -q first: no ~/.curlrc, whose `verbose` would print the URL, token
     # and all, to the journal. --globoff: curl would read [ ] { } in the URL
     # as patterns, and shows the whole URL when they do not close.
     push() {
       local code
       code=$(printf 'url = "%s"\n' "$url" |
-        curl -q -fsS --globoff --max-time 20 --retry 2 --retry-delay 3 -o /dev/null -w '%{http_code}' \
+        curl -q -fsS --globoff ${limits} -o /dev/null -w '%{http_code}' \
           --get --data-urlencode "status=$1" --data-urlencode "msg=$2" -K -) || return
       # A redirect, which curl neither follows nor calls a failure.
       if [[ $code != 2?? ]]; then

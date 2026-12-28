@@ -56,7 +56,7 @@ let
       fi
       ${inner (kuma.checkUrl "the password of the item $item")}
     }
-    ${kuma.push}
+    ${kuma.push "--max-time 20 --retry 2 --retry-delay 3"}
   '';
 in
 {

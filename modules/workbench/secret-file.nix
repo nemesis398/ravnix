@@ -59,14 +59,15 @@ in
   # Sends one beat, `up`, to the push URL in the file. It needs read_secret
   # and curl. It never fails: a sync that succeeded stays a success, and the
   # journal says that no beat was sent. A sync that failed must not get here,
-  # so that Kuma reports the silence.
+  # so that Kuma reports the silence. The unit is active until the beat is
+  # over, so it gets 5 s and one try; the next run sends another.
   beat = file: ''
     beat() (
       file=${lib.escapeShellArg file}
       read_secret "$file" "the push URL" || exit 1
       url=$secret
       ${inner (kuma.checkUrl "$file")}
-      ${inner kuma.push}
+      ${inner (kuma.push "--max-time 5")}
       push up synced || {
         echo "the beat did not reach Uptime Kuma (curl exit $?)" >&2
         exit 1

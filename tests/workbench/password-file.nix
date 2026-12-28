@@ -15,6 +15,8 @@
 # - One beat after a run over all folders in which everything succeeded, none
 #   after a failure or a run for one folder; a push address that is dead,
 #   refuses, redirects or is no push URL leaves the sync green, with a line about it.
+# - A Kuma that never answers holds a sync up for seconds, and the lock of the
+#   Nextcloud sync not at all.
 # - The beat without the password's file: the vault is asked as ever.
 {
   self,
@@ -35,6 +37,7 @@ let
   feedPort = 8022;
   kumaPort = 8023;
   closedPort = 8024;
+  silentPort = 8025;
 
   # The options alone.
   eval = import ../options/helpers/eval.nix { inherit lib self; };
@@ -199,6 +202,7 @@ pkgs.runCommand "workbench-password-file"
       pkgs.python3
       pkgs.radicale
       pkgs.strace
+      pkgs.util-linux
     ];
   }
   (
@@ -412,6 +416,45 @@ pkgs.runCommand "workbench-password-file"
         echo 301 >kuma.code
         unsent "a push address that redirects" "answered 301"
         rm kuma.code
+        # A Kuma that takes the connection and never answers. The run is over
+        # within seconds, and while it waits the sync's lock is free. SECONDS
+        # counts whole ones, and a slow machine gets some more.
+        python3 -c '
+        import socket, sys
+        server = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+        open("silent.ready", "w").close()
+        held = []
+        while True:
+            held.append(server.accept())
+            open("silent.asked", "w").close()
+        ' ${toString silentPort} &
+        for _ in $(seq 200); do
+          [ -e silent.ready ] && break
+          sleep 0.1
+        done
+        broken() { echo "http://127.0.0.1:${toString silentPort}/api/push/$token" >"$1"; }
+        (
+          for _ in $(seq 600); do
+            [ -e silent.asked ] && break
+            sleep 0.1
+          done
+          flock -n ${build}/runtime/ravnix-nextcloud-sync.lock true && touch lock-is-free
+        ) &
+        probe=$!
+        broken ${files}/nextcloud-push
+        nextcloud
+        [ -e lock-is-free ] || fail "the sync holds its lock while Kuma does not answer"
+        wait "$probe"
+        good
+        for unit in nextcloud calendar; do
+          broken "${files}/$unit-push"
+          SECONDS=0
+          "$unit"
+          [ "$SECONDS" -lt 15 ] || fail "$unit waited $SECONDS s for a Kuma that does not answer"
+          green "$unit, a Kuma that does not answer"
+          grep -qF "curl exit 28" run.out || fail "$unit does not say that Kuma did not answer: $(cat run.out)"
+          good
+        done
         # curl would read the bracket as a pattern and print the URL.
         for unit in nextcloud calendar; do
           echo "$push_url/$unit]" >"${files}/$unit-push"
