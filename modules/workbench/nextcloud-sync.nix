@@ -132,14 +132,42 @@ in
               status=1
           '';
 
+        caseFor =
+          body:
+          lib.concatMapStrings (folder: ''
+            ${lib.escapeShellArg folder})
+              ${body folder}
+              ;;
+          '') cfg.folders;
+
         sync = pkgs.writeShellApplication {
           name = "ravnix-nextcloud-sync";
-          runtimeInputs = [ pkgs.coreutils ];
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.util-linux
+          ];
           text = ''
+            if [ "$#" -eq 0 ]; then
+              set -- ${lib.escapeShellArgs cfg.folders}
+            fi
+            for folder in "$@"; do
+              case "$folder" in
+                ${caseFor (_: ":")}
+                *)
+                  echo "ravnix-nextcloud-sync: $folder is not in ravnix.nextcloud.folders" >&2
+                  exit 64
+                  ;;
+              esac
+            done
             ${import ./unlocked.nix {
               inherit rbw;
               what = "the Nextcloud app password";
             }}
+            exec 9>>"''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ravnix-nextcloud-sync.lock"
+            flock -w 170 9 || {
+              echo "ravnix-nextcloud-sync: another run has held the lock for 170 seconds" >&2
+              exit 1
+            }
             password=$(${rbw} get -- ${lib.escapeShellArg cfg.passwordItem}) || {
               echo "rbw could not read the item ${lib.escapeShellArg cfg.passwordItem}" >&2
               exit 1
@@ -151,14 +179,22 @@ in
             # A failed folder does not keep the others from syncing; the unit
             # fails if any did.
             status=0
-            ${lib.concatMapStrings syncFolder cfg.folders}
+            for folder in "$@"; do
+              case "$folder" in
+                ${caseFor syncFolder}
+              esac
+            done
             exit "$status"
           '';
         };
       in
       {
-        # The sync now instead of in up to five minutes (./nextcloud-sync-now.nix).
-        home.packages = [ (import ./nextcloud-sync-now.nix { inherit pkgs; }) ];
+        # The sync now instead of in up to five minutes (./nextcloud-sync-now.nix),
+        # and the sync itself for one folder or all of them.
+        home.packages = [
+          (import ./nextcloud-sync-now.nix { inherit pkgs; })
+          sync
+        ];
         systemd.user.services.nextcloud-sync = {
           Unit = {
             Description = "Nextcloud: sync ${lib.concatStringsSep ", " cfg.folders} with the copy here";
