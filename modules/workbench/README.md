@@ -39,8 +39,9 @@ choice. rbw's agent runs on both hosts the same way (`modules/common/rbw.nix`):
   cap guards against forgetting, not against an agent: any process of yours
   can stop the timer. rbw's own `lock_timeout` (an hour) would never run out here,
   because every read and every signature starts it again and the Nextcloud sync
-  reads every five minutes. After the 12 hours the syncs stop with status 75
-  and say the vault is locked, and nothing signs, until the next `ai-unlock`.
+  reads every five minutes. After the 12 hours a unit that reads the vault
+  stops with status 75 and says it is locked, and nothing signs, until the next
+  `ai-unlock`; a sync with a `passwordFile` goes on.
   `ravnix.rbw.lockAfter` (home-manager) changes the 12 hours.
 - A locked agent asks nobody. It refuses an SSH signature, a token or a read at
   once, unless an `rbw` command waits on a terminal for the master password (as
