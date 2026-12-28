@@ -13,7 +13,8 @@
 #
 # Everything personal is a typed option of modules/options (ravnix.nextcloud,
 # ravnix.calendar, ravnix.matrix, ravnix.server). A password is never one: an
-# option names the Bitwarden item, and rbw reads it when the unit runs. See
+# option names the Bitwarden item, which rbw reads when the unit runs, or the
+# file on the server that the unit reads itself (./secret-file.nix). See
 # README.md for the steps that cannot be declared (the first login of
 # Claude Code, and unlocking the vault).
 { self }:

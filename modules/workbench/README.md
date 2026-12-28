@@ -6,10 +6,13 @@ and the toolchains, a copy of your Nextcloud, and Claude Code's Remote Control.
 Everything personal is a typed option (`ravnix.nextcloud`, `ravnix.calendar`,
 `ravnix.server.remoteControlFolders`), and no option
 holds a password: where one is needed, the option names the Bitwarden item and
-rbw reads it when the unit runs. Mail is read on the laptop, in Thunderbird
+rbw reads it when the unit runs, or it names a file on the server that the unit
+reads itself (`passwordFile`, see "The syncs without the vault"). Mail is read on the laptop, in Thunderbird
 (`modules/desktop/mail.nix`).
 
-The tests are in `tests/workbench/server.nix` (the check `workbench-server`) and
+The tests are in `tests/workbench/server.nix` (the check `workbench-server`),
+`tests/workbench/password-file.nix` (the check `workbench-password-file`: the
+syncs with their password in a file, and their beats) and
 `tests/workbench/rbw.nix` (the check `workbench-rbw`: the vault, the SSH agent,
 signing and the token helper, against the real rbw and a stand-in vault).
 
@@ -83,13 +86,37 @@ login (`users.users.<user>.linger`).
 | Unit | What it does | Needs the vault |
 | --- | --- | --- |
 | `herdr-server.service` | herdr's server, from boot; a switch never restarts it | no |
-| `nextcloud-sync.timer` | `nextcloudcmd` for each folder, hidden files included, every five minutes | yes |
-| `vdirsyncer.timer` | the feeds, then discover, metasync and sync of calendars and contacts, every quarter hour | yes, except for the feeds |
+| `nextcloud-sync.timer` | `nextcloudcmd` for each folder, hidden files included, every five minutes | yes, unless `ravnix.nextcloud.passwordFile` is set |
+| `vdirsyncer.timer` | the feeds, then discover, metasync and sync of calendars and contacts, every quarter hour | yes, except for the feeds, unless `ravnix.calendar.passwordFile` is set |
 | `claude-remote-control.service` | Remote Control in the first folder of `ravnix.server.remoteControlFolders`, as the development VM before it had it | no |
 | `claude-remote-control-<name>.service` | Remote Control in each further folder, named `<host>-<name>` on claude.ai | no |
 | `ravnix-deploy-keys.service` | makes a missing deploy key for each folder with `push` and lists the public keys in `~/.local/state/ravnix-deploy-keys/.deploy-keys.pub`, to register on the forges | no |
 | `rbw-agent.service` | rbw's agent and the SSH agent, locked from boot until `ai-unlock` | it is the vault |
 | `rbw-relock.timer` | locks the vault 12 hours after each unlock, by the clock; made by the unlock, not at boot | it locks it |
+
+## The syncs without the vault
+
+The vault locks 12 hours after each unlock, and from then on every sync fails
+with status 75 until someone runs `ai-unlock`. Two options for each of
+`ravnix.nextcloud` and `ravnix.calendar`, null by default, deal with that:
+
+- **`passwordFile`** names a file on the server with the app password. The unit
+  reads it and never looks at the vault, so a locked vault stops nothing. The
+  password is then on the disk, where every process of yours can read it, so
+  make an app password for it alone, which opens nothing else and which you can
+  revoke alone. ravnix does not write the file; the option's description has
+  the commands that write it from the vault without the value on a command line.
+- **`heartbeatFile`** names a file with the push URL of an Uptime Kuma push
+  monitor. One beat goes out after a run in which everything succeeded: for
+  Nextcloud a run over all folders, not one for a single folder, and for the
+  calendar the feeds as well. A failed sync sends none, so Kuma reports the
+  silence. Give the monitor an interval longer than the timer's (five and
+  fifteen minutes). A beat that cannot be sent is a line in the journal, and the
+  sync stays green.
+
+Both files are one line, yours, mode 0600 and no symbolic link. A unit refuses a
+password file that is not, with status 1 and a message that names the file and
+never shows the value (`secret-file.nix`).
 
 ## Remote Control's deploy keys
 
@@ -142,16 +169,17 @@ These cannot be declared, because each one is a login or a secret.
 
 1. **Unlock the vault** after every boot of the server (`ai-unlock`, in a
    terminal: over ssh or in a herdr pane). Until then nothing signs, and a unit
-   that needs the vault stops, says that it is locked, and fails with status 75;
-   it runs again at its next tick. The vault locks again 12 hours after each
-   unlock (see above), so unlock it again then.
+   that needs the vault (the table above) stops, says that it is locked, and
+   fails with status 75; it runs again at its next tick. The vault locks again
+   12 hours after each unlock (see above), so unlock it again then.
 2. **Nextcloud and the calendar.** Make an app password in Nextcloud (Settings,
    Security, Create new app password) and put it into the vault as the item that
-   `passwordItem` names. The first run of `nextcloud-sync` copies the whole of
+   `passwordItem` names; for `passwordFile`, write the file as the option's
+   description says. The first run of `nextcloud-sync` copies the whole of
    each folder, hidden files included (`.git` directories are left out); start
    it once by hand to watch it
    (`systemctl --user start nextcloud-sync`, `journalctl --user -u nextcloud-sync`).
-   khal works after the first calendar sync that found the vault unlocked
+   khal works after the first calendar sync that had its password
    (`systemctl --user start vdirsyncer`): until then its default calendar does
    not exist and it says so. The feeds are copied before the vault is asked,
    so they arrive even while it is locked.
@@ -195,8 +223,9 @@ These cannot be declared, because each one is a login or a secret.
   either; token-backed MCP servers fail in those sessions. Left so (Task 4.3).
 - After a reboot of the server, or 12 hours after the last unlock, nothing
   tells you that the vault waits for `ai-unlock` but the journal
-  (`rbw-relock`, and the syncs' own lines): the syncs fail with status 75 and
-  stall until you unlock, and a vault copy that does not sync is one the agents
+  (`rbw-relock`, and the syncs' own lines): without a `passwordFile` the syncs
+  fail with status 75 and stall until you unlock, which only a monitor on their
+  `heartbeatFile` reports, and a vault copy that does not sync is one the agents
   commit stale. A message to Matrix (Task 5.6) would reach the phone.
 - The Remote Control unit is not rolled by `claude-roll` (it is not a herdr pane);
   after a Claude Code update `claude-remote-control-roll.service` restarts it

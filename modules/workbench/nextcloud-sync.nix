@@ -12,22 +12,30 @@
 # folder, such as the .obsidian, .claude and .agents of a notes vault, and a
 # commit made from the copy would record them as deleted.
 #
-# The password. It is the app password named by ravnix.nextcloud.passwordItem
-# and it is read from the vault by rbw at the moment of each run. It goes to
-# nextcloudcmd in the NC_PASSWORD variable of that one process (the client
-# reads it with --non-interactive), never on its command line, which any
-# process could read, and never into a file or the unit. The unit stays quiet
-# about it: no xtrace.
+# The password. It is the app password named by ravnix.nextcloud.passwordItem,
+# read from the vault by rbw at the moment of each run, or the one in the file
+# ravnix.nextcloud.passwordFile. Either way it goes to nextcloudcmd in the
+# NC_PASSWORD variable of that one process (the client reads it with
+# --non-interactive), never on its command line, which any process could read,
+# and never into the unit; this module writes it to no file. The unit stays
+# quiet about it: no xtrace.
 #
-# When the vault is locked. Nothing can read the item, so the run stops before
-# it starts anything, says that the vault is locked, and exits with status 75
-# (./unlocked.nix). The unit then shows as failed, which is true, and the next
-# run after `ai-unlock` works. The alternative, a password kept in a file for
-# the unit, would hold the secret where rbw is meant to be the only place it
-# lives (the choice Task 1.4 made for the builder's key is right there,
-# because the Nix daemon builds unattended; this unit has the user's agent).
-# How long the vault stays unlocked is rbw's lock_timeout and Task 4.3's
-# design.
+# When the vault is locked. With passwordItem alone nothing can read the
+# item, so the run stops before it starts anything, says that the vault is
+# locked, and exits with status 75 (./unlocked.nix). The unit then shows as failed, which is true, and the next
+# run after `ai-unlock` works. The vault locks itself some hours after each
+# unlock (ravnix.rbw.lockAfter), so on a server that nobody unlocks daily a
+# good part of the runs fails like that. passwordFile is for such a server:
+# the run reads the file and never looks at the vault. It puts one secret on
+# the disk, which is why the file holds an app password of its own, one that
+# opens nothing else and can be revoked alone, and why the run refuses a file
+# that anyone but the user may touch (./secret-file.nix).
+#
+# The beat. With ravnix.nextcloud.heartbeatFile, a run over all folders (one
+# without arguments, as the timer starts it) in which every folder succeeded
+# sends one beat to an Uptime Kuma push monitor. A run that failed sends none,
+# and neither does a run for named folders, so Kuma reports the silence. A
+# beat that cannot be sent is a line in the journal, not a failed sync.
 #
 # What stays out of the copy: ravnix.nextcloud.exclude, patterns the way the
 # desktop client reads them relative to the account root (default `.git`:
@@ -115,6 +123,9 @@ in
       { config, ... }:
       let
         rbw = lib.getExe' config.programs.rbw.package "rbw";
+        secretFile = import ./secret-file.nix { inherit lib; };
+        fromFile = cfg.passwordFile != null;
+        beats = cfg.heartbeatFile != null;
         nextcloudcmd = lib.getExe' os.ravnix.workbench.nextcloudSync.package "nextcloudcmd";
 
         # One run of the client for a folder: the remote folder is synced with
@@ -132,6 +143,23 @@ in
               status=1
           '';
 
+        # Sets $password, or stops with a message and status 1.
+        readPassword =
+          if fromFile then
+            ''
+              read_secret ${lib.escapeShellArg cfg.passwordFile} "the Nextcloud app password" || exit 1
+              password=$secret''
+          else
+            ''
+              password=$(${rbw} get -- ${lib.escapeShellArg cfg.passwordItem}) || {
+                echo "rbw could not read the item ${lib.escapeShellArg cfg.passwordItem}" >&2
+                exit 1
+              }
+              if [ -z "$password" ]; then
+                echo "the item ${lib.escapeShellArg cfg.passwordItem} has no password" >&2
+                exit 1
+              fi'';
+
         caseFor =
           body:
           lib.concatMapStrings (folder: ''
@@ -145,47 +173,57 @@ in
           runtimeInputs = [
             pkgs.coreutils
             pkgs.util-linux
-          ];
-          text = ''
-            if [ "$#" -eq 0 ]; then
-              set -- ${lib.escapeShellArgs cfg.folders}
-            fi
-            for folder in "$@"; do
-              case "$folder" in
-                ${caseFor (_: ":")}
-                *)
-                  echo "ravnix-nextcloud-sync: $folder is not in ravnix.nextcloud.folders" >&2
-                  exit 64
-                  ;;
-              esac
-            done
-            ${import ./unlocked.nix {
-              inherit rbw;
-              what = "the Nextcloud app password";
-            }}
-            exec 9>>"''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ravnix-nextcloud-sync.lock"
-            flock -w 170 9 || {
-              echo "ravnix-nextcloud-sync: another run has held the lock for 170 seconds" >&2
-              exit 1
-            }
-            password=$(${rbw} get -- ${lib.escapeShellArg cfg.passwordItem}) || {
-              echo "rbw could not read the item ${lib.escapeShellArg cfg.passwordItem}" >&2
-              exit 1
-            }
-            if [ -z "$password" ]; then
-              echo "the item ${lib.escapeShellArg cfg.passwordItem} has no password" >&2
-              exit 1
-            fi
-            # A failed folder does not keep the others from syncing; the unit
-            # fails if any did.
-            status=0
-            for folder in "$@"; do
-              case "$folder" in
-                ${caseFor syncFolder}
-              esac
-            done
-            exit "$status"
-          '';
+          ]
+          ++ lib.optional beats pkgs.curl;
+          text =
+            lib.optionalString (fromFile || beats) secretFile.read
+            + lib.optionalString beats ''
+              all=0
+              if [ "$#" -eq 0 ]; then
+                all=1
+              fi
+            ''
+            + ''
+              if [ "$#" -eq 0 ]; then
+                set -- ${lib.escapeShellArgs cfg.folders}
+              fi
+              for folder in "$@"; do
+                case "$folder" in
+                  ${caseFor (_: ":")}
+                  *)
+                    echo "ravnix-nextcloud-sync: $folder is not in ravnix.nextcloud.folders" >&2
+                    exit 64
+                    ;;
+                esac
+              done
+              ${lib.optionalString (!fromFile) (
+                import ./unlocked.nix {
+                  inherit rbw;
+                  what = "the Nextcloud app password";
+                }
+              )}
+              exec 9>>"''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ravnix-nextcloud-sync.lock"
+              flock -w 170 9 || {
+                echo "ravnix-nextcloud-sync: another run has held the lock for 170 seconds" >&2
+                exit 1
+              }
+              ${readPassword}
+              # A failed folder does not keep the others from syncing; the unit
+              # fails if any did.
+              status=0
+              for folder in "$@"; do
+                case "$folder" in
+                  ${caseFor syncFolder}
+                esac
+              done
+              ${lib.optionalString beats ''
+                if [ "$all" -eq 1 ] && [ "$status" -eq 0 ]; then
+                  # The next run need not wait for the beat.
+                  flock -u 9
+                  ${secretFile.beat cfg.heartbeatFile}
+                fi
+              ''}exit "$status"
+            '';
         };
       in
       {
