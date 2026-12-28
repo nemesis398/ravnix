@@ -70,8 +70,10 @@ let
         folder. With it `${unit}` never asks the vault, and `passwordItem` is
         not read. The unit refuses, with status 1 and a message, a file that
         is missing, a symbolic link or no regular file, that is not yours or
-        open to group or others, and one that is empty or has more than one
-        line. Null: rbw reads `passwordItem`.
+        open to group or others, and one that is empty, has more than one
+        line or has a control character, a carriage return for one. The build
+        refuses a path in the Nextcloud copy (`ravnix.nextcloud.localRoot`),
+        which would be uploaded. Null: rbw reads `passwordItem`.
 
         The password is on disk because the sync has to run while the vault
         is locked, which it is some hours after each unlock

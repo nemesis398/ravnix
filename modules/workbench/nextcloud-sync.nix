@@ -102,6 +102,27 @@ let
         [ ]
     ) cfg.exclude;
 
+  # A path as its components, without the empty ones, `.` and `..`.
+  components =
+    path:
+    lib.foldl' (
+      done: c:
+      if c == "" || c == "." then
+        done
+      else if c == ".." then
+        lib.dropEnd 1 done
+      else
+        done ++ [ c ]
+    ) [ ] (lib.splitString "/" path);
+  # The files with a secret of the syncs, the calendar's too, by option.
+  secretFiles = lib.concatMapAttrs (
+    area: values:
+    lib.optionalAttrs (values != null) {
+      "ravnix.${area}.passwordFile" = values.passwordFile;
+      "ravnix.${area}.heartbeatFile" = values.heartbeatFile;
+    }
+  ) { inherit (os.ravnix) nextcloud calendar; };
+
   excludeFile =
     folder:
     pkgs.writeText "ravnix-nextcloud-exclude.lst" ''
@@ -121,6 +142,11 @@ in
     };
 
   config = lib.mkIf (cfg != null) {
+    assertions = lib.mapAttrsToList (option: file: {
+      assertion = file == null || !lib.lists.hasPrefix (components root) (components file);
+      message = "${option} is in the Nextcloud copy (ravnix.nextcloud.localRoot, or Nextcloud in your home directory), so the sync would upload the secret: name a file outside of it.";
+    }) secretFiles;
+
     home-manager.users.${user} =
       { config, ... }:
       let

@@ -14,12 +14,13 @@
 #   journal gets, and in none of vdirsyncer's files.
 # - One beat after a run over all folders in which everything succeeded, none
 #   after a failure, of one folder among several too, or a run for one folder;
-#   a push address that is dead,
-#   refuses, redirects or is no push URL leaves the sync green, with a line about it.
+#   a push address that is dead, refuses, redirects or is no push URL leaves
+#   the sync green, with a line about it.
 # - A Kuma that never answers holds a sync up for seconds, and the lock of the
 #   Nextcloud sync not at all.
 # - The commands of the option's description write the file, and say so when
 #   they do not.
+# - A file in the synced copy fails the build.
 # - The beat without the password's file: the vault is asked as ever.
 {
   self,
@@ -85,30 +86,89 @@ let
     in
     pkgs.writeText "write-password-file" (lib.head (lib.splitString "```" after));
 
-  failures =
-    lib.concatMap
-      (
-        { area, option }:
-        lib.optional (defaults.${area}.${option} != null) "ravnix.${area}.${option} is not null by default"
-        ++ lib.optional (
-          !accepts area option "/home/alice/.config/ravnix/x"
-        ) "ravnix.${area}.${option} refuses an absolute path"
-        ++ lib.mapAttrsToList (what: _: "ravnix.${area}.${option} accepts ${what}") (
-          lib.filterAttrs (_: accepts area option) refused
-        )
-      )
-      (
-        lib.cartesianProduct {
-          area = [
-            "nextcloud"
-            "calendar"
-          ];
-          option = [
-            "passwordFile"
-            "heartbeatFile"
+  # The options that a host refuses since their file would be in its synced
+  # copy, with that copy at localRoot.
+  uploaded =
+    localRoot: files:
+    let
+      host = hostWith [
+        {
+          ravnix = lib.mkMerge [
+            { nextcloud.localRoot = lib.mkForce localRoot; }
+            (lib.mapAttrsRecursive (_: lib.mkForce) files)
           ];
         }
-      );
+      ];
+      messages = map (a: a.message) (lib.filter (a: !a.assertion) host.assertions);
+    in
+    lib.filter (option: lib.any (lib.hasPrefix "${option} is in the Nextcloud copy") messages) [
+      "ravnix.nextcloud.passwordFile"
+      "ravnix.nextcloud.heartbeatFile"
+      "ravnix.calendar.passwordFile"
+      "ravnix.calendar.heartbeatFile"
+    ];
+  inCopy = [
+    {
+      what = "the default copy";
+      got = uploaded null {
+        nextcloud.passwordFile = "${home}/Nextcloud/Documents/password";
+        nextcloud.heartbeatFile = "${home}/Nextcloud";
+        calendar.passwordFile = "${home}/Nextcloud-files/password";
+        calendar.heartbeatFile = "${home}/files/../Nextcloud//push";
+      };
+      want = [
+        "ravnix.nextcloud.passwordFile"
+        "ravnix.nextcloud.heartbeatFile"
+        "ravnix.calendar.heartbeatFile"
+      ];
+    }
+    {
+      what = "a copy at localRoot";
+      got = uploaded "/srv/cloud/" {
+        nextcloud.passwordFile = "${home}/Nextcloud/password";
+        nextcloud.heartbeatFile = null;
+        calendar.passwordFile = "/srv/cloud/password";
+        calendar.heartbeatFile = "/srv/push";
+      };
+      want = [ "ravnix.calendar.passwordFile" ];
+    }
+  ];
+
+  failures =
+    lib.concatMap (
+      {
+        what,
+        got,
+        want,
+      }:
+      lib.optional (
+        got != want
+      ) "with ${what} a host refuses ${builtins.toJSON got}, not ${builtins.toJSON want}"
+    ) inCopy
+    ++
+      lib.concatMap
+        (
+          { area, option }:
+          lib.optional (defaults.${area}.${option} != null) "ravnix.${area}.${option} is not null by default"
+          ++ lib.optional (
+            !accepts area option "/home/alice/.config/ravnix/x"
+          ) "ravnix.${area}.${option} refuses an absolute path"
+          ++ lib.mapAttrsToList (what: _: "ravnix.${area}.${option} accepts ${what}") (
+            lib.filterAttrs (_: accepts area option) refused
+          )
+        )
+        (
+          lib.cartesianProduct {
+            area = [
+              "nextcloud"
+              "calendar"
+            ];
+            option = [
+              "passwordFile"
+              "heartbeatFile"
+            ];
+          }
+        );
 
   # An rbw that records every call and answers each item with ~/vault-answer,
   # unless ~/rbw-locked exists.
@@ -129,8 +189,8 @@ let
     [ ! -e "$HOME/nextcloud-fails" ] || [ "$2" != "$(<"$HOME/nextcloud-fails")" ]
   '';
 
-  host =
-    passwords:
+  hostWith =
+    extra:
     (inputs.nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
@@ -150,25 +210,34 @@ let
           ravnix = {
             editor.languages = lib.mkForce [ "nix" ];
             workbench.nextcloudSync.package = fakeNextcloud;
-            nextcloud = {
-              passwordFile = lib.mkForce (if passwords then "${files}/nextcloud" else null);
-              heartbeatFile = lib.mkForce "${files}/nextcloud-push";
-            };
             calendar = {
-              passwordFile = lib.mkForce (if passwords then "${files}/calendar" else null);
-              heartbeatFile = lib.mkForce "${files}/calendar-push";
               caldavUrl = lib.mkForce "http://127.0.0.1:${toString davPort}/";
               carddavUrl = lib.mkForce "http://127.0.0.1:${toString davPort}/";
               feeds = lib.mkForce { class.url = "http://127.0.0.1:${toString feedPort}/class.ics"; };
             };
           };
         }
-      ];
-    }).config.home-manager.users.${user};
+      ]
+      ++ extra;
+    }).config;
   programsOf =
     passwords:
     let
-      hm = host passwords;
+      hm =
+        (hostWith [
+          {
+            ravnix = {
+              nextcloud = {
+                passwordFile = lib.mkForce (if passwords then "${files}/nextcloud" else null);
+                heartbeatFile = lib.mkForce "${files}/nextcloud-push";
+              };
+              calendar = {
+                passwordFile = lib.mkForce (if passwords then "${files}/calendar" else null);
+                heartbeatFile = lib.mkForce "${files}/calendar-push";
+              };
+            };
+          }
+        ]).home-manager.users.${user};
       exec = unit: toString hm.systemd.user.services.${unit}.Service.ExecStart;
     in
     {

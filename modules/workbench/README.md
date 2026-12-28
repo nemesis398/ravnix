@@ -117,7 +117,8 @@ with status 75 until someone runs `ai-unlock`. Two options for each of
 
 Both files are one line, yours, mode 0600 and no symbolic link. A unit refuses a
 password file that is not, with status 1 and a message that names the file and
-never shows the value (`secret-file.nix`).
+never shows the value (`secret-file.nix`). A path in the Nextcloud copy fails the
+build, since the sync would upload the file.
 
 ## Remote Control's deploy keys
 
