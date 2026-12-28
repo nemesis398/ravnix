@@ -35,12 +35,16 @@ DEFAULT_REPLY_TIMEOUT :: 90_000 // the daemon answers within its own limits
 DEFAULT_LOCK_WAIT :: 5_000
 DEFAULT_COMMIT_TIMEOUT :: 120_000 // git and the vault's hooks
 DEFAULT_NOTIFY_TIMEOUT :: 60_000 // ravnix-notify, with its retries
+DEFAULT_SYNC_TIMEOUT :: 180_000 // the sync program of --sync
 // How many outcomes stay in acked when a drained queue is emptied, so a
 // client whose request another process delivered still finds its outcome.
 KEEP_RECORDS :: 64
 // How long a commit waits for the sync to bring the results of the Obsidian
 // operations before it: the server's copy syncs every five minutes.
 SYNC_WAIT :: 15 * time.Minute
+// With --sync, how long a commit from the laptop whose files do not match
+// waits before the sync program is run.
+SYNC_GRACE :: time.Minute
 // How long a commit from the laptop is tried again for a file of the
 // laptop's that git does not know here, from when the server got it: past
 // it the file is not coming under that name (renamed or deleted on the
@@ -77,6 +81,8 @@ Config :: struct {
 	lock_wait_ms:       int,
 	program_timeout_ms: int,
 	commit_timeout_ms:  int,
+	sync:               string, // the server's: the program that brings the vault here up to date now
+	sync_timeout_ms:    int,
 	retry_now:          bool, // run a commit that waits for its next attempt now (flush)
 	forward:            string, // the laptop's: the program that carries a commit to the server's receive
 	receive_wait_ms:    int, // how long receive waits for the delivery service
@@ -117,6 +123,10 @@ Flushed :: struct {
 	busy:                                 bool, // another delivery held the lock
 	outcomes:                             map[string]Record,
 	waits:                                map[string]string, // what a pending request waits for, by id, unless it is the laptop
+	// During a flush: when its last successful sync started, and whether a
+	// failing sync has been reported yet.
+	last_sync:                            time.Time,
+	sync_reported:                        bool,
 }
 
 clock :: proc(cfg: Config) -> time.Time {
@@ -458,6 +468,16 @@ give_up :: proc(cfg: Config, out: ^Flushed, r: Request, msg: string) {
 	}
 }
 
+// run_sync runs the --sync program, without arguments: exit 0 means the
+// vault here now has what the sync server had when it started.
+run_sync :: proc(cfg: Config) -> (ok: bool, failure: string) {
+	ran := run_program({cfg.sync}, or_default(cfg.sync_timeout_ms, DEFAULT_SYNC_TIMEOUT), allocator = context.temp_allocator, die_with_parent = true)
+	if ran.success {
+		return true, ""
+	}
+	return false, program_failure(cfg.sync, ran)
+}
+
 // commit_step runs the commit r, or finds out how an interrupted run of it
 // ended, and says whether it is resolved: done, or failed for good. While it
 // is not, it and what comes after it in the vault wait.
@@ -483,14 +503,35 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 	}
 	// A commit from the laptop: the files as the laptop had them when it
 	// asked, in this copy, which the sync brings later. Looked at before the
-	// first attempt only; after SYNC_WAIT it goes ahead with what is there.
+	// first attempt only. Without --sync, after SYNC_WAIT it goes ahead with
+	// what is there. With --sync, it waits out SYNC_GRACE, then runs the sync
+	// once per flush for every request at least SYNC_GRACE older than that
+	// sync's start, and on success commits what is there.
 	stale := unsynced_files(vault, r) if len(r.sums) > 0 else 0
 	if stale > 0 && (!has || rec.attempts == 0) {
 		created, _ := parse_timestamp(r.created)
-		if time.diff(created, now) < SYNC_WAIT {
+		switch {
+		case cfg.sync == "":
+			if time.diff(created, now) < SYNC_WAIT {
+				return false
+			}
+			report(cfg, "the vault here does not have %d of the files of %s as the laptop wrote them after %d minutes; it goes ahead with what is there", stale, describe(r), int(SYNC_WAIT / time.Minute))
+		case time.diff(created, now) < SYNC_GRACE:
 			return false
+		case out.last_sync == {} || time.diff(created, out.last_sync) < SYNC_GRACE:
+			start := clock(cfg)
+			ok, failure := run_sync(cfg)
+			if !ok {
+				// No record: a Retry record would switch the stale check off
+				// (rec.attempts). The commit waits without a time limit.
+				if !out.sync_reported {
+					out.sync_reported = true
+					report(cfg, "the sync %s failed, so %s waits: %s", cfg.sync, describe(r), failure)
+				}
+				return false
+			}
+			out.last_sync = start
 		}
-		report(cfg, "the vault here does not have %d of the files of %s as the laptop wrote them after %d minutes; it goes ahead with what is there", stale, describe(r), int(SYNC_WAIT / time.Minute))
 	}
 	// The results of the Obsidian operations queued before it, in this copy
 	// of the vault, which the sync brings later than the laptop has them.
@@ -532,8 +573,20 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 	switch result {
 	case .Committed, .Nothing:
 		// Nothing to commit while the laptop's version is not here: the
-		// commit it asked for was not made, which is no success.
+		// commit it asked for was not made, which is no success, unless
+		// with --sync another commit has taken every stale path since.
 		if result == .Nothing && stale > 0 {
+			if cfg.sync != "" {
+				msg, taken, differing := taken_since(cfg, vault, r)
+				if taken {
+					out.done += 1
+					note_outcome(cfg, out, Record{id = r.id, status = .Done, error = msg})
+					return true
+				}
+				if differing > 0 {
+					stale = differing
+				}
+			}
 			msg := fmt.tprintf("nothing to commit: the laptop's version of %d of its files never arrived here, so its change is not committed", stale)
 			give_up(cfg, out, r, msg)
 			tell_laptop(cfg, r, msg)
@@ -680,6 +733,67 @@ unsynced_files :: proc(vault: string, r: Request) -> int {
 		}
 	}
 	return n
+}
+
+// unsynced_paths is the paths of the commit r from the laptop whose bytes
+// in the vault are not the ones the laptop had (r.sums), in their order.
+unsynced_paths :: proc(vault: string, r: Request, allocator := context.temp_allocator) -> []string {
+	out := make([dynamic]string, 0, len(r.paths), allocator)
+	for p, i in r.paths {
+		if i >= len(r.sums) {
+			break
+		}
+		sum, why, _ := file_sum(fmt.tprintf("%s/%s", vault, p), context.temp_allocator)
+		if why != "" || sum != r.sums[i] {
+			append(&out, p)
+		}
+	}
+	return out[:]
+}
+
+// taken_by is what the done record of a commit from the laptop says when
+// git found nothing to commit because a commit since the request took its
+// files; "" when there is no such commit to name.
+taken_by :: proc(commits: string) -> string {
+	if commits == "" {
+		return ""
+	}
+	return fmt.tprintf("it was already taken by a commit since the laptop asked for it: %s", commits)
+}
+
+// taken_since looks, for each path of the commit r from the laptop whose
+// bytes in the vault differ from the laptop's, for a commit since the
+// request that touched it. A path whose log command fails has none. taken
+// is true when every such path has one (or none differs); msg names the
+// commits that took them, and differing is how many paths differ.
+taken_since :: proc(cfg: Config, vault: string, r: Request) -> (msg: string, taken: bool, differing: int) {
+	git := cfg.git if cfg.git != "" else "git"
+	timeout := or_default(cfg.commit_timeout_ms, DEFAULT_COMMIT_TIMEOUT)
+	paths := unsynced_paths(vault, r, context.temp_allocator)
+	differing = len(paths)
+	if differing == 0 {
+		return "", true, 0
+	}
+	commits := make([dynamic]string, context.temp_allocator)
+	for p in paths {
+		argv := []string{git, "--literal-pathspecs", "-C", vault, "log", "-1", "--format=%h", fmt.tprintf("--since=%s", r.created), "--", p}
+		ran := run_program(argv, timeout, git_env(), allocator = context.temp_allocator, die_with_parent = true)
+		if !ran.success {
+			return "", false, differing
+		}
+		commit := strings.trim_space(ran.output)
+		if commit == "" {
+			return "", false, differing
+		}
+		seen := false
+		for c in commits {
+			seen ||= c == commit
+		}
+		if !seen {
+			append(&commits, commit)
+		}
+	}
+	return taken_by(strings.join(commits[:], ", ", context.temp_allocator)), true, differing
 }
 
 // missing_laptop_files names the files of the commit r from the laptop

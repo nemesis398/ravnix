@@ -539,3 +539,167 @@ an_empty_file_has_the_sum_of_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.code, 64)
 	testing.expect_value(t, len(runs_of(f, "forward")), 0)
 }
+
+// With --sync, a commit whose sums match commits at once and runs no sync.
+@(test)
+a_matching_commit_runs_without_a_sync :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	f.client.sync = join(f, "bin", "sync")
+	commit := laptop_commit(f, "vault: a", {"a.md"}, {SUM_TEXT})
+	outcome, _ := link.submit(f.client, commit)
+	testing.expect_value(t, outcome, link.Outcome.Done)
+	testing.expect_value(t, len(git_runs(f, "commit")), 1)
+	testing.expect_value(t, len(runs_of(f, "sync")), 0)
+}
+
+// A stale commit waits out SYNC_GRACE without running the sync, then runs it
+// once and commits what is there.
+@(test)
+a_stale_commit_waits_a_minute_then_syncs :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	f.client.sync = join(f, "bin", "sync")
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: a", {"a.md"}, {SUM_NEU})
+	expect_enqueued(f, commit)
+
+	f.client.now = time.time_add(base, 30 * time.Second)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 1)
+	testing.expect_value(t, len(runs_of(f, "sync")), 0)
+	testing.expect_value(t, len(git_runs(f, "commit")), 0)
+
+	f.client.now = time.time_add(base, 2 * time.Minute)
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	testing.expect_value(t, len(runs_of(f, "sync")), 1)
+	testing.expect_value(t, len(git_runs(f, "commit")), 1)
+	rec, has := record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.status, link.Record_Status.Done)
+}
+
+// A sync that fails holds the commit with no time limit, writes no Retry
+// record that would switch the stale check off, and is tried again.
+@(test)
+a_failing_sync_holds_the_commit_without_a_limit :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	f.client.sync = join(f, "bin", "sync")
+	set_case(f, `[ "$n" = sync ] && exit 75` + "\n")
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: a", {"a.md"}, {SUM_NEU})
+	expect_enqueued(f, commit)
+
+	f.client.now = time.time_add(base, 25 * time.Hour)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 1)
+	testing.expect_value(t, len(git_runs(f, "commit")), 0)
+	rec, has := record_of(f, commit.id)
+	testing.expect(t, !has || rec.status != link.Record_Status.Retry)
+
+	set_case(f, "")
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	testing.expect_value(t, len(runs_of(f, "sync")), 2)
+	testing.expect_value(t, len(git_runs(f, "commit")), 1)
+	rec, has = record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.status, link.Record_Status.Done)
+}
+
+// One successful sync serves every waiting commit at least SYNC_GRACE older
+// than its start.
+@(test)
+one_sync_serves_all_waiting_commits :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	note(f, "b.md")
+	f.client.sync = join(f, "bin", "sync")
+	base := link.clock(f.client)
+	f.client.now = base
+	first := laptop_commit(f, "vault: a", {"a.md"}, {SUM_NEU})
+	second := laptop_commit(f, "vault: b", {"b.md"}, {SUM_NEU})
+	expect_enqueued(f, first)
+	expect_enqueued(f, second)
+
+	f.client.now = time.time_add(base, 2 * time.Minute)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	testing.expect_value(t, len(runs_of(f, "sync")), 1)
+	testing.expect_value(t, len(git_runs(f, "commit")), 2)
+	for id in ([]string{first.id, second.id}) {
+		rec, has := record_of(f, id)
+		testing.expect_value(t, has, true)
+		testing.expect_value(t, rec.status, link.Record_Status.Done)
+	}
+}
+
+// Git finds nothing to commit, but every stale path has a commit since the
+// request: the request is done, and its record names the commit.
+@(test)
+nothing_left_but_taken_by_a_commit_since_is_done :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	f.client.sync = join(f, "bin", "sync")
+	set_case(f, strings.concatenate({`[ "$n" = git ] && [ "$4" = commit ] && { echo "nothing to commit, working tree clean" >&2; exit 1; }
+[ "$n" = git ] && [ "$4" = log ] && { echo "abc1234"; exit 0; }
+`}, f.a))
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: a", {"a.md"}, {SUM_NEU})
+	expect_enqueued(f, commit)
+
+	f.client.now = time.time_add(base, 2 * time.Minute)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	rec, has := record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.status, link.Record_Status.Done)
+	testing.expect(t, contains(rec.error, "abc1234"), rec.error)
+	got := git_runs(f, "log")
+	testing.expect_value(t, len(got), 1)
+	if len(got) == 1 {
+		testing.expect_value(t, strings.join(got[0][1:], "|", f.a), strings.concatenate({"--literal-pathspecs|-C|", f.vault, "|log|-1|--format=%h|--since=", commit.created, "|--|a.md"}, f.a))
+	}
+}
+
+// Git finds nothing to commit and one stale path has no commit since the
+// request: the request fails with the "never arrived" message.
+@(test)
+nothing_left_and_one_path_untaken_fails :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	note(f, "b.md")
+	f.client.sync = join(f, "bin", "sync")
+	set_case(f, strings.concatenate({`[ "$n" = git ] && [ "$4" = commit ] && { echo "nothing to commit, working tree clean" >&2; exit 1; }
+[ "$n" = git ] && [ "$4" = log ] && {
+  last=
+  for a in "$@"; do last=$a; done
+  [ "$last" = "a.md" ] && echo "abc1234"
+  exit 0
+}
+`}, f.a))
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: a und b", {"a.md", "b.md"}, {SUM_NEU, SUM_NEU})
+	expect_enqueued(f, commit)
+
+	f.client.now = time.time_add(base, 2 * time.Minute)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	rec, has := record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.status, link.Record_Status.Failed)
+	testing.expect(t, contains(rec.error, "never arrived"), rec.error)
+	testing.expect_value(t, len(git_runs(f, "log")), 2)
+}

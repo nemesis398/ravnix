@@ -43,7 +43,7 @@ On the laptop:
 Options:
   --socket PATH   --state DIR   --vault DIR   --git PATH   --ravnix-notify PATH
   --xdg-open PATH   --notify-send PATH   --obsidian PATH   --systemd-run PATH
-  --forward PATH
+  --forward PATH   --sync PATH
 ```
 
 `ravnix-link --help` prints the whole text. The socket defaults to
@@ -201,6 +201,30 @@ it waits for.
   and a notification for the laptop is queued. The same request sent
   again, as a laptop that did not get the answer sends it, gets the
   outcome it had and runs nothing twice.
+- **`--sync PROGRAM`.** The server's: a program that syncs the vault here,
+  run without arguments (`run_program`, `die_with_parent`, at most 3
+  minutes, `Config.sync_timeout_ms` another value). Exit 0 means the vault
+  here now has what the sync server had when the program started. With it,
+  a commit from the laptop whose sums do not all match the vault here is
+  not waited for 15 minutes:
+
+  | State | What happens |
+  | --- | --- |
+  | all sums match | commit at once; the sync is not run |
+  | they differ, the request is younger than `SYNC_GRACE` | it waits |
+  | they differ, older than `SYNC_GRACE` | run the sync; on success commit what is there |
+  | the sync fails or times out | it keeps waiting, with no time limit (`SYNC_WAIT` does not apply) |
+
+  `SYNC_GRACE` is a minute. A `flush` keeps the start time of its last
+  successful sync and reuses it for every request at least `SYNC_GRACE`
+  older than that start, so one sync serves all waiting commits. A failing
+  sync is reported at most once per `flush` and writes no record: a `Retry`
+  record would switch the stale check off. When git then finds nothing to
+  commit and sums differ, every path whose sum differs is looked for a
+  commit since the request with
+  `git --literal-pathspecs -C VAULT log -1 --format=%h --since=<created> -- PATH`;
+  if every one has a commit, the request is done and its record's `error`
+  names the commit, and if one has none it fails as "never arrived".
 
 ## On the laptop
 
@@ -425,7 +449,7 @@ agent there:
 
 ## Tests and bench
 
-`ravnix-link-tests` runs 121 tests. The protocol: every kind round-trips with
+`ravnix-link-tests` runs 127 tests. The protocol: every kind round-trips with
 spaces, umlauts and an en dash in its paths; a 10 MB body, a line of 64 KiB
 and one byte, NUL, control characters, invalid UTF-8, lone surrogates,
 unknown keys and kinds, a key twice, deep nesting, trailing bytes, bad IDs
@@ -534,6 +558,9 @@ checks of a queue, without a socket or a program to run.
 
 Findings that are not fixed, so nobody mistakes them for covered.
 
+- If the laptop's upload takes longer than `SYNC_GRACE` while another commit
+  touches the same file, the request is reported done and the newest text
+  waits for the next commit.
 - The wait for the sync sees paths, not contents. A note that is at its
   new path and gone from the old one counts as synced, even when an edit
   made on the laptop after the operation has not come yet; and when the

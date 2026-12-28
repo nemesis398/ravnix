@@ -69,6 +69,9 @@ Options:
   --forward PATH        the laptop's: vault-commit runs it with the request on
                         its standard input, for the server's receive, and
                         reads the server's answer from its output (ssh)
+  --sync PATH           the server's: a program that brings the vault here up
+                        to date now, run without arguments before a commit
+                        from the laptop whose files do not match yet
 
 Exit status: 0 done, or queued for the laptop; 1 failed; 64 bad usage.`
 
@@ -141,6 +144,7 @@ run :: proc(args: []string, env: Environment, stdout, stderr: ^os.File) -> int {
 		{"--obsidian", &cfg.obsidian, false},
 		{"--systemd-run", &cfg.systemd_run, false},
 		{"--forward", &cfg.forward, false},
+		{"--sync", &cfg.sync, false},
 	}
 	i := 0
 	parse: for ; i < len(args); i += 1 {
@@ -834,12 +838,11 @@ receive :: proc(cfg: Config, line: string) -> (rep: Reply, code: int) {
 			return Reply{id = r.id, status = .Retry, error = fmt.tprintf("the server could not commit it yet, and tries again: %s", message)}, 0
 		}
 		if unsynced_files(cfg.vault, r) > 0 {
-			return Reply {
-					id = r.id,
-					status = .Retry,
-					error = fmt.tprintf("it waits until the server's copy of the vault has the files as the laptop wrote them, which the sync brings (at most %d minutes, then it commits what is there)", int(SYNC_WAIT / time.Minute)),
-				},
-				0
+			msg := "it waits until the server's copy of the vault has the files as the laptop wrote them, which the sync brings (it runs the sync after a minute, and waits until it succeeds)"
+			if cfg.sync == "" {
+				msg = fmt.tprintf("it waits until the server's copy of the vault has the files as the laptop wrote them, which the sync brings (at most %d minutes, then it commits what is there)", int(SYNC_WAIT / time.Minute))
+			}
+			return Reply{id = r.id, status = .Retry, error = msg}, 0
 		}
 		if int(time.duration_milliseconds(time.tick_since(start))) >= wait {
 			return Reply{id = r.id, status = .Retry, error = "it is queued, and the delivery service (ravnix-link-deliver) commits it after what waits before it"}, 0
@@ -914,12 +917,20 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 		rec, has := snap.records[r.id]
 		if cfg.vault != "" && len(r.sums) > 0 && (!has || rec.attempts == 0) {
 			created, _ := parse_timestamp(r.created)
-			if n := unsynced_files(cfg.vault, r); n > 0 && time.diff(created, clock(cfg)) < SYNC_WAIT {
-				until := timestamp(time.time_add(created, SYNC_WAIT), context.temp_allocator)
-				if n == 1 {
-					fmt.fprintfln(out, "      waits until the vault here has 1 file as the laptop wrote it (the sync brings it), at most until %s", until)
-				} else {
-					fmt.fprintfln(out, "      waits until the vault here has %d files as the laptop wrote them (the sync brings them), at most until %s", n, until)
+			if n := unsynced_files(cfg.vault, r); n > 0 {
+				if cfg.sync != "" {
+					if n == 1 {
+						fmt.fprintfln(out, "      waits until the vault here has 1 file as the laptop wrote it (it waits for the sync)")
+					} else {
+						fmt.fprintfln(out, "      waits until the vault here has %d files as the laptop wrote them (it waits for the sync)", n)
+					}
+				} else if time.diff(created, clock(cfg)) < SYNC_WAIT {
+					until := timestamp(time.time_add(created, SYNC_WAIT), context.temp_allocator)
+					if n == 1 {
+						fmt.fprintfln(out, "      waits until the vault here has 1 file as the laptop wrote it (the sync brings it), at most until %s", until)
+					} else {
+						fmt.fprintfln(out, "      waits until the vault here has %d files as the laptop wrote them (the sync brings them), at most until %s", n, until)
+					}
 				}
 			}
 		}
