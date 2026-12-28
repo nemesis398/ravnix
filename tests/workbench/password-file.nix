@@ -13,7 +13,8 @@
 #   records every execve), in nothing the programs print, which is what the
 #   journal gets, and in none of vdirsyncer's files.
 # - One beat after a run over all folders in which everything succeeded, none
-#   after a failure or a run for one folder; a push address that is dead,
+#   after a failure, of one folder among several too, or a run for one folder;
+#   a push address that is dead,
 #   refuses, redirects or is no push URL leaves the sync green, with a line about it.
 # - A Kuma that never answers holds a sync up for seconds, and the lock of the
 #   Nextcloud sync not at all.
@@ -109,12 +110,12 @@ let
     // {
       version = "1.15.0";
     };
-  # A nextcloudcmd that records its folder and its password, and fails while
-  # ~/nextcloud-fails exists.
+  # A nextcloudcmd that records its folder and its password, and fails for the
+  # folder that ~/nextcloud-fails names.
   fakeNextcloud = pkgs.writeShellScriptBin "nextcloudcmd" ''
     while [ "$1" != --path ]; do shift; done
     echo "$2 $NC_USER $NC_PASSWORD" >>"$HOME/nextcloudcmd.log"
-    [ ! -e "$HOME/nextcloud-fails" ]
+    [ ! -e "$HOME/nextcloud-fails" ] || [ "$2" != "$(<"$HOME/nextcloud-fails")" ]
   '';
 
   host =
@@ -322,11 +323,14 @@ pkgs.runCommand "workbench-password-file"
         [ "$(wc -l <"$HOME/nextcloudcmd.log")" = 1 ] || fail "a run for one folder synced: $(cat "$HOME/nextcloudcmd.log")"
         beats "a run for one folder" ""
 
-        # A failure: no beat.
-        touch "$HOME/nextcloud-fails"
+        # The first folder fails and the others do not: no beat.
+        echo ${lib.escapeShellArg (lib.head me.ravnix.nextcloud.folders)} >"$HOME/nextcloud-fails"
         nextcloud
-        [ "$status" = 1 ] || fail "a client that fails gave $status"
-        beats "a failed run" ""
+        [ "$status" = 1 ] || fail "a client that fails for one folder gave $status"
+        [ "$(wc -l <"$HOME/nextcloudcmd.log")" = ${toString (lib.length me.ravnix.nextcloud.folders)} ] &&
+          [ "$(wc -l <"$HOME/nextcloudcmd.log")" -gt 1 ] ||
+          fail "a folder that fails kept the others from syncing: $(cat "$HOME/nextcloudcmd.log")"
+        beats "a run in which one folder failed" ""
         rm "$HOME/nextcloud-fails"
         # A feed that fails, with the account synced.
         add ${event "late" "Late event of the account"} late
