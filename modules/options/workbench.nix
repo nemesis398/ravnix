@@ -3,8 +3,8 @@
 # Each is unset (null, or no account) until you set it; a terminal program is
 # then installed without an account, and Thunderbird is not installed. Where a
 # value is a password, the option holds only the name of the Bitwarden item
-# that has it; rbw reads the password at the moment it is needed, and it is
-# in neither flake nor store. Mail has no such option: Thunderbird asks for a
+# that has it, which rbw reads at the moment it is needed, or the path of a
+# file on the server; the password is in neither flake nor store. Mail has no such option: Thunderbird asks for a
 # password itself.
 { config, lib, ... }:
 let
@@ -19,7 +19,92 @@ let
       description = ''
         The name of the Bitwarden item whose password is ${what}. Only the
         name is here; rbw reads the password when it is needed, so the
-        unit that needs it fails, and says so, while the vault is locked.
+        unit that needs it fails, and says so, while the vault is locked,
+        unless `passwordFile` is set.
+      '';
+    };
+
+  # A file with a secret that a sync unit reads itself, or null. A string, not
+  # a path: a path would copy the secret into the store.
+  secretFile =
+    { example, description }:
+    mkOption {
+      type = types.nullOr (
+        types.strMatching "/[^[:space:]]+"
+        // {
+          description = "absolute path without blanks, as a string";
+        }
+      );
+      default = null;
+      inherit example description;
+    };
+
+  # The commands that write such a file from the vault. The value goes through
+  # a pipe and is on no command line.
+  writeSecretFile = file: ''
+    ```sh
+    ai-unlock && (
+      set -euo pipefail
+      umask 077
+      f=${file}
+      mkdir -p -- "''${f%/*}"
+      trap 'rm -f -- "''${f:?}.new"' EXIT
+      rm -f -- "$f.new"
+      rbw get -- "<the item>" >"$f.new"
+      awk '/[[:cntrl:]]/ { bad = 1 } NF { n++ } END { exit !(NR == 1 && n == 1 && !bad) }' "$f.new" || {
+        echo "$f was not written: the item is empty, has more than one line or has a control character" >&2
+        exit 1
+      }
+      mv -f -- "$f.new" "$f"
+    )
+    ```
+  '';
+
+  passwordFile =
+    { unit, file }:
+    secretFile {
+      example = "/home/alice/.config/ravnix/${file}";
+      description = ''
+        A file on the server that holds the app password: one line, owned by
+        you, with mode 0600, outside the Nix store and outside every synced
+        folder. With it `${unit}` never asks the vault, and `passwordItem` is
+        not read. The unit refuses, with status 1 and a message, a file that
+        is missing, a symbolic link or no regular file, that is not yours or
+        open to group or others, and one that is empty, has more than one
+        line or has a control character, a carriage return for one. The build
+        refuses a path in the Nextcloud copy (`ravnix.nextcloud.localRoot`),
+        which would be uploaded. Null: rbw reads `passwordItem`.
+
+        The password is on disk because the sync has to run while the vault
+        is locked, which it is some hours after each unlock
+        (`ravnix.rbw.lockAfter`). Every program that runs as you can read it.
+        So make an app password for this file alone, one that opens nothing
+        else and that you can revoke without touching another device.
+
+        ravnix does not write the file. Put the app password into an item of
+        the vault, then write the file from it, once, on the server:
+
+        ${writeSecretFile "~/.config/ravnix/${file}"}
+      '';
+    };
+
+  heartbeatFile =
+    {
+      unit,
+      file,
+      when,
+    }:
+    secretFile {
+      example = "/home/alice/.config/ravnix/${file}";
+      description = ''
+        A file on the server that holds the push URL of an Uptime Kuma push
+        monitor (`https://HOST/api/push/TOKEN`, without the `?status=...`
+        Kuma shows after it), under the same rules as `passwordFile`: one
+        line, owned by you, mode 0600, not written by ravnix. `${unit}` sends
+        one beat after ${when}.
+        A failed sync sends none, so that Kuma reports the silence. A beat that cannot be sent, a refused
+        file included, is a line in the journal and does not make the sync
+        fail. Null: no beat.
       '';
     };
 
@@ -238,6 +323,17 @@ in
             };
 
             passwordItem = item "an app password of that account (Settings, Security, Create new app password)";
+
+            passwordFile = passwordFile {
+              unit = "nextcloud-sync";
+              file = "nextcloud-password";
+            };
+
+            heartbeatFile = heartbeatFile {
+              unit = "nextcloud-sync";
+              file = "nextcloud-push-url";
+              when = "a run over all of `folders` in which each one succeeded";
+            };
 
             folders = mkOption {
               type = types.nonEmptyListOf remoteFolder;
@@ -493,6 +589,17 @@ in
 
             passwordItem = item "an app password of that account";
 
+            passwordFile = passwordFile {
+              unit = "vdirsyncer";
+              file = "calendar-password";
+            };
+
+            heartbeatFile = heartbeatFile {
+              unit = "vdirsyncer";
+              file = "calendar-push-url";
+              when = "a run in which everything succeeded, the feeds too";
+            };
+
             defaultCalendar = mkOption {
               type = types.nullOr types.nonEmptyStr;
               default = null;
@@ -529,9 +636,30 @@ in
     };
   };
 
-  # A name becomes a directory and a section of khal's configuration.
   config.assertions =
-    lib.optionals (config.ravnix.nextcloud != null) [
+    lib.concatMap
+      (
+        area:
+        map
+          (option: {
+            assertion =
+              config.ravnix.${area} == null
+              || config.ravnix.${area}.${option} == null
+              || !lib.hasPrefix "${builtins.storeDir}/" config.ravnix.${area}.${option};
+            message = "ravnix.${area}.${option} is \"${
+              toString config.ravnix.${area}.${option}
+            }\", in the Nix store, which every user of the host can read. Point it at a file only you can read.";
+          })
+          [
+            "passwordFile"
+            "heartbeatFile"
+          ]
+      )
+      [
+        "nextcloud"
+        "calendar"
+      ]
+    ++ lib.optionals (config.ravnix.nextcloud != null) [
       {
         # nextcloudcmd refuses a URL with these in it, and says so only when
         # it runs.
@@ -604,6 +732,7 @@ in
         message = "${name}.signatureFile is ${signatureFileProblem value.signatureFile}.";
       }
     ) mailWriters
+    # A name becomes a directory and a section of khal's configuration.
     ++ lib.optionals (config.ravnix.calendar != null) (
       map (name: {
         assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" name != null;

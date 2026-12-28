@@ -25,9 +25,10 @@
 # later by the clock, a suspend of the laptop included (ravnix.rbw.
 # lockAfter; a calendar timer for that moment, since a monotonic one pauses
 # while the machine sleeps), rbw-relock.service runs `rbw lock`, whatever
-# used the vault in between, and says so in its journal. From then on the
-# syncs stop with status 75 and say the vault is locked, and nothing signs,
-# until the next ai-unlock. A failure to arm the timer, or to lock, is
+# used the vault in between, and says so in its journal. From then on a unit
+# that reads the vault stops with status 75 and says that it is locked (a
+# sync with a passwordFile reads none and goes on), and nothing signs, until
+# the next ai-unlock. A failure to arm the timer, or to lock, is
 # logged in the agent's or rbw-relock's journal, and the latter fails.
 #
 # The cap is cooperative: it bounds forgetting, not an adversary. Any
@@ -73,8 +74,8 @@
 # refused.
 #
 # After a reboot the vault is locked, and `ai-unlock` (in a terminal) is the
-# way back; until then signing fails, and the units that need a secret stop
-# with status 75 and run again at their next tick.
+# way back; until then signing fails, and the units that read a secret from
+# the vault stop with status 75 and run again at their next tick.
 {
   config,
   lib,
@@ -203,7 +204,7 @@ let
       exit 0
     fi
     if ${rbw}/bin/rbw lock && ! ${rbw}/bin/rbw unlocked >/dev/null 2>&1; then
-      echo "rbw-relock: locked the vault ${toString cfg.lockAfter} after it was unlocked; the syncs and signing stop until the next ai-unlock"
+      echo "rbw-relock: locked the vault ${toString cfg.lockAfter} after it was unlocked; signing, and every unit that reads the vault, stops until the next ai-unlock"
     else
       echo "rbw-relock: could not lock the vault ${toString cfg.lockAfter} after it was unlocked; it is still unlocked" >&2
       exit 1

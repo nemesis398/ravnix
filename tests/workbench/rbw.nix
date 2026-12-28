@@ -435,6 +435,7 @@ pkgs.testers.runNixOSTest {
         as_user("systemctl --user start rbw-relock.service")
         assert as_user("rbw unlocked", False)[0] != 0
         said = as_user("journalctl --user -u rbw-relock.service --no-pager -o cat")
+        assert "syncs" not in said, "rbw-relock says that the syncs stop, which one with a passwordFile does not: " + said
         assert "ai-unlock" in said and "12h" in said, said
         # What needs the vault says that it is locked, and stops.
         code, _ = as_user("systemctl --user start nextcloud-sync.service", False)

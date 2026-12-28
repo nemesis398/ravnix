@@ -1,6 +1,7 @@
 # The calendar on the server: vdirsyncer keeps a local copy of your calendars
 # (and contacts), khal reads and edits it. This is Fedora's setup, with the
-# password moved from a file to the vault.
+# password in the vault, or in a file that has to pass the checks of
+# ./secret-file.nix.
 #
 #   - ravnix.calendar says where the account is. vdirsyncer finds every
 #     calendar under the CalDAV URL and keeps each in a directory of
@@ -11,7 +12,10 @@
 #     directory above on purpose, because that one is written back to the
 #     server and a feed would be uploaded as a second, writable calendar.
 #   - The password is the vault item named by passwordItem, which vdirsyncer
-#     asks rbw for on each run (`password.fetch`). It is in no file.
+#     asks rbw for on each run (`password.fetch`), or the one in the file
+#     passwordFile, which a small program checks and prints for it. vdirsyncer
+#     takes what the command prints without the line breaks around it. The
+#     value is never in vdirsyncer's configuration.
 #
 # The sync is a user unit that a timer starts every fifteen minutes, on the
 # quarter hours, two minutes after boot, and once when the server was off at
@@ -22,7 +26,14 @@
 # stops with a message and status 75 (./unlocked.nix) after the feeds, and the
 # next run tries again. khal reads the account's calendars, so it works from
 # the first run that found the vault unlocked; until then it reports that its
-# default calendar does not exist.
+# default calendar does not exist. With passwordFile the vault is not asked,
+# so a locked one stops nothing; a file that is refused stops the unit at the
+# same place, with status 1.
+#
+# With ravnix.calendar.heartbeatFile, a run in which everything succeeded, the
+# feeds too, sends one beat to an Uptime Kuma push monitor. A failed run sends
+# none, so Kuma reports the silence, and a beat that cannot be sent is a line
+# in the journal, not a failed sync.
 #
 # vdirsyncer takes only letters, digits and _ in the name of a pair or a
 # storage, and a feed's name may have a dot and a dash as well (it is a
@@ -137,6 +148,19 @@ in
     { config, pkgs, ... }:
     let
       rbw = lib.getExe' config.programs.rbw.package "rbw";
+      secretFile = import ./secret-file.nix { inherit lib; };
+      # Prints the password of passwordFile, or says what is wrong with the
+      # file and exits 1.
+      printPassword = pkgs.writeShellApplication {
+        name = "ravnix-calendar-password";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          ${secretFile.read}
+          read_secret ${lib.escapeShellArg calendar.passwordFile} "the calendar's password" || exit 1
+          printf '%s\n' "$secret"
+        '';
+      };
+      beats = calendar.heartbeatFile != null;
       data = config.xdg.dataHome;
       calendars = "${data}/calendars";
       readonly = "${data}/calendars-readonly";
@@ -155,11 +179,18 @@ in
         # A dotted key of vdirsyncer's own format, not a table.
         "password.fetch" = [
           "command"
-          rbw
-          "get"
-          "--"
-          calendar.passwordItem
-        ];
+        ]
+        ++ (
+          if calendar.passwordFile != null then
+            [ (lib.getExe printPassword) ]
+          else
+            [
+              rbw
+              "get"
+              "--"
+              calendar.passwordItem
+            ]
+        );
       };
       # a is the copy here and b the server, as on Fedora: "b wins".
       pair =
@@ -235,8 +266,9 @@ in
         runtimeInputs = [
           pkgs.coreutils
           pkgs.vdirsyncer
-        ];
-        text = ''
+        ]
+        ++ lib.optional beats pkgs.curl;
+        text = lib.optionalString beats secretFile.read + ''
           ${lib.optionalString (feedNames != [ ]) ''
             # A feed that cannot be set up or fetched does not keep the account
             # from syncing; the unit fails at the end if one could not. Its
@@ -253,14 +285,31 @@ in
               fi
             '') feedNames}
           ''}
-          ${import ./unlocked.nix {
-            inherit rbw;
-            what = "the calendar's password";
-          }}
+          ${
+            if calendar.passwordFile != null then
+              ''
+                # Once before vdirsyncer runs it, which would answer a refusal
+                # with a traceback.
+                ${lib.getExe printPassword} >/dev/null || exit 1
+              ''
+            else
+              import ./unlocked.nix {
+                inherit rbw;
+                what = "the calendar's password";
+              }
+          }
           vdirsyncer discover ${accountPairs}
           vdirsyncer metasync ${accountPairs}
           vdirsyncer sync ${accountPairs}
-          ${lib.optionalString (feedNames != [ ]) ''exit "$feeds"''}
+          ${
+            lib.optionalString (beats && feedNames != [ ]) ''
+              if [ "$feeds" -ne 0 ]; then
+                exit "$feeds"
+              fi
+            ''
+            + lib.optionalString beats (secretFile.beat calendar.heartbeatFile)
+            + lib.optionalString (feedNames != [ ]) ''exit "$feeds"''
+          }
         '';
       };
     in

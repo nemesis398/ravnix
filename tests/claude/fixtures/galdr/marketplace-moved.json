@@ -42,7 +42,7 @@
       "source": {
         "source": "github",
         "repo": "nemesis398/handoff",
-        "ref": "v0.3.2"
+        "ref": "v0.3.3"
       },
       "description": "Session handoffs: the goal as a parent work item, the next steps as sub-items, the state as one comment."
     },
