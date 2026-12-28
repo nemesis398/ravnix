@@ -41,7 +41,7 @@ let
 
   # read_url ITEM sets $url to the item's password, a push URL, or stops.
   # The value is never printed: its last part is the monitor's token.
-  # push STATUS MESSAGE sends one beat and returns curl's status
+  # push STATUS MESSAGE sends one beat and returns its status
   # (./kuma-push.nix, which the workbench's syncs share).
   pushing = ''
     read_url() {

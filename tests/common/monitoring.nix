@@ -23,7 +23,8 @@
 # - The heartbeat, against a stand-in for Uptime Kuma: `up` with the uptime,
 #   `down` naming the units that are not active, nothing while the vault is
 #   locked; Kuma out of reach and a 404, each with curl's status, the first
-#   no failure of the unit and the second one; push URLs that are empty,
+#   no failure of the unit and the second one; a redirect counted as a 404;
+#   a URL with curl's pattern characters sent as it is; push URLs that are empty,
 #   two lines, with a blank or a quote, or no URL, refused without being
 #   shown; the URL never on curl's command line.
 # - The check, against a real rest-server with the compose file's flags
@@ -499,6 +500,17 @@ pkgs.runCommand "common-monitoring"
         run kuma-404 ${kumaPush}/bin/kuma-push
         [ "$status" = 22 ] || fail "a 404 gave $status, not curl's 22"
         [[ $calm != *" $status "* ]] || fail "a 404 is no failure of the unit"
+        # curl calls a redirect a success, and Kuma has no beat.
+        for code in 301 302 304; do
+          echo "$code" >${build}/kuma.code
+          run kuma-redirect ${kumaPush}/bin/kuma-push
+          [ "$status" = 22 ] || fail "a $code gave $status, not 22"
+          grep -q "answered $code" ${build}/kuma-redirect.err || fail "a $code is not named: $(cat ${build}/kuma-redirect.err)"
+          if grep -qF -- "$kuma_token" ${build}/kuma-redirect.*; then fail "a $code shows the push URL"; fi
+        done
+        echo 204 >${build}/kuma.code
+        run kuma-204 ${kumaPush}/bin/kuma-push
+        [ "$status" = 0 ] || fail "a 204 gave $status: $(cat ${build}/kuma-204.err)"
         rm ${build}/kuma.code
         good_url=$(cat "$FAKE_RBW_ITEMS/"${lib.escapeShellArg kuma.pushUrlItem})
         item ${lib.escapeShellArg kuma.pushUrlItem} "http://127.0.0.1:${toString closedPort}/api/push/$kuma_token"
@@ -517,6 +529,16 @@ pkgs.runCommand "common-monitoring"
           if grep -qF -- "$kuma_token" ${build}/kuma-bad.err; then fail "the refusal shows the push URL"; fi
         done
         [ "$(beats)" = "$n" ] || fail "a bad push URL sent a beat"
+        # curl reads [ ] { } in a URL as patterns and shows the whole URL when
+        # they do not close; the URL goes out as it is instead.
+        for end in "]" "[" "{" "}" "[1-2]" "{a,b}"; do
+          item ${lib.escapeShellArg kuma.pushUrlItem} "$good_url$end"
+          n=$(beats)
+          run kuma-pattern ${kumaPush}/bin/kuma-push
+          if grep -qF -- "$kuma_token" ${build}/kuma-pattern.*; then fail "a push URL that ends in $end is shown"; fi
+          [ "$status" = 0 ] || fail "a push URL that ends in $end gave $status: $(cat ${build}/kuma-pattern.err)"
+          [ "$(beats)" = $((n + 1)) ] || fail "a push URL that ends in $end sent $(($(beats) - n)) beats"
+        done
         item ${lib.escapeShellArg kuma.pushUrlItem} "$good_url"
 
         # The check, against the NAS's rest-server.

@@ -14,7 +14,7 @@
 #   journal gets, and in none of vdirsyncer's files.
 # - One beat after a run over all folders in which everything succeeded, none
 #   after a failure or a run for one folder; a push address that is dead,
-#   refuses or is no push URL leaves the sync green, with a line about it.
+#   refuses, redirects or is no push URL leaves the sync green, with a line about it.
 # - The beat without the password's file: the vault is asked as ever.
 {
   self,
@@ -409,7 +409,18 @@ pkgs.runCommand "workbench-password-file"
         echo 404 >kuma.code
         broken() { :; }
         unsent "a push address Kuma does not know" "curl exit 22"
+        echo 301 >kuma.code
+        unsent "a push address that redirects" "answered 301"
         rm kuma.code
+        # curl would read the bracket as a pattern and print the URL.
+        for unit in nextcloud calendar; do
+          echo "$push_url/$unit]" >"${files}/$unit-push"
+          "$unit"
+          if grep -qF -- "$token" run.out; then fail "$unit shows a push URL that ends in a bracket"; fi
+          green "$unit, a push URL that ends in a bracket"
+          beats "$unit, a push URL that ends in a bracket" "$(beat_of "$unit]")"
+          good
+        done
         broken() { rm "$1"; }
         unsent "a missing push URL" "is missing"
         broken() { chmod 644 "$1"; }

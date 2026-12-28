@@ -20,13 +20,21 @@
       exit 1
     fi'';
 
-  # push STATUS MESSAGE sends one beat and returns curl's status.
+  # push STATUS MESSAGE sends one beat and returns curl's status, and 22, as
+  # curl does for a 4xx, for any other answer than a 2xx.
   push = ''
     # -q first: no ~/.curlrc, whose `verbose` would print the URL, token
-    # and all, to the journal.
+    # and all, to the journal. --globoff: curl would read [ ] { } in the URL
+    # as patterns, and shows the whole URL when they do not close.
     push() {
-      printf 'url = "%s"\n' "$url" |
-        curl -q -fsS --max-time 20 -o /dev/null --retry 2 --retry-delay 3 \
-          --get --data-urlencode "status=$1" --data-urlencode "msg=$2" -K -
+      local code
+      code=$(printf 'url = "%s"\n' "$url" |
+        curl -q -fsS --globoff --max-time 20 --retry 2 --retry-delay 3 -o /dev/null -w '%{http_code}' \
+          --get --data-urlencode "status=$1" --data-urlencode "msg=$2" -K -) || return
+      # A redirect, which curl neither follows nor calls a failure.
+      if [[ $code != 2?? ]]; then
+        echo "the push URL answered $code, not with a success" >&2
+        return 22
+      fi
     }'';
 }
