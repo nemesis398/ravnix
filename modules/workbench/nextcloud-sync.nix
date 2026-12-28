@@ -22,9 +22,9 @@
 #
 # When the vault is locked. With passwordItem alone nothing can read the
 # item, so the run stops before it starts anything, says that the vault is
-# locked, and exits with status 75 (./unlocked.nix). The unit then shows as failed, which is true, and the next
-# run after `ai-unlock` works. The vault locks itself some hours after each
-# unlock (ravnix.rbw.lockAfter), so on a server that nobody unlocks daily a
+# locked, and exits with status 75 (./unlocked.nix). The unit then shows as
+# failed, which is true, and the next run after `ai-unlock` works. The vault
+# locks itself some hours after each unlock (ravnix.rbw.lockAfter), so on a server that nobody unlocks daily a
 # good part of the runs fails like that. passwordFile is for such a server:
 # the run reads the file and never looks at the vault. It puts one secret on
 # the disk, which is why the file holds an app password of its own, one that
