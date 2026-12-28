@@ -23,6 +23,7 @@ import "core:encoding/json"
 import "core:hash"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:sys/linux"
@@ -469,14 +470,31 @@ give_up :: proc(cfg: Config, out: ^Flushed, r: Request, msg: string) {
 	}
 }
 
-// run_sync runs the --sync program, without arguments: exit 0 means the
-// vault here now has what the sync server had when it started.
-run_sync :: proc(cfg: Config) -> (ok: bool, failure: string) {
+// run_sync runs the --sync program for the commit r, without arguments:
+// exit 0 means the vault here now has what the sync server had when it
+// started, and out keeps that start. Why and when a run failed is written
+// down for status, and reported once per flush; no record is written, since
+// a Retry record would switch the stale check off (rec.attempts).
+run_sync :: proc(cfg: Config, r: Request, out: ^Flushed) -> bool {
+	start := clock(cfg)
 	ran := run_program({cfg.sync}, or_default(cfg.sync_timeout_ms, DEFAULT_SYNC_TIMEOUT), allocator = context.temp_allocator, die_with_parent = true)
-	if ran.success {
-		return true, ""
+	if !ran.success {
+		failure := program_failure(cfg.sync, ran)
+		at := timestamp(clock(cfg), context.temp_allocator)
+		if w := replace_file(state_path(cfg, "sync-failure"), fmt.tprintf("%s %s\n", at, first_lines(failure, 1))); w != "" {
+			report(cfg, "cannot write why the sync failed: %s", w)
+		}
+		if !out.sync_reported {
+			out.sync_reported = true
+			report(cfg, "the sync %s failed, so %s waits: %s", cfg.sync, describe(r), failure)
+		}
+		return false
 	}
-	return false, program_failure(cfg.sync, ran)
+	out.last_sync = start
+	if e := linux.unlink(cstr(state_path(cfg, "sync-failure"))); e != .NONE && e != .ENOENT {
+		report(cfg, "cannot remove the sync-failure file: %s", errno_text(e))
+	}
+	return true
 }
 
 // commit_step runs the commit r, or finds out how an interrupted run of it
@@ -508,7 +526,7 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 	// what is there. With --sync, it waits out SYNC_GRACE, then runs the sync
 	// once per flush for every request at least SYNC_GRACE older than that
 	// sync's start, and on success commits what is there.
-	stale := unsynced_files(vault, r) if len(r.sums) > 0 else 0
+	stale := len(unsynced_paths(vault, r))
 	if stale > 0 && (!has || rec.attempts == 0) {
 		created, _ := parse_timestamp(r.created)
 		switch {
@@ -524,29 +542,13 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 			// flush; the commit keeps waiting and does not go on to git.
 			return false
 		case out.last_sync == {} || time.diff(created, out.last_sync) < SYNC_GRACE:
-			start := clock(cfg)
-			ok, failure := run_sync(cfg)
-			if !ok {
-				// Write down why and when, for status; no record, since a Retry
-				// record would switch the stale check off (rec.attempts). The
-				// commit waits without a time limit.
-				at := timestamp(clock(cfg), context.temp_allocator)
-				if w := replace_file(state_path(cfg, "sync-failure"), fmt.tprintf("%s %s\n", at, first_lines(failure, 1))); w != "" {
-					report(cfg, "cannot write why the sync failed: %s", w)
-				}
-				if !out.sync_reported {
-					out.sync_reported = true
-					report(cfg, "the sync %s failed, so %s waits: %s", cfg.sync, describe(r), failure)
-				}
+			// The commit waits without a time limit for a sync that succeeds.
+			if !run_sync(cfg, r, out) {
 				return false
 			}
-			out.last_sync = start
 			// The sync may have taken minutes; read the clock again so that
 			// since and the next attempt are not too early.
 			now = clock(cfg)
-			if e := linux.unlink(cstr(state_path(cfg, "sync-failure"))); e != .NONE && e != .ENOENT {
-				report(cfg, "cannot remove the sync-failure file: %s", errno_text(e))
-			}
 		}
 	}
 	// The results of the Obsidian operations queued before it, in this copy
@@ -588,17 +590,14 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 			}
 			// The list git is about to see, taken just before it runs: a file
 			// that arrives while git reads is not dropped from the check.
-			differing = unsynced_paths(vault, r, context.temp_allocator) if len(r.sums) > 0 else nil
+			differing = unsynced_paths(vault, r)
 			result, failure = run_git_commit(cfg, vault, r)
 			if result != .Nothing || len(r.sums) == 0 {
 				break
 			}
-			after := unsynced_paths(vault, r, context.temp_allocator)
-			if same_paths(differing, after) {
-				break
-			}
 			// A file arrived during the run: commit again, at most three runs.
-			if run == 2 {
+			after := unsynced_paths(vault, r)
+			if run == 2 || slice.equal(differing, after) {
 				differing = after
 				break
 			}
@@ -634,18 +633,14 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 			tell_laptop(cfg, r, msg)
 			return true
 		}
+		done_note := went_ahead(ahead)
 		if result == .Committed && cfg.sync != "" && len(differing) > 0 {
 			msg := fmt.tprintf("git committed what was there while %d of its files are not as the laptop wrote them: %s", len(differing), strings.join(differing, ", ", context.temp_allocator))
 			report(cfg, "%s", msg)
-			if ahead != "" {
-				msg = strings.concatenate({msg, "; ", went_ahead(ahead)}, context.temp_allocator)
-			}
-			out.done += 1
-			note_outcome(cfg, out, Record{id = r.id, status = .Done, error = msg})
-			return true
+			done_note = msg if ahead == "" else strings.concatenate({msg, "; ", done_note}, context.temp_allocator)
 		}
 		out.done += 1
-		note_outcome(cfg, out, Record{id = r.id, status = .Done, error = went_ahead(ahead)})
+		note_outcome(cfg, out, Record{id = r.id, status = .Done, error = done_note})
 		return true
 	case .Refused, .Missing:
 		// A path an Obsidian operation was to bring may come with a late
@@ -770,25 +765,10 @@ expectation_of :: proc(r: Request, done: string, allocator: runtime.Allocator) -
 	return x
 }
 
-// unsynced_files is how many paths of the commit r from the laptop the
-// vault does not have as the laptop had them (r.sums): a file with other
-// bytes, one that is missing, or one that is there and gone on the laptop.
-unsynced_files :: proc(vault: string, r: Request) -> int {
-	n := 0
-	for p, i in r.paths {
-		if i >= len(r.sums) {
-			break
-		}
-		sum, why, _ := file_sum(fmt.tprintf("%s/%s", vault, p), context.temp_allocator)
-		if why != "" || sum != r.sums[i] {
-			n += 1
-		}
-	}
-	return n
-}
-
 // unsynced_paths is the paths of the commit r from the laptop whose bytes
-// in the vault are not the ones the laptop had (r.sums), in their order.
+// in the vault are not the ones the laptop had (r.sums), in their order: a
+// file with other bytes, one that is missing, or one that is there and gone
+// on the laptop.
 unsynced_paths :: proc(vault: string, r: Request, allocator := context.temp_allocator) -> []string {
 	out := make([dynamic]string, 0, len(r.paths), allocator)
 	for p, i in r.paths {
@@ -801,29 +781,6 @@ unsynced_paths :: proc(vault: string, r: Request, allocator := context.temp_allo
 		}
 	}
 	return out[:]
-}
-
-// same_paths says whether two lists of paths are the same.
-same_paths :: proc(a, b: []string) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for p, i in a {
-		if b[i] != p {
-			return false
-		}
-	}
-	return true
-}
-
-// taken_by is what the done record of a commit from the laptop says when
-// git found nothing to commit because a commit since the request took its
-// files; "" when there is no such commit to name.
-taken_by :: proc(commits: string) -> string {
-	if commits == "" {
-		return ""
-	}
-	return fmt.tprintf("it was already taken by a commit since the laptop asked for it: %s", commits)
 }
 
 // hex_commit says whether s is a commit hash as git log --format=%h prints
@@ -845,7 +802,8 @@ hex_commit :: proc(s: string) -> bool {
 // error together, so a warning or a signature line may be in it; the first
 // line that is nothing but 4 to 64 hex digits is the commit, and no such
 // line is none. A path whose log command fails has none. taken is true when
-// every path has a commit; msg names the commits that took them.
+// every path has a commit; msg is what the done record says then, naming
+// the commits that took them, and "" for no paths.
 taken_since :: proc(cfg: Config, vault: string, r: Request, paths: []string) -> (msg: string, taken: bool) {
 	git := cfg.git if cfg.git != "" else "git"
 	timeout := or_default(cfg.commit_timeout_ms, DEFAULT_COMMIT_TIMEOUT)
@@ -870,15 +828,11 @@ taken_since :: proc(cfg: Config, vault: string, r: Request, paths: []string) -> 
 		if commit == "" {
 			return "", false
 		}
-		seen := false
-		for c in commits {
-			seen ||= c == commit
-		}
-		if !seen {
+		if !slice.contains(commits[:], commit) {
 			append(&commits, commit)
 		}
 	}
-	return taken_by(strings.join(commits[:], ", ", context.temp_allocator)), true
+	return fmt.tprintf("it was already taken by a commit since the laptop asked for it: %s", strings.join(commits[:], ", ", context.temp_allocator)), true
 }
 
 // missing_laptop_files names the files of the commit r from the laptop

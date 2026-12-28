@@ -837,11 +837,12 @@ receive :: proc(cfg: Config, line: string) -> (rep: Reply, code: int) {
 		case .Retrying:
 			return Reply{id = r.id, status = .Retry, error = fmt.tprintf("the server could not commit it yet, and tries again: %s", message)}, 0
 		}
-		if unsynced_files(cfg.vault, r) > 0 {
-			msg := "it waits until the server's copy of the vault has the files as the laptop wrote them, which the sync brings (it runs the sync after a minute, and waits until it succeeds)"
+		if len(unsynced_paths(cfg.vault, r)) > 0 {
+			how := "it runs the sync after a minute, and waits until it succeeds"
 			if cfg.sync == "" {
-				msg = fmt.tprintf("it waits until the server's copy of the vault has the files as the laptop wrote them, which the sync brings (at most %d minutes, then it commits what is there)", int(SYNC_WAIT / time.Minute))
+				how = fmt.tprintf("at most %d minutes, then it commits what is there", int(SYNC_WAIT / time.Minute))
 			}
+			msg := fmt.tprintf("it waits until the server's copy of the vault has the files as the laptop wrote them, which the sync brings (%s)", how)
 			return Reply{id = r.id, status = .Retry, error = msg}, 0
 		}
 		if int(time.duration_milliseconds(time.tick_since(start))) >= wait {
@@ -923,23 +924,19 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 		rec, has := snap.records[r.id]
 		if cfg.vault != "" && len(r.sums) > 0 && (!has || rec.attempts == 0) {
 			created, _ := parse_timestamp(r.created)
-			if n := unsynced_files(cfg.vault, r); n > 0 {
+			if n := len(unsynced_paths(cfg.vault, r)); n > 0 {
+				files, them := "1 file as the laptop wrote it", "it"
+				if n > 1 {
+					files, them = fmt.tprintf("%d files as the laptop wrote them", n), "them"
+				}
 				if cfg.sync != "" {
-					if n == 1 {
-						fmt.fprintfln(out, "      waits until the vault here has 1 file as the laptop wrote it (it waits for the sync)")
-					} else {
-						fmt.fprintfln(out, "      waits until the vault here has %d files as the laptop wrote them (it waits for the sync)", n)
-					}
+					fmt.fprintfln(out, "      waits until the vault here has %s (it waits for the sync)", files)
 					if sync_failure != "" {
 						fmt.fprintfln(out, "      the sync failed: %s", sync_failure)
 					}
 				} else if time.diff(created, clock(cfg)) < SYNC_WAIT {
 					until := timestamp(time.time_add(created, SYNC_WAIT), context.temp_allocator)
-					if n == 1 {
-						fmt.fprintfln(out, "      waits until the vault here has 1 file as the laptop wrote it (the sync brings it), at most until %s", until)
-					} else {
-						fmt.fprintfln(out, "      waits until the vault here has %d files as the laptop wrote them (the sync brings them), at most until %s", n, until)
-					}
+					fmt.fprintfln(out, "      waits until the vault here has %s (the sync brings %s), at most until %s", files, them, until)
 				}
 			}
 		}
