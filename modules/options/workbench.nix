@@ -51,7 +51,10 @@ let
       trap 'rm -f -- "''${f:?}.new"' EXIT
       rm -f -- "$f.new"
       rbw get -- "<the item>" >"$f.new"
-      awk 'NF { n++ } END { exit !(NR == 1 && n == 1) }' "$f.new"
+      awk '/[[:cntrl:]]/ { bad = 1 } NF { n++ } END { exit !(NR == 1 && n == 1 && !bad) }' "$f.new" || {
+        echo "$f was not written: the item is empty, has more than one line or has a control character" >&2
+        exit 1
+      }
       mv -f -- "$f.new" "$f"
     )
     ```

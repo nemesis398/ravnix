@@ -18,6 +18,8 @@
 #   refuses, redirects or is no push URL leaves the sync green, with a line about it.
 # - A Kuma that never answers holds a sync up for seconds, and the lock of the
 #   Nextcloud sync not at all.
+# - The commands of the option's description write the file, and say so when
+#   they do not.
 # - The beat without the password's file: the vault is asked as ever.
 {
   self,
@@ -74,6 +76,15 @@ let
       passwordItem = "item";
     };
   };
+  # The commands a person pastes to write the file, from the description of
+  # the option.
+  pasted =
+    let
+      inherit ((eval [ ]).options.ravnix.nextcloud.type.getSubOptions [ ]) passwordFile;
+      after = lib.elemAt (lib.splitString "```sh\n" passwordFile.description) 1;
+    in
+    pkgs.writeText "write-password-file" (lib.head (lib.splitString "```" after));
+
   failures =
     lib.concatMap
       (
@@ -180,6 +191,9 @@ let
     '';
   };
 
+  # The rbw of the pasted commands: prints the item as it is.
+  pastedRbw = pkgs.writeShellScriptBin "rbw" ''cat "$HOME/item"'';
+
   event =
     uid: summary:
     pkgs.writeText "${uid}.ics" ''
@@ -200,6 +214,7 @@ pkgs.runCommand "workbench-password-file"
   {
     nativeBuildInputs = [
       pkgs.curl
+      pkgs.gawk
       pkgs.python3
       pkgs.radicale
       pkgs.strace
@@ -484,6 +499,31 @@ pkgs.runCommand "workbench-password-file"
         unsent "a token without its URL" "is no push URL"
         broken() { echo "$push_url/\"x" >"$1"; }
         unsent "a push URL with a quote" "is no push URL"
+
+        # The commands of the description, pasted into a shell, with an item
+        # that is right and with ones that are not.
+        printf '#!%s\n' ${pkgs.runtimeShell} >ai-unlock
+        chmod +x ai-unlock
+        mkdir pasted
+        paste() {
+          printf "$1" >pasted/item
+          status=0
+          HOME=${build}/pasted PATH="${build}:${pastedRbw}/bin:$PATH" \
+            ${pkgs.runtimeShell} ${pasted} >pasted/out 2>&1 </dev/null || status=$?
+          [ ! -e pasted/.config/ravnix/nextcloud-password.new ] || fail "the pasted commands leave the .new file"
+        }
+        written=pasted/.config/ravnix/nextcloud-password
+        paste 'app-password-1\n'
+        [ "$status" = 0 ] || fail "the pasted commands failed ($status): $(cat pasted/out)"
+        [ "$(cat "$written")" = app-password-1 ] || fail "the pasted commands wrote: $(cat "$written")"
+        [ "$(stat -c %a "$written")" = 600 ] || fail "the pasted commands wrote mode $(stat -c %a "$written")"
+        for item in "" '\n' '  \n' 'app-password-2\nsecond\n' 'app-password-2\n\n' 'app-password-2\r\n' 'app-password-2\0x\n'; do
+          paste "$item"
+          [ "$status" != 0 ] || fail "the pasted commands take the item '$item'"
+          grep -q 'was not written' pasted/out || fail "the pasted commands do not say that the item '$item' was refused: $(cat pasted/out)"
+          if grep -q app-password pasted/out; then fail "the pasted commands show the item '$item'"; fi
+          [ "$(cat "$written")" = app-password-1 ] || fail "the item '$item' replaced the file"
+        done
 
         # The beat with the password from the vault.
         cp --no-preserve=mode ${vault.vdirsyncer} "$HOME/.config/vdirsyncer/config"
