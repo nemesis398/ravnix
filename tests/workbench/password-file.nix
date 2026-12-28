@@ -390,6 +390,12 @@ pkgs.runCommand "workbench-password-file"
         refused "an empty second line" "more than one line"
         broken() { printf '%s\r\n' "$password" >"$1"; }
         refused "a carriage return" "control character"
+        broken() { printf '%s\0rest\n' "$password" >"$1"; }
+        refused "a NUL byte" "NUL byte"
+        broken() { printf '%s\0' "$password" >"$1"; }
+        refused "a NUL byte at the end" "NUL byte"
+        broken() { printf '\0%s\n' "$password" >"$1"; }
+        refused "a NUL byte at the start" "NUL byte"
 
         run ${lib.getExe readSecret} /proc/version
         [ "$status" = 1 ] || fail "a file of another user gave $status: $(cat run.out)"

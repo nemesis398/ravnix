@@ -42,6 +42,10 @@ in
       elif ! mapfile -t lines 2>/dev/null <"$file"; then
         echo "$file, the file with $what, cannot be read" >&2
         return 1
+      elif IFS= read -r -d "" _ <"$file"; then
+        # Bash holds no NUL byte, so the value would end in front of it.
+        echo "$file, the file with $what, has a NUL byte" >&2
+        return 1
       elif ((''${#lines[@]} > 1)); then
         echo "$file, the file with $what, has more than one line" >&2
         return 1
