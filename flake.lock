@@ -183,16 +183,16 @@
     "galdr-handoff": {
       "flake": false,
       "locked": {
-        "lastModified": 1797855559,
-        "narHash": "sha256-5q0UK5uEP+ID90ORnfytLE3LARN5ygCvJWtmCTu49+w=",
+        "lastModified": 1798476032,
+        "narHash": "sha256-JD9htdoPvJTvE+FCES2C0s74bVz/qyaVzYNnM52+o5Y=",
         "owner": "nemesis398",
         "repo": "handoff",
-        "rev": "d7ed36b932f522cbfaaf091736d2e35b902c59a2",
+        "rev": "ed68518ff47d25274d635a853ac7415487f6755a",
         "type": "github"
       },
       "original": {
         "owner": "nemesis398",
-        "ref": "v0.3.2",
+        "ref": "v0.3.3",
         "repo": "handoff",
         "type": "github"
       }
