@@ -583,9 +583,13 @@ checks of a queue, without a socket or a program to run.
 
 Findings that are not fixed, so nobody mistakes them for covered.
 
-- If the laptop's upload takes longer than `SYNC_GRACE` while another commit
-  touches the same file, the request is reported done and the newest text
-  waits for the next commit.
+- If the newest upload of a file takes longer than `SYNC_GRACE`, the
+  request is reported done with older text: no other commit is needed when
+  the server's copy holds an older uncommitted text, since git commits that
+  one; and another commit that touches the same file commits its version
+  instead, while the newest text waits for the next commit.
+- An open or a notification queued behind a commit waits in the delivery
+  while that commit's sync runs.
 - While an Obsidian operation still holds a commit after a successful sync,
   each later flush runs the sync again.
 - The wait for the sync sees paths, not contents. A note that is at its

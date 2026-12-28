@@ -878,9 +878,16 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 		expects, _ = read_expectations(cfg, context.temp_allocator)
 	}
 	sync_failure := ""
+	sync_failure_at: time.Time
+	sync_failure_dated := false
 	if cfg.sync != "" {
 		if text, fwhy := read_state(state_path(cfg, "sync-failure"), context.temp_allocator); fwhy == "" {
 			sync_failure = strings.trim_space(text)
+			at_text := sync_failure
+			if i := strings.index_byte(sync_failure, ' '); i >= 0 {
+				at_text = sync_failure[:i]
+			}
+			sync_failure_at, sync_failure_dated = parse_timestamp(at_text)
 		}
 	}
 	// The first Obsidian operation that waits for Obsidian, so far.
@@ -931,7 +938,7 @@ run_status :: proc(cfg: Config, out, errf: ^os.File) -> int {
 				}
 				if cfg.sync != "" {
 					fmt.fprintfln(out, "      waits until the vault here has %s (it waits for the sync)", files)
-					if sync_failure != "" {
+					if sync_failure != "" && sync_failure_dated && time.diff(created, sync_failure_at) >= 0 {
 						fmt.fprintfln(out, "      the sync failed: %s", sync_failure)
 					}
 				} else if time.diff(created, clock(cfg)) < SYNC_WAIT {

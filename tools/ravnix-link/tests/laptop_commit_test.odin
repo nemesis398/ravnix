@@ -928,6 +928,145 @@ a_sync_that_brings_the_file_commits_it :: proc(t: ^testing.T) {
 	testing.expect(t, !contains(stderr_text(f), "not as the laptop wrote"), stderr_text(f))
 }
 
+// A new file the sync brings on a later run keeps the commit on the sync:
+// git's pathspec error for a file the laptop has, younger than
+// LAPTOP_FILE_WAIT, writes the waiting record and not a Retry that switches
+// the stale check off.
+@(test)
+a_late_new_file_gets_the_sync_again :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	f.client.sync = join(f, "bin", "sync")
+	set_case(f, strings.concatenate({"v='", f.vault, "'\n", `[ "$n" = git ] && [ "$4" = commit ] && [ ! -e "$v/neu.md" ] && { echo "error: pathspec 'neu.md' did not match any file(s) known to git" >&2; exit 1; }
+[ "$n" = sync ] && {
+  if [ ! -f "$d/synced" ]; then
+    : >"$d/synced"
+  else
+    printf 'neu\n' >"$v/neu.md"
+  fi
+  exit 0
+}
+`}, f.a))
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: neu", {"neu.md"}, {SUM_NEU})
+	expect_enqueued(f, commit)
+	f.client.now = time.time_add(base, 2 * time.Minute)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 1)
+	testing.expect_value(t, len(runs_of(f, "sync")), 1)
+	rec, has := record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.status, link.Record_Status.Started)
+	testing.expect_value(t, rec.attempts, 0)
+
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.pending, 0)
+	testing.expect_value(t, len(runs_of(f, "sync")), 2)
+	rec, has = record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.status, link.Record_Status.Done)
+}
+
+// A waiting record leaves since empty: after a day of waiting a transient
+// git failure runs again instead of failing for 24 hours at once.
+@(test)
+a_waiting_record_does_not_keep_since :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	f.client.sync = join(f, "bin", "sync")
+	set_case(f, strings.concatenate({"v='", f.vault, "'\n", `[ "$n" = git ] && [ "$4" = commit ] && { echo "nothing to commit, working tree clean" >&2; exit 1; }
+[ "$n" = git ] && [ "$4" = log ] && exit 0
+[ "$n" = sync ] && exit 0
+`}, f.a))
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: a", {"a.md"}, {SUM_NEU})
+	expect_enqueued(f, commit)
+
+	f.client.now = time.time_add(base, 2 * time.Minute)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, result.pending, 1)
+	rec, has := record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.attempts, 0)
+	testing.expect_value(t, rec.since, "")
+
+	set_case(f, strings.concatenate({"v='", f.vault, "'\n", `[ "$n" = git ] && [ "$4" = commit ] && { echo "fatal: Unable to create 'index.lock': File exists" >&2; exit 1; }
+`}, f.a))
+	f.client.now = time.time_add(base, 25 * time.Hour)
+	result, _ = link.flush(f.client)
+	testing.expect_value(t, result.pending, 1)
+	rec, has = record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect_value(t, rec.status, link.Record_Status.Retry)
+	failed, _ := link.read_failed(f.client, f.a)
+	testing.expect_value(t, len(failed), 0)
+}
+
+// Each git run writes one more file and finds nothing to commit: the third
+// run judges the list taken before it, so the file still missing is not
+// dropped and the request is not reported done.
+@(test)
+a_file_arriving_after_the_third_look_is_not_done :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	f.client.sync = join(f, "bin", "sync")
+	set_case(f, strings.concatenate({"v='", f.vault, "'\n", `[ "$n" = git ] && [ "$4" = commit ] && {
+  if [ ! -e "$v/a.md" ]; then
+    printf 'neu\n' >"$v/a.md"
+  elif [ ! -e "$v/b.md" ]; then
+    printf 'neu\n' >"$v/b.md"
+  elif [ ! -e "$v/c.md" ]; then
+    printf 'neu\n' >"$v/c.md"
+  fi
+  echo "nothing to commit, working tree clean" >&2
+  exit 1
+}
+[ "$n" = git ] && [ "$4" = log ] && exit 0
+[ "$n" = sync ] && exit 0
+`}, f.a))
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: drei", {"a.md", "b.md", "c.md"}, {SUM_NEU, SUM_NEU, SUM_NEU})
+	expect_enqueued(f, commit)
+	f.client.now = time.time_add(base, 2 * time.Minute)
+	result, _ := link.flush(f.client)
+	testing.expect_value(t, len(git_runs(f, "commit")), 3)
+	testing.expect_value(t, result.pending, 1)
+	rec, has := record_of(f, commit.id)
+	testing.expect_value(t, has, true)
+	testing.expect(t, rec.status != link.Record_Status.Done, "the request is done though a file is still missing")
+}
+
+// A sync failure older than the pending request is not shown under it.
+@(test)
+status_hides_a_sync_failure_older_than_the_request :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	note(f, "a.md")
+	f.client.sync = join(f, "bin", "sync")
+	base := link.clock(f.client)
+	f.client.now = base
+	commit := laptop_commit(f, "vault: a", {"a.md"}, {SUM_NEU})
+	expect_enqueued(f, commit)
+
+	failure_path := join(f, "state", "sync-failure")
+	old := link.timestamp(time.time_add(base, -time.Hour), f.a)
+	write_file(f, failure_path, strings.concatenate({old, " fatal: no network\n"}, f.a))
+	r := cli(f, "--sync", join(f, "bin", "sync"), "status")
+	testing.expect_value(t, r.code, 0)
+	testing.expect(t, contains(r.out, "waits until the vault here has 1 file as the laptop wrote it"), r.out)
+	testing.expect(t, !contains(r.out, "the sync failed"), r.out)
+
+	at := link.timestamp(base, f.a)
+	write_file(f, failure_path, strings.concatenate({at, " fatal: no network\n"}, f.a))
+	r = cli(f, "--sync", join(f, "bin", "sync"), "status")
+	testing.expect_value(t, r.code, 0)
+	testing.expect(t, contains(r.out, "the sync failed"), r.out)
+}
+
 // A sync that outlasts its timeout keeps the commit waiting, runs no git,
 // and writes no Retry record.
 @(test)

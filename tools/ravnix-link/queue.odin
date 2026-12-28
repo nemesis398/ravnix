@@ -598,7 +598,6 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 			// A file arrived during the run: commit again, at most three runs.
 			after := unsynced_paths(vault, r)
 			if run == 2 || slice.equal(differing, after) {
-				differing = after
 				break
 			}
 		}
@@ -619,12 +618,8 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 				created, _ := parse_timestamp(r.created)
 				if time.diff(created, now) < SYNC_WAIT {
 					// The file may still be on its way: keep waiting, and let
-					// the next flush sync and try again. attempts = 0 keeps
-					// the stale check on (the started record had attempts + 1).
-					waiting := Record{id = r.id, status = .Started, head = head, attempts = 0, since = since}
-					if why := record(cfg, out, waiting, context.temp_allocator); why != "" {
-						report(cfg, "%s waits: cannot write its record: %s", describe(r), why)
-					}
+					// the next flush sync and try again.
+					wait_for_sync(cfg, r, out, head)
 					return false
 				}
 			}
@@ -656,6 +651,12 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 			if missing := missing_laptop_files(vault, r); missing != "" {
 				created, _ := parse_timestamp(r.created)
 				if time.diff(created, now) < LAPTOP_FILE_WAIT {
+					if cfg.sync != "" {
+						// A late new file: keep waiting for the sync, as
+						// a Retry record would switch the stale check off.
+						wait_for_sync(cfg, r, out, head)
+						return false
+					}
 					break
 				}
 				msg := fmt.tprintf("the laptop's %s never arrived here within %d minutes (renamed or deleted on the laptop before the sync, a name the sync does not carry, or a conflict copy); ask again with the files as they are now", missing, int(LAPTOP_FILE_WAIT / time.Minute))
@@ -681,6 +682,16 @@ commit_step :: proc(cfg: Config, r: Request, rec: Record, has: bool, expects: ^[
 	report(cfg, "%s did not commit (attempt %d), and runs again at %s: %s", describe(r), attempts + 1, next, failure)
 	note_outcome(cfg, out, Record{id = r.id, status = .Retry, error = failure, head = head, attempts = attempts + 1, since = since, next = next})
 	return false
+}
+
+// wait_for_sync writes the record of a commit whose files the sync may still
+// bring: attempts = 0 keeps the stale check on (the started record had
+// attempts + 1), and since stays empty so a later failure gets its own day.
+wait_for_sync :: proc(cfg: Config, r: Request, out: ^Flushed, head: string) {
+	waiting := Record{id = r.id, status = .Started, head = head, attempts = 0}
+	if why := record(cfg, out, waiting, context.temp_allocator); why != "" {
+		report(cfg, "%s waits: cannot write its record: %s", describe(r), why)
+	}
 }
 
 // went_ahead is what the done record of a commit says when it went ahead
