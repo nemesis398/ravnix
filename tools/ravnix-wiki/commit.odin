@@ -14,7 +14,9 @@ COMMIT_TIMEOUT :: 10 * time.Minute
 COMMIT_PATHS :: 200
 COMMIT_BYTES :: 32 * 1024
 
-run_commit :: proc(program, message: string, paths: []string, errf: ^os.File) -> (ok: bool, why: string) {
+// run_commit runs the commit program once. refused says that the program ended
+// by itself and did not commit, so other paths may still go through.
+run_commit :: proc(program, message: string, paths: []string, errf: ^os.File) -> (why: string, refused: bool) {
 	command := make([]string, len(paths) + 2, context.allocator)
 	command[0] = program
 	command[1] = message
@@ -23,7 +25,7 @@ run_commit :: proc(program, message: string, paths: []string, errf: ^os.File) ->
 	}
 	nullf, err := os.open("/dev/null", {.Read})
 	if err != nil {
-		return false, fmt.tprintf("cannot open /dev/null: %s", os.error_string(err))
+		return fmt.tprintf("cannot open /dev/null: %s", os.error_string(err)), false
 	}
 	process: os.Process
 	{
@@ -32,21 +34,21 @@ run_commit :: proc(program, message: string, paths: []string, errf: ^os.File) ->
 	}
 	os.close(nullf)
 	if err != nil {
-		return false, fmt.tprintf("cannot start %s: %s", program, os.error_string(err))
+		return fmt.tprintf("cannot start %s: %s", program, os.error_string(err)), false
 	}
 	state, werr := wait_for_exit(process, COMMIT_TIMEOUT)
 	if werr != nil {
 		if ge, is_general := werr.(os.General_Error); is_general && ge == .Timeout {
 			_ = os.process_kill(process)
 			_, _ = os.process_wait(process)
-			return false, fmt.tprintf("%s did not finish within 10 minutes", program)
+			return fmt.tprintf("%s did not finish within 10 minutes", program), false
 		}
-		return false, fmt.tprintf("cannot wait for %s: %s", program, os.error_string(werr))
+		return fmt.tprintf("cannot wait for %s: %s", program, os.error_string(werr)), false
 	}
 	if !state.success {
-		return false, fmt.tprintf("%s exited with status %d", program, state.exit_code)
+		return fmt.tprintf("%s exited with status %d", program, state.exit_code), true
 	}
-	return true, ""
+	return "", false
 }
 
 // wait_for_exit is os.process_wait without the times the program used. Those
@@ -120,7 +122,7 @@ commit_pending :: proc(r: ^Run, line_only: bool) -> (files: int, why: string) {
 		if line_only && n == 1 {
 			message = "chore(wiki): log a dry run"
 		}
-		if ok, failure := run_commit(r.commit_program, message, paths[:], r.errf); !ok {
+		if failure, _ := run_commit(r.commit_program, message, paths[:], r.errf); failure != "" {
 			_ = write_uncommitted(r)
 			return files, failure
 		}

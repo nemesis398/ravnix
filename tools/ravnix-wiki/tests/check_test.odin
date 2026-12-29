@@ -370,5 +370,5 @@ the_nightly_run_ends_with_the_check :: proc(t: ^testing.T) {
 	write_file(f, join(f, "check-fail"), "")
 	r := searching(f, "run")
 	testing.expect_value(t, r.code, 0)
-	testing.expectf(t, strings.has_suffix(r.out, "Warning: " + CHECK_WARNING + ". Source: ravnix-wiki (index, hubs, topics, check, leftovers).\n"), "it says %q", r.out)
+	testing.expectf(t, strings.has_suffix(r.out, "Warning: " + CHECK_WARNING + ". Source: ravnix-wiki (index, hubs, topics, check).\n"), "it says %q", r.out)
 }

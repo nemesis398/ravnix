@@ -21,6 +21,7 @@ GIT_OUTPUT :: 64 * 1024 * 1024
 LEFTOVERS_NAME :: "leftovers-from"
 LEFTOVERS_MESSAGE :: "chore(wiki): notes without a commit"
 LEFTOVERS_HOURS :: 6
+LEFTOVERS_MIB :: 20 // a bigger file is left out, since it could block a push
 LISTED_LINES :: 30
 DAY_SECONDS :: 24 * 60 * 60
 NO_COMMIT :: "-" // in the state, for a repository without one
@@ -46,6 +47,7 @@ Leftover :: struct {
 // A Look is what git's status holds for the step.
 Look :: struct {
 	files:  []Leftover, // to commit
+	big:    []Leftover, // too big to commit
 	gone:   []string, // deleted, and no commit says so
 	copies: []string, // conflicted copies
 }
@@ -57,10 +59,11 @@ Night :: struct {
 	marks:  []u64, // what it told
 }
 
+has_leftovers :: proc(r: ^Run) -> bool {
+	return r.leftovers_file != ""
+}
+
 commit_leftovers :: proc(r: ^Run) -> string {
-	if r.leftovers_file == "" {
-		return ""
-	}
 	c, why := read_leftovers_config(r)
 	if why != "" {
 		return why
@@ -97,13 +100,16 @@ commit_leftovers :: proc(r: ^Run) -> string {
 	committed, commit_why := commit_files(r, found.files)
 	changed := make([dynamic]string)
 	append(&changed, ..committed)
+	deleted := make([dynamic]string)
 	if head != "" && head != last.commit {
 		names: string
-		if names, _, why = git(r, c, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=AMT", last.commit, head); why != "" {
+		if names, _, why = git(r, c, "diff-tree", "-r", "-z", "--no-renames", "--name-status", "--diff-filter=AMTD", last.commit, head); why != "" {
 			return both(commit_why, why)
 		}
-		for path in strings.split_iterator(&names, "\x00") {
-			append(&changed, path)
+		// A letter and a path, with a zero byte after each.
+		for letter in strings.split_iterator(&names, "\x00") {
+			path := strings.split_iterator(&names, "\x00") or_break
+			append(&deleted if letter == "D" else &changed, path)
 		}
 	}
 	slice.sort(changed[:])
@@ -115,7 +121,7 @@ commit_leftovers :: proc(r: ^Run) -> string {
 	marks := make([dynamic]u64)
 	lines := make([dynamic]string)
 	list_notes(r, c, last, slice.unique(changed[:]), links, &marks, &lines)
-	list_others(r, last, found, &marks, &lines)
+	list_others(r, last, found, deleted[:], &marks, &lines)
 
 	if r.dry_run {
 		for line in lines {
@@ -135,8 +141,15 @@ commit_leftovers :: proc(r: ^Run) -> string {
 			return both(commit_why, log_why)
 		}
 	}
+	// What a failed commit left behind is still to be told: the log lines about
+	// it count from the old moment on, and what was told before stays told.
+	moment := now
+	if commit_why != "" {
+		moment = last.moment
+		append(&marks, ..last.marks)
+	}
 	// parse_night reads it: the commit is on a line between the moment and the marks.
-	text := state_text(strings.concatenate({now, "\n", head if head != "" else NO_COMMIT}), marks[:])
+	text := state_text(strings.concatenate({moment, "\n", head if head != "" else NO_COMMIT}), marks[:])
 	return both(commit_why, replace_state(r.state, LEFTOVERS_NAME, text))
 }
 
@@ -184,6 +197,7 @@ git :: proc(r: ^Run, c: Leftovers_Config, args: ..string) -> (out: string, code:
 // after each. What git ignores is not among them.
 read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 	files := make([dynamic]Leftover)
+	big := make([dynamic]Leftover)
 	gone := make([dynamic]string)
 	copies := make([dynamic]string)
 	seen: map[string]struct {}
@@ -198,31 +212,55 @@ read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 			continue
 		}
 		seen[path] = {}
-		file, is_file := leftover_at(r, path)
+		file, is_file, problem := leftover_at(r, path)
 		switch {
 		case is_unmerged(state):
 		case strings.contains(path, " (conflicted copy "):
 			if is_file {
 				append(&copies, path)
 			}
-		case !on_disk(r.vault_fd, path):
+		case state[1] == 'D':
 			append(&gone, path)
-		case !is_file || !has_string(LEFTOVERS_KINDS, strings.to_lower(slashpath.ext(path))):
+		case state[0] == 'D':
+			// Someone took it out of git. When it is still there, that is on
+			// purpose, and a commit would undo it.
+			if !is_file {
+				append(&gone, path)
+			}
+		case !has_string(LEFTOVERS_KINDS, strings.to_lower(slashpath.ext(path))):
+		case problem != "":
+			leave_out(r, path, problem)
+		case !is_file:
 		case r.now - i64(file.mtime.time_sec) < i64(c.hours) * 60 * 60:
 		// They are in the run's own commit, right after this step.
 		case has_string(r.uncommitted[:], path) || path == log_note_path(r.day):
 		case !utf8.valid_string(path) || has_control(path):
 			warn(r, "no commit takes a file with this name: %s", quoted(sanitize(path)))
+		case file.size > LEFTOVERS_MIB * 1024 * 1024:
+			append(&big, file)
 		case:
+			// One file that git cannot read would fail the commit of all.
+			fd, e := openat_retry(r.vault_fd, path, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
+			if e != .NONE {
+				leave_out(r, path, errno_text(e))
+				continue
+			}
+			linux.close(fd)
 			append(&files, file)
 		}
 	}
-	slice.sort_by(files[:], proc(a, b: Leftover) -> bool {
+	by_path :: proc(a, b: Leftover) -> bool {
 		return a.path < b.path
-	})
+	}
+	slice.sort_by(files[:], by_path)
+	slice.sort_by(big[:], by_path)
 	slice.sort(gone[:])
 	slice.sort(copies[:])
-	return {files[:], gone[:], copies[:]}
+	return {files[:], big[:], gone[:], copies[:]}
+}
+
+leave_out :: proc(r: ^Run, path, problem: string) {
+	warn(r, "%s is left out of the commit: %s", quoted(sanitize(path)), problem)
 }
 
 is_unmerged :: proc(state: string) -> bool {
@@ -233,27 +271,38 @@ in_dot_folder :: proc(path: string) -> bool {
 	return strings.has_prefix(path, ".") || strings.contains(path, "/.")
 }
 
-leftover_at :: proc(r: ^Run, path: string) -> (file: Leftover, is_file: bool) {
-	st: linux.Stat
-	if linux.fstatat(r.vault_fd, cstr(path), &st, {.SYMLINK_NOFOLLOW}) != .NONE || !linux.S_ISREG(st.mode) {
+// leftover_at finds a file as git does: what lies behind a symlinked folder is
+// not in the vault. problem says why its folder cannot be opened.
+leftover_at :: proc(r: ^Run, path: string) -> (file: Leftover, is_file: bool, problem: string) {
+	folder, name := split_note_path(path)
+	fd: linux.Fd
+	if fd, problem = open_folder(r.vault_fd, folder); fd < 0 {
 		return
 	}
-	return {path, uint(st.size), st.ino, st.mtime}, true
+	defer if fd != r.vault_fd {
+		linux.close(fd)
+	}
+	st: linux.Stat
+	if linux.fstatat(fd, cstr(name), &st, {.SYMLINK_NOFOLLOW}) != .NONE || !linux.S_ISREG(st.mode) {
+		return
+	}
+	return {path, uint(st.size), st.ino, st.mtime}, true, ""
 }
 
 // commit_files commits the files, in several calls when they are too many for
 // one, and gives those of the calls that worked. Each is looked at once more
 // right before its call: one that is different by then is being worked on, and
-// waits for the next night.
+// waits for the next night. A call that is refused does not hold back the next
+// one; one that does not end does, since the next would wait as long.
 commit_files :: proc(r: ^Run, files: []Leftover) -> (committed: []string, why: string) {
 	done := make([dynamic]string)
-	for next := 0; next < len(files) && why == ""; {
+	for next, stopped := 0, false; next < len(files) && !stopped; {
 		paths := make([dynamic]string)
 		whole := make([dynamic]string)
 		bytes := 0
 		for ; next < len(files) && len(paths) < COMMIT_PATHS; next += 1 {
 			file := files[next]
-			if again, is_file := leftover_at(r, file.path); !is_file || again != file {
+			if again, is_file, _ := leftover_at(r, file.path); !is_file || again != file {
 				continue
 			}
 			full := whole_path(r, file.path)
@@ -271,12 +320,14 @@ commit_files :: proc(r: ^Run, files: []Leftover) -> (committed: []string, why: s
 			for path in paths {
 				say(r, "would commit %s", quoted(path))
 			}
-		} else {
-			_, why = run_commit(r.commit_program, LEFTOVERS_MESSAGE, whole[:], r.errf)
+		} else if failure, refused := run_commit(r.commit_program, LEFTOVERS_MESSAGE, whole[:], r.errf); failure != "" {
+			if failure != why {
+				why = both(why, failure)
+			}
+			stopped = !refused
+			continue
 		}
-		if why == "" {
-			append(&done, ..paths[:])
-		}
+		append(&done, ..paths[:])
 	}
 	if len(done) > 0 && !r.dry_run {
 		say(r, "committed %d %s without a commit", len(done), "file" if len(done) == 1 else "files")
@@ -358,7 +409,7 @@ list_notes :: proc(r: ^Run, c: Leftovers_Config, last: Night, changed: []string,
 		if !strings.has_suffix(path, ".md") || in_dot_folder(path) || is_unlisted(c, path) {
 			continue
 		}
-		if _, is_file := leftover_at(r, path); !is_file {
+		if _, is_file, _ := leftover_at(r, path); !is_file {
 			continue // deleted or moved since
 		}
 		// One that cannot be read is listed by its name alone.
@@ -390,21 +441,36 @@ list_notes :: proc(r: ^Run, c: Leftovers_Config, last: Night, changed: []string,
 	add_lines(r, what[:], lines)
 }
 
-// list_others adds a line for each deletion and each conflicted copy, as long
-// as it is new.
-list_others :: proc(r: ^Run, last: Night, found: Look, marks: ^[dynamic]u64, lines: ^[dynamic]string) {
+// list_others adds a line for each deletion, each conflicted copy and each file
+// that is too big, as long as it is new. deleted are the paths that a commit
+// took away; one told before that commit has the same mark.
+list_others :: proc(r: ^Run, last: Night, found: Look, deleted: []string, marks: ^[dynamic]u64, lines: ^[dynamic]string) {
 	what := make([dynamic]string)
-	add :: proc(last: Night, paths: []string, kind, words: string, marks: ^[dynamic]u64, what: ^[dynamic]string) {
-		for path in paths {
-			mark := mark_of(kind, path, "")
-			append(marks, mark)
-			if !slice.contains(last.marks, mark) {
-				append(what, strings.concatenate({quoted(sanitize(path)), ": ", words}))
-			}
+	add :: proc(last: Night, path, kind, words: string, marks: ^[dynamic]u64, what: ^[dynamic]string) {
+		mark := mark_of(kind, path, "")
+		append(marks, mark)
+		if !slice.contains(last.marks, mark) {
+			append(what, strings.concatenate({quoted(sanitize(path)), ": ", words}))
 		}
 	}
-	add(last, found.gone, "gone", "deleted, and no commit says so.", marks, &what)
-	add(last, found.copies, "copy", "a conflicted copy, left as it is.", marks, &what)
+	for path in found.gone {
+		add(last, path, "gone", "deleted, and no commit says so.", marks, &what)
+	}
+	for path in deleted {
+		// Git may have forgotten a file that is still there.
+		if _, is_file, _ := leftover_at(r, path); !is_file && !in_dot_folder(path) {
+			add(last, path, "gone", "deleted in a commit since the last night.", marks, &what)
+		}
+	}
+	for path in found.copies {
+		add(last, path, "copy", "a conflicted copy, left as it is.", marks, &what)
+	}
+	for file in found.big {
+		MIB :: 1024 * 1024
+		tenths := (file.size * 10 + MIB - 1) / MIB // rounded up, so never the limit itself
+		words := fmt.tprintf("left out of the commit, its %d.%d MiB are more than %d.", tenths / 10, tenths % 10, LEFTOVERS_MIB)
+		add(last, file.path, "big", words, marks, &what)
+	}
 	add_lines(r, what[:], lines)
 }
 

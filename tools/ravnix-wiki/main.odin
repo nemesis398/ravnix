@@ -339,6 +339,9 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 	told_elsewhere := r.dry_run && len(selected) > 0
 	for si in selected {
 		s := steps[si]
+		if s.on != nil && !s.on(&r) {
+			continue
+		}
 		told_elsewhere &&= s.named
 		append(&r.steps_ran, s.name)
 		reason := one_line(&r, s.run(&r))

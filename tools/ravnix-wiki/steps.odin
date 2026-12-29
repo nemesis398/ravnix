@@ -48,6 +48,7 @@ Step :: struct {
 	name:  string,
 	run:   proc(r: ^Run) -> string,
 	named: bool, // runs only when the command line names it
+	on:    proc(r: ^Run) -> bool, // whether this run has the step at all, nil: always
 }
 
 STEPS := []Step {
@@ -55,7 +56,7 @@ STEPS := []Step {
 	{name = "hubs", run = write_hubs},
 	{name = "topics", run = write_topics},
 	{name = "check", run = check_vault},
-	{name = "leftovers", run = commit_leftovers}, // last: it leaves out what the others wrote
+	{name = "leftovers", run = commit_leftovers, on = has_leftovers}, // last: it leaves out what the others wrote
 	{name = "digest", run = write_digest, named = true},
 	{name = "digest-waiting", run = post_waiting, named = true},
 }

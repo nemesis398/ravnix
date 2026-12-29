@@ -40,7 +40,7 @@ ravnix-wiki --help
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
 | `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject. The step `check` does nothing without it |
-| `--leftovers FILE` | the configuration of the step `leftovers` (below), which does nothing without it |
+| `--leftovers FILE` | the configuration of the step `leftovers` (below); without it the run leaves that step out, and its log line does not name it |
 | `--index-only` | `refresh` updates the index and does nothing after it ([below](#refresh---index-only)) |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
@@ -364,24 +364,35 @@ through the same program, with the same limits, as [the run's own](#the-commit).
 - No part of its path starts with a dot, it is no symlink, and git does not ignore it.
 - It is no conflicted copy of the file sync, and git has no open merge conflict in it.
 - The run itself did not write it: that goes into the run's own commit.
+- It has at most 20 MiB, so that one big PDF cannot block a push.
+- Nobody took it out of git (`git rm --cached`) without a commit since: one here would
+  undo that.
 
-A deletion and a conflicted copy are never committed, only listed. A file whose name
-holds a control character or is no UTF-8 is left out with a warning, since the commit
-program refuses it.
+A deletion, a conflicted copy and a bigger file are never committed, only listed. One
+file that git refuses fails the whole call, so such a file is left out with a warning: one
+whose name holds a control character or is no UTF-8, one that cannot be opened for
+reading, and one behind a symlink in the place of a folder. A tracked file behind such a
+symlink counts as deleted, as in `git status`. When the commit program refuses a call all
+the same, the step goes on with the next one and fails at the end. After a call that
+does not finish it makes no other.
 
 **It lists** the notes that changed since the last night, in a commit since then or in
 its own, and that no log note links. All writers' log notes count, from the day of the
 last night on and `hours` earlier, by a link to the note's name or path; lines of this
-tool do not. Then come new deletions and conflicted copies:
+tool do not. Then come new deletions, conflicted copies and files that are too big. A
+deletion that a commit made since the last night is among them, whether the log names it
+or not, and so is the old path of a note that was moved:
 
 ```markdown
 - 03:30 [[Bread]]: changed, and no log line names it. Source: ravnix-wiki (leftovers).
 - 03:30 and 4 more. Source: ravnix-wiki (leftovers).
 - 03:30 `Kitchen/Rye.md`: deleted, and no commit says so. Source: ravnix-wiki (leftovers).
+- 03:30 `Kitchen/Oats.md`: deleted in a commit since the last night. Source: ravnix-wiki (leftovers).
+- 03:30 `Files/Scan.pdf`: left out of the commit, its 31.4 MiB are more than 20. Source: ravnix-wiki (leftovers).
 ```
 
-Each of the two lists has at most 30 lines and then one that counts the rest. Left out
-are `Index.md`, `Topics/`, `Log/`, the folders in `unlisted`, notes with `generated:` in
+Each of the two lists has at most 30 lines and then one that counts the rest. The first
+leaves out `Index.md`, `Topics/`, `Log/`, the folders in `unlisted`, notes with `generated:` in
 their frontmatter, and notes in which only a generated block changed: the lines from
 `<!-- NAME:begin -->` to `<!-- NAME:end -->`, whatever the name, and empty lines.
 
@@ -389,13 +400,15 @@ their frontmatter, and notes in which only a generated block changed: the lines 
 saw, and a mark for each thing it told or only counted, so a second run in the same
 night, and a commit that waits in the queue, tell nothing twice. Without that file, or
 with one that cannot be used, the last night ended 24 hours ago. The file is written
-after the list, so a list that cannot be written comes again. A dry run prints what it
+after the list, so a list that cannot be written comes again. After a commit that failed
+it keeps the old time and the old marks beside the new ones, so the next night still
+knows the log lines of the files that waited. A dry run prints what it
 would commit and log, and keeps the file as it is.
 
 | Key | Is |
 | --- | --- |
 | `hours` (6) | how long a file must have been left alone, 1 to 720 |
-| `unlisted` | folders, as paths in the vault, whose notes are committed and never listed; may be missing |
+| `unlisted` | folders, as paths in the vault, whose notes are committed and not listed as changed; may be missing |
 | `git` | optional; the program, for the tests |
 
 ## The digest
@@ -859,7 +872,11 @@ names it. Tests pass their own list of steps to `run`.
 - **A commit that waits in the queue takes the file as it is then.** `vault-commit` reads
   the files when its turn comes, so a note that someone edits between the step
   `leftovers` and the unlocking of the key goes into the commit as it is at that moment,
-  half written or not. The next commit has the rest.
+  half written or not. The next commit has the rest. **Open in `ravnix-link`:** a tracked
+  note that is deleted or renamed in that time goes into the commit as a removal, since
+  `vault-commit` takes the removal of a path that is gone and does not know that the file
+  was there when the commit was asked for. `leftovers` lists that removal on the next
+  night, and does not prevent it.
 - **The modification time is the one of the file's origin.** The file sync sets it, so a
   note written long ago on a computer that was offline counts as old as soon as it
   arrives.
