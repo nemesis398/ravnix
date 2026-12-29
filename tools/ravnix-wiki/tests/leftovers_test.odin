@@ -1,0 +1,516 @@
+// The step leftovers: it commits the files that nobody committed, and lists the
+// notes that changed without a line in the log. The vault is a real git
+// repository; the commit program is the stand-in, which commits nothing.
+package ravnix_wiki_tests
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:time"
+import wiki ".."
+
+NOW :: 1797651000 // 2026-12-19 03:30, as DAY and CLOCK
+HOUR :: 3600
+LEFT_MESSAGE :: "chore(wiki): notes without a commit"
+
+// git runs the real git in the vault, as someone whose clock says now.
+git :: proc(f: ^Fixture, now: i64, args: ..string) -> string {
+	command := make([dynamic]string, f.a)
+	append(&command, wiki.GIT, "-C", f.vault, "-c", "commit.gpgSign=false", "-c", "init.defaultBranch=main")
+	append(&command, ..args)
+	moment := fmt.aprintf("@%d +0000", now, allocator = f.a)
+	environment := []string {
+		"GIT_CONFIG_NOSYSTEM=1",
+		strings.concatenate({"HOME=", f.dir}, f.a),
+		"GIT_AUTHOR_NAME=Alice",
+		"GIT_AUTHOR_EMAIL=alice@example.org",
+		"GIT_COMMITTER_NAME=Alice",
+		"GIT_COMMITTER_EMAIL=alice@example.org",
+		strings.concatenate({"GIT_AUTHOR_DATE=", moment}, f.a),
+		strings.concatenate({"GIT_COMMITTER_DATE=", moment}, f.a),
+	}
+	out_path, err_path := join(f, "git-out"), join(f, "git-err")
+	outf, _ := os.create(out_path)
+	errf, _ := os.create(err_path)
+	process, err := os.process_start({command = command[:], env = environment, stdout = outf, stderr = errf})
+	expect_no_err(f, err, "start git")
+	state, werr := os.process_wait(process)
+	expect_no_err(f, werr, "wait for git")
+	os.close(outf)
+	os.close(errf)
+	testing.expectf(f.t, state.success, "git %v: %s", args, read_file(f, err_path))
+	return strings.trim_space(read_file(f, out_path))
+}
+
+commit_all :: proc(f: ^Fixture, now: i64) {
+	git(f, now, "add", "-A")
+	git(f, now, "commit", "-q", "-m", "docs: made up")
+}
+
+// aged writes a file that was last touched some hours before NOW.
+aged :: proc(f: ^Fixture, path, text: string, hours: f64 = 12) {
+	raw(f, path, text)
+	touched := time.unix(NOW - i64(hours * HOUR), 0)
+	expect_no_err(f, os.chtimes(in_vault(f, path), touched, touched), "set a file's time")
+}
+
+// left_fixture is a vault in git with one note, committed two days ago, and the
+// configuration of the step.
+left_fixture :: proc(t: ^testing.T, settings: ..Setting) -> ^Fixture {
+	f := fixture(t)
+	git(f, NOW, "init", "-q")
+	aged(f, "Kitchen/Bread.md", "The dough rests twice.\n", 48)
+	commit_all(f, NOW - 48 * HOUR)
+	left_config(f, ..settings)
+	return f
+}
+
+left_config :: proc(f: ^Fixture, settings: ..Setting) {
+	b := strings.builder_make(f.a)
+	strings.write_string(&b, "{")
+	for s, i in settings {
+		fmt.sbprintf(&b, "%s\"%s\": %s", ", " if i > 0 else "", s.key, s.value)
+	}
+	strings.write_string(&b, "}\n")
+	write_file(f, join(f, "leftovers.json"), strings.to_string(b))
+}
+
+// night runs the step some hours after NOW.
+night :: proc(f: ^Fixture, args: ..string, hours := 0, day := DAY) -> Result {
+	e := env(f)
+	e.now = NOW + i64(hours) * HOUR
+	e.day = day
+	all := make([dynamic]string, f.a)
+	append(&all, "--leftovers", join(f, "leftovers.json"), "run", "leftovers")
+	append(&all, ..args)
+	return run_env(f, e, wiki.STEPS, ..all[:])
+}
+
+// left_calls are the calls of the commit program with this step's message.
+left_calls :: proc(f: ^Fixture) -> [][]string {
+	list := make([dynamic][]string, f.a)
+	for call in commit_calls(f) {
+		if call[0] == LEFT_MESSAGE {
+			append(&list, call[1:])
+		}
+	}
+	return list[:]
+}
+
+expect_left :: proc(f: ^Fixture, want: ..string, loc := #caller_location) {
+	calls := left_calls(f)
+	if len(want) == 0 {
+		testing.expectf(f.t, len(calls) == 0, "it commits %v", calls, loc = loc)
+		return
+	}
+	if testing.expectf(f.t, len(calls) == 1, "there are %d commits, not 1", len(calls), loc = loc) {
+		got, whole := strings.join(calls[0], "\n", f.a), strings.join(want, "\n", f.a)
+		testing.expectf(f.t, got == whole, "it commits\n%s\nnot\n%s", got, whole, loc = loc)
+	}
+}
+
+// expect_lines compares the lines of the night's log note, each without its
+// time and its source.
+expect_lines :: proc(f: ^Fixture, want: ..string, day := DAY, loc := #caller_location) {
+	b := strings.builder_make(f.a)
+	if len(want) > 0 {
+		strings.write_string(&b, header(f, day))
+	}
+	for line in want {
+		fmt.sbprintf(&b, "- %s %s Source: ravnix-wiki (leftovers).\n", CLOCK, line)
+	}
+	got := log_note(f, day)
+	testing.expectf(f.t, got == strings.to_string(b), "the log note is\n%s\nnot\n%s", got, strings.to_string(b), loc = loc)
+}
+
+unlogged :: proc(f: ^Fixture, name: string) -> string {
+	return fmt.aprintf("[[%s]]: changed, and no log line names it.", name, allocator = f.a)
+}
+
+@(test)
+leftovers_does_nothing_without_its_configuration :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	r := run(f, wiki.STEPS, "run", "leftovers")
+	testing.expect_value(t, r.code, 0)
+	testing.expect_value(t, r.out, "nothing to write\n")
+	expect_left(f)
+	r = night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f, "Kitchen/Rye.md")
+}
+
+@(test)
+leftovers_commits_old_files_of_the_vaults_kinds :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Bread.md", "The dough rests three times.\n")
+	aged(f, "Kitchen/Käse – jung.md", "Cheese.\n")
+	aged(f, "Kitchen/Just.md", "Six hours.\n", 6)
+	aged(f, "Kitchen/Plan.canvas", "{}\n")
+	aged(f, "Kitchen/Stock.base", "views: []\n")
+	for name in ([]string{"a.png", "b.JPG", "c.jpeg", "d.webp", "e.svg", "f.pdf", "g.gif"}) {
+		aged(f, strings.concatenate({"Files/", name}, f.a), "not really\n")
+	}
+	aged(f, "Kitchen/Fresh.md", "Half a no", 5.9)
+	aged(f, "Kitchen/Tomorrow.md", "A wrong clock.\n", -24)
+	aged(f, "Kitchen/notes.txt", "Another kind.\n")
+	aged(f, "Kitchen/md", "No kind.\n")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(
+		f,
+		"Files/a.png",
+		"Files/b.JPG",
+		"Files/c.jpeg",
+		"Files/d.webp",
+		"Files/e.svg",
+		"Files/f.pdf",
+		"Files/g.gif",
+		"Kitchen/Bread.md",
+		"Kitchen/Just.md",
+		"Kitchen/Käse – jung.md",
+		"Kitchen/Plan.canvas",
+		"Kitchen/Stock.base",
+	)
+	expect_has(f, r.out, "committed 12 files without a commit")
+}
+
+@(test)
+leftovers_takes_its_time_from_the_configuration :: proc(t: ^testing.T) {
+	f := left_fixture(t, {"hours", "20"})
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n", 19)
+	aged(f, "Kitchen/Oats.md", "Oats.\n", 21)
+	testing.expect_value(t, night(f).code, 0)
+	expect_left(f, "Kitchen/Oats.md")
+}
+
+@(test)
+leftovers_refuses_a_wrong_configuration :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	for wrong in ([]Setting{{"hours", "0"}, {"hours", `"6"`}, {"unlisted", `"Reports"`}, {"unlisted", "[1]"}, {"hour", "6"}}) {
+		left_config(f, wrong)
+		r := night(f)
+		testing.expectf(t, r.code == 1, "%v exits %d", wrong, r.code)
+		expect_has(f, r.err, "step leftovers failed: ")
+		expect_has(f, r.err, wrong.key)
+	}
+	expect_left(f)
+}
+
+@(test)
+leftovers_never_commits_what_is_not_the_vaults :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, ".gitignore", "Scratch/\n", 48)
+	aged(f, ".hidden/Known.md", "Known.\n", 48)
+	commit_all(f, NOW - 48 * HOUR)
+	aged(f, ".hidden/Known.md", "Known, and changed.\n")
+	aged(f, ".obsidian/Setting.md", "A setting.\n")
+	aged(f, "Kitchen/.trash/Gone.md", "Thrown away.\n")
+	aged(f, "Kitchen/.Rye.md.part", "Half\n")
+	aged(f, "Kitchen/.Rye.md", "Half\n")
+	aged(f, "Scratch/Ignored.md", "Ignored.\n")
+	aged(f, "Kitchen/Bread (conflicted copy 2026-12-18 101112).md", "Two versions.\n")
+	aged(f, "Files/Oven (conflicted copy 2026-12-18 101112).png", "Two versions.\n")
+	write_file(f, join(f, "elsewhere.md"), "Not in the vault.\n")
+	expect_no_err(f, os.symlink(join(f, "elsewhere.md"), in_vault(f, "Kitchen/Link.md")), "make a link")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f)
+	expect_lines(
+		f,
+		"`Files/Oven (conflicted copy 2026-12-18 101112).png`: a conflicted copy, left as it is.",
+		"`Kitchen/Bread (conflicted copy 2026-12-18 101112).md`: a conflicted copy, left as it is.",
+	)
+}
+
+@(test)
+leftovers_lists_deletions_and_commits_none :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n", 48)
+	aged(f, "Kitchen/Oats.md", "Oats.\n", 48)
+	commit_all(f, NOW - 48 * HOUR)
+	expect_no_err(f, os.remove(in_vault(f, "Kitchen/Rye.md")), "delete a note")
+	// Its deletion is staged, and it is there again.
+	git(f, NOW, "rm", "-q", "--cached", "Kitchen/Oats.md")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f, "Kitchen/Oats.md")
+	expect_has(f, log_note(f), "- 03:30 `Kitchen/Rye.md`: deleted, and no commit says so. Source: ravnix-wiki (leftovers).\n")
+	testing.expect(t, !strings.contains(log_note(f), "`Kitchen/Oats.md`"))
+	before := log_note(f)
+	testing.expect_value(t, night(f, hours = 24).code, 0)
+	testing.expect_value(t, log_note(f), before)
+}
+
+@(test)
+leftovers_leaves_out_a_file_that_changes_meanwhile :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	for i in 0 ..< 202 {
+		aged(f, fmt.aprintf("Kitchen/Recipe %03d.md", i, allocator = f.a), "A recipe.\n")
+	}
+	// Someone opens it again while the first 200 are being committed.
+	write_file(f, join(f, "commit-edit"), in_vault(f, "Kitchen/Recipe 201.md"))
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	calls := left_calls(f)
+	if testing.expect_value(t, len(calls), 2) {
+		testing.expect_value(t, len(calls[0]), 200)
+		testing.expect_value(t, strings.join(calls[1], "\n", f.a), "Kitchen/Recipe 200.md")
+	}
+}
+
+@(test)
+leftovers_leaves_the_nights_own_files_to_its_own_commit :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	config(f)
+	make_dirs(f, f.vault, "Garden")
+	aged(f, "Index.md", "An old index.\n")
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	list_dir := f.state
+	make_dir(f, list_dir)
+	list_uncommitted(f, "Index.md")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f, "Kitchen/Rye.md")
+	calls := commit_calls(f)
+	if testing.expect_value(t, len(calls), 2) {
+		testing.expect(t, has(calls[1], "Index.md") && has(calls[1], log_path(f)))
+	}
+}
+
+@(test)
+leftovers_names_changed_notes_that_no_log_line_links :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Old.md", "Committed before the last day.\n", 30)
+	commit_all(f, NOW - 30 * HOUR)
+	aged(f, "Kitchen/Rye.md", "By a commit.\n", 10)
+	for name in ([]string{"Oats", "Spelt", "Barley", "Millet"}) {
+		aged(f, strings.concatenate({"Kitchen/", name, ".md"}, f.a), "By a commit, with a line.\n", 10)
+	}
+	aged(f, "Garden/Spelt.md", "Another note of that name.\n", 10)
+	aged(f, "Kitchen/Corn.md", "Its line is old.\n", 10)
+	aged(f, "Log/Log 2026-12-10 – kitchen.md", "- 09:00 [[Corn]]: long ago. Source: me.\n", 10)
+	aged(
+		f,
+		"Log/Log 2026-12-18 – kitchen.md",
+		"---\ntype: log\n---\n\n- 09:00 [[oats#Porridge|the oats]] and [[Kitchen/Spelt]]: new.\n  And [[Barley.md]]. Source: me.\n- 03:30 [[Rye]]: written. Source: ravnix-wiki (index).\n- 10:00 a table's [[Millet\\|millet]]. Source: me.\n",
+		10,
+	)
+	commit_all(f, NOW - 10 * HOUR)
+	aged(f, "Kitchen/Wheat.md", "Without a commit.\n")
+	aged(f, "Kitchen/Fresh.md", "Too young for one.\n", 1)
+	aged(f, "Kitchen/Plan.canvas", "{}\n")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f, "Kitchen/Plan.canvas", "Kitchen/Wheat.md")
+	expect_lines(f, unlogged(f, "Spelt"), unlogged(f, "Corn"), unlogged(f, "Rye"), unlogged(f, "Wheat"))
+}
+
+@(test)
+leftovers_leaves_generated_notes_off_its_list :: proc(t: ^testing.T) {
+	f := left_fixture(t, {"unlisted", `["Reports", "Kitchen/auto"]`})
+	defer fixture_destroy(f)
+	facts :: "Kept by hand.\n\n<!-- facts:begin -->\n%s\n<!-- facts:end -->\n\nMore by hand.%s\n"
+	aged(f, "Garden/Tap.md", fmt.aprintf(facts, "Pressure: 2", "", allocator = f.a), 48)
+	aged(f, "Garden/Pump.md", fmt.aprintf(facts, "Pressure: 2", "", allocator = f.a), 48)
+	aged(f, "Garden/Garden.md", "The garden.\n", 48)
+	commit_all(f, NOW - 48 * HOUR)
+	aged(f, "Garden/Tap.md", fmt.aprintf(facts, "Pressure: 3", "", allocator = f.a))
+	aged(f, "Garden/Pump.md", fmt.aprintf(facts, "Pressure: 3", " And more.", allocator = f.a))
+	aged(f, "Garden/Garden.md", strings.concatenate({"The garden.\n\n", block(f, 0), "\n"}, f.a))
+	aged(f, "Index.md", "Generated.\n")
+	aged(f, "Topics/Tools.md", "Generated.\n")
+	aged(f, "Log/Log 2026-12-18 – kitchen.md", "- 09:00 nothing. Source: me.\n")
+	aged(f, "Reports/Week.md", "Generated.\n")
+	aged(f, "Kitchen/auto/Stock.md", "Generated.\n")
+	aged(f, "Kitchen/automatic.md", "By hand.\n")
+	note(f, "Kitchen/List.md", "generated: made-up-tool")
+	aged(f, "Kitchen/List.md", text_of(f, "Kitchen/List.md"))
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	calls := left_calls(f)
+	if testing.expect_value(t, len(calls), 1) {
+		testing.expect_value(t, len(calls[0]), 10)
+	}
+	expect_lines(f, unlogged(f, "Pump"), unlogged(f, "automatic"))
+}
+
+@(test)
+leftovers_lists_thirty_and_counts_the_rest :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	want := make([dynamic]string, f.a)
+	for i in 0 ..< 33 {
+		name := fmt.aprintf("Recipe %02d", i, allocator = f.a)
+		aged(f, strings.concatenate({"Kitchen/", name, ".md"}, f.a), "A recipe.\n")
+		if i < 30 {
+			append(&want, unlogged(f, name))
+		}
+	}
+	append(&want, "and 3 more.")
+	testing.expect_value(t, night(f).code, 0)
+	expect_lines(f, ..want[:])
+	// Nothing twice, not even from those it only counted.
+	testing.expect_value(t, night(f).code, 0)
+	expect_lines(f, ..want[:])
+}
+
+@(test)
+leftovers_tells_nothing_twice :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	aged(f, "Kitchen/Oats.md", "Oats.\n")
+	testing.expect_value(t, night(f).code, 0)
+	expect_lines(f, unlogged(f, "Oats"), unlogged(f, "Rye"))
+	// The commit waited in the queue until now.
+	commit_all(f, NOW + HOUR)
+	testing.expect_value(t, night(f, hours = 2).code, 0)
+	expect_lines(f, unlogged(f, "Oats"), unlogged(f, "Rye"))
+	// The next night has only what is new since.
+	aged(f, "Kitchen/Rye.md", "Rye, and more.\n", -10)
+	NEXT :: "2026-12-20"
+	r := night(f, hours = 24, day = NEXT)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_lines(f, unlogged(f, "Rye"), day = NEXT)
+}
+
+@(test)
+leftovers_goes_back_a_day_when_its_state_is_no_use :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n", 10)
+	commit_all(f, NOW - 10 * HOUR)
+	make_dir(f, f.state)
+	for wrong in ([]string {
+			"nonsense\n",
+			"2026-12-18 03:30\n0123456789012345678901234567890123456789\n",
+			"2027-01-18 03:30\n-\n",
+			"2026-12-18 03:30\n-\nno mark\n",
+		}) {
+		_ = os.remove(log_abs(f))
+		write_file(f, join(f, "state", "leftovers-from"), wrong)
+		r := night(f)
+		testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+		expect_has(f, r.err, "leftovers-from counts as missing: ")
+		expect_lines(f, unlogged(f, "Rye"))
+	}
+}
+
+@(test)
+leftovers_works_before_the_first_commit :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	left_config(f)
+	git(f, NOW, "init", "-q")
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f, "Kitchen/Rye.md")
+	expect_lines(f, unlogged(f, "Rye"))
+	commit_all(f, NOW + HOUR)
+	testing.expect_value(t, night(f, hours = 2).code, 0)
+	expect_lines(f, unlogged(f, "Rye"))
+}
+
+@(test)
+leftovers_without_git_or_a_repository_harms_no_other_step :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	t_index_text = "index\n"
+	steps := []wiki.Step{index_step(), {name = "leftovers", run = wiki.commit_leftovers}}
+	expect_told :: proc(f: ^Fixture, steps: []wiki.Step, reason: string) {
+		_ = os.remove(log_abs(f))
+		_ = os.remove(in_vault(f, "Index.md"))
+		r := run(f, steps, "--leftovers", join(f, "leftovers.json"), "run")
+		testing.expect_value(f.t, r.code, 1)
+		expect_has(f, r.err, reason)
+		expect_has(f, log_note(f), "[[Index]]: written. step leftovers failed: ")
+		expect_has(f, log_note(f), reason)
+		expect_text(f, "Index.md", "index\n")
+		calls := commit_calls(f)
+		testing.expect(f.t, len(calls) > 0 && has(calls[len(calls) - 1], "Index.md"))
+		expect_left(f)
+	}
+	left_config(f)
+	expect_told(f, steps, "git does not answer in the vault: git exited with status 128")
+	git(f, NOW, "init", "-q")
+	left_config(f, {"git", quoted(f, join(f, "no-git"))})
+	expect_told(f, steps, "git does not answer in the vault: cannot start git")
+	// The vault is a folder of a repository, whose paths are not the vault's.
+	expect_no_err(f, os.rename(in_vault(f, ".git"), join(f, ".git")), "move the repository up")
+	left_config(f)
+	expect_told(f, steps, "the vault is not the top of its git repository")
+}
+
+@(test)
+leftovers_fails_when_the_commit_does :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	commit_marker(f, "commit-fail")
+	r := night(f)
+	testing.expect_value(t, r.code, 1)
+	expect_has(f, r.err, "step leftovers failed: ")
+	testing.expect(t, !strings.contains(log_note(f), "[[Rye]]"))
+	expect_no_err(f, os.remove(join(f, "commit-fail")), "mend the commit program")
+	testing.expect_value(t, night(f).code, 0)
+	expect_has(f, log_note(f), unlogged(f, "Rye"))
+}
+
+@(test)
+leftovers_waits_with_its_list_while_the_log_has_a_conflicted_copy :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	copy_path := "Log/Log 2026-12-19 – night (conflicted copy 2026-12-19 010203).md"
+	aged(f, copy_path, "- 01:00 x\n", 1)
+	r := night(f)
+	testing.expect_value(t, r.code, 1)
+	expect_left(f, "Kitchen/Rye.md")
+	testing.expect_value(t, log_note(f), "")
+	expect_no_err(f, os.remove(in_vault(f, copy_path)), "merge the copy")
+	testing.expect_value(t, night(f).code, 0)
+	expect_lines(f, unlogged(f, "Rye"))
+}
+
+@(test)
+leftovers_dry_run_changes_nothing :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	r := night(f, "--dry-run")
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f)
+	expect_has(f, r.out, "would commit `Kitchen/Rye.md`\n")
+	expect_has(f, r.out, "would log: 03:30 [[Rye]]: changed, and no log line names it.")
+	expect_lines(f, "dry run, nothing to write.")
+	testing.expect(t, !os.exists(join(f, "state", "leftovers-from")))
+}
+
+@(test)
+leftovers_takes_names_apart_and_never_breaks_a_link :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/ -> odd \"name\".md", "Odd.\n")
+	aged(f, "Kitchen/Rye [old].md", "Odd.\n")
+	aged(f, "Kitchen/Two\nlines.md", "No commit takes it.\n")
+	aged(f, "Kitchen/Zest.md", "Zest.\n")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f, "Kitchen/ -> odd \"name\".md", "Kitchen/Rye [old].md", "Kitchen/Zest.md")
+	expect_has(f, log_note(f), "`Kitchen/Rye old.md`: changed, and no log line names it.")
+	expect_has(f, log_note(f), "Warning: no commit takes a file with this name: `Kitchen/Two lines.md`.")
+}

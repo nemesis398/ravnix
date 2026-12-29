@@ -3,7 +3,8 @@
 //
 // "commit" appends its arguments to commit-log, one per line, ending each
 // call with "--". Marker files in the fixture directory make it fail, print to
-// both streams, check its environment or read its standard input.
+// both streams, check its environment or read its standard input, or write into
+// the file that commit-edit names, as someone who works on it meanwhile.
 //
 // "rbw", "notify" and "curl" are the programs of the digest (fake_rbw,
 // fake_notify, fake_curl), "qmd" and "check" those of the search (fake_qmd,
@@ -60,6 +61,9 @@ fake_commit :: proc "contextless" () {
 	strings.write_string(&b, "--\n")
 	_ = os.write_entire_file(log_path, strings.to_string(b))
 
+	if path, edits := text_in(dir, "commit-edit"); edits {
+		_ = os.write_entire_file(path, "Half a no")
+	}
 	if os.exists(strings.concatenate({dir, "/commit-output"}, context.allocator)) {
 		_, _ = os.write(os.stdout, transmute([]u8)string("commit stdout\n"))
 		_, _ = os.write(os.stderr, transmute([]u8)string("commit stderr\n"))

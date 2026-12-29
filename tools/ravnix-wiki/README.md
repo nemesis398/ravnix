@@ -13,6 +13,7 @@ The steps, in their order:
 | `hubs` | a block at the end of each hub: its notes, one line each |
 | `topics` | `Topics/NAME.md` for each subject the vault names: the notes near it in meaning ([The topic pages](#the-topic-pages)) |
 | `check` | writes nothing: warns of what stays wrong, a red vault and failing embeddings ([The step check](#the-step-check)) |
+| `leftovers` | writes no note: commits the files that nobody committed, and lists in the log which notes changed without a line there ([The step leftovers](#the-step-leftovers)) |
 
 Two more steps run only when they are named, so the nightly run leaves them out:
 
@@ -25,7 +26,7 @@ Two commands are no steps: `refresh` keeps a search index of the vault up to dat
 and `search` asks it ([The search](#the-search)).
 
 ```
-ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
+ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] [--leftovers FILE] run [--dry-run] [STEP...]
 ravnix-wiki --vault DIR --search FILE refresh [--index-only]
 ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
 ravnix-wiki --vault DIR steps
@@ -39,6 +40,7 @@ ravnix-wiki --help
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
 | `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject. The step `check` does nothing without it |
+| `--leftovers FILE` | the configuration of the step `leftovers` (below), which does nothing without it |
 | `--index-only` | `refresh` updates the index and does nothing after it ([below](#refresh---index-only)) |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
@@ -52,7 +54,7 @@ ravnix-wiki --help
 | `Index.md` | a step |
 | `Topics/NAME.md`, directly in that folder | a step |
 | one block in a hub, `AREA/…/NAME/NAME.md`, between its two markers | a step |
-| `Log/Log YYYY-MM-DD – night.md` of today | the run itself, never a step |
+| `Log/Log YYYY-MM-DD – night.md` of today | the run itself, and the step `leftovers` for its list; no other step |
 
 The list is in the code and no option widens it; which folders are areas, and
 which of them are closed, the vault says (below). Any other path is refused
@@ -339,6 +341,62 @@ tag or comment from it. It can hold the names and words of notes, and from the l
 they reach the search index and the digest's model. A check that did not work (it did not
 start, took longer than two minutes, or failed without a `SUMMARY` line) fails the step
 with the reason, as for `refresh`.
+
+## The step `leftovers`
+
+Programs that may write into the vault but have no access to git leave notes that
+nobody commits. This step, the last of the night, commits them and says which notes
+changed without a line in the log. It is off without `--leftovers`
+(`ravnix.wiki.leftovers.enable`), and only asks git, which must have its repository at
+the vault's top. Without git, or in a vault that is no repository, the step fails with
+the reason in the log line, and the other steps and their commit go on.
+
+**It commits** each file that `git status` shows as changed or new when all of this
+holds. The message is `chore(wiki): notes without a commit`, and the commit goes
+through the same program, with the same limits, as [the run's own](#the-commit).
+
+- It is a note, a canvas, a base, a picture (`png`, `jpg`, `jpeg`, `webp`, `svg`,
+  `gif`, `avif`, `bmp`) or a `pdf`. Sound and film are left out: git would keep every
+  version for good.
+- Nobody touched it for `hours`, by its modification time. Right before the commit
+  the step looks again and leaves out a file that is different by then. One with a time
+  in the future waits until that time has passed.
+- No part of its path starts with a dot, it is no symlink, and git does not ignore it.
+- It is no conflicted copy of the file sync, and git has no open merge conflict in it.
+- The run itself did not write it: that goes into the run's own commit.
+
+A deletion and a conflicted copy are never committed, only listed. A file whose name
+holds a control character or is no UTF-8 is left out with a warning, since the commit
+program refuses it.
+
+**It lists** the notes that changed since the last night, in a commit since then or in
+its own, and that no log note links. All writers' log notes count, from the day of the
+last night on and `hours` earlier, by a link to the note's name or path; lines of this
+tool do not. Then come new deletions and conflicted copies:
+
+```markdown
+- 03:30 [[Bread]]: changed, and no log line names it. Source: ravnix-wiki (leftovers).
+- 03:30 and 4 more. Source: ravnix-wiki (leftovers).
+- 03:30 `Kitchen/Rye.md`: deleted, and no commit says so. Source: ravnix-wiki (leftovers).
+```
+
+Each of the two lists has at most 30 lines and then one that counts the rest. Left out
+are `Index.md`, `Topics/`, `Log/`, the folders in `unlisted`, notes with `generated:` in
+their frontmatter, and notes in which only a generated block changed: the lines from
+`<!-- NAME:begin -->` to `<!-- NAME:end -->`, whatever the name, and empty lines.
+
+`leftovers-from` in the state directory holds the time of the last run, the commit it
+saw, and a mark for each thing it told or only counted, so a second run in the same
+night, and a commit that waits in the queue, tell nothing twice. Without that file, or
+with one that cannot be used, the last night ended 24 hours ago. The file is written
+after the list, so a list that cannot be written comes again. A dry run prints what it
+would commit and log, and keeps the file as it is.
+
+| Key | Is |
+| --- | --- |
+| `hours` (6) | how long a file must have been left alone, 1 to 720 |
+| `unlisted` | folders, as paths in the vault, whose notes are committed and never listed; may be missing |
+| `git` | optional; the program, for the tests |
 
 ## The digest
 
@@ -724,6 +782,7 @@ description: "What the wiki's scripts wrote on their own that day."
 | a dry run with nothing to write | `dry run, nothing to write. Source: ravnix-wiki.` |
 | skipped a file | `` `Index.md` skipped: a conflicted copy is beside it. `` goes before `Source:` |
 | a step failed | `step index failed: REASON.` goes before `Source:` |
+| listed notes for the step `leftovers` | lines of their own, before this one ([above](#the-step-leftovers)) |
 | nothing written, skipped or failed | no line, and no commit but for files an earlier run left |
 
 The names in the brackets after `Source: ravnix-wiki` are the steps that ran;
@@ -797,6 +856,13 @@ names it. Tests pass their own list of steps to `run`.
 
 ## Findings
 
+- **A commit that waits in the queue takes the file as it is then.** `vault-commit` reads
+  the files when its turn comes, so a note that someone edits between the step
+  `leftovers` and the unlocking of the key goes into the commit as it is at that moment,
+  half written or not. The next commit has the rest.
+- **The modification time is the one of the file's origin.** The file sync sets it, so a
+  note written long ago on a computer that was offline counts as old as soon as it
+  arrives.
 - **qmd embed exits 0 with passages left out.** One passage longer than the
   server's window fails the whole batch of 32, again in every run, and new notes in
   that batch stay without an embedding. Drawings hold such passages and are left out;

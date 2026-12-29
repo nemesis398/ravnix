@@ -21,6 +21,7 @@ Run :: struct {
 	quiet:             bool, // only what was written goes into the log note
 	day:               string,
 	time:              string,
+	now:               i64, // day and time in seconds since 1970
 	out:               ^os.File,
 	errf:              ^os.File,
 	steps_ran:         [dynamic]string,
@@ -39,6 +40,7 @@ Run :: struct {
 	head:              [dynamic]u8, // the start of the note the walk reads
 	digest_file:       string, // --digest, "" without it
 	search_file:       string, // --search, "" without it
+	leftovers_file:    string, // --leftovers, "" without it
 	said:              bool, // a step told on standard output what it did
 }
 
@@ -53,6 +55,7 @@ STEPS := []Step {
 	{name = "hubs", run = write_hubs},
 	{name = "topics", run = write_topics},
 	{name = "check", run = check_vault},
+	{name = "leftovers", run = commit_leftovers}, // last: it leaves out what the others wrote
 	{name = "digest", run = write_digest, named = true},
 	{name = "digest-waiting", run = post_waiting, named = true},
 }

@@ -237,14 +237,14 @@ CHECK_WARNING :: "the vault's check found 2 errors, the first: `ERROR  Plan Gamm
 EMBED_WARNING :: "the embeddings have failed in 12 runs since " + DAY + " 10:00: `qmd embed: no`"
 
 @(test)
-the_step_check_is_the_last_of_the_nightly_ones :: proc(t: ^testing.T) {
+the_step_check_runs_every_night :: proc(t: ^testing.T) {
 	names := make([dynamic]string, context.temp_allocator)
 	for s in wiki.STEPS {
 		if !s.named {
 			append(&names, s.name)
 		}
 	}
-	testing.expect_value(t, strings.join(names[:], ",", context.temp_allocator), "index,hubs,topics,check")
+	testing.expect_value(t, strings.join(names[:], ",", context.temp_allocator), "index,hubs,topics,check,leftovers")
 }
 
 @(test)
@@ -370,5 +370,5 @@ the_nightly_run_ends_with_the_check :: proc(t: ^testing.T) {
 	write_file(f, join(f, "check-fail"), "")
 	r := searching(f, "run")
 	testing.expect_value(t, r.code, 0)
-	testing.expectf(t, strings.has_suffix(r.out, "Warning: " + CHECK_WARNING + ". Source: ravnix-wiki (index, hubs, topics, check).\n"), "it says %q", r.out)
+	testing.expectf(t, strings.has_suffix(r.out, "Warning: " + CHECK_WARNING + ". Source: ravnix-wiki (index, hubs, topics, check, leftovers).\n"), "it says %q", r.out)
 }

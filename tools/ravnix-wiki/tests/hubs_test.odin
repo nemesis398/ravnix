@@ -140,12 +140,12 @@ hubs_are_logged_and_committed_and_a_dry_run_writes_none :: proc(t: ^testing.T) {
 	before := snapshot_tree(f, f.vault)
 	r := run_steps(f, "--dry-run")
 	testing.expectf(t, r.code == 0, "run exits 0: %s", r.err)
-	testing.expect_value(t, r.out, "03:30 dry run, would write `Index.md`, `Garden/Garden.md`. Source: ravnix-wiki (index, hubs, topics, check).\n")
+	testing.expect_value(t, r.out, "03:30 dry run, would write `Index.md`, `Garden/Garden.md`. Source: ravnix-wiki (index, hubs, topics, check, leftovers).\n")
 	expect_snapshots_equal(t, before, without_log(f, snapshot_tree(f, f.vault)))
 
 	r = run_steps(f)
 	testing.expectf(t, r.code == 0, "run exits 0: %s", r.err)
-	testing.expect_value(t, r.out, "03:30 [[Index]], [[Garden]]: written. Source: ravnix-wiki (index, hubs, topics, check).\n")
+	testing.expect_value(t, r.out, "03:30 [[Index]], [[Garden]]: written. Source: ravnix-wiki (index, hubs, topics, check, leftovers).\n")
 	calls := commit_calls(f)
 	testing.expect_value(t, len(calls), 2)
 	testing.expect_value(t, calls[1][0], "chore(wiki): write 3 files")
@@ -611,7 +611,7 @@ a_listed_folder_gets_one_line_after_the_areas :: proc(t: ^testing.T) {
 	// The folder note of a listed folder is not written, and nobody lists the notes.
 	expect_text(f, "Ideas/Ideas.md", before)
 	expect_text(f, "Inbox/Inbox.md", "---\ndescription: What waits.\n---\n\nText.\n")
-	testing.expect_value(t, r.out, "03:30 [[Index]], [[Garden]], [[Kitchen]]: written. Source: ravnix-wiki (index, hubs, topics, check).\n")
+	testing.expect_value(t, r.out, "03:30 [[Index]], [[Garden]], [[Kitchen]]: written. Source: ravnix-wiki (index, hubs, topics, check, leftovers).\n")
 
 	// A block somebody left in a listed folder note stays as it is.
 	with_block := appended(f, before, block(f, 9, "[[Lamp]]: Old."))
