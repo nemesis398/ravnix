@@ -1,7 +1,8 @@
 // The files that nobody committed, and the notes that changed without a line in
 // the log: the last step of the night, for what programs without access to git
-// leave in the vault. It asks git, which it only ever reads, and commits through
-// the commit program like every other step (README.md).
+// leave in the vault. It asks git, and commits through the commit program like
+// every other step. In git it writes one thing: after a refused commit, the
+// index as it was before (README.md).
 package ravnix_wiki
 
 import "core:encoding/json"
@@ -22,7 +23,9 @@ LEFTOVERS_NAME :: "leftovers-from"
 LEFTOVERS_MESSAGE :: "chore(wiki): notes without a commit"
 LEFTOVERS_HOURS :: 6
 LEFTOVERS_MIB :: 20 // a bigger file is left out, since it could block a push
-LISTED_LINES :: 30
+LISTED_LINES :: 30 // of each kind
+BATCH_CALLS :: 32 // to find the refused files of one batch; one of 200 takes 17
+LOOK_BACK_DAYS :: 7 // how long the moment stays back while commits fail
 DAY_SECONDS :: 24 * 60 * 60
 NO_COMMIT :: "-" // in the state, for a repository without one
 
@@ -50,6 +53,13 @@ Look :: struct {
 	big:    []Leftover, // too big to commit
 	gone:   []string, // deleted, and no commit says so
 	copies: []string, // conflicted copies
+}
+
+// An Index is what is staged of some files: mode and object of each that
+// differs from the last commit.
+Index :: struct {
+	head:   string,
+	staged: map[string]string,
 }
 
 // A Night is where the last night ended.
@@ -87,30 +97,27 @@ commit_leftovers :: proc(r: ^Run) -> string {
 		return why
 	}
 	found := read_status(r, c, status)
-	head, code, head_why := git(r, c, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	head = strings.trim_space(head)
-	if head_why != "" && code != 1 {
-		return head_why
+	head: string
+	if head, why = head_of(r, c); why != "" {
+		return why
 	}
 	last: Night
 	if last, why = last_night(r, c, head); why != "" {
 		return why
 	}
 
-	committed, commit_why := commit_files(r, found.files)
+	committed, commit_why := commit_files(r, c, found.files)
 	changed := make([dynamic]string)
 	append(&changed, ..committed)
-	deleted := make([dynamic]string)
+	deleted: []string
 	if head != "" && head != last.commit {
+		// At git's own 50% two short notes from one template are a move, and the
+		// loss of one would not be told.
 		names: string
-		if names, _, why = git(r, c, "diff-tree", "-r", "-z", "--no-renames", "--name-status", "--diff-filter=AMTD", last.commit, head); why != "" {
+		if names, _, why = git(r, c, "diff-tree", "-r", "-z", "--find-renames=80%", "--name-status", "--diff-filter=AMTDR", last.commit, head); why != "" {
 			return both(commit_why, why)
 		}
-		// A letter and a path, with a zero byte after each.
-		for letter in strings.split_iterator(&names, "\x00") {
-			path := strings.split_iterator(&names, "\x00") or_break
-			append(&deleted if letter == "D" else &changed, path)
-		}
+		deleted = read_changes(names, &changed)
 	}
 	slice.sort(changed[:])
 
@@ -121,7 +128,8 @@ commit_leftovers :: proc(r: ^Run) -> string {
 	marks := make([dynamic]u64)
 	lines := make([dynamic]string)
 	list_notes(r, c, last, slice.unique(changed[:]), links, &marks, &lines)
-	list_others(r, last, found, deleted[:], &marks, &lines)
+	list_others(r, c, last, found, deleted, &marks, &lines)
+	keep_marks(r, last, found.files, committed, &marks)
 
 	if r.dry_run {
 		for line in lines {
@@ -141,12 +149,12 @@ commit_leftovers :: proc(r: ^Run) -> string {
 			return both(commit_why, log_why)
 		}
 	}
-	// What a failed commit left behind is still to be told: the log lines about
-	// it count from the old moment on, and what was told before stays told.
+	// What a failed commit left behind is still to be told, and the log lines
+	// about it count from the old moment on. Not for good: with a failure in
+	// every night an old line would answer for each later change.
 	moment := now
 	if commit_why != "" {
-		moment = last.moment
-		append(&marks, ..last.marks)
+		moment = max(last.moment, days_before(now, LOOK_BACK_DAYS))
 	}
 	// parse_night reads it: the commit is on a line between the moment and the marks.
 	text := state_text(strings.concatenate({moment, "\n", head if head != "" else NO_COMMIT}), marks[:])
@@ -181,13 +189,21 @@ parse_leftovers_config :: proc(text: string) -> (c: Leftovers_Config, why: strin
 	return c, why
 }
 
-// git runs git in the vault and gives what it printed. It takes no lock there.
-git :: proc(r: ^Run, c: Leftovers_Config, args: ..string) -> (out: string, code: int, why: string) {
+// git runs git in the vault and gives what it printed. It takes no lock there
+// that the command can do without.
+git :: proc(r: ^Run, c: Leftovers_Config, args: ..string, input: string = "") -> (out: string, code: int, why: string) {
 	command := make([dynamic]string)
 	append(&command, c.git, "--no-optional-locks", "-C", r.vault)
 	append(&command, ..args)
-	res := run_child(command[:], nil, GIT_TIMEOUT, GIT_OUTPUT)
+	res := run_child(command[:], transmute([]byte)input, GIT_TIMEOUT, GIT_OUTPUT)
 	return string(res.stdout), res.exit_code, child_problem("git", res, GIT_TIMEOUT)
+}
+
+// head_of gives the last commit, or "" in a repository without one.
+head_of :: proc(r: ^Run, c: Leftovers_Config) -> (head, why: string) {
+	code: int
+	head, code, why = git(r, c, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	return strings.trim_space(head), "" if code == 1 else why
 }
 
 // ---------------------------------------------------------------------------
@@ -289,50 +305,164 @@ leftover_at :: proc(r: ^Run, path: string) -> (file: Leftover, is_file: bool, pr
 	return {path, uint(st.size), st.ino, st.mtime}, true, ""
 }
 
-// commit_files commits the files, in several calls when they are too many for
-// one, and gives those of the calls that worked. Each is looked at once more
-// right before its call: one that is different by then is being worked on, and
-// waits for the next night. A call that is refused does not hold back the next
-// one; one that does not end does, since the next would wait as long.
-commit_files :: proc(r: ^Run, files: []Leftover) -> (committed: []string, why: string) {
+// commit_files commits the files, in several batches when they are too many for
+// one call, and gives those of the calls that worked. A file that the commit
+// program refuses is left out with a warning. why is set when files wait
+// although nothing is known against them, and when nothing at all went through,
+// since then it is hardly the files.
+commit_files :: proc(r: ^Run, c: Leftovers_Config, files: []Leftover) -> (committed: []string, why: string) {
 	done := make([dynamic]string)
-	for next, stopped := 0, false; next < len(files) && !stopped; {
-		paths := make([dynamic]string)
-		whole := make([dynamic]string)
-		bytes := 0
-		for ; next < len(files) && len(paths) < COMMIT_PATHS; next += 1 {
-			file := files[next]
-			if again, is_file, _ := leftover_at(r, file.path); !is_file || again != file {
-				continue
-			}
-			full := whole_path(r, file.path)
-			bytes += len(full)
-			if len(paths) > 0 && bytes > COMMIT_BYTES {
+	refusal: string
+	for rest := files; len(rest) > 0; {
+		count, bytes := 0, 0
+		for file in rest[:min(len(rest), COMMIT_PATHS)] {
+			bytes += len(whole_path(r, file.path))
+			if count > 0 && bytes > COMMIT_BYTES {
 				break
 			}
-			append(&paths, file.path)
-			append(&whole, full)
+			count += 1
 		}
-		if len(paths) == 0 {
+		failure, stopped := commit_batch(r, c, rest[:count], &done, &refusal)
+		if failure != why {
+			why = both(why, failure)
+		}
+		if stopped {
 			break
 		}
-		if r.dry_run {
-			for path in paths {
-				say(r, "would commit %s", quoted(path))
-			}
-		} else if failure, refused := run_commit(r.commit_program, LEFTOVERS_MESSAGE, whole[:], r.errf); failure != "" {
-			if failure != why {
-				why = both(why, failure)
-			}
-			stopped = !refused
-			continue
-		}
-		append(&done, ..paths[:])
+		rest = rest[count:]
+	}
+	if why == "" && len(done) == 0 {
+		why = refusal
 	}
 	if len(done) > 0 && !r.dry_run {
 		say(r, "committed %d %s without a commit", len(done), "file" if len(done) == 1 else "files")
 	}
 	return done[:], why
+}
+
+// commit_batch commits the files of one call. After a refusal it tries both
+// halves on their own, and so on down to the files that are refused alone. Each
+// file is looked at once more right before its call: one that is different by
+// then is being worked on, and waits for the next night. stopped says that a
+// call did not end or could not start, so the next one would fare no better.
+commit_batch :: proc(r: ^Run, c: Leftovers_Config, batch: []Leftover, done: ^[dynamic]string, refusal: ^string) -> (why: string, stopped: bool) {
+	groups := make([dynamic][]Leftover)
+	append(&groups, batch)
+	calls := 0
+	for next := 0; next < len(groups); next += 1 {
+		group := make([dynamic]Leftover)
+		paths := make([dynamic]string)
+		whole := make([dynamic]string)
+		for file in groups[next] {
+			if again, is_file, _ := leftover_at(r, file.path); is_file && again == file {
+				append(&group, file)
+				append(&paths, file.path)
+				append(&whole, whole_path(r, file.path))
+			}
+		}
+		if len(group) == 0 {
+			continue
+		}
+		if r.dry_run {
+			for path in paths {
+				say(r, "would commit %s", quoted(path))
+			}
+			append(done, ..paths[:])
+			continue
+		}
+		if calls == BATCH_CALLS {
+			left := 0
+			for waiting in groups[next:] {
+				left += len(waiting)
+			}
+			return fmt.tprintf("%s, and after %d calls %d %s left for the next night", refusal^, calls, left, "file is" if left == 1 else "files are"), false
+		}
+		calls += 1
+		before: Index
+		if before, why = index_of(r, c, paths[:]); why != "" {
+			return why, true
+		}
+		failure, refused := run_commit(r.commit_program, LEFTOVERS_MESSAGE, whole[:], r.errf)
+		switch {
+		case failure == "":
+			append(done, ..paths[:])
+		case !refused:
+			return failure, true
+		case:
+			refusal^ = failure
+			take_back(r, c, paths[:], before)
+			if len(group) == 1 {
+				leave_out(r, paths[0], failure)
+			} else {
+				half := (len(group) + 1) / 2
+				append(&groups, group[:half], group[half:])
+			}
+		}
+	}
+	return "", false
+}
+
+// index_of looks up what is staged of the files. One that "git add -N" only
+// announced counts as not staged.
+index_of :: proc(r: ^Run, c: Leftovers_Config, paths: []string) -> (index: Index, why: string) {
+	if index.head, why = head_of(r, c); why != "" {
+		return
+	}
+	base := index.head
+	if base == "" {
+		if base, why = empty_tree(r, c); why != "" {
+			return
+		}
+	}
+	args := make([dynamic]string)
+	append(&args, "--literal-pathspecs", "diff-index", "--cached", "--raw", "-z", "--no-renames", "--ita-invisible-in-index", base, "--")
+	append(&args, ..paths)
+	entries: string
+	if entries, _, why = git(r, c, ..args[:]); why != "" {
+		return
+	}
+	// ":MODE MODE OBJECT OBJECT LETTER" and a path, with a zero byte after each;
+	// the second mode and object are those of the index.
+	for entry in strings.split_iterator(&entries, "\x00") {
+		path := strings.split_iterator(&entries, "\x00") or_break
+		if fields := strings.fields(entry); len(fields) == 5 {
+			index.staged[path] = strings.concatenate({fields[1], " ", fields[3]})
+		}
+	}
+	return
+}
+
+// take_back puts the index back to what it was before a refused commit. The
+// commit program stages its files first, and leaves them so when git refuses
+// the commit. A file that is staged as before is not touched.
+take_back :: proc(r: ^Run, c: Leftovers_Config, paths: []string, before: Index) {
+	after, why := index_of(r, c, paths)
+	reset := make([dynamic]string)
+	append(&reset, "--literal-pathspecs", "reset", "-q", "--no-refresh", "--")
+	options := len(reset)
+	entries := strings.builder_make()
+	if why == "" {
+		for path in paths {
+			was, is := before.staged[path], after.staged[path]
+			switch {
+			case was == is:
+			case was == "":
+				append(&reset, path)
+			case before.head == after.head:
+				// Someone else staged it. After another commit it may be theirs.
+				strings.write_string(&entries, strings.concatenate({was, "\t", path, "\x00"}))
+			}
+		}
+	}
+	if why == "" && len(reset) > options {
+		_, _, why = git(r, c, ..reset[:])
+	}
+	if why == "" && strings.builder_len(entries) > 0 {
+		_, _, why = git(r, c, "update-index", "-z", "--index-info", input = strings.to_string(entries))
+	}
+	if why != "" {
+		warn(r, "what a refused commit staged stays staged: %s", why)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +530,46 @@ empty_tree :: proc(r: ^Run, c: Leftovers_Config) -> (tree, why: string) {
 	return strings.trim_space(tree), why
 }
 
+// read_changes sorts out what git diff-tree prints: a letter and a path, or for
+// a move "R", a number and both paths, with a zero byte after each. A move is no
+// loss, so only its new path counts, as a change. Git finds a move by the
+// content; when a lost file and a new one alone share a name, that is one too.
+// What moves into a hidden folder leaves the vault.
+read_changes :: proc(names: string, changed: ^[dynamic]string) -> []string {
+	gone := make([dynamic]string)
+	lost := make([dynamic]string)
+	losses, additions: map[string]int
+	rest := names
+	for state in strings.split_iterator(&rest, "\x00") {
+		path := strings.split_iterator(&rest, "\x00") or_break
+		_, name := split_note_path(path)
+		switch {
+		case strings.has_prefix(state, "R"):
+			new_path := strings.split_iterator(&rest, "\x00") or_break
+			append(changed, new_path)
+			if in_dot_folder(new_path) {
+				append(&gone, path)
+			}
+		case in_dot_folder(path):
+		case state == "D":
+			append(&lost, path)
+			losses[name] += 1
+		case:
+			append(changed, path)
+			if state == "A" {
+				additions[name] += 1
+			}
+		}
+	}
+	for path in lost {
+		if _, name := split_note_path(path); losses[name] != 1 || additions[name] != 1 {
+			append(&gone, path)
+		}
+	}
+	slice.sort(gone[:])
+	return gone[:]
+}
+
 // list_notes adds a line for each changed note that no log line links, and the
 // marks of all it looked at. A mark is what the note says without its blocks,
 // so a commit that waits in the queue for a day tells nothing twice.
@@ -414,10 +584,8 @@ list_notes :: proc(r: ^Run, c: Leftovers_Config, last: Night, changed: []string,
 		}
 		// One that cannot be read is listed by its name alone.
 		text, _, _ := read_file_at(r.vault_fd, path, context.allocator)
-		if front, ok := frontmatter_lines(text, true); ok {
-			if _, _, generated := key_value(front, "generated"); generated {
-				continue
-			}
+		if has_generated_key(text) {
+			continue
 		}
 		own, has_block := without_blocks(text)
 		mark := mark_of("note", path, own)
@@ -438,67 +606,135 @@ list_notes :: proc(r: ^Run, c: Leftovers_Config, last: Night, changed: []string,
 		}
 		append(&what, strings.concatenate({shown, ": changed, and no log line names it."}))
 	}
-	add_lines(r, what[:], lines)
+	add_lines(r, what[:], "", lines)
 }
 
-// list_others adds a line for each deletion, each conflicted copy and each file
-// that is too big, as long as it is new. deleted are the paths that a commit
-// took away; one told before that commit has the same mark.
-list_others :: proc(r: ^Run, last: Night, found: Look, deleted: []string, marks: ^[dynamic]u64, lines: ^[dynamic]string) {
-	what := make([dynamic]string)
-	add :: proc(last: Night, path, kind, words: string, marks: ^[dynamic]u64, what: ^[dynamic]string) {
+// keep_marks keeps the marks of the notes that wait for their commit and are
+// as they were told, so that they are not told twice.
+keep_marks :: proc(r: ^Run, last: Night, files: []Leftover, committed: []string, marks: ^[dynamic]u64) {
+	for file in files {
+		if !strings.has_suffix(file.path, ".md") || has_string(committed, file.path) {
+			continue
+		}
+		text, _, _ := read_file_at(r.vault_fd, file.path, context.allocator)
+		own, _ := without_blocks(text)
+		if mark := mark_of("note", file.path, own); slice.contains(last.marks, mark) {
+			append(marks, mark)
+		}
+	}
+}
+
+// list_others adds a line for each conflicted copy, each file that is too big
+// and each deletion, as long as it is new. Each kind has its own limit, and
+// what no commit holds comes first. deleted are the paths that a commit took
+// away; one told before that commit has the same mark.
+list_others :: proc(r: ^Run, c: Leftovers_Config, last: Night, found: Look, deleted: []string, marks: ^[dynamic]u64, lines: ^[dynamic]string) {
+	is_new :: proc(last: Night, path, kind: string, marks: ^[dynamic]u64) -> bool {
 		mark := mark_of(kind, path, "")
+		if slice.contains(marks[:], mark) {
+			return false
+		}
 		append(marks, mark)
-		if !slice.contains(last.marks, mark) {
-			append(what, strings.concatenate({quoted(sanitize(path)), ": ", words}))
-		}
+		return !slice.contains(last.marks, mark)
 	}
-	for path in found.gone {
-		add(last, path, "gone", "deleted, and no commit says so.", marks, &what)
+	line :: proc(path, words: string) -> string {
+		return strings.concatenate({quoted(sanitize(path)), ": ", words})
 	}
-	for path in deleted {
-		// Git may have forgotten a file that is still there.
-		if _, is_file, _ := leftover_at(r, path); !is_file && !in_dot_folder(path) {
-			add(last, path, "gone", "deleted in a commit since the last night.", marks, &what)
-		}
-	}
+
+	copies := make([dynamic]string)
 	for path in found.copies {
-		add(last, path, "copy", "a conflicted copy, left as it is.", marks, &what)
+		if is_new(last, path, "copy", marks) {
+			append(&copies, line(path, "a conflicted copy, left as it is."))
+		}
 	}
+	add_lines(r, copies[:], ", a conflicted copy each", lines)
+
+	big := make([dynamic]string)
 	for file in found.big {
 		MIB :: 1024 * 1024
 		tenths := (file.size * 10 + MIB - 1) / MIB // rounded up, so never the limit itself
-		words := fmt.tprintf("left out of the commit, its %d.%d MiB are more than %d.", tenths / 10, tenths % 10, LEFTOVERS_MIB)
-		add(last, file.path, "big", words, marks, &what)
+		if is_new(last, file.path, "big", marks) {
+			append(&big, line(file.path, fmt.tprintf("left out of the commit, its %d.%d MiB are more than %d.", tenths / 10, tenths % 10, LEFTOVERS_MIB)))
+		}
 	}
-	add_lines(r, what[:], lines)
+	add_lines(r, big[:], ", too big for the commit", lines)
+
+	gone := make([dynamic]string)
+	for path in found.gone {
+		if is_new(last, path, "gone", marks) && !is_cleaned_up(r, c, path, "HEAD:", ":") {
+			append(&gone, line(path, "deleted, and no commit says so."))
+		}
+	}
+	add_lines(r, gone[:], ", deleted without a commit", lines)
+
+	taken := make([dynamic]string)
+	for path in deleted {
+		// Git may have forgotten a file that is still there.
+		if _, is_file, _ := leftover_at(r, path); is_file || in_dot_folder(path) {
+			continue
+		}
+		if is_new(last, path, "gone", marks) && !is_cleaned_up(r, c, path, strings.concatenate({last.commit, ":"})) {
+			append(&taken, line(path, "deleted in a commit since the last night."))
+		}
+	}
+	add_lines(r, taken[:], ", deleted in a commit", lines)
 }
 
-add_lines :: proc(r: ^Run, what: []string, lines: ^[dynamic]string) {
+// add_lines adds the first texts of one kind, and counts the rest.
+add_lines :: proc(r: ^Run, what: []string, kind: string, lines: ^[dynamic]string) {
 	SOURCE :: OWN_SOURCE + " (leftovers)."
 	for text, i in what {
 		if i == LISTED_LINES {
-			append(lines, fmt.aprintf("%s and %d more. %s", r.time, len(what) - i, SOURCE))
+			append(lines, fmt.aprintf("%s and %d more%s. %s", r.time, len(what) - i, kind, SOURCE))
 			return
 		}
 		append(lines, strings.concatenate({r.time, " ", text, " ", SOURCE}))
 	}
 }
 
+// is_cleaned_up says whether a deleted file was a program's, which deletes what
+// it no longer needs. versions are where git may still have the file.
+is_cleaned_up :: proc(r: ^Run, c: Leftovers_Config, path: string, versions: ..string) -> bool {
+	if in_program_folder(c, path) {
+		return true
+	}
+	if !strings.has_suffix(path, ".md") {
+		return false
+	}
+	for version in versions {
+		if text, _, why := git(r, c, "cat-file", "blob", strings.concatenate({version, path})); why == "" {
+			return has_generated_key(text)
+		}
+	}
+	return false
+}
+
+has_generated_key :: proc(text: string) -> bool {
+	front := frontmatter_lines(text, true) or_return
+	_, _, generated := key_value(front, "generated")
+	return generated
+}
+
 // is_unlisted says whether a note is generated or part of the log.
 is_unlisted :: proc(c: Leftovers_Config, path: string) -> bool {
-	below :: proc(path, folder: string) -> bool {
-		return folder != "" && strings.has_prefix(path, folder) && strings.has_prefix(path[len(folder):], "/")
-	}
-	if path == "Index.md" || below(path, "Topics") || below(path, "Log") {
+	return path == "Index.md" || is_below(path, "Log") || in_program_folder(c, path)
+}
+
+// in_program_folder says whether programs write the notes there.
+in_program_folder :: proc(c: Leftovers_Config, path: string) -> bool {
+	if is_below(path, "Topics") {
 		return true
 	}
 	for folder in c.unlisted {
-		if below(path, strings.trim(folder, "/")) {
+		if is_below(path, strings.trim(folder, "/")) {
 			return true
 		}
 	}
 	return false
+}
+
+is_below :: proc(path, folder: string) -> bool {
+	return folder != "" && strings.has_prefix(path, folder) && strings.has_prefix(path[len(folder):], "/")
 }
 
 // without_blocks is a text without its generated blocks, each from a line

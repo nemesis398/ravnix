@@ -51,8 +51,10 @@ in
           note, canvas, base, picture and PDF that is changed or new and that
           nobody touched for `hours`, and lists in the night's log note which
           notes changed since the last night without a line in the log. It
-          never commits a deletion, a conflicted copy of the file sync, a file
-          above 20 MiB, or what is in a folder whose name starts with a dot
+          never commits a deletion, a conflicted copy of the file sync or a
+          file above 20 MiB, but lists them, and leaves alone what is in a
+          folder whose name starts with a dot. A file whose commit is refused
+          is left out with a warning, and the rest is committed
           (`tools/ravnix-wiki/README.md`). It needs `ravnix.wiki.enable`.
           Off, the default, because it commits files that others wrote.
         '';
@@ -74,9 +76,10 @@ in
         example = [ "Reports/weekly" ];
         description = ''
           Folders of the vault, as paths from its root, whose notes a program
-          writes: they are committed and never listed. `Index.md`, `Topics/`,
-          `Log/` and notes with a `generated:` property are left off the list
-          anyway.
+          writes: they are committed and never listed, neither as changed nor
+          as deleted. The same goes for `Topics/` and for notes with a
+          `generated:` property anyway. In `Log/` and for `Index.md` only a
+          deletion is listed.
         '';
       };
     };

@@ -347,8 +347,8 @@ with the reason, as for `refresh`.
 Programs that may write into the vault but have no access to git leave notes that
 nobody commits. This step, the last of the night, commits them and says which notes
 changed without a line in the log. It is off without `--leftovers`
-(`ravnix.wiki.leftovers.enable`), and only asks git, which must have its repository at
-the vault's top. Without git, or in a vault that is no repository, the step fails with
+(`ravnix.wiki.leftovers.enable`), and needs git, with the repository at the vault's
+top. Without git, or in a vault that is no repository, the step fails with
 the reason in the log line, and the other steps and their commit go on.
 
 **It commits** each file that `git status` shows as changed or new when all of this
@@ -372,43 +372,77 @@ A deletion, a conflicted copy and a bigger file are never committed, only listed
 file that git refuses fails the whole call, so such a file is left out with a warning: one
 whose name holds a control character or is no UTF-8, one that cannot be opened for
 reading, and one behind a symlink in the place of a folder. A tracked file behind such a
-symlink counts as deleted, as in `git status`. When the commit program refuses a call all
-the same, the step goes on with the next one and fails at the end. After a call that
-does not finish it makes no other.
+symlink counts as deleted, as in `git status`.
+
+**When the commit program refuses a call** all the same, for a filter that fails or a
+hook that rejects one note, the step tries both halves of its files on their own, and so
+on down to the files that are refused alone. Each of those is left out with a warning
+that names it, and the rest is committed:
+
+```
+Warning: `Kitchen/Rye.md` is left out of the commit: vault-commit exited with status 1.
+```
+
+One such file among 200 takes 17 calls. After 32 calls for one batch of at most 200
+files, the rest waits for the next night, and the step fails with their number. It also
+fails when files were refused and none at all went through, since then the cause is
+hardly the files. After a call that does not finish or cannot start it makes no other.
+
+`vault-commit` stages the files first and leaves them staged when git refuses the commit.
+After each refusal the step puts the index back: `git reset` for what the call staged,
+and the old entry for a file that someone had staged before, with other content than it
+has now. Nothing else in git is written by the step itself. An entry of `git add -N`
+is lost by that, and the file is untracked again. If the index cannot be put back, a
+warning says so.
 
 **It lists** the notes that changed since the last night, in a commit since then or in
 its own, and that no log note links. All writers' log notes count, from the day of the
 last night on and `hours` earlier, by a link to the note's name or path; lines of this
-tool do not. Then come new deletions, conflicted copies and files that are too big. A
-deletion that a commit made since the last night is among them, whether the log names it
-or not, and so is the old path of a note that was moved:
+tool do not. Then come, each when it is new, the conflicted copies, the files that are
+too big, the deletions that no commit has, and the deletions that a commit made since the
+last night, whether the log names them or not:
 
 ```markdown
 - 03:30 [[Bread]]: changed, and no log line names it. Source: ravnix-wiki (leftovers).
 - 03:30 and 4 more. Source: ravnix-wiki (leftovers).
+- 03:30 `Files/Scan.pdf`: left out of the commit, its 31.4 MiB are more than 20. Source: ravnix-wiki (leftovers).
 - 03:30 `Kitchen/Rye.md`: deleted, and no commit says so. Source: ravnix-wiki (leftovers).
 - 03:30 `Kitchen/Oats.md`: deleted in a commit since the last night. Source: ravnix-wiki (leftovers).
-- 03:30 `Files/Scan.pdf`: left out of the commit, its 31.4 MiB are more than 20. Source: ravnix-wiki (leftovers).
+- 03:30 and 6 more, deleted in a commit. Source: ravnix-wiki (leftovers).
 ```
 
-Each of the two lists has at most 30 lines and then one that counts the rest. The first
-leaves out `Index.md`, `Topics/`, `Log/`, the folders in `unlisted`, notes with `generated:` in
-their frontmatter, and notes in which only a generated block changed: the lines from
-`<!-- NAME:begin -->` to `<!-- NAME:end -->`, whatever the name, and empty lines.
+Each of the five kinds has a limit of its own: 30 lines, and then one that counts the
+rest, with the kind behind the number for all but the changed notes. So a folder of notes
+that a commit deleted hides no conflicted copy.
+
+The changed notes leave out `Index.md`, `Topics/`, `Log/`, the folders in `unlisted`,
+notes with `generated:` in their frontmatter, and notes in which only a generated block
+changed: the lines from `<!-- NAME:begin -->` to `<!-- NAME:end -->`, whatever the name,
+and empty lines. The deletions leave out what programs clean up themselves: `Topics/`, the
+folders in `unlisted`, and notes that had `generated:` in their last version. A deletion
+in `Log/` is listed.
+
+**A move in a commit is no loss.** Its new path is a change like any other, and the old
+one gives no line. It is a move when git finds the two at least 80% alike, or when one
+lost file and one new file, and no other lost or new one, have the same name. Git's own
+limit is 50%, and there two short notes from one template pass for each other, so the
+loss of one would not be told. What moves into a folder whose name starts with a dot
+counts as deleted.
 
 `leftovers-from` in the state directory holds the time of the last run, the commit it
 saw, and a mark for each thing it told or only counted, so a second run in the same
 night, and a commit that waits in the queue, tell nothing twice. Without that file, or
 with one that cannot be used, the last night ended 24 hours ago. The file is written
-after the list, so a list that cannot be written comes again. After a commit that failed
-it keeps the old time and the old marks beside the new ones, so the next night still
-knows the log lines of the files that waited. A dry run prints what it
-would commit and log, and keeps the file as it is.
+after the list, so a list that cannot be written comes again. When the step failed to
+commit, it keeps the old time, so the next night still knows the log lines of the files
+that waited, but for at most 7 days: with a failure in every night, an old log line
+would otherwise answer for each later change. A note that waits keeps its mark. A dry
+run prints what it would commit and log, and keeps the file as it is.
 
 | Key | Is |
 | --- | --- |
 | `hours` (6) | how long a file must have been left alone, 1 to 720 |
-| `unlisted` | folders, as paths in the vault, whose notes are committed and not listed as changed; may be missing |
+| `unlisted` | folders, as paths in the vault, whose notes are committed and listed neither as changed nor as deleted; may be missing |
 | `git` | optional; the program, for the tests |
 
 ## The digest
@@ -877,6 +911,17 @@ names it. Tests pass their own list of steps to `run`.
   `vault-commit` takes the removal of a path that is gone and does not know that the file
   was there when the commit was asked for. `leftovers` lists that removal on the next
   night, and does not prevent it.
+- **What the step `leftovers` cannot unstage.** It puts the index back after a refusal it
+  sees. A commit that `vault-commit` queued exits 0, and one that did not finish in ten
+  minutes may still run, so when either is refused later, its files stay staged. And when
+  someone stages one of the same files while a refused call runs, the step cannot tell
+  that from the call's own work and takes it back too.
+- **Each refused call stays in `ravnix-link status`** as a failed commit until
+  `ravnix-link dismiss`. A file that is refused every night adds up to 9 of them a night,
+  so the cause should be mended soon after the warning.
+- **A failing filter can stop `git status` itself.** That happens for a tracked file with a
+  required filter when it was changed and kept its size: git runs the filter to compare
+  the two, and gives up. The step then fails with git's words and commits nothing that night.
 - **The modification time is the one of the file's origin.** The file sync sets it, so a
   note written long ago on a computer that was offline counts as old as soon as it
   arrives.

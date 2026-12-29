@@ -129,6 +129,58 @@ unlogged :: proc(f: ^Fixture, name: string) -> string {
 	return fmt.aprintf("[[%s]]: changed, and no log line names it.", name, allocator = f.a)
 }
 
+// taken counts for each file the calls with this step's message that hold it,
+// without the calls that commit-refuse makes fail.
+taken :: proc(f: ^Fixture, refused := "") -> map[string]int {
+	files := make(map[string]int, f.a)
+	for call in left_calls(f) {
+		if refused == "" || !strings.contains(strings.join(call, "\n", f.a), refused) {
+			for path in call {
+				files[path] += 1
+			}
+		}
+	}
+	return files
+}
+
+recipes :: proc(f: ^Fixture, count: int) {
+	for i in 0 ..< count {
+		aged(f, fmt.aprintf("Kitchen/Recipe %03d.md", i, allocator = f.a), "A recipe.\n")
+	}
+}
+
+// real_commits lets the commit program commit with git, as vault-commit does.
+// A hook refuses each commit with one of these texts in a path.
+real_commits :: proc(f: ^Fixture, rejected: ..string) {
+	commit_marker(f, "commit-git")
+	b := strings.builder_make(f.a)
+	strings.write_string(&b, "#!/bin/sh\ncase \"$(git diff --cached --name-only)\" in\n")
+	for text in rejected {
+		fmt.sbprintf(&b, "*%s*) exit 1 ;;\n", text)
+	}
+	strings.write_string(&b, "esac\n")
+	if hooks := in_vault(f, ".git/hooks"); !os.exists(hooks) {
+		expect_no_err(f, os.make_directory(hooks), "make the folder of the hooks")
+	}
+	hook := in_vault(f, ".git/hooks/pre-commit")
+	write_file(f, hook, strings.to_string(b))
+	posix.chmod(strings.clone_to_cstring(hook, f.a), {.IRUSR, .IWUSR, .IXUSR})
+}
+
+remove :: proc(f: ^Fixture, paths: ..string) {
+	for path in paths {
+		expect_no_err(f, os.remove(in_vault(f, path)), "delete a file")
+	}
+}
+
+big_file :: proc(f: ^Fixture, path: string, size: int) {
+	raw(f, path, "")
+	whole := in_vault(f, path)
+	testing.expect(f.t, posix.truncate(strings.clone_to_cstring(whole, f.a), posix.off_t(size)) == .OK)
+	touched := time.unix(NOW - 12 * HOUR, 0)
+	expect_no_err(f, os.chtimes(whole, touched, touched), "set a file's time")
+}
+
 @(test)
 leftovers_does_nothing_without_its_configuration :: proc(t: ^testing.T) {
 	f := left_fixture(t)
@@ -283,6 +335,148 @@ leftovers_lists_what_a_commit_deleted :: proc(t: ^testing.T) {
 }
 
 @(test)
+leftovers_hides_no_kind_behind_another :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	gone := make([dynamic]string, f.a)
+	for i in 0 ..< 36 {
+		path := fmt.aprintf("Attic/Old %02d.md", i, allocator = f.a)
+		aged(f, path, fmt.aprintf("Number %d.\n", i, allocator = f.a), 48)
+		append(&gone, path)
+	}
+	aged(f, "Kitchen/Rye.md", "Rye.\n", 48)
+	commit_all(f, NOW - 48 * HOUR)
+	remove(f, ..gone[:])
+	commit_all(f, NOW - 10 * HOUR)
+	remove(f, "Kitchen/Rye.md")
+	COPY :: "Kitchen/Bread (conflicted copy 2026-12-18 101112).md"
+	aged(f, COPY, "Two versions.\n")
+	big_file(f, "Files/Scan.pdf", 21 * 1024 * 1024)
+	want := make([dynamic]string, f.a)
+	append(
+		&want,
+		"`" + COPY + "`: a conflicted copy, left as it is.",
+		"`Files/Scan.pdf`: left out of the commit, its 21.0 MiB are more than 20.",
+		"`Kitchen/Rye.md`: deleted, and no commit says so.",
+	)
+	for path in gone[:30] {
+		append(&want, fmt.aprintf("`%s`: deleted in a commit since the last night.", path, allocator = f.a))
+	}
+	append(&want, "and 6 more, deleted in a commit.")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_lines(f, ..want[:])
+	testing.expect_value(t, night(f, hours = 1).code, 0)
+	expect_lines(f, ..want[:])
+}
+
+@(test)
+leftovers_counts_the_rest_of_each_kind :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	gone := make([dynamic]string, f.a)
+	for i in 0 ..< 32 {
+		append(&gone, fmt.aprintf("Attic/Old %02d.md", i, allocator = f.a))
+		aged(f, gone[i], fmt.aprintf("Number %d.\n", i, allocator = f.a), 48)
+	}
+	commit_all(f, NOW - 48 * HOUR)
+	remove(f, ..gone[:])
+	for i in 0 ..< 31 {
+		aged(f, fmt.aprintf("Kitchen/Bread (conflicted copy 2026-12-18 1011%02d).md", i, allocator = f.a), "Two versions.\n")
+	}
+	for i in 0 ..< 33 {
+		big_file(f, fmt.aprintf("Files/Scan %02d.pdf", i, allocator = f.a), 21 * 1024 * 1024)
+	}
+	testing.expect_value(t, night(f).code, 0)
+	got := log_note(f)
+	expect_has(f, got, "- 03:30 and 1 more, a conflicted copy each. ")
+	expect_has(f, got, "- 03:30 and 3 more, too big for the commit. ")
+	expect_has(f, got, "- 03:30 and 2 more, deleted without a commit. ")
+}
+
+@(test)
+leftovers_takes_a_move_for_no_loss :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	b := strings.builder_make(f.a)
+	for i in 0 ..< 20 {
+		fmt.sbprintf(&b, "Step %d of the bread takes %d minutes.\n", i, i * 7)
+	}
+	long := strings.to_string(b)
+	aged(f, "Kitchen/Rye.md", long, 48)
+	aged(f, "Kitchen/Stub.md", "Short.\n", 48)
+	// One name twice among the new files, twice among the lost ones, and a
+	// move into a hidden folder, which is none of the vault's.
+	aged(f, "Kitchen/Readme.md", "Of the kitchen.\n", 48)
+	aged(f, "Kitchen/Twin.md", "The first.\n", 48)
+	aged(f, "Cellar/Twin.md", "Quite another one.\n", 48)
+	aged(f, "Kitchen/Pear.md", "A pear tree stands behind the shed.\n", 48)
+	commit_all(f, NOW - 48 * HOUR)
+	remove(f, "Kitchen/Rye.md", "Kitchen/Stub.md", "Kitchen/Readme.md", "Kitchen/Twin.md", "Cellar/Twin.md", "Kitchen/Pear.md")
+	aged(f, "Garden/Rye bread.md", strings.concatenate({long, "Eat it.\n"}, f.a), 10)
+	aged(f, "Garden/Stub.md", "It says something else by now.\n", 10)
+	aged(f, "Garden/Readme.md", "About all beds and paths.\n", 10)
+	aged(f, "Attic/Readme.md", "What lies under the roof?\n", 10)
+	aged(f, "Garden/Twin.md", "A third text.\n", 10)
+	aged(f, ".attic/Pear.md", "A pear tree stands behind the shed.\n", 10)
+	commit_all(f, NOW - 10 * HOUR)
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_lines(
+		f,
+		unlogged(f, "Readme"),
+		unlogged(f, "Readme"),
+		unlogged(f, "Rye bread"),
+		unlogged(f, "Stub"),
+		unlogged(f, "Twin"),
+		"`Cellar/Twin.md`: deleted in a commit since the last night.",
+		"`Kitchen/Pear.md`: deleted in a commit since the last night.",
+		"`Kitchen/Readme.md`: deleted in a commit since the last night.",
+		"`Kitchen/Twin.md`: deleted in a commit since the last night.",
+	)
+}
+
+@(test)
+leftovers_lists_a_lost_stub_beside_a_new_one :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	STUB :: "---\ntype: note\ncreated: 2026-12-18\ndescription: \"%s\"\n---\n\n# %s\n\n## What it is\n\n## Where it is from\n\n## Links\n"
+	aged(f, "Kitchen/Rye.md", fmt.aprintf(STUB, "A grain for dark bread.", "Rye", allocator = f.a), 48)
+	commit_all(f, NOW - 48 * HOUR)
+	remove(f, "Kitchen/Rye.md")
+	aged(f, "Garden/Shears.md", fmt.aprintf(STUB, "They cut the hedge.", "Shears", allocator = f.a), 10)
+	commit_all(f, NOW - 10 * HOUR)
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_lines(f, unlogged(f, "Shears"), "`Kitchen/Rye.md`: deleted in a commit since the last night.")
+}
+
+@(test)
+leftovers_lists_no_deletion_where_programs_clean_up :: proc(t: ^testing.T) {
+	f := left_fixture(t, {"unlisted", `["Reports"]`})
+	defer fixture_destroy(f)
+	by_commit := []string{"Topics/Tools.md", "Reports/Week.md", "Kitchen/List.md", "Log/Log 2026-12-01 – kitchen.md"}
+	by_hand := []string{"Topics/Plants.md", "Reports/Day.md", "Kitchen/Stock.md", "Log/Log 2026-12-02 – kitchen.md"}
+	for paths in ([][]string{by_commit, by_hand}) {
+		for path in paths {
+			front := "generated: made-up-tool\n" if strings.has_prefix(path, "Kitchen/") else ""
+			aged(f, path, fmt.aprintf("---\ntype: note\n%s---\n\n%s\n", front, path, allocator = f.a), 48)
+		}
+	}
+	commit_all(f, NOW - 48 * HOUR)
+	remove(f, ..by_commit)
+	commit_all(f, NOW - 10 * HOUR)
+	remove(f, ..by_hand)
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_lines(
+		f,
+		"`Log/Log 2026-12-02 – kitchen.md`: deleted, and no commit says so.",
+		"`Log/Log 2026-12-01 – kitchen.md`: deleted in a commit since the last night.",
+	)
+}
+
+@(test)
 leftovers_leaves_out_what_git_would_refuse :: proc(t: ^testing.T) {
 	f := left_fixture(t)
 	defer fixture_destroy(f)
@@ -315,11 +509,7 @@ leftovers_leaves_out_and_lists_a_big_file :: proc(t: ^testing.T) {
 	defer fixture_destroy(f)
 	for size, i in ([]int{20 * 1024 * 1024, 20 * 1024 * 1024 + 1}) {
 		path := fmt.aprintf("Files/Scan %d.pdf", i, allocator = f.a)
-		raw(f, path, "")
-		whole := in_vault(f, path)
-		testing.expect(t, posix.truncate(strings.clone_to_cstring(whole, f.a), posix.off_t(size)) == .OK)
-		touched := time.unix(NOW - 12 * HOUR, 0)
-		expect_no_err(f, os.chtimes(whole, touched, touched), "set a file's time")
+		big_file(f, path, size)
 	}
 	r := night(f)
 	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
@@ -332,40 +522,133 @@ leftovers_leaves_out_and_lists_a_big_file :: proc(t: ^testing.T) {
 }
 
 @(test)
-leftovers_goes_on_after_a_refused_commit :: proc(t: ^testing.T) {
+leftovers_finds_the_refused_file_among_many :: proc(t: ^testing.T) {
 	f := left_fixture(t)
 	defer fixture_destroy(f)
-	for i in 0 ..< 201 {
-		aged(f, fmt.aprintf("Kitchen/Recipe %03d.md", i, allocator = f.a), "A recipe.\n")
-	}
+	recipes(f, 201)
 	write_file(f, join(f, "commit-refuse"), "Recipe 007")
 	r := night(f)
-	testing.expect_value(t, r.code, 1)
-	expect_has(f, r.err, "step leftovers failed: ")
-	calls := left_calls(f)
-	if testing.expect_value(t, len(calls), 2) {
-		testing.expect_value(t, strings.join(calls[1], "\n", f.a), "Kitchen/Recipe 200.md")
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	files := taken(f, "Recipe 007")
+	testing.expect_value(t, len(files), 200)
+	for path, times in files {
+		testing.expectf(t, times == 1, "%s is committed %d times", path, times)
 	}
-	expect_has(f, log_note(f), unlogged(f, "Recipe 200"))
+	expect_has(f, r.out, "committed 200 files without a commit")
+	expect_has(f, log_note(f), "Warning: `Kitchen/Recipe 007.md` is left out of the commit: ")
+	expect_has(f, log_note(f), unlogged(f, "Recipe 000"))
 	testing.expect(t, !strings.contains(log_note(f), "[[Recipe 007]]"))
+	calls := len(left_calls(f))
+	testing.expectf(t, calls < 30, "it needs %d calls", calls)
+}
+
+@(test)
+leftovers_gives_up_on_a_batch_in_which_every_file_is_refused :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	recipes(f, 64)
+	commit_marker(f, "commit-fail")
+	r := night(f)
+	testing.expect_value(t, r.code, 1)
+	testing.expect_value(t, len(left_calls(f)), 32)
+	expect_has(f, r.err, "step leftovers failed: ")
+	expect_has(f, log_note(f), "exited with status 1, and after 32 calls 64 files are left for the next night.")
+}
+
+@(test)
+leftovers_commits_the_rest_when_git_refuses_a_file :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Box.md", "A box.\n", 48)
+	aged(f, ".gitattributes", "Kitchen/Fig.md filter=broken\n", 48)
+	commit_all(f, NOW - 48 * HOUR)
+	git(f, NOW, "config", "filter.broken.clean", "false")
+	git(f, NOW, "config", "filter.broken.required", "true")
+	real_commits(f, "Sage")
+	aged(f, "Kitchen/Box.md", "Two boxes.\n")
+	git(f, NOW, "add", "Kitchen/Box.md")
+	git(f, NOW, "update-index", "--skip-worktree", "Kitchen/Box.md")
+	aged(f, "Kitchen/Box.md", "Three boxes.\n")
+	for name in ([]string{"Fig", "Rye", "Sage", "Zest"}) {
+		aged(f, strings.concatenate({"Kitchen/", name, ".md"}, f.a), "New.\n")
+	}
+	aged(f, "Kitchen/Bread.md", "The dough rests three times.\n")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	for name in ([]string{"Box", "Fig", "Sage"}) {
+		expect_has(f, log_note(f), fmt.aprintf("Warning: `Kitchen/%s.md` is left out of the commit: ", name, allocator = f.a))
+	}
+	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "M  Kitchen/Box.md\n?? Kitchen/Fig.md\n?? Kitchen/Sage.md")
+	testing.expect_value(t, git(f, NOW, "show", ":Kitchen/Box.md"), "Two boxes.")
+	testing.expect_value(t, git(f, NOW, "ls-files", "-v", "Kitchen/Box.md"), "S Kitchen/Box.md")
+	testing.expect_value(t, git(f, NOW, "show", "HEAD:Kitchen/Bread.md"), "The dough rests three times.")
+}
+
+@(test)
+leftovers_takes_back_only_what_its_refused_commit_staged :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	for name in ([]string{"Barley", "Millet", "Oats"}) {
+		aged(f, strings.concatenate({"Kitchen/", name, ".md"}, f.a), "A grain.\n", 48)
+	}
+	commit_all(f, NOW - 48 * HOUR)
+	real_commits(f, "Barley", "Millet", "Rye", "Spelt", "Wheat")
+	// Someone staged three, and went on with two of them.
+	for name in ([]string{"Barley", "Spelt", "Wheat"}) {
+		path := strings.concatenate({"Kitchen/", name, ".md"}, f.a)
+		aged(f, path, "Staged.\n")
+		git(f, NOW, "add", path)
+		if name != "Wheat" {
+			aged(f, path, "Staged, and changed since.\n")
+		}
+	}
+	for name in ([]string{"Millet", "Oats", "Rye"}) {
+		aged(f, strings.concatenate({"Kitchen/", name, ".md"}, f.a), "Nobody staged it.\n")
+	}
+	before := git(f, NOW, "diff-index", "--cached", "--raw", "HEAD")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	testing.expect_value(t, git(f, NOW, "diff-index", "--cached", "--raw", "HEAD"), before)
+	testing.expect_value(
+		t,
+		git(f, NOW, "status", "--porcelain", "-uall"),
+		"MM Kitchen/Barley.md\n M Kitchen/Millet.md\nAM Kitchen/Spelt.md\nA  Kitchen/Wheat.md\n?? Kitchen/Rye.md",
+	)
+}
+
+@(test)
+leftovers_takes_back_what_it_staged_before_the_first_commit :: proc(t: ^testing.T) {
+	f := fixture(t)
+	defer fixture_destroy(f)
+	left_config(f)
+	git(f, NOW, "init", "-q")
+	real_commits(f, "Rye", "Oats", "Log")
+	aged(f, "Kitchen/Oats.md", "Staged.\n")
+	git(f, NOW, "add", "Kitchen/Oats.md")
+	aged(f, "Kitchen/Oats.md", "Staged, and changed since.\n")
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	testing.expect_value(t, night(f).code, 1)
+	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall", "Kitchen"), "AM Kitchen/Oats.md\n?? Kitchen/Rye.md")
+	testing.expect_value(t, git(f, NOW, "show", ":Kitchen/Oats.md"), "Staged.")
 }
 
 @(test)
 leftovers_leaves_out_a_file_that_changes_meanwhile :: proc(t: ^testing.T) {
 	f := left_fixture(t)
 	defer fixture_destroy(f)
-	for i in 0 ..< 202 {
-		aged(f, fmt.aprintf("Kitchen/Recipe %03d.md", i, allocator = f.a), "A recipe.\n")
-	}
-	// Someone opens it again while the first 200 are being committed.
+	recipes(f, 202)
+	// Someone opens the last one again while the first ones are being committed.
 	write_file(f, join(f, "commit-edit"), in_vault(f, "Kitchen/Recipe 201.md"))
 	r := night(f)
 	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
 	calls := left_calls(f)
-	if testing.expect_value(t, len(calls), 2) {
-		testing.expect_value(t, len(calls[0]), 200)
-		testing.expect_value(t, strings.join(calls[1], "\n", f.a), "Kitchen/Recipe 200.md")
+	testing.expect(t, len(calls) > 1)
+	for call in calls {
+		testing.expect(t, len(call) <= wiki.COMMIT_PATHS)
 	}
+	files := taken(f)
+	testing.expect_value(t, len(files), 201)
+	testing.expect(t, "Kitchen/Recipe 201.md" not_in files)
 }
 
 @(test)
@@ -586,6 +869,44 @@ leftovers_forgets_nothing_when_the_commit_fails :: proc(t: ^testing.T) {
 	r := night(f, hours = 48, day = NEXT)
 	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
 	expect_lines(f, day = NEXT)
+}
+
+@(test)
+leftovers_looks_back_a_week_at_most_when_every_commit_fails :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n", 48)
+	aged(f, "Log/Log 2026-12-18 – kitchen.md", "- 09:00 [[Rye]]: new. Source: me.\n", 40)
+	commit_all(f, NOW - 40 * HOUR)
+	aged(f, "Kitchen/Oats.md", "Oats.\n")
+	commit_marker(f, "commit-fail")
+	for i in 0 ..< 9 {
+		day := fmt.aprintf("2026-12-%d", 19 + i, allocator = f.a)
+		testing.expect_value(t, night(f, hours = 24 * i, day = day).code, 1)
+	}
+	expect_no_err(f, os.remove(join(f, "commit-fail")), "mend the commit program")
+	aged(f, "Kitchen/Rye.md", "Rye, and more.\n", -9 * 24)
+	LAST :: "2026-12-29"
+	r := night(f, hours = 24 * 10, day = LAST)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_lines(f, unlogged(f, "Oats"), unlogged(f, "Rye"), day = LAST)
+}
+
+@(test)
+leftovers_tells_a_second_loss_while_every_commit_fails :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Oats.md", "Oats.\n")
+	commit_marker(f, "commit-fail")
+	LOST :: "`Kitchen/Bread.md`: deleted, and no commit says so."
+	remove(f, "Kitchen/Bread.md")
+	testing.expect_value(t, night(f).code, 1)
+	expect_has(f, log_note(f), LOST)
+	git(f, NOW, "checkout", "-q", "--", "Kitchen/Bread.md")
+	testing.expect_value(t, night(f, hours = 24, day = "2026-12-20").code, 1)
+	remove(f, "Kitchen/Bread.md")
+	testing.expect_value(t, night(f, hours = 48, day = "2026-12-21").code, 1)
+	expect_has(f, log_note(f, "2026-12-21"), LOST)
 }
 
 @(test)

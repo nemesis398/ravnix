@@ -119,7 +119,8 @@ in
         home-manager.users.${user} = {
           home.packages = [ command ];
           # A commit may wait for ten minutes (tools/ravnix-wiki/README.md), and
-          # the step leftovers makes one more, or several after a long pause.
+          # the step leftovers makes one more, or several after a long pause or
+          # when one is refused.
           systemd.user.services.ravnix-wiki = service "Write the generated parts of the notes vault" "run" (
             if cfg.leftovers.enable then "45min" else "20min"
           );
