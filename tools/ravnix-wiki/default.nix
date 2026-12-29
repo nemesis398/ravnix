@@ -11,7 +11,11 @@ buildOdinTool {
   tests = ./tests;
   bench = ./bench;
   # Odin's core has no TLS, so curl asks the model for the digest.
-  odinFlags = [ "-define:CURL=${lib.getExe pkgs.curl}" ];
+  # The step leftovers asks git what is not committed.
+  odinFlags = [
+    "-define:CURL=${lib.getExe pkgs.curl}"
+    "-define:GIT=${lib.getExe pkgs.gitMinimal}"
+  ];
   # A dry run in the small vault in bench/ writes one log note and commits it
   # through true, which needs no PATH.
   benchArgs = [
