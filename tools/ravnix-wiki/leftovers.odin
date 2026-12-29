@@ -96,9 +96,7 @@ commit_leftovers :: proc(r: ^Run) -> string {
 
 	committed, commit_why := commit_files(r, found.files)
 	changed := make([dynamic]string)
-	for path in committed {
-		append(&changed, path)
-	}
+	append(&changed, ..committed)
 	if head != "" && head != last.commit {
 		names: string
 		if names, _, why = git(r, c, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=AMT", last.commit, head); why != "" {
@@ -137,8 +135,8 @@ commit_leftovers :: proc(r: ^Run) -> string {
 			return both(commit_why, log_why)
 		}
 	}
-	text := state_text(now, marks[:])
-	text = strings.concatenate({now, "\n", head if head != "" else NO_COMMIT, text[len(now):]})
+	// parse_night reads it: the commit is on a line between the moment and the marks.
+	text := state_text(strings.concatenate({now, "\n", head if head != "" else NO_COMMIT}), marks[:])
 	return both(commit_why, replace_state(r.state, LEFTOVERS_NAME, text))
 }
 

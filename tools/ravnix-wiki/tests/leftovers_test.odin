@@ -276,8 +276,7 @@ leftovers_leaves_the_nights_own_files_to_its_own_commit :: proc(t: ^testing.T) {
 	make_dirs(f, f.vault, "Garden")
 	aged(f, "Index.md", "An old index.\n")
 	aged(f, "Kitchen/Rye.md", "Rye.\n")
-	list_dir := f.state
-	make_dir(f, list_dir)
+	make_dir(f, f.state)
 	list_uncommitted(f, "Index.md")
 	r := night(f)
 	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
