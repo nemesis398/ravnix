@@ -133,10 +133,6 @@ unlogged :: proc(f: ^Fixture, name: string) -> string {
 	return fmt.aprintf("[[%s]]: changed, and no log line names it.", name, allocator = f.a)
 }
 
-by_hand :: proc(f: ^Fixture, path: string) -> string {
-	return fmt.aprintf("`%s`: staged by hand and changed since, so left out of the commit.", path, allocator = f.a)
-}
-
 // taken counts for each file the calls with this step's message that hold it,
 // without the calls that commit-refuse makes fail.
 taken :: proc(f: ^Fixture, refused := "") -> map[string]int {
@@ -310,6 +306,23 @@ leftovers_lists_deletions_and_commits_none :: proc(t: ^testing.T) {
 	before := log_note(f)
 	testing.expect_value(t, night(f, hours = 24).code, 0)
 	testing.expect_value(t, log_note(f), before)
+}
+
+// A note that was staged as new and then deleted is in no commit. It is told,
+// unless it was a program's.
+@(test)
+leftovers_names_a_staged_new_note_that_is_deleted :: proc(t: ^testing.T) {
+	f := left_fixture(t)
+	defer fixture_destroy(f)
+	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	aged(f, "Kitchen/List.md", "---\ngenerated: made-up-tool\n---\n\nA list.\n")
+	git(f, NOW, "add", "-A")
+	remove(f, "Kitchen/Rye.md", "Kitchen/List.md")
+	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "AD Kitchen/List.md\nAD Kitchen/Rye.md")
+	r := night(f)
+	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
+	expect_left(f)
+	expect_lines(f, "`Kitchen/Rye.md`: deleted, and no commit says so.")
 }
 
 @(test)
@@ -590,11 +603,14 @@ leftovers_commits_the_rest_when_git_refuses_a_file :: proc(t: ^testing.T) {
 	testing.expect_value(t, git(f, NOW, "show", "HEAD:Kitchen/Bread.md"), "The dough rests three times.")
 }
 
+// A refused commit leaves its files staged. Edited since or not, each is
+// committed once nothing refuses it, as it is in the work tree.
 @(test)
 leftovers_finds_a_refused_file_again :: proc(t: ^testing.T) {
 	f := left_fixture(t)
 	defer fixture_destroy(f)
-	real_commits(f, "Fig", "Sage")
+	real_commits(f, "Bread", "Fig", "Sage")
+	aged(f, "Kitchen/Bread.md", "The dough rests three times.\n")
 	for name in ([]string{"Fig", "Rye", "Sage"}) {
 		aged(f, strings.concatenate({"Kitchen/", name, ".md"}, f.a), "New.\n")
 	}
@@ -604,53 +620,31 @@ leftovers_finds_a_refused_file_again :: proc(t: ^testing.T) {
 	expect_has(f, log_note(f), "Warning: `Kitchen/Sage.md` is left out of the commit: ")
 	expect_has(f, log_note(f), " exited with status 1, and what git staged of it stays staged.")
 	expect_has(f, log_note(f), REFUSED)
-	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "A  Kitchen/Fig.md\nA  Kitchen/Sage.md")
-	// Someone goes on with one. The other is refused again, beside a new file.
+	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "M  Kitchen/Bread.md\nA  Kitchen/Fig.md\nA  Kitchen/Sage.md")
+	// Someone goes on with two. Only the third is refused again.
+	aged(f, "Kitchen/Bread.md", "The dough rests four times.\n")
 	aged(f, "Kitchen/Fig.md", "New, and more.\n")
-	aged(f, "Kitchen/Oats.md", "New.\n")
+	real_commits(f, "Sage")
 	SECOND :: "2026-12-20"
 	r = night(f, hours = 24, day = SECOND)
 	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
-	expect_has(f, log_note(f, SECOND), "Warning: `Kitchen/Sage.md` is left out of the commit: ")
-	expect_has(f, log_note(f, SECOND), by_hand(f, "Kitchen/Fig.md"))
-	testing.expect(t, !strings.contains(log_note(f, SECOND), REFUSED))
-	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "AM Kitchen/Fig.md\nA  Kitchen/Sage.md")
+	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "A  Kitchen/Sage.md")
+	testing.expect_value(t, git(f, NOW, "show", "HEAD:Kitchen/Bread.md"), "The dough rests four times.")
+	testing.expect_value(t, git(f, NOW, "show", "HEAD:Kitchen/Fig.md"), "New, and more.")
+	got := log_note(f, SECOND)
+	expect_has(f, got, "Warning: `Kitchen/Sage.md` is left out of the commit: ")
+	expect_has(f, got, unlogged(f, "Bread"))
+	expect_has(f, got, unlogged(f, "Fig"))
+	for name in ([]string{"`Kitchen/Bread.md`", "`Kitchen/Fig.md`", REFUSED}) {
+		testing.expectf(t, !strings.contains(got, name), "the log note names %s:\n%s", name, got)
+	}
 	// Nothing refuses it any more.
 	real_commits(f)
 	r = night(f, hours = 48, day = "2026-12-21")
 	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
-	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "AM Kitchen/Fig.md")
+	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "")
 	// Every commit that holds it, with all of its files.
 	testing.expect_value(t, git(f, NOW, "log", "--format=", "--name-only", "--full-diff", "--", "Kitchen/Sage.md"), "Kitchen/Sage.md")
-}
-
-@(test)
-leftovers_leaves_a_version_that_someone_staged :: proc(t: ^testing.T) {
-	f := left_fixture(t)
-	defer fixture_destroy(f)
-	aged(f, "Kitchen/Barley.md", "A grain.\n", 48)
-	commit_all(f, NOW - 48 * HOUR)
-	real_commits(f)
-	for name in ([]string{"Barley", "Oats", "Spelt", "Wheat"}) {
-		path := strings.concatenate({"Kitchen/", name, ".md"}, f.a)
-		aged(f, path, "Staged.\n")
-		git(f, NOW, "add", path)
-		if name != "Wheat" {
-			aged(f, path, "Staged, and changed since.\n", 1 if name == "Oats" else 12)
-		}
-	}
-	before := git(f, NOW, "ls-files", "-s", "Kitchen")
-	r := night(f)
-	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
-	expect_left(f, "Kitchen/Wheat.md")
-	expect_lines(f, unlogged(f, "Wheat"), by_hand(f, "Kitchen/Barley.md"), by_hand(f, "Kitchen/Spelt.md"))
-	// The next night tells only of the one that was too young before.
-	NEXT :: "2026-12-20"
-	r = night(f, hours = 24, day = NEXT)
-	testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
-	expect_lines(f, by_hand(f, "Kitchen/Oats.md"), day = NEXT)
-	testing.expect_value(t, git(f, NOW, "ls-files", "-s", "Kitchen"), before)
-	testing.expect_value(t, git(f, NOW, "status", "--porcelain", "-uall"), "MM Kitchen/Barley.md\nAM Kitchen/Oats.md\nAM Kitchen/Spelt.md")
 }
 
 @(test)
@@ -793,26 +787,30 @@ leftovers_tells_nothing_twice :: proc(t: ^testing.T) {
 leftovers_tells_nothing_twice_of_a_file_that_is_only_touched :: proc(t: ^testing.T) {
 	f := left_fixture(t)
 	defer fixture_destroy(f)
-	aged(f, "Kitchen/Oats.md", "Staged.\n")
-	git(f, NOW, "add", "Kitchen/Oats.md")
-	aged(f, "Kitchen/Oats.md", "Staged, and changed since.\n")
+	aged(f, "Kitchen/Oats.md", "Oats.\n")
 	aged(f, "Kitchen/Rye.md", "Rye.\n")
+	write_file(f, join(f, "commit-refuse"), "Oats")
 	big_file(f, "Files/Scan.pdf", 21 * 1024 * 1024)
 	testing.expect_value(t, night(f).code, 0)
-	expect_lines(
-		f,
+	lines := []string {
 		unlogged(f, "Rye"),
-		by_hand(f, "Kitchen/Oats.md"),
+		"`Kitchen/Oats.md`: its commit was refused, and what git staged of it stays staged.",
 		"`Files/Scan.pdf`: left out of the commit, its 21.0 MiB are more than 20.",
-	)
-	// The commit still waits, and the next night finds them too young.
+	}
+	for told in lines {
+		expect_has(f, log_note(f), told)
+	}
+	// The commit still waits, and the next night finds them too young. The one
+	// after tries them again, and the refused file gets its warning once more.
 	for path in ([]string{"Files/Scan.pdf", "Kitchen/Oats.md", "Kitchen/Rye.md"}) {
 		touch(f, path, -20)
 	}
 	for day, i in ([]string{"2026-12-20", "2026-12-21"}) {
 		r := night(f, hours = 24 * (i + 1), day = day)
 		testing.expectf(t, r.code == 0, "it exits %d: %s", r.code, r.err)
-		expect_lines(f, day = day)
+		for told in lines {
+			testing.expectf(t, !strings.contains(log_note(f, day), told), "%s tells again: %s", day, told)
+		}
 	}
 }
 

@@ -52,7 +52,6 @@ Look :: struct {
 	files:  []Leftover, // to commit
 	young:  []Leftover, // touched too lately to commit
 	big:    []Leftover, // too big to commit
-	staged: []string, // staged in another version than the one on the disk
 	gone:   []string, // deleted, and no commit says so
 	copies: []string, // conflicted copies
 }
@@ -210,7 +209,6 @@ read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 	files := make([dynamic]Leftover)
 	young := make([dynamic]Leftover)
 	big := make([dynamic]Leftover)
-	staged := make([dynamic]string)
 	gone := make([dynamic]string)
 	copies := make([dynamic]string)
 	seen: map[string]struct {}
@@ -252,10 +250,6 @@ read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 			warn(r, "no commit takes a file with this name: %s", quoted(sanitize(path)))
 		case file.size > LEFTOVERS_MIB * 1024 * 1024:
 			append(&big, file)
-		case state[0] != ' ' && state[0] != '?' && state[1] != ' ':
-			// A commit would replace the staged version, which may be nowhere
-			// else. One that a refused commit left there looks the same.
-			append(&staged, path)
 		case:
 			// One file that git cannot read would fail the commit of all.
 			fd, e := openat_retry(r.vault_fd, path, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
@@ -272,10 +266,9 @@ read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 	}
 	slice.sort_by(files[:], by_path)
 	slice.sort_by(big[:], by_path)
-	slice.sort(staged[:])
 	slice.sort(gone[:])
 	slice.sort(copies[:])
-	return {files[:], young[:], big[:], staged[:], gone[:], copies[:]}
+	return {files[:], young[:], big[:], gone[:], copies[:]}
 }
 
 leave_out :: proc(r: ^Run, path, problem: string) {
@@ -312,10 +305,10 @@ leftover_at :: proc(r: ^Run, path: string) -> (file: Leftover, is_file: bool, pr
 // one call, and gives those of the calls that worked and those that the commit
 // program refused alone, each with a warning. What a refused call staged stays
 // staged: to undo that would race with everyone else who stages something. The
-// next night finds it all the same, and no other commit takes it along, since
-// each names its files. why is set when files wait although nothing is known
-// against them, and when nothing at all went through, since then it is hardly
-// the files.
+// next night finds it all the same. Until then a commit that names no files,
+// also one through the commit program, takes it along. why is set when files
+// wait although nothing is known against them, and when nothing at all went
+// through, since then it is hardly the files.
 commit_files :: proc(r: ^Run, c: Leftovers_Config, files: []Leftover) -> (committed, refused: []string, why: string) {
 	done := make([dynamic]string)
 	alone := make([dynamic]string)
@@ -569,7 +562,7 @@ keep_marks :: proc(r: ^Run, last: Night, found: Look, committed: []string, marks
 		}
 	}
 	for file in found.young {
-		for kind in ([]string{"staged", "refused", "big"}) {
+		for kind in ([]string{"refused", "big"}) {
 			keep(last, mark_of(kind, file.path, ""), marks)
 		}
 	}
@@ -598,7 +591,6 @@ list_others :: proc(r: ^Run, c: Leftovers_Config, last: Night, found: Look, refu
 	}
 	for kind in ([]Kind {
 			{"copy", "a conflicted copy, left as it is.", ", a conflicted copy each", found.copies},
-			{"staged", "staged by hand and changed since, so left out of the commit.", ", staged by hand and changed since", found.staged},
 			{"refused", "its commit was refused, and " + STAYS_STAGED + ".", ", each with a refused commit", refused},
 		}) {
 		what := make([dynamic]string)

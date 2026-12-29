@@ -354,6 +354,7 @@ the reason in the log line, and the other steps and their commit go on.
 **It commits** each file that `git status` shows as changed or new when all of this
 holds. The message is `chore(wiki): notes without a commit`, and the commit goes
 through the same program, with the same limits, as [the run's own](#the-commit).
+The version in the work tree is committed, whatever is staged of the file.
 
 - It is a note, a canvas, a base, a picture (`png`, `jpg`, `jpeg`, `webp`, `svg`,
   `gif`, `avif`, `bmp`) or a `pdf`. Sound and film are left out: git would keep every
@@ -367,14 +368,12 @@ through the same program, with the same limits, as [the run's own](#the-commit).
 - It has at most 20 MiB, so that one big PDF cannot block a push.
 - Nobody took it out of git (`git rm --cached`) without a commit since: one here would
   undo that.
-- Nobody staged a version of it and changed it since (`MM` or `AM` in `git status -s`): a
-  commit would replace the staged version, which may be nowhere else.
 
-A deletion, a conflicted copy, a bigger file and one staged in another version are never
-committed, only listed. One file that git refuses fails the whole call, so such a file is
-left out with a warning: one whose name holds a control character or is no UTF-8, one that
-cannot be opened for reading, and one behind a symlink in the place of a folder. A tracked
-file behind such a symlink counts as deleted, as in `git status`.
+A deletion, a conflicted copy and a bigger file are never committed, only listed. One
+file that git refuses fails the whole call, so such a file is left out with a warning: one
+whose name holds a control character or is no UTF-8, one that cannot be opened for
+reading, and one behind a symlink in the place of a folder. A tracked file behind such a
+symlink counts as deleted, as in `git status`.
 
 **When the commit program refuses a call** all the same, for a filter that fails or a
 hook that rejects one note, the step tries both halves of its files on their own, and so
@@ -389,25 +388,25 @@ One such file among 200 takes 17 calls. After 32 calls for one batch of at most 
 files, the rest waits for the next night, and the step fails with their number. It also
 fails when files were refused and none at all went through, since then the cause is
 hardly the files. After a call that does not finish or cannot start it makes no other.
+With many refused files spread over a batch, the 32 calls can run out before any file is
+committed, so a night can end without a commit, and it says so in the log.
 
 `vault-commit` stages the files first and leaves them staged when git refuses the commit.
 The step does not undo that, since it cannot do so without a race against others who
 stage something, and writes nothing in git itself. The next night finds such a file
-again, and commits it once nothing refuses it. No other commit of `vault-commit` takes it
-along, because each names its files, but a `git commit` by hand without paths does. When
-someone changes the file first, it counts as staged by hand from then on.
+again, and commits it once nothing refuses it. Until then a commit that names no files
+takes it along, a `vault-commit` call without paths as well as a `git commit` by hand.
 
 **It lists** the notes that changed since the last night, in a commit since then or in its
 own, and that no log note links. All writers' log notes count, from the day of the last
 night on and `hours` earlier, by a link to the note's name or path; lines of this tool do
-not. Then come, each when it is new, the conflicted copies, the files staged by hand, the
-refused files, the files that are too big, the deletions that no commit has, and the
-deletions that a commit made since the last night, whether the log names them or not:
+not. Then come, each when it is new, the conflicted copies, the refused files, the files
+that are too big, the deletions that no commit has, and the deletions that a commit made
+since the last night, whether the log names them or not:
 
 ```markdown
 - 03:30 [[Bread]]: changed, and no log line names it. Source: ravnix-wiki (leftovers).
 - 03:30 and 4 more. Source: ravnix-wiki (leftovers).
-- 03:30 `Kitchen/Spelt.md`: staged by hand and changed since, so left out of the commit. Source: ravnix-wiki (leftovers).
 - 03:30 `Kitchen/Fig.md`: its commit was refused, and what git staged of it stays staged. Source: ravnix-wiki (leftovers).
 - 03:30 `Files/Scan.pdf`: left out of the commit, its 31.4 MiB are more than 20. Source: ravnix-wiki (leftovers).
 - 03:30 `Kitchen/Rye.md`: deleted, and no commit says so. Source: ravnix-wiki (leftovers).
@@ -415,7 +414,7 @@ deletions that a commit made since the last night, whether the log names them or
 - 03:30 and 6 more, deleted in a commit. Source: ravnix-wiki (leftovers).
 ```
 
-Each of the seven kinds has a limit of its own: 30 lines, and then one that counts the
+Each of the six kinds has a limit of its own: 30 lines, and then one that counts the
 rest, with the kind behind the number for all but the changed notes. So a folder of notes
 that a commit deleted hides no conflicted copy.
 
@@ -915,11 +914,6 @@ names it. Tests pass their own list of steps to `run`.
   `vault-commit` takes the removal of a path that is gone and does not know that the file
   was there when the commit was asked for. `leftovers` lists that removal on the next
   night, and does not prevent it.
-- **A file that stayed staged waits for a person once it is changed.** After a refused
-  commit of the step `leftovers`, the staged version and the changed file look like the
-  work of someone who staged a part, so the step names the file once and leaves it. To
-  commit it, or `git restore --staged` on it, ends that. The files of a batch that was
-  given up after 32 calls stay staged too, without a line of their own.
 - **Each refused call stays in `ravnix-link status`** as a failed commit until
   `ravnix-link dismiss`. A file that is refused every night adds up to 9 of them a night,
   so the cause should be mended soon after the warning.
