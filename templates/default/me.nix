@@ -201,6 +201,17 @@
       enable = false;
       times = [ "03:30" ];
 
+      # One more step at the end of the night's run: it commits the notes,
+      # canvases, bases, pictures and PDFs that nobody committed and nobody
+      # touched for that many hours, and lists in the night's log note which
+      # notes changed without a line in the log. unlisted names folders whose
+      # notes a program writes, which are never listed.
+      leftovers = {
+        enable = false;
+        hours = 6;
+        unlisted = [ ];
+      };
+
       # One message a day to the room of a topic of matrix.rooms: a short
       # text by a language model about what the log notes say was done. The
       # lines of the log go to the model's server, Anthropic's unless

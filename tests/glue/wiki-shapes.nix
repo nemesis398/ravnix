@@ -11,6 +11,9 @@
 # The search is off with the rest on; on, it has qmd on the PATH, a service
 # that a timer starts every minute, and its configuration in the command, and
 # it needs the address of the embedding server.
+# The step that commits what nobody committed is off with the rest on; on, its
+# configuration is in the command, the night's run gets more time, and it needs
+# the rest.
 # The conversations (modules/glue/raw.nix) are off with the rest on; on, they
 # have a service and a timer, on the laptop one that hands them to the server
 # (tests/glue/raw.nix runs it), the search knows their directory, and a
@@ -170,6 +173,28 @@ let
     ]
   );
   sNoWiki = build (server ++ [ search ]);
+  leftovers = {
+    ravnix.wiki.leftovers = {
+      enable = lib.mkForce true;
+      hours = lib.mkForce 8;
+      unlisted = lib.mkForce [ "Reports" ];
+    };
+  };
+  l = build (
+    server
+    ++ [
+      on
+      leftovers
+    ]
+  );
+  lLaptop = build (
+    laptop
+    ++ [
+      on
+      leftovers
+    ]
+  );
+  lNoWiki = build (server ++ [ leftovers ]);
   rawAt = dir: {
     ravnix.raw = {
       enable = lib.mkForce true;
@@ -376,6 +401,15 @@ let
         AccuracySec = "5s";
       }
     ) "the index is not refreshed every minute"
+    ++ check (
+      !(infix "--leftovers" text) && (service m).Service.TimeoutStartSec == "20min"
+    ) "the server has the step leftovers although ravnix.wiki.leftovers.enable is off"
+    ++ check (none lLaptop) "the laptop has the step leftovers, which is the server's"
+    ++ check (failed l == failed m) "the step leftovers is refused with ravnix.wiki.enable"
+    ++ check (refuses lNoWiki "ravnix.wiki.leftovers.enable needs ravnix.wiki.enable") "the step leftovers without ravnix.wiki.enable is not refused"
+    ++ check (
+      (service l).Service.TimeoutStartSec == "45min"
+    ) "the night's run has no time for the commits of the step leftovers"
     ++ check (noRaw s) "the server keeps conversations although ravnix.raw.enable is off"
     ++ check (
       lib.hasSuffix "/bin/ravnix-raw-send %S/ravnix-raw \"/srv/raw\"" (
@@ -412,6 +446,10 @@ pkgs.runCommand "glue-wiki-shapes" { nativeBuildInputs = [ pkgs.jq ]; } (
       file=$(grep -oP -- '--search \K\S+' ${pkgs.writeText "search-command" (textOf r)})
       jq -S '.qmd |= sub(".*/"; "")' "$file" >got
       jq -S . ${pkgs.writeText "search-config" (builtins.toJSON searchConfig)} >want
+      diff want got
+      file=$(grep -oP -- '--leftovers \K\S+' ${pkgs.writeText "leftovers-command" (textOf l)})
+      echo '{"hours":8,"unlisted":["Reports"]}' | jq -S . >want
+      jq -S . "$file" >got
       diff want got
       touch $out
     ''

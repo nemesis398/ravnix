@@ -40,6 +40,47 @@ in
       '';
     };
 
+    leftovers = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        example = true;
+        description = ''
+          Whether the night's run ends with one more step, for notes that a
+          program without access to git left in the vault: it commits every
+          note, canvas, base, picture and PDF that is changed or new and that
+          nobody touched for `hours`, and lists in the night's log note which
+          notes changed since the last night without a line in the log. It
+          never commits a deletion, a conflicted copy of the file sync, or
+          what is in a folder whose name starts with a dot
+          (`tools/ravnix-wiki/README.md`). It needs `ravnix.wiki.enable`.
+          Off, the default, because it commits files that others wrote.
+        '';
+      };
+
+      hours = mkOption {
+        type = types.ints.between 1 720;
+        default = 6;
+        example = 12;
+        description = ''
+          How many hours a file must have been left alone, by its
+          modification time, before it is committed.
+        '';
+      };
+
+      unlisted = mkOption {
+        type = types.listOf line;
+        default = [ ];
+        example = [ "Reports/weekly" ];
+        description = ''
+          Folders of the vault, as paths from its root, whose notes a program
+          writes: they are committed and never listed. `Index.md`, `Topics/`,
+          `Log/` and notes with a `generated:` property are left off the list
+          anyway.
+        '';
+      };
+    };
+
     digest = {
       enable = mkOption {
         type = types.bool;
