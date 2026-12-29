@@ -367,12 +367,14 @@ through the same program, with the same limits, as [the run's own](#the-commit).
 - It has at most 20 MiB, so that one big PDF cannot block a push.
 - Nobody took it out of git (`git rm --cached`) without a commit since: one here would
   undo that.
+- Nobody staged a version of it and changed it since (`MM` or `AM` in `git status -s`): a
+  commit would replace the staged version, which may be nowhere else.
 
-A deletion, a conflicted copy and a bigger file are never committed, only listed. One
-file that git refuses fails the whole call, so such a file is left out with a warning: one
-whose name holds a control character or is no UTF-8, one that cannot be opened for
-reading, and one behind a symlink in the place of a folder. A tracked file behind such a
-symlink counts as deleted, as in `git status`.
+A deletion, a conflicted copy, a bigger file and one staged in another version are never
+committed, only listed. One file that git refuses fails the whole call, so such a file is
+left out with a warning: one whose name holds a control character or is no UTF-8, one that
+cannot be opened for reading, and one behind a symlink in the place of a folder. A tracked
+file behind such a symlink counts as deleted, as in `git status`.
 
 **When the commit program refuses a call** all the same, for a filter that fails or a
 hook that rejects one note, the step tries both halves of its files on their own, and so
@@ -380,7 +382,7 @@ on down to the files that are refused alone. Each of those is left out with a wa
 that names it, and the rest is committed:
 
 ```
-Warning: `Kitchen/Rye.md` is left out of the commit: vault-commit exited with status 1.
+Warning: `Kitchen/Rye.md` is left out of the commit: vault-commit exited with status 1, and what git staged of it stays staged.
 ```
 
 One such file among 200 takes 17 calls. After 32 calls for one batch of at most 200
@@ -389,29 +391,31 @@ fails when files were refused and none at all went through, since then the cause
 hardly the files. After a call that does not finish or cannot start it makes no other.
 
 `vault-commit` stages the files first and leaves them staged when git refuses the commit.
-After each refusal the step puts the index back: `git reset` for what the call staged,
-and the old entry for a file that someone had staged before, with other content than it
-has now. Nothing else in git is written by the step itself. An entry of `git add -N`
-is lost by that, and the file is untracked again. If the index cannot be put back, a
-warning says so.
+The step does not undo that, since it cannot do so without a race against others who
+stage something, and writes nothing in git itself. The next night finds such a file
+again, and commits it once nothing refuses it. No other commit of `vault-commit` takes it
+along, because each names its files, but a `git commit` by hand without paths does. When
+someone changes the file first, it counts as staged by hand from then on.
 
-**It lists** the notes that changed since the last night, in a commit since then or in
-its own, and that no log note links. All writers' log notes count, from the day of the
-last night on and `hours` earlier, by a link to the note's name or path; lines of this
-tool do not. Then come, each when it is new, the conflicted copies, the files that are
-too big, the deletions that no commit has, and the deletions that a commit made since the
-last night, whether the log names them or not:
+**It lists** the notes that changed since the last night, in a commit since then or in its
+own, and that no log note links. All writers' log notes count, from the day of the last
+night on and `hours` earlier, by a link to the note's name or path; lines of this tool do
+not. Then come, each when it is new, the conflicted copies, the files staged by hand, the
+refused files, the files that are too big, the deletions that no commit has, and the
+deletions that a commit made since the last night, whether the log names them or not:
 
 ```markdown
 - 03:30 [[Bread]]: changed, and no log line names it. Source: ravnix-wiki (leftovers).
 - 03:30 and 4 more. Source: ravnix-wiki (leftovers).
+- 03:30 `Kitchen/Spelt.md`: staged by hand and changed since, so left out of the commit. Source: ravnix-wiki (leftovers).
+- 03:30 `Kitchen/Fig.md`: its commit was refused, and what git staged of it stays staged. Source: ravnix-wiki (leftovers).
 - 03:30 `Files/Scan.pdf`: left out of the commit, its 31.4 MiB are more than 20. Source: ravnix-wiki (leftovers).
 - 03:30 `Kitchen/Rye.md`: deleted, and no commit says so. Source: ravnix-wiki (leftovers).
 - 03:30 `Kitchen/Oats.md`: deleted in a commit since the last night. Source: ravnix-wiki (leftovers).
 - 03:30 and 6 more, deleted in a commit. Source: ravnix-wiki (leftovers).
 ```
 
-Each of the five kinds has a limit of its own: 30 lines, and then one that counts the
+Each of the seven kinds has a limit of its own: 30 lines, and then one that counts the
 rest, with the kind behind the number for all but the changed notes. So a folder of notes
 that a commit deleted hides no conflicted copy.
 
@@ -429,15 +433,15 @@ limit is 50%, and there two short notes from one template pass for each other, s
 loss of one would not be told. What moves into a folder whose name starts with a dot
 counts as deleted.
 
-`leftovers-from` in the state directory holds the time of the last run, the commit it
-saw, and a mark for each thing it told or only counted, so a second run in the same
-night, and a commit that waits in the queue, tell nothing twice. Without that file, or
-with one that cannot be used, the last night ended 24 hours ago. The file is written
-after the list, so a list that cannot be written comes again. When the step failed to
-commit, it keeps the old time, so the next night still knows the log lines of the files
-that waited, but for at most 7 days: with a failure in every night, an old log line
-would otherwise answer for each later change. A note that waits keeps its mark. A dry
-run prints what it would commit and log, and keeps the file as it is.
+`leftovers-from` in the state directory holds the time of the last run, the commit it saw,
+and a mark for each thing it told or only counted, so a second run in the same night, and
+a commit that waits in the queue, tell nothing twice. Without that file, or with one that
+cannot be used, the last night ended 24 hours ago. The file is written after the list, so
+a list that cannot be written comes again. When the step failed to commit, it keeps the
+old time, so the next night still knows the log lines of the files that waited, but for at
+most 7 days: with a failure in every night, an old log line would otherwise answer for
+each later change. A file that waits keeps its mark, also while it is too young for the
+commit. A dry run prints what it would commit and log, and keeps the file as it is.
 
 | Key | Is |
 | --- | --- |
@@ -911,11 +915,11 @@ names it. Tests pass their own list of steps to `run`.
   `vault-commit` takes the removal of a path that is gone and does not know that the file
   was there when the commit was asked for. `leftovers` lists that removal on the next
   night, and does not prevent it.
-- **What the step `leftovers` cannot unstage.** It puts the index back after a refusal it
-  sees. A commit that `vault-commit` queued exits 0, and one that did not finish in ten
-  minutes may still run, so when either is refused later, its files stay staged. And when
-  someone stages one of the same files while a refused call runs, the step cannot tell
-  that from the call's own work and takes it back too.
+- **A file that stayed staged waits for a person once it is changed.** After a refused
+  commit of the step `leftovers`, the staged version and the changed file look like the
+  work of someone who staged a part, so the step names the file once and leaves it. To
+  commit it, or `git restore --staged` on it, ends that. The files of a batch that was
+  given up after 32 calls stay staged too, without a line of their own.
 - **Each refused call stays in `ravnix-link status`** as a failed commit until
   `ravnix-link dismiss`. A file that is refused every night adds up to 9 of them a night,
   so the cause should be mended soon after the warning.

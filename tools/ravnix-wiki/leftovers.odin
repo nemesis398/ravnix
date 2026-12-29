@@ -1,8 +1,7 @@
 // The files that nobody committed, and the notes that changed without a line in
 // the log: the last step of the night, for what programs without access to git
-// leave in the vault. It asks git, and commits through the commit program like
-// every other step. In git it writes one thing: after a refused commit, the
-// index as it was before (README.md).
+// leave in the vault. It only asks git, and commits through the commit program
+// like every other step.
 package ravnix_wiki
 
 import "core:encoding/json"
@@ -27,6 +26,7 @@ LISTED_LINES :: 30 // of each kind
 BATCH_CALLS :: 32 // to find the refused files of one batch; one of 200 takes 17
 LOOK_BACK_DAYS :: 7 // how long the moment stays back while commits fail
 DAY_SECONDS :: 24 * 60 * 60
+STAYS_STAGED :: "what git staged of it stays staged"
 NO_COMMIT :: "-" // in the state, for a repository without one
 
 // What is committed: notes, canvases, bases, pictures and PDFs. No sound and
@@ -50,16 +50,11 @@ Leftover :: struct {
 // A Look is what git's status holds for the step.
 Look :: struct {
 	files:  []Leftover, // to commit
+	young:  []Leftover, // touched too lately to commit
 	big:    []Leftover, // too big to commit
+	staged: []string, // staged in another version than the one on the disk
 	gone:   []string, // deleted, and no commit says so
 	copies: []string, // conflicted copies
-}
-
-// An Index is what is staged of some files: mode and object of each that
-// differs from the last commit.
-Index :: struct {
-	head:   string,
-	staged: map[string]string,
 }
 
 // A Night is where the last night ended.
@@ -106,7 +101,7 @@ commit_leftovers :: proc(r: ^Run) -> string {
 		return why
 	}
 
-	committed, commit_why := commit_files(r, c, found.files)
+	committed, refused, commit_why := commit_files(r, c, found.files)
 	changed := make([dynamic]string)
 	append(&changed, ..committed)
 	deleted: []string
@@ -128,8 +123,8 @@ commit_leftovers :: proc(r: ^Run) -> string {
 	marks := make([dynamic]u64)
 	lines := make([dynamic]string)
 	list_notes(r, c, last, slice.unique(changed[:]), links, &marks, &lines)
-	list_others(r, c, last, found, deleted, &marks, &lines)
-	keep_marks(r, last, found.files, committed, &marks)
+	list_others(r, c, last, found, refused, deleted, &marks, &lines)
+	keep_marks(r, last, found, committed, &marks)
 
 	if r.dry_run {
 		for line in lines {
@@ -191,11 +186,11 @@ parse_leftovers_config :: proc(text: string) -> (c: Leftovers_Config, why: strin
 
 // git runs git in the vault and gives what it printed. It takes no lock there
 // that the command can do without.
-git :: proc(r: ^Run, c: Leftovers_Config, args: ..string, input: string = "") -> (out: string, code: int, why: string) {
+git :: proc(r: ^Run, c: Leftovers_Config, args: ..string) -> (out: string, code: int, why: string) {
 	command := make([dynamic]string)
 	append(&command, c.git, "--no-optional-locks", "-C", r.vault)
 	append(&command, ..args)
-	res := run_child(command[:], transmute([]byte)input, GIT_TIMEOUT, GIT_OUTPUT)
+	res := run_child(command[:], nil, GIT_TIMEOUT, GIT_OUTPUT)
 	return string(res.stdout), res.exit_code, child_problem("git", res, GIT_TIMEOUT)
 }
 
@@ -213,7 +208,9 @@ head_of :: proc(r: ^Run, c: Leftovers_Config) -> (head, why: string) {
 // after each. What git ignores is not among them.
 read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 	files := make([dynamic]Leftover)
+	young := make([dynamic]Leftover)
 	big := make([dynamic]Leftover)
+	staged := make([dynamic]string)
 	gone := make([dynamic]string)
 	copies := make([dynamic]string)
 	seen: map[string]struct {}
@@ -248,12 +245,17 @@ read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 			leave_out(r, path, problem)
 		case !is_file:
 		case r.now - i64(file.mtime.time_sec) < i64(c.hours) * 60 * 60:
+			append(&young, file)
 		// They are in the run's own commit, right after this step.
 		case has_string(r.uncommitted[:], path) || path == log_note_path(r.day):
 		case !utf8.valid_string(path) || has_control(path):
 			warn(r, "no commit takes a file with this name: %s", quoted(sanitize(path)))
 		case file.size > LEFTOVERS_MIB * 1024 * 1024:
 			append(&big, file)
+		case state[0] != ' ' && state[0] != '?' && state[1] != ' ':
+			// A commit would replace the staged version, which may be nowhere
+			// else. One that a refused commit left there looks the same.
+			append(&staged, path)
 		case:
 			// One file that git cannot read would fail the commit of all.
 			fd, e := openat_retry(r.vault_fd, path, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
@@ -270,9 +272,10 @@ read_status :: proc(r: ^Run, c: Leftovers_Config, status: string) -> Look {
 	}
 	slice.sort_by(files[:], by_path)
 	slice.sort_by(big[:], by_path)
+	slice.sort(staged[:])
 	slice.sort(gone[:])
 	slice.sort(copies[:])
-	return {files[:], big[:], gone[:], copies[:]}
+	return {files[:], young[:], big[:], staged[:], gone[:], copies[:]}
 }
 
 leave_out :: proc(r: ^Run, path, problem: string) {
@@ -306,12 +309,16 @@ leftover_at :: proc(r: ^Run, path: string) -> (file: Leftover, is_file: bool, pr
 }
 
 // commit_files commits the files, in several batches when they are too many for
-// one call, and gives those of the calls that worked. A file that the commit
-// program refuses is left out with a warning. why is set when files wait
-// although nothing is known against them, and when nothing at all went through,
-// since then it is hardly the files.
-commit_files :: proc(r: ^Run, c: Leftovers_Config, files: []Leftover) -> (committed: []string, why: string) {
+// one call, and gives those of the calls that worked and those that the commit
+// program refused alone, each with a warning. What a refused call staged stays
+// staged: to undo that would race with everyone else who stages something. The
+// next night finds it all the same, and no other commit takes it along, since
+// each names its files. why is set when files wait although nothing is known
+// against them, and when nothing at all went through, since then it is hardly
+// the files.
+commit_files :: proc(r: ^Run, c: Leftovers_Config, files: []Leftover) -> (committed, refused: []string, why: string) {
 	done := make([dynamic]string)
+	alone := make([dynamic]string)
 	refusal: string
 	for rest := files; len(rest) > 0; {
 		count, bytes := 0, 0
@@ -322,7 +329,7 @@ commit_files :: proc(r: ^Run, c: Leftovers_Config, files: []Leftover) -> (commit
 			}
 			count += 1
 		}
-		failure, stopped := commit_batch(r, c, rest[:count], &done, &refusal)
+		failure, stopped := commit_batch(r, c, rest[:count], &done, &alone, &refusal)
 		if failure != why {
 			why = both(why, failure)
 		}
@@ -337,7 +344,7 @@ commit_files :: proc(r: ^Run, c: Leftovers_Config, files: []Leftover) -> (commit
 	if len(done) > 0 && !r.dry_run {
 		say(r, "committed %d %s without a commit", len(done), "file" if len(done) == 1 else "files")
 	}
-	return done[:], why
+	return done[:], alone[:], why
 }
 
 // commit_batch commits the files of one call. After a refusal it tries both
@@ -345,7 +352,7 @@ commit_files :: proc(r: ^Run, c: Leftovers_Config, files: []Leftover) -> (commit
 // file is looked at once more right before its call: one that is different by
 // then is being worked on, and waits for the next night. stopped says that a
 // call did not end or could not start, so the next one would fare no better.
-commit_batch :: proc(r: ^Run, c: Leftovers_Config, batch: []Leftover, done: ^[dynamic]string, refusal: ^string) -> (why: string, stopped: bool) {
+commit_batch :: proc(r: ^Run, c: Leftovers_Config, batch: []Leftover, done, alone: ^[dynamic]string, refusal: ^string) -> (why: string, stopped: bool) {
 	groups := make([dynamic][]Leftover)
 	append(&groups, batch)
 	calls := 0
@@ -378,10 +385,6 @@ commit_batch :: proc(r: ^Run, c: Leftovers_Config, batch: []Leftover, done: ^[dy
 			return fmt.tprintf("%s, and after %d calls %d %s left for the next night", refusal^, calls, left, "file is" if left == 1 else "files are"), false
 		}
 		calls += 1
-		before: Index
-		if before, why = index_of(r, c, paths[:]); why != "" {
-			return why, true
-		}
 		failure, refused := run_commit(r.commit_program, LEFTOVERS_MESSAGE, whole[:], r.errf)
 		switch {
 		case failure == "":
@@ -390,9 +393,9 @@ commit_batch :: proc(r: ^Run, c: Leftovers_Config, batch: []Leftover, done: ^[dy
 			return failure, true
 		case:
 			refusal^ = failure
-			take_back(r, c, paths[:], before)
 			if len(group) == 1 {
-				leave_out(r, paths[0], failure)
+				append(alone, paths[0])
+				leave_out(r, paths[0], strings.concatenate({failure, ", and ", STAYS_STAGED}))
 			} else {
 				half := (len(group) + 1) / 2
 				append(&groups, group[:half], group[half:])
@@ -400,69 +403,6 @@ commit_batch :: proc(r: ^Run, c: Leftovers_Config, batch: []Leftover, done: ^[dy
 		}
 	}
 	return "", false
-}
-
-// index_of looks up what is staged of the files. One that "git add -N" only
-// announced counts as not staged.
-index_of :: proc(r: ^Run, c: Leftovers_Config, paths: []string) -> (index: Index, why: string) {
-	if index.head, why = head_of(r, c); why != "" {
-		return
-	}
-	base := index.head
-	if base == "" {
-		if base, why = empty_tree(r, c); why != "" {
-			return
-		}
-	}
-	args := make([dynamic]string)
-	append(&args, "--literal-pathspecs", "diff-index", "--cached", "--raw", "-z", "--no-renames", "--ita-invisible-in-index", base, "--")
-	append(&args, ..paths)
-	entries: string
-	if entries, _, why = git(r, c, ..args[:]); why != "" {
-		return
-	}
-	// ":MODE MODE OBJECT OBJECT LETTER" and a path, with a zero byte after each;
-	// the second mode and object are those of the index.
-	for entry in strings.split_iterator(&entries, "\x00") {
-		path := strings.split_iterator(&entries, "\x00") or_break
-		if fields := strings.fields(entry); len(fields) == 5 {
-			index.staged[path] = strings.concatenate({fields[1], " ", fields[3]})
-		}
-	}
-	return
-}
-
-// take_back puts the index back to what it was before a refused commit. The
-// commit program stages its files first, and leaves them so when git refuses
-// the commit. A file that is staged as before is not touched.
-take_back :: proc(r: ^Run, c: Leftovers_Config, paths: []string, before: Index) {
-	after, why := index_of(r, c, paths)
-	reset := make([dynamic]string)
-	append(&reset, "--literal-pathspecs", "reset", "-q", "--no-refresh", "--")
-	options := len(reset)
-	entries := strings.builder_make()
-	if why == "" {
-		for path in paths {
-			was, is := before.staged[path], after.staged[path]
-			switch {
-			case was == is:
-			case was == "":
-				append(&reset, path)
-			case before.head == after.head:
-				// Someone else staged it. After another commit it may be theirs.
-				strings.write_string(&entries, strings.concatenate({was, "\t", path, "\x00"}))
-			}
-		}
-	}
-	if why == "" && len(reset) > options {
-		_, _, why = git(r, c, ..reset[:])
-	}
-	if why == "" && strings.builder_len(entries) > 0 {
-		_, _, why = git(r, c, "update-index", "-z", "--index-info", input = strings.to_string(entries))
-	}
-	if why != "" {
-		warn(r, "what a refused commit staged stays staged: %s", why)
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -609,26 +549,37 @@ list_notes :: proc(r: ^Run, c: Leftovers_Config, last: Night, changed: []string,
 	add_lines(r, what[:], "", lines)
 }
 
-// keep_marks keeps the marks of the notes that wait for their commit and are
-// as they were told, so that they are not told twice.
-keep_marks :: proc(r: ^Run, last: Night, files: []Leftover, committed: []string, marks: ^[dynamic]u64) {
-	for file in files {
-		if !strings.has_suffix(file.path, ".md") || has_string(committed, file.path) {
-			continue
-		}
-		text, _, _ := read_file_at(r.vault_fd, file.path, context.allocator)
-		own, _ := without_blocks(text)
-		if mark := mark_of("note", file.path, own); slice.contains(last.marks, mark) {
+// keep_marks keeps the marks of the files that wait for their commit and are as
+// they were told, so that they are not told twice. Of a file that is too young,
+// that is every mark it has: what would have led to it was not looked at.
+keep_marks :: proc(r: ^Run, last: Night, found: Look, committed: []string, marks: ^[dynamic]u64) {
+	keep :: proc(last: Night, mark: u64, marks: ^[dynamic]u64) {
+		if slice.contains(last.marks, mark) {
 			append(marks, mark)
+		}
+	}
+	for files in ([][]Leftover{found.files, found.young}) {
+		for file in files {
+			if !strings.has_suffix(file.path, ".md") || has_string(committed, file.path) {
+				continue
+			}
+			text, _, _ := read_file_at(r.vault_fd, file.path, context.allocator)
+			own, _ := without_blocks(text)
+			keep(last, mark_of("note", file.path, own), marks)
+		}
+	}
+	for file in found.young {
+		for kind in ([]string{"staged", "refused", "big"}) {
+			keep(last, mark_of(kind, file.path, ""), marks)
 		}
 	}
 }
 
-// list_others adds a line for each conflicted copy, each file that is too big
-// and each deletion, as long as it is new. Each kind has its own limit, and
-// what no commit holds comes first. deleted are the paths that a commit took
-// away; one told before that commit has the same mark.
-list_others :: proc(r: ^Run, c: Leftovers_Config, last: Night, found: Look, deleted: []string, marks: ^[dynamic]u64, lines: ^[dynamic]string) {
+// list_others adds a line for each conflicted copy, each other file that is not
+// committed and each deletion, as long as it is new. Each kind has its own
+// limit, and what no commit holds comes first. deleted are the paths that a
+// commit took away; one told before that commit has the same mark.
+list_others :: proc(r: ^Run, c: Leftovers_Config, last: Night, found: Look, refused, deleted: []string, marks: ^[dynamic]u64, lines: ^[dynamic]string) {
 	is_new :: proc(last: Night, path, kind: string, marks: ^[dynamic]u64) -> bool {
 		mark := mark_of(kind, path, "")
 		if slice.contains(marks[:], mark) {
@@ -641,13 +592,23 @@ list_others :: proc(r: ^Run, c: Leftovers_Config, last: Night, found: Look, dele
 		return strings.concatenate({quoted(sanitize(path)), ": ", words})
 	}
 
-	copies := make([dynamic]string)
-	for path in found.copies {
-		if is_new(last, path, "copy", marks) {
-			append(&copies, line(path, "a conflicted copy, left as it is."))
-		}
+	Kind :: struct {
+		name, words, rest: string,
+		paths:             []string,
 	}
-	add_lines(r, copies[:], ", a conflicted copy each", lines)
+	for kind in ([]Kind {
+			{"copy", "a conflicted copy, left as it is.", ", a conflicted copy each", found.copies},
+			{"staged", "staged by hand and changed since, so left out of the commit.", ", staged by hand and changed since", found.staged},
+			{"refused", "its commit was refused, and " + STAYS_STAGED + ".", ", each with a refused commit", refused},
+		}) {
+		what := make([dynamic]string)
+		for path in kind.paths {
+			if is_new(last, path, kind.name, marks) {
+				append(&what, line(path, kind.words))
+			}
+		}
+		add_lines(r, what[:], kind.rest, lines)
+	}
 
 	big := make([dynamic]string)
 	for file in found.big {
