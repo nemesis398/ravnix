@@ -11,11 +11,11 @@ ravnix-update --check-config FILE
 
 `--config` defaults to `/etc/ravnix/update.json`, which
 `modules/workbench/update.nix` writes (`ravnixCheckout`, `privateCheckout`,
-`hosts`, `inputs`, `applyCommands`, `gateTimeoutMinutes`, `unlockCommand`; see the options
-`ravnix.update.*`; the server module and the laptop both import it).
-`--check-config FILE` parses a config and exits 0, or 64
-with the error; it needs no terminal (the module's check uses it). Without a
-terminal on standard input a run exits 64 before anything runs.
+`hosts`, `inputs`, `applyCommands`, `gateTimeoutMinutes`, `unlockCommand`; see
+the options `ravnix.update.*`; the server module and the laptop both import it).
+`--check-config FILE` parses a config and exits 0, or 64 with the error; it
+needs no terminal (the module's check uses it). Without a terminal on standard
+input a run exits 64 before anything runs.
 
 ## The seven steps
 
@@ -72,27 +72,27 @@ output is no terminal, or `TERM` is `dumb`, each step writes a plain line when
 it begins and when it ends, and the wait for the gate one line a minute.
 
 The line stands still while a command runs that may ask a question on the
-terminal: the unlock command, every `git fetch`, `git push` and `git commit` (an SSH key's PIN or
-passphrase, an unknown host), `nix flake update ravnix` in the private checkout
-and the first `nix eval` of the private flake in step 4. The line is ended
-with a newline first, so the question has a row of its own, and it is drawn
-again by the next text or the next command's tick. The gate wait, the
+terminal: the unlock command, every `git fetch`, `git push` and `git commit` (an
+SSH key's PIN or passphrase, an unknown host), `nix flake update ravnix` in the
+private checkout and the first `nix eval` of the private flake in step 4. The
+line is ended with a newline first, so the question has a row of its own, and it
+is drawn again by the next text or the next command's tick. The gate wait, the
 measurements and the builds keep ticking.
 
 A notification (`notify-send`, which the module installs) calls you when the
 tool waits for an answer and your last one is 30 seconds or more ago: before a
-touch of the key, before the unlock of the vault, at a stop, at the final question, and before an apply
-command. It stays until you dismiss it. One that cannot be sent is only
-logged.
+touch of the key, before the unlock of the vault, at a stop, at the final
+question, and before an apply command. It stays until you dismiss it. One that
+cannot be sent is only logged.
 
 ## A stop and the resume
 
-A failing step stops the run with status 1, shows the last 30 lines of the
-error and offers `Start Claude Code to fix this? [Y/n]`. When the session has
-ended, it asks `Go on with the update? [Y/n]`. On a yes the same run goes on
-as a resume, from preflight, with the lock kept unless `main` moved; it stops
-and asks again as often as something fails. On a no, or at the end of input, the run ends.
-Claude is told to test only what failed and to leave the full gate and the
+A failing step stops the run with status 1, shows the last 30 lines of the error
+and offers `Start Claude Code to fix this? [Y/n]`. When the session has ended,
+it asks `Go on with the update? [Y/n]`. On a yes the same run goes on as a
+resume, from preflight, with the lock kept unless `main` moved; it stops and
+asks again as often as something fails. On a no, or at the end of input, the run
+ends. Claude is told to test only what failed and to leave the full gate and the
 push to the tool.
 
 The step, branch, pull request and pushed commit are kept in `state.json`
@@ -131,6 +131,12 @@ left alone.
 The inputs are updated again when `main` moved, when the run stood at Bump, and
 when a new run begins more than 24 hours after they were last updated
 (`bumped_at` in the state).
+
+A Ctrl-C between the tool's write of `flake.lock` or of a baseline and its
+commit, also at the unlock line, leaves the file changed. The state names these
+files (`writing`), and the next run, or `--fresh`, takes them back first: the
+pin's lock in the private checkout, the others in ravnix while the bump branch
+is checked out. A change without that mark is left alone.
 
 After the merge the branch is deleted, here and on GitHub. When somebody pushed
 commits to it that `main` lacks, the one on GitHub stays, and the tool says so.
@@ -197,9 +203,6 @@ input that moved.
 - At 80 columns the names of the running checks are often cut.
 - The live line does not move while `claude` or an apply command runs, since
   they have the terminal.
-- A Ctrl-C after nix has written a lock leaves `flake.lock` changed; the next
-  run refuses and names the file. The same holds for a Ctrl-C at the unlock
-  line, also for the baselines.
 - The vault is only looked at for SSH signing. With `gpg.format` openpgp, or
   with `gpg.ssh.defaultKeyCommand` and no `user.signingkey`, nothing is checked.
 - When a commit of somebody else sits under the pin and the remote moved, or a

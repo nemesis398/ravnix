@@ -97,15 +97,15 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 }
 
 // run_pass runs the steps from preflight on, until the run is done or a step
-// stops. When resuming, a merge of main that was cut off is taken back, the bump
-// branch is settled and takes main in, preflight lets the private main lead, and
+// stops. When resuming, files that were cut off while written and a merge of
+// main that was cut off are taken back, the bump branch is settled and takes main in, preflight lets the private main lead, and
 // the run goes on where resume_step says. The status is the exit status.
 run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 	if resuming {
 		say(r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
 	}
 	progress_begin(r, .Preflight, "checking ravnix")
-	if resuming && !(undo_cut_merge(r) && settle(r)) {
+	if resuming && !(take_back_written(r) && undo_cut_merge(r) && settle(r)) {
 		return EXIT_STOP
 	}
 	if !preflight(r, resuming) {
@@ -235,6 +235,10 @@ ask_yes :: proc(r: ^Runner, question, note: string) -> (yes, answered: bool) {
 drop_last_run :: proc(r: ^Runner) -> bool {
 	dir := r.cfg.ravnix_checkout
 	branch := r.state.branch
+	// The pin's lock too, which has no branch in ravnix.
+	if !take_back_written(r) {
+		return false
+	}
 	if branch != "" {
 		// Nobody leaves a branch in the middle of a merge.
 		if !undo_cut_merge(r) {

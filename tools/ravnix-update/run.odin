@@ -110,12 +110,33 @@ step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bo
 	return
 }
 
+// mark_writing saves that the tool is about to write files, beside those it
+// has written for the same commit already: what a Ctrl-C leaves changed is
+// then taken back at the resume. They are cloned, since the state outlives the
+// temp allocator.
+mark_writing :: proc(r: ^Runner, files: ..string) {
+	all := make([dynamic]string)
+	append(&all, ..r.state.writing)
+	for file in files {
+		append(&all, strings.clone(file))
+	}
+	r.state.writing = all[:]
+	keep_state(r)
+}
+
+// done_writing saves that what the tool wrote is committed or unchanged.
+done_writing :: proc(r: ^Runner) {
+	r.state.writing = nil
+	keep_state(r)
+}
+
 // take_back restores files in dir to their last commit, in the index and
 // the worktree, so what the tool wrote there does not block the resume. It
 // is for files the tool itself wrote in this run, never for one found
 // changed, which may be somebody's work. One at a time: a file that has no
 // commit yet must not keep the others. It returns what to add to the stop's
-// text, "" when all went well.
+// text, "" when all went well. The state then names what is left as being
+// written; the stop that follows saves it.
 take_back :: proc(r: ^Runner, dir: string, files: ..string) -> string {
 	left := make([dynamic]string, context.temp_allocator)
 	for file in files {
@@ -124,8 +145,14 @@ take_back :: proc(r: ^Runner, dir: string, files: ..string) -> string {
 		}
 	}
 	if len(left) == 0 {
+		r.state.writing = nil
 		return ""
 	}
+	still := make([]string, len(left))
+	for file, i in left {
+		still[i] = strings.clone(file)
+	}
+	r.state.writing = still
 	return fmt.tprintf("; cannot take back %s in %s, restore it before the next run", and_list(left[:]), dir)
 }
 

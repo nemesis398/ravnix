@@ -37,6 +37,10 @@ State :: struct {
 	// merging is set while main is merged into branch: a merge that a Ctrl-C
 	// left under way is then this tool's, and a resume takes it back.
 	merging:    bool,
+	// The files the tool is about to write, saved before the first write and
+	// empty once they are committed, found unchanged or taken back: what a
+	// Ctrl-C leaves changed is then this tool's, and a resume takes it back.
+	writing:    []string,
 	// The summary of step 4 as it was printed, for step 7 to show again,
 	// also after a resume.
 	summary:    string,

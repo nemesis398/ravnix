@@ -175,6 +175,53 @@ undo_cut_merge :: proc(r: ^Runner) -> bool {
 	return true
 }
 
+// take_back_written takes back what a Ctrl-C left changed between the tool's
+// write and its commit: the files that the state marks, in the checkout of the
+// saved step, and in ravnix only while the bump branch is checked out. Without
+// the mark, or on another branch, an edit is somebody else's and stays; the
+// mark goes then too. False is a stop, which keeps it.
+take_back_written :: proc(r: ^Runner) -> bool {
+	if len(r.state.writing) == 0 {
+		return true
+	}
+	dir := r.cfg.ravnix_checkout
+	if r.state.step == .Pin {
+		dir = r.cfg.private_checkout
+	} else {
+		head, _ := step_run(r, "find the branch", git(dir, "symbolic-ref", "HEAD"))
+		if strings.trim_space(string(head.stdout)) != strings.concatenate({"refs/heads/", r.state.branch}, context.temp_allocator) {
+			done_writing(r)
+			return true
+		}
+	}
+	what := and_list(r.state.writing)
+	look := make([dynamic]string, context.temp_allocator)
+	append(&look, "status", "--porcelain", "--untracked-files=no", "--")
+	append(&look, ..r.state.writing)
+	res, ok := step_run(r, "look at what was being written", git(dir, ..look[:]))
+	if !ok {
+		stop(r, .Preflight, fmt.tprintf("the last run was cut off while it wrote %s; cannot look at it in %s", what, dir), res)
+		return false
+	}
+	// Only what is changed: a file may not have been written yet.
+	changed := make([dynamic]string, context.temp_allocator)
+	rest := string(res.stdout)
+	for line in strings.split_lines_iterator(&rest) {
+		if len(line) > 3 {
+			append(&changed, line[3:])
+		}
+	}
+	if left := take_back(r, dir, ..changed[:]); left != "" {
+		stop(r, .Preflight, fmt.tprintf("the last run was cut off while it wrote %s%s", what, left), {})
+		return false
+	}
+	keep_state(r)
+	if len(changed) > 0 {
+		say(r, fmt.tprintf("ravnix-update: the last run was cut off while it wrote %s in %s; taken back\n", and_list(changed[:]), dir))
+	}
+	return true
+}
+
 // catch_up brings origin/main, which preflight has fetched, into the open
 // bump branch that is checked out, and the local main up to it, because Bump
 // and Baselines compare with the local one. A branch that was pushed and has

@@ -5,6 +5,7 @@ package ravnix_update_tests
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -789,4 +790,123 @@ a_locked_vault_stops_before_the_merge :: proc(t: ^testing.T) {
 	st, _, _ := ru.load_state(e.dir)
 	testing.expect_value(t, st.merging, false)
 	testing.expect_value(t, st.step, ru.Step.Bump)
+}
+
+// half_written leaves file in dir as a Ctrl-C between a write and its commit
+// does, in the index too when staged.
+half_written :: proc(w: ^Fake_World, dir, file, text: string, staged: bool) {
+	put(w, join(dir, "/", file), text)
+	if staged {
+		must_git(w, dir, "add", file)
+	}
+}
+
+// cut_in_bump is a run cut off in Bump: BUMP is checked out, flake.lock holds
+// an update that nobody committed, and the state has the mark when marked.
+cut_in_bump :: proc(t: ^testing.T, staged, marked: bool) -> ^Env {
+	e := git_env(t)
+	context.allocator = e.a
+	on_new_bump(e.w)
+	half_written(e.w, e.w.git.ravnix, "flake.lock", new_lock(), staged)
+	st := ru.State{step = .Bump, branch = BUMP, bumped_at = now_of(e.w)}
+	if marked {
+		st.writing = slice.clone([]string{"flake.lock"})
+	}
+	save_of(t, e, st)
+	return e
+}
+
+on_new_bump :: proc(w: ^Fake_World) {
+	must_git(w, w.git.ravnix, "checkout", "-q", "-b", BUMP)
+}
+
+@(test)
+a_lock_left_by_ctrl_c_is_taken_back :: proc(t: ^testing.T) {
+	base := context.allocator
+	for staged in ([]bool{false, true}) {
+		context.allocator = base
+		e := cut_in_bump(t, staged, true)
+		context.allocator = e.a
+		expect_done(t, e)
+		out := output(e.w)
+		testing.expect(t, strings.contains(out, "flake.lock") && strings.contains(out, "taken back"), out)
+		testing.expect_value(t, count(e.w, "git restore --staged --worktree --source=HEAD -- flake.lock"), 1)
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), new_lock())
+		testing.expect_value(t, pins(e.w), "1")
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+baselines_left_by_ctrl_c_are_taken_back :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	on_new_bump(e.w)
+	commit_file(e.w, g.ravnix, "flake.lock", new_lock(), "build(flake): bump")
+	half_written(e.w, g.ravnix, "tools/a/bench/baseline.json", baseline(7), true)
+	half_written(e.w, g.ravnix, "tools/b/bench/baseline.json", "{\"instr", false)
+	writing := slice.clone([]string{"tools/a/bench/baseline.json", "tools/b/bench/baseline.json"})
+	save_of(t, e, {step = .Baselines, branch = BUMP, bumped_at = now_of(e.w), writing = writing})
+	expect_done(t, e)
+	testing.expect(t, strings.contains(output(e.w), "taken back"), output(e.w))
+	testing.expect_value(t, count(e.w, "git restore"), 2)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:tools/a/bench/baseline.json"), "{\"instructions\": 2}")
+	testing.expect_value(t, pins(e.w), "1")
+}
+
+@(test)
+a_pin_left_by_ctrl_c_is_taken_back :: proc(t: ^testing.T) {
+	base := context.allocator
+	for staged in ([]bool{false, true}) {
+		context.allocator = base
+		e := git_env(t)
+		context.allocator = e.a
+		g := e.w.git
+		half_written(e.w, g.private, "flake.lock", private_lock(TIP_SHA), staged)
+		save_of(t, e, {step = .Pin, writing = slice.clone([]string{"flake.lock"})})
+		expect_done(t, e)
+		testing.expect(t, strings.contains(output(e.w), "taken back"), output(e.w))
+		testing.expect_value(t, count_in(e.w, g.private, "git restore"), 1)
+		testing.expect_value(t, pins(e.w), "1")
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// Without the mark the edit could be somebody's, and with it on another
+// branch it is not the tool's either.
+@(test)
+an_edit_without_the_mark_is_left_alone :: proc(t: ^testing.T) {
+	base := context.allocator
+	for elsewhere in ([]bool{false, true}) {
+		context.allocator = base
+		e := cut_in_bump(t, false, elsewhere)
+		context.allocator = e.a
+		g := e.w.git
+		if elsewhere {
+			must_git(e.w, g.ravnix, "checkout", "-q", "-b", "feat/other")
+		}
+		expect_stop(t, e, "stopped at Preflight")
+		testing.expect_value(t, read(e.w, join(g.ravnix, "/flake.lock")), new_lock())
+		testing.expect_value(t, count(e.w, "git restore"), 0)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+fresh_works_after_a_ctrl_c_in_bump :: proc(t: ^testing.T) {
+	e := cut_in_bump(t, true, true)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	append(&e.w.lines, "y")
+	testing.expect_value(t, run_of(e, true), 0)
+	testing.expect(t, !strings.contains(output(e.w), "stopped"), output(e.w))
+	testing.expect(t, strings.contains(output(e.w), "taken back"), output(e.w))
+	testing.expect_value(t, must_git(e.w, g.ravnix, "branch", "--format=%(refname:short)"), "main")
+	testing.expect_value(t, pins(e.w), "1")
 }

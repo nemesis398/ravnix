@@ -24,6 +24,7 @@ pin :: proc(r: ^Runner) -> bool {
 
 		progress_text(r, "updating the ravnix pin")
 		key_line(r, "update of the private flake's ravnix pin", remote)
+		mark_writing(r, "flake.lock")
 		if res, ok := step_run(r, "update the ravnix input", {argv = {"nix", "flake", "update", "ravnix"}, dir = private, may_ask = true}); !ok {
 			stop_taking_back(r, .Pin, "nix flake update ravnix fails in the private flake", res, private, "flake.lock")
 			return false
@@ -35,6 +36,7 @@ pin :: proc(r: ^Runner) -> bool {
 			return false
 		}
 		if strings.trim_space(string(sres.stdout)) == "" {
+			done_writing(r)
 			pushed, ok := push_ahead(r, remote)
 			switch {
 			case !ok:
@@ -64,6 +66,7 @@ pin :: proc(r: ^Runner) -> bool {
 			stop_taking_back(r, .Pin, "cannot commit flake.lock in the private checkout", res, private, "flake.lock")
 			return false
 		}
+		done_writing(r)
 		progress_text(r, "pushing")
 		key_line(r, "push of the pin", remote)
 		pres, pushed := step_run(r, "push main", git(private, "push", "origin", "main"))

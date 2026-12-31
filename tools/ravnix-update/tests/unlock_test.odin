@@ -4,6 +4,7 @@ package ravnix_update_tests
 
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -138,4 +139,58 @@ the_pin_after_a_long_gate_asks_again :: proc(t: ^testing.T) {
 	commit := index_of(e.w, PRIVATE, "git commit")
 	testing.expect(t, build >= 0 && build < unlock && unlock < commit)
 	testing.expect(t, count(e.w, "notify-send") > 0)
+}
+
+// expect_writing wants the state on disk to name exactly these files as the
+// ones the tool is writing.
+expect_writing :: proc(w: ^Fake_World, files: ..string, loc := #caller_location) {
+	st, _, _ := ru.load_state(state_dir_of(w))
+	testing.expectf(w.git.t, slice.equal(st.writing, files), "writing is %v, want %v", st.writing, files, loc = loc)
+}
+
+@(test)
+the_mark_goes_with_the_commit :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	lock :: proc(w: ^Fake_World) {
+		expect_writing(w, "flake.lock")
+	}
+	none :: proc(w: ^Fake_World) {
+		expect_writing(w)
+	}
+	first :: proc(w: ^Fake_World) {
+		expect_writing(w, "tools/a/bench/baseline.json")
+	}
+	both :: proc(w: ^Fake_World) {
+		expect_writing(w, "tools/a/bench/baseline.json", "tools/b/bench/baseline.json")
+	}
+	append(
+		&g.during,
+		During{prefix = "nix flake update nixpkgs", act = lock},
+		During{prefix = "git commit -m build(flake)", act = lock},
+		During{prefix = "nix eval .#checks", act = none},
+		During{prefix = "install -m 644", act = first},
+		During{prefix = "git commit -m perf(tools)", act = both},
+		During{prefix = "git push -u origin", act = none},
+		During{prefix = "nix flake update ravnix", act = lock},
+		During{prefix = "git push origin main", act = none},
+	)
+	expect_done(t, e)
+	for d in g.during {
+		testing.expectf(t, d.done, "%q never ran", d.prefix)
+	}
+}
+
+// What a stop takes back needs no taking back at the resume.
+@(test)
+the_mark_goes_with_what_a_stop_takes_back :: proc(t: ^testing.T) {
+	e := signing_bump(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	answer_at(e.w, "", "ssh-add -L", 0, OTHER_KEY)
+	testing.expect(t, !ru.bump(&e.r))
+	st, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, len(st.writing), 0)
 }

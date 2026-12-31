@@ -53,6 +53,7 @@ bump :: proc(r: ^Runner) -> bool {
 	update := make([dynamic]string, context.temp_allocator)
 	append(&update, "nix", "flake", "update")
 	append(&update, ..r.cfg.inputs)
+	mark_writing(r, "flake.lock")
 	if res, uok := step_run(r, "update the inputs", {argv = update[:], dir = dir}); !uok {
 		stop_taking_back(r, .Bump, fmt.tprintf("nix flake update %s fails", strings.join(r.cfg.inputs, " ", context.temp_allocator)), res, dir, "flake.lock")
 		return false
@@ -67,6 +68,7 @@ bump :: proc(r: ^Runner) -> bool {
 		return false
 	}
 	if string(main_res.stdout) == string(new_res.stdout) && own == 0 {
+		done_writing(r)
 		progress_end(r, "nothing new")
 		say(r, fmt.tprintf("ravnix-update: nothing new in %s; the private flake is pinned next\n", strings.join(r.cfg.inputs, " ", context.temp_allocator)))
 		if res, cok := step_run(r, "back to main", git(dir, "checkout", "main")); !cok {
@@ -82,6 +84,7 @@ bump :: proc(r: ^Runner) -> bool {
 		return true
 	}
 	if string(old_res.stdout) == string(new_res.stdout) {
+		done_writing(r)
 		r.state.bumped_at = time.to_unix_seconds(hnow(r.hooks))
 		progress_end(r, "no newer lock")
 		say(r, fmt.tprintf("ravnix-update: no newer lock to commit; going on with the commits of %s\n", branch))
@@ -115,6 +118,7 @@ bump :: proc(r: ^Runner) -> bool {
 		stop_taking_back(r, .Bump, "cannot commit flake.lock", res, dir, "flake.lock")
 		return false
 	}
+	done_writing(r)
 	r.state.bumped_at = time.to_unix_seconds(hnow(r.hooks))
 	progress_end(r, moved_text(changes))
 	return true
@@ -207,6 +211,7 @@ record_baselines :: proc(r: ^Runner) -> bool {
 		target := fmt.tprintf("tools/%s/bench/baseline.json", bench_dir(name))
 		// Before the install: one that fails may have written half of it.
 		append(&installed, target)
+		mark_writing(r, target)
 		if ires, iok := step_run(r, "install the baseline", {argv = {"install", "-m", "644", fmt.tprintf("%s/baseline.json", out), target}, dir = dir}); !iok {
 			stop_taking_back(r, .Baselines, fmt.tprintf("cannot install %s", target), ires, dir, ..installed[:])
 			return false
@@ -233,6 +238,7 @@ record_baselines :: proc(r: ^Runner) -> bool {
 		}
 	}
 	if len(moved) == 0 {
+		done_writing(r)
 		progress_end(r, fmt.tprintf("%d measured, 0 moved", total))
 		return true
 	}
@@ -258,6 +264,7 @@ record_baselines :: proc(r: ^Runner) -> bool {
 		stop_taking_back(r, .Baselines, "cannot commit the baselines", cres, dir, ..installed[:])
 		return false
 	}
+	done_writing(r)
 	progress_end(r, fmt.tprintf("%d measured, %d moved", total, len(moved)))
 	return true
 }
