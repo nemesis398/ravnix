@@ -42,6 +42,12 @@ let
     echo lock >> /tmp/fired
     swaylock --daemonize --color 000000 && echo locked >> /tmp/fired
   '';
+  # udev takes 3 s for the keyboard at boot, once. Until it is done, only root
+  # can read the node, and a kanata that starts then finds no keyboard. A busy
+  # machine does the same now and then.
+  slowOnce = pkgs.writeShellScript "slow-once" ''
+    [ -e /run/slow-keyboard ] || { : > /run/slow-keyboard; ${pkgs.coreutils}/bin/sleep 3; }
+  '';
 in
 assert lib.length hotkeys == 2;
 pkgs.testers.runNixOSTest {
@@ -61,6 +67,9 @@ pkgs.testers.runNixOSTest {
       useTextGreeter = true;
       settings.default_session.command = "${pkgs.tuigreet}/bin/tuigreet --cmd false";
     };
+    services.udev.extraRules = ''
+      SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="AT Translated Set 2 keyboard", PROGRAM="${slowOnce}"
+    '';
     environment.systemPackages = [
       pkgs.evtest
       pkgs.foot

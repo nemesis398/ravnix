@@ -99,9 +99,10 @@ in
         partOf = [ "graphical-session-pre.target" ];
         serviceConfig = {
           Type = "oneshot";
-          # The wrapper of services.gnome.gnome-keyring, with CAP_IPC_LOCK
-          # for a daemon that --start runs when PAM started none.
-          ExecStart = "/run/wrappers/bin/gnome-keyring-daemon --start --components=secrets";
+          # The binary that pam_gnome_keyring starts at the login. nixpkgs
+          # has no wrapper with CAP_IPC_LOCK for it any more: PAM's daemon
+          # never had the capability, and mlock() works without it.
+          ExecStart = "${pkgs.gnome-keyring}/bin/gnome-keyring-daemon --start --components=secrets";
           RemainAfterExit = true;
           # It prints the daemon's environment, which nothing here reads.
           StandardOutput = "null";

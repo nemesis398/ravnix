@@ -83,12 +83,12 @@ package of ours. Cisco's download needs a login, so no build can fetch the
 step for the person who owns the machine that builds the host, and why
 `ravnix.apps.packetTracer` is off unless set:
 
-1. Download "Packet Tracer 9.0.1 for Linux (Ubuntu)" from the Networking
+1. Download "Packet Tracer 9.2.0 for Linux (Ubuntu)" from the Networking
    Academy (https://www.netacad.com/resources/lab-downloads).
 2. On the machine that builds the host, add it once:
-   `nix-store --add-fixed sha256 CiscoPacketTracer_901_Ubuntu_64bit.deb`. The
+   `nix-store --add-fixed sha256 CiscoPacketTracer_920_Ubuntu_64bit.deb`. The
    name must be exactly that; the hash is
-   `sha256-NoPdh+d5iFNyrpo1wabllNEvST5knnxpdAhynBRZR5s=`.
+   `sha256-vAr2GLLZC164n7FGFi70WE8IvsdP1j7V6nCouh+dkB0=`.
 3. Set `ravnix.apps.packetTracer = true;` in `me.nix`.
 
 Until the file is in the store, a host that asks for it stops at the build with

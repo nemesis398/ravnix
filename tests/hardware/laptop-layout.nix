@@ -69,6 +69,10 @@ let
     ++ check (lib.hasInfix "linux-output-device-name \"laptop-layout\"" kbd) "kanata's output device is not named laptop-layout"
     ++ check (lib.elem "multi-user.target" (unit.wantedBy or [ ])) "laptop-layout is not wanted by multi-user.target"
     ++ check (lib.elem "greetd.service" (unit.before or [ ])) "laptop-layout does not start before the login screen"
+    ++ check (
+      lib.elem "laptop-layout-keyboard.service" (unit.wants or [ ])
+      && lib.elem "laptop-layout-keyboard.service" (unit.after or [ ])
+    ) "laptop-layout does not wait for udev to be done with the keyboard"
     ++ check colemak.hardware.uinput.enable "hardware.uinput is off"
 
     # A crash, and a start that finds no keyboard, restarts it, at most 15 starts

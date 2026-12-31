@@ -26,7 +26,7 @@ let
     "antigravity-app"
   ];
   packetTracer = [
-    "CiscoPacketTracer_901_Ubuntu_64bit.deb"
+    "CiscoPacketTracer_920_Ubuntu_64bit.deb"
     "cisco-packet-tracer"
   ];
   widevine = [ "widevine-cdm" ];

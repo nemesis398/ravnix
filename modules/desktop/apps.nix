@@ -52,15 +52,16 @@
 # build can fetch it. nixpkgs' cisco-packet-tracer_9 asks the Nix store for the
 # file by name and hash, and stops with a message naming both when it is not
 # there. On the machine that builds the host, download "Packet
-# Tracer 9.0.1 for Linux (Ubuntu)" from https://www.netacad.com/resources/lab-downloads
+# Tracer 9.2.0 for Linux (Ubuntu)" from https://www.netacad.com/resources/lab-downloads
 # (a Networking Academy login), then add the file once:
 #
-#   nix-store --add-fixed sha256 CiscoPacketTracer_901_Ubuntu_64bit.deb
+#   nix-store --add-fixed sha256 CiscoPacketTracer_920_Ubuntu_64bit.deb
 #
 # The name must be exactly that, and the hash is
-# sha256-NoPdh+d5iFNyrpo1wabllNEvST5knnxpdAhynBRZR5s= (tests/desktop/apps.nix
-# checks both against nixpkgs, and the .deb that the Fedora laptop holds has
-# this hash). A newer Packet Tracer needs a newer nixpkgs, which knows its hash.
+# sha256-vAr2GLLZC164n7FGFi70WE8IvsdP1j7V6nCouh+dkB0= (tests/desktop/apps.nix
+# checks both against nixpkgs, and Cisco's .deb of 2026-12-31 has this hash).
+# The version is pinned below, so that a newer default in nixpkgs, which needs
+# another download, does not stop an update.
 #
 # --- Userstyles: one step in Stylus -------------------------------------------
 # The web sites are themed by Catppuccin userstyles in Stylus (docs/style.md).
@@ -378,7 +379,8 @@ in
     pkgs.xarchiver
     nextcloudClient
   ]
-  ++ lib.optional apps.packetTracer pkgs.cisco-packet-tracer_9;
+  # Pinned: each release is a manual download (see the header).
+  ++ lib.optional apps.packetTracer (pkgs.cisco-packet-tracer_9.override { version = "9.2.0"; });
 
   # The link's daemon runs obsidian-cli of the Obsidian installed above, never
   # the Electron launcher beside it (modules/glue/link.nix, where the option

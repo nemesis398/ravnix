@@ -1,15 +1,14 @@
-# rbw against the Vaultwarden of nixpkgs (1.37.5), in a VM: a throwaway
+# rbw against the Vaultwarden of nixpkgs (1.38.0), in a VM: a throwaway
 # account is registered the way the official clients do (rbw-ng's
 # tools/scripting-check), then a user drives rbw as the hosts do, secrets on
 # a pipe and no terminal: config, login, `rbw add`, `rbw edit`,
 # `rbw generate`, each read back with `rbw get`, and rbw-agent's SSH socket
 # answering `ssh-add -l` (exit 1, no keys, is an answer too).
 #
-# rbw 1.15.0 fails at `rbw add` with `api request returned error: 422`:
-# Vaultwarden 1.37.5 refuses the cipher it posts, which lacks the field
-# `encryptedFor` (doy/rbw#385). rbw-ng fixes that, and nixpkgs' rbw is
-# rbw-ng since 1.20.0, which the check runs. `test` below takes the rbw to
-# run, so an upstream rbw 1.15.0 there shows the 422.
+# rbw 1.15.0 failed at `rbw add` with `api request returned error: 422`:
+# Vaultwarden 1.37 refused a cipher without the field `encryptedFor`
+# (doy/rbw#385), which rbw-ng sends. Vaultwarden 1.38.0 takes a cipher
+# without it again, and rbw 1.15.0 passes this check there (2026-12-31).
 {
   lib,
   pkgs,
@@ -34,8 +33,8 @@ let
 
   test =
     { rbw }:
-    assert lib.assertMsg (pkgs.vaultwarden.version == "1.37.5")
-      "tests/common/rbw-vaultwarden.nix: nixpkgs' Vaultwarden is ${pkgs.vaultwarden.version}, not 1.37.5; check the 422 still shows on rbw 1.15.0 and update this test";
+    assert lib.assertMsg (pkgs.vaultwarden.version == "1.38.0")
+      "tests/common/rbw-vaultwarden.nix: nixpkgs' Vaultwarden is ${pkgs.vaultwarden.version}, not 1.38.0; read its release notes for what a client must send, then update this test";
     pkgs.testers.runNixOSTest {
       name = "common-rbw-vaultwarden";
 
