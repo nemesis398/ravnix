@@ -18,8 +18,6 @@ The server is the source unless the row says otherwise.
 | Nextcloud (behind the reverse proxy) | tcp/443 | the copy of the vault and the documents; CalDAV and CardDAV | `curl -sI https://CLOUD/status.php` |
 | The NAS's administration login, in the management segment | its ssh port | the NAS's administration from the server: backups, Docker on the NAS | `ssh -p PORT ADMIN@NAS true` |
 | Each Proxmox node's API, in the management segment | tcp/8006 | the estate's tools and the Datacenter Manager's view | `curl -skI https://NODE:8006` |
-| The Nix builder | its ssh port (ssh-ng) | builds that are too big for the server, as the laptop sends them (`nixBuilder`) | `nix store info --store ssh-ng://…` |
-| The Nix binary cache | its http port | substitutes the builder already made (`nixCache`) | `curl -s http://CACHE:PORT/nix-cache-info` |
 | The Matrix homeserver | tcp/443 | the rooms that notifications go to | `curl -s https://MATRIX/_matrix/client/versions` |
 | NetBird: management, signal, relay | tcp/443 | the server as a peer of the mesh, so the laptop reaches it from anywhere | `netbird status` |
 | NetBird's STUN server | udp/3478 | the server's own address as the internet sees it, for direct tunnels | `netbird status -d` |

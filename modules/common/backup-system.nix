@@ -6,8 +6,7 @@
 # The two secrets, the repository password and the rest-server login, are
 # in a file only root can read, ravnix.backup.nas.secretsFile, written once
 # by hand from the password manager. This is a deliberate exception to
-# secrets from rbw at runtime, as the Nix builder's key is
-# (ravnix.nixBuilder.sshKey): the backup runs unattended, for example on
+# secrets from rbw at runtime: the backup runs unattended, for example on
 # muninn while its vault is locked, so the secrets have to be on disk.
 #
 # The file stays out of the user's reach while the backup runs, too. systemd

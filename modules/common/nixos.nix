@@ -115,10 +115,6 @@ in
     # What the boot menu says and which systems stay in it, where systemd-boot
     # starts the host.
     ./generations.nix
-    # The host's way to the builder and the cache; each does nothing until
-    # ravnix.services.nix-builder or nix-cache places it on a host.
-    ../services/nix-builder.nix
-    ../services/nix-cache.nix
   ];
 
   # Read-only pkgs declares nixpkgs.overlays as an option that no module may

@@ -131,12 +131,12 @@
 # Every nix call of the gate runs with --builders '', so nix builds all of
 # it on this machine, with the sandbox, and nix takes that setting from any
 # user, trusted or not. A remote builder may build without the sandbox, as
-# ravnix's own builder container does (modules/services/nix-builder.nix):
-# there 10 of 218 checks failed on 2026-11-29 that pass here, on what they
-# assume of /build, PATH, the network and signals, and the callgrind
-# benches counted another CPU's instructions. The full gate took 10 min 50 s
-# on the laptop this way with RAVNIX_CHECK_JOBS=4, against 29 min through
-# that container, with 6 at a time. RAVNIX_CHECK_REMOTE=1 leaves nix the
+# the builder container that ravnix once shipped did: there 10 of 218 checks
+# failed on 2026-11-29 that passed here, on what they assume of /build,
+# PATH, the network and signals, and the callgrind benches counted another
+# CPU's instructions. The full gate then took 10 min 50 s on the laptop this
+# way with RAVNIX_CHECK_JOBS=4, against 29 min through that container, with
+# 6 at a time. RAVNIX_CHECK_REMOTE=1 leaves nix the
 # builders it is configured with; empty or 0 is the default, and any other
 # value fails the gate before its first step.
 #
