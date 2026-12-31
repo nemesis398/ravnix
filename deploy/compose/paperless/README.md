@@ -25,7 +25,7 @@ and the workflows that set each document's owner from its folder.
 
 | Service | Image | Does |
 | --- | --- | --- |
-| `webserver` | `ghcr.io/paperless-ngx/paperless-ngx`, nixpkgs' version | the web UI and the API, the consumer and the task workers; the only published port |
+| `webserver` | `ghcr.io/paperless-ngx/paperless-ngx`, by its full version | the web UI and the API, the consumer and the task workers; the only published port |
 | `db` | `docker.io/library/postgres:18.x` | the database, in `PAPERLESS_DATA_DIR/db` |
 | `broker` | `docker.io/library/redis:8.x` | the task queue, in `PAPERLESS_DATA_DIR/redis` |
 | `exporter` | the Paperless image | `document_exporter` into `export/`, daily at 02:30 Europe/Berlin |
@@ -319,10 +319,12 @@ on its sources.
 
 ## Update
 
-Paperless follows nixpkgs: when the lock moves `paperless-ngx` to a new
-version, the check fails until the two tags in the compose file follow it,
-so the VM test of Task 9.5.2 and the NAS run the same version. Postgres and
-Redis move by hand within their major versions. On the NAS:
+Paperless is updated on its own, not with nixpkgs or the hosts. After an
+update, set the two tags in the compose file to the version that runs now;
+nothing has to be deployed again for that. Never deploy an older tag than the
+one that runs, because the database does not go back (Rollback). The VM test
+of `ravnix-paperless-setup` runs nixpkgs' version, which can be another one.
+Postgres and Redis move by hand within their major versions. On the NAS:
 
 1. Take a database dump beside the export, so the off-site copy holds one
    from before the update:

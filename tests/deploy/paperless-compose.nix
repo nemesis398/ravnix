@@ -4,9 +4,10 @@
 # - the project `paperless` (Kuma's container push names its containers)
 #   with five services, webserver, db, broker, exporter and archive-copy,
 #   and no Tika or Gotenberg;
-# - exact image tags: the webserver's and the exporter's are nixpkgs'
-#   paperless-ngx (the version the VM test of Task 9.5.2 runs), Postgres 18
-#   and Redis 8 by their full version, archive-copy's from .env;
+# - exact image tags: the webserver's by its full version, the exporter's the
+#   same, Postgres 18 and Redis 8 by their full version, archive-copy's from
+#   .env. The version is that of the deployment, not nixpkgs': an update of
+#   the systems has nothing to do with it;
 # - only the webserver publishes a port, on PAPERLESS_BIND_ADDRESS alone;
 #   db and broker sit on an internal network;
 # - the settings of the design: OCR deu+eng with no extra languages (they
@@ -40,7 +41,6 @@ let
   dir = ../../deploy/compose/paperless;
   compose = dir + "/docker-compose.yaml";
   envExample = dir + "/.env.example";
-  version = pkgs.paperless-ngx.version;
 
   req = var: "\${${var}:?set ${var} in .env}";
   user = "${req "PAPERLESS_UID"}:${req "PAPERLESS_GID"}";
@@ -140,8 +140,8 @@ pkgs.runCommand "deploy-paperless-compose"
     fi
 
     # Images, by exact tags.
-    is webserver.image ghcr.io/paperless-ngx/paperless-ngx:${version}
-    is exporter.image ghcr.io/paperless-ngx/paperless-ngx:${version}
+    matches webserver.image '^ghcr\.io/paperless-ngx/paperless-ngx:[0-9]+\.[0-9]+\.[0-9]+$'
+    is exporter.image "$(yq .services.webserver.image flat.yaml)"
     matches db.image '^docker\.io/library/postgres:18\.[0-9]+$'
     matches broker.image '^docker\.io/library/redis:8\.[0-9]+\.[0-9]+$'
     is archive-copy.image ${lib.escapeShellArg (req "PAPERLESS_ARCHIVE_COPY_IMAGE")}

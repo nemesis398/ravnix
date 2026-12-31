@@ -15,11 +15,11 @@ muninn ──┘  (LAN, or NetBird's route)        prune by nas policy          
                                                                          policy, --host HOST
 ```
 
-The hosts find the server through the service registry, as they find the
-Nix cache and builder: `ravnix.services.restic-server = { enable = true;
-host = "<the NAS in ravnix.hosts>"; port = <RESTIC_PORT>; }`. A host's
-repository is derived from it, `rest:<url>/<host>/`, so a new address of
-the NAS is a change of one line.
+The hosts find the server through the service registry:
+`ravnix.services.restic-server = { enable = true; host = "<the NAS in
+ravnix.hosts>"; port = <RESTIC_PORT>; }`. A host's repository is derived
+from it, `rest:<url>/<host>/`, so a new address of the NAS is a change of
+one line.
 
 **One name per host.** `ravnix.backup.nas.host` is the name the snapshots
 carry, the repository's path (`/volume1/restic/HOST`), the login's user in
@@ -94,9 +94,8 @@ tool and image are built and not yet deployed).
    )
    ```
 
-   This is a deliberate exception to secrets from rbw at runtime, the same
-   as the Nix builder's key (`ravnix.nixBuilder.sshKey`): the backup runs
-   unattended while rbw is locked, so the secrets have to be on disk. The
+   This is a deliberate exception to secrets from rbw at runtime: the backup
+   runs unattended while rbw is locked, so the secrets have to be on disk. The
    system unit `ravnix-backup` refuses the file unless it is root's and
    mode 600, loads it as a systemd credential, and runs the backup under a
    UID of its own (`DynamicUser=`) that reads the home through
