@@ -14,6 +14,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
+import "core:sys/linux"
 import "core:time"
 
 GATE_CONTEXT :: "ravnix/gate"
@@ -246,10 +247,13 @@ open_pr :: proc(r: ^Runner, dir, branch: string) -> bool {
 // and saw its gate at work: one that is green at the first look ran before.
 //
 // Without a push the gate of an earlier run is what the first look finds. A
-// red one runs again if the user says so. Its verdict stays on GitHub until
-// the new gate posts, so it is ignored until another state was seen, for 10
-// minutes at most. A pending one whose unit no longer runs has died and is
-// started again without a question. The timeout then counts from that start.
+// red one runs again if the user says so, or without a question when its unit
+// runs: then a new gate is at work whose first status did not reach GitHub. The
+// old verdict stays there until the new gate posts, so it is ignored until
+// another state was seen, for 10 minutes and for as long as the unit runs. A
+// pending one has died when its unit does not run and nobody holds the gates'
+// lock, as a gate run by hand would; it is started again without a question.
+// The timeout then counts from that start.
 // When sha was pushed_before as well, the push of now has started another gate,
 // and a red verdict of the first look is ignored in the same way.
 wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_before: bool) -> bool {
@@ -262,7 +266,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 	query := fmt.tprintf(`.statuses[] | select(.context=="%s") | .state`, GATE_CONTEXT)
 	started_by_hand := false
 	// The status was read before; the verdict that is ignored, "" for none;
-	// the unit was gone while the status was pending.
+	// no gate was at work while the status was pending.
 	looked, dead := false, false
 	old := ""
 	gate_start := pushed
@@ -276,7 +280,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 		state := strings.trim_space(string(res.stdout)) if ok else ""
 		first := ok && !looked
 		looked |= ok
-		if (state != "" && state != old) || time.diff(start, hnow(r.hooks)) >= GATE_GRACE {
+		if state != "" && state != old {
 			old = ""
 		}
 		again := false
@@ -288,9 +292,14 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 			return true
 		case "failure", "error":
 			if state == old {
-				break
+				if time.diff(start, hnow(r.hooks)) < GATE_GRACE || unit_runs(unit_state(r, unit)) {
+					break
+				}
+				// A gate posts its result before it ends: look once more.
+				old = ""
+				continue
 			}
-			if first && pushed_before {
+			if first && (pushed_before || (!pushed_now && unit_runs(unit_state(r, unit)))) {
 				old = strings.clone(state, context.temp_allocator)
 				break
 			}
@@ -302,16 +311,17 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 				}
 			}
 			journal, _ := step_run(r, "read the gate's journal", {argv = {"journalctl", "--user", "-u", unit, "--no-pager", "-o", "cat", "-n", fmt.tprintf("%d", ERROR_TAIL)}})
-			stop(r, .Merge, fmt.tprintf("the gate failed on %s (%s is %s); its log: journalctl --user -u %s; scripts/gate-run.sh %s repeats it if it failed for a passing reason", short, GATE_CONTEXT, state, unit, sha), journal)
+			stop(r, .Merge, fmt.tprintf("the gate failed on %s (%s is %s); its log: journalctl --user -u %s; ravnix-update, started again, offers to repeat it if it failed for a passing reason", short, GATE_CONTEXT, state, unit), journal)
 			return false
 		case "pending":
 			if pushed_now || started_by_hand {
 				break
 			}
+			if !gate_is_gone(r, unit) {
+				dead = false
+				break
+			}
 			if !dead {
-				if !gate_is_gone(r, unit) {
-					break
-				}
 				// A gate posts its result before it ends: look once more.
 				dead = true
 				continue
@@ -333,7 +343,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 			// What was read is the old gate's.
 			state = ""
 		}
-		if ok && state == "" && !started_by_hand && time.diff(pushed, now) >= GATE_GRACE {
+		if ok && state == "" && old == "" && !started_by_hand && time.diff(pushed, now) >= GATE_GRACE {
 			started_by_hand = true
 			gate_start = now
 			start_gate(r, dir, sha, unit, fmt.tprintf("no %s on %s 10 minutes after the push", GATE_CONTEXT, short))
@@ -342,7 +352,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 			stop(
 				r,
 				.Merge,
-				fmt.tprintf("no result of %s on %s after %d minutes; watch it with journalctl --user -fu %s, or rerun scripts/gate-run.sh %s", GATE_CONTEXT, short, timeout, unit, sha),
+				fmt.tprintf("no result of %s on %s after %d minutes; watch it with journalctl --user -fu %s; ravnix-update, started again, waits for it again", GATE_CONTEXT, short, timeout, unit),
 				res,
 			)
 			return false
@@ -368,13 +378,57 @@ ask_gate_again :: proc(r: ^Runner, short: string) -> bool {
 	)
 }
 
-// gate_is_gone is whether systemd says that unit does not run. No answer is
-// not a yes. A unit that ended is unloaded (--collect), and then it is
-// inactive too.
-gate_is_gone :: proc(r: ^Runner, unit: string) -> bool {
+// unit_state is what systemd calls the state of unit, "" for no answer. A unit
+// that ended is unloaded (--collect), and then it is inactive too.
+unit_state :: proc(r: ^Runner, unit: string) -> string {
 	res, _ := step_run(r, "look for the gate's unit", {argv = {"systemctl", "--user", "is-active", unit}})
-	state := strings.trim_space(string(res.stdout))
-	return state == "inactive" || state == "failed"
+	return strings.trim_space(string(res.stdout))
+}
+
+// unit_runs is whether state is one of a unit at work. No answer is not a yes.
+unit_runs :: proc(state: string) -> bool {
+	switch state {
+	case "active", "activating", "reloading", "refreshing", "deactivating":
+		return true
+	}
+	return false
+}
+
+// gate_is_gone is whether systemd says that unit does not run, and nobody holds
+// the gates' lock either: a gate run by hand has no unit. Whose gate holds the
+// lock cannot be seen, and one that waits for it is alive too. No answer is not
+// a yes.
+gate_is_gone :: proc(r: ^Runner, unit: string) -> bool {
+	state := unit_state(r, unit)
+	return (state == "inactive" || state == "failed") && !gate_lock_held()
+}
+
+// gate_lock_held is whether somebody holds the lock that scripts/gate-run.sh
+// and scripts/check.sh take. It asks for a shared lock without waiting and lets
+// go at once. A missing file is held by nobody; one that cannot be tried counts
+// as held. take_run_lock does not fit: it makes the file, and keeps the lock.
+gate_lock_held :: proc() -> bool {
+	base := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
+	if base == "" {
+		base, _ = filepath.join({os.get_env("HOME", context.temp_allocator), ".cache"}, context.temp_allocator)
+	}
+	path, _ := filepath.join({base, "ravnix", "gate", "lock"}, context.temp_allocator)
+	f, err := os.open(path)
+	if err != nil {
+		return err != os.General_Error.Not_Exist
+	}
+	defer os.close(f)
+	fd := linux.Fd(os.fd(f))
+	for {
+		#partial switch linux.flock(fd, {.SH, .NB}) {
+		case .NONE:
+			_ = linux.flock(fd, {.UN})
+			return false
+		case .EINTR:
+			continue
+		}
+		return true
+	}
 }
 
 // GATE_ENV is what pre-push forwards to the gate's unit when it is set

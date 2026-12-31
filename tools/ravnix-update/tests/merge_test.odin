@@ -3,6 +3,7 @@ package ravnix_update_tests
 
 import "core:os"
 import "core:strings"
+import "core:sys/linux"
 import "core:testing"
 import "core:time"
 import ru ".."
@@ -22,12 +23,22 @@ Merge_World :: struct {
 	statuses: map[string][dynamic]string,
 	// status_fails makes every look at a status exit 1.
 	status_fails: bool,
+	// A gate run by hand holds this lock; it lets go at the look at a status
+	// with this number, 0 for never.
+	lock:         ^os.File,
+	unlock_at:    int,
+	looks:        int,
 }
 
 merge_world_run :: proc(data: rawptr, cmd: ru.Cmd) -> ru.Run_Result {
 	m := (^Merge_World)(data)
 	res := world_run(m.w, cmd)
 	if len(cmd.argv) >= 3 && cmd.argv[0] == "gh" && cmd.argv[1] == "api" && strings.has_suffix(cmd.argv[2], "/status") {
+		m.looks += 1
+		if m.lock != nil && m.looks == m.unlock_at {
+			gate_unlock(m.lock)
+			m.lock = nil
+		}
 		if m.status_fails {
 			return answer(m.w, 1, "", "HTTP 502: Bad Gateway\n")
 		}
@@ -220,7 +231,8 @@ gate_failure_is_a_stop_with_journal_tail :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "line 50\n"))
 	testing.expect(t, !strings.contains(out, "line 20\n"))
 	testing.expect(t, strings.contains(out, GATE_UNIT))
-	testing.expect(t, strings.contains(out, "scripts/gate-run.sh " + NEW_SHA))
+	testing.expect(t, strings.contains(out, "ravnix-update, started again, offers to repeat it"), out)
+	testing.expect(t, !strings.contains(out, "gate-run.sh"), out)
 	testing.expect_value(t, count(e.w, "journalctl --user -u " + GATE_UNIT), 1)
 	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
 	testing.expect_value(t, count(e.w, "claude"), 1)
@@ -247,6 +259,8 @@ gate_timeout_is_a_stop :: proc(t: ^testing.T) {
 	waited := minutes_since(e.w, start)
 	testing.expect(t, waited >= 90 && waited < 91)
 	testing.expect(t, strings.contains(output(e.w), "90 minutes"))
+	testing.expect(t, strings.contains(output(e.w), "ravnix-update, started again, waits for it again"), output(e.w))
+	testing.expect(t, !strings.contains(output(e.w), "gate-run.sh"), output(e.w))
 	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
 	saved, _, _ := ru.load_state(e.dir)
 	testing.expect_value(t, saved.step, ru.Step.Merge)
@@ -265,8 +279,7 @@ status_query_failing_is_a_timeout :: proc(t: ^testing.T) {
 	waited := minutes_since(e.w, start)
 	testing.expect(t, waited >= 90 && waited < 91)
 	testing.expect(t, count(e.w, status_call(NEW_SHA)) > 11)
-	// The stop's notification names the script; nothing runs it.
-	testing.expect_value(t, count_with(e.w, RAVNIX + "/scripts/gate-run.sh " + NEW_SHA), 0)
+	testing.expect_value(t, count_with(e.w, "scripts/gate-run.sh"), 0)
 	testing.expect_value(t, count(e.w, "systemd-run"), 0)
 	testing.expect(t, strings.contains(output(e.w), "90 minutes"))
 	testing.expect(t, strings.contains(output(e.w), "the status cannot be read"))
@@ -481,8 +494,140 @@ a_moved_tip_asks_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(e.w, "systemd-run"), 0)
 }
 
+// gate_lock opens the lock of the gates in cache, as gate-run.sh does, and
+// takes it without waiting; nil when somebody holds it.
+gate_lock :: proc(t: ^testing.T, cache: string) -> ^os.File {
+	dir := join(cache, "/ravnix/gate")
+	_ = os.make_directory_all(dir)
+	f, err := os.open(join(dir, "/lock"), {.Write, .Create, .Append})
+	if err != nil {
+		testing.fail_now(t, "cannot open the gate's lock")
+	}
+	if linux.flock(linux.Fd(os.fd(f)), {.EX, .NB}) != .NONE {
+		_ = os.close(f)
+		return nil
+	}
+	return f
+}
+
+// gate_unlock lets go by name: a program that another test starts at this moment
+// may hold a copy of the file, and with it the lock.
+gate_unlock :: proc(lock: ^os.File) {
+	_ = linux.flock(linux.Fd(os.fd(lock)), {.UN})
+	_ = os.close(lock)
+}
+
+// A gate in a terminal has no unit, but it holds the lock, or waits for the
+// one that does.
+@(test)
+a_gate_run_by_hand_is_waited_for :: proc(t: ^testing.T) {
+	Case :: struct {
+		statuses:  []string,
+		unlock_at: int,
+		merged:    bool,
+		starts:    int,
+		minutes:   f64,
+	}
+	cases := []Case {
+		{{"pending", "pending", "pending", "success"}, 0, true, 0, 3},
+		{{"pending", "pending", "failure"}, 0, false, 0, 2},
+		// It let go and posted nothing: dead after all, seen by two looks.
+		{{"pending", "pending", "pending", "pending", "success"}, 3, true, 1, 3},
+	}
+	base := context.allocator
+	for c in cases {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		begin_cache(e.dir)
+		m.lock = gate_lock(t, e.dir)
+		testing.expect(t, m.lock != nil)
+		m.unlock_at = c.unlock_at
+		gate_statuses(m, NEW_SHA, ..c.statuses)
+		answer_at(e.w, "", IS_ACTIVE, 3, "inactive\n")
+		append(&e.w.lines, "n")
+		start := e.w.clock
+		testing.expect_value(t, ru.merge(&e.r), c.merged)
+		testing.expect_value(t, minutes_since(e.w, start), c.minutes)
+		testing.expect_value(t, count(e.w, "systemd-run"), c.starts)
+		testing.expect(t, !strings.contains(output(e.w), RUN_AGAIN), output(e.w))
+		testing.expect_value(t, count(e.w, "gh pr merge"), 1 if c.merged else 0)
+		if m.lock != nil {
+			gate_unlock(m.lock)
+		}
+		// The look at the lock did not keep it.
+		again := gate_lock(t, e.dir)
+		testing.expect(t, again != nil)
+		if again != nil {
+			gate_unlock(again)
+		}
+		end_cache()
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// The first status of the gate at work did not reach GitHub, so the verdict
+// there is the one before it.
+@(test)
+a_red_verdict_beside_a_running_gate_is_waited_out :: proc(t: ^testing.T) {
+	Case :: struct {
+		// What systemd says at each look at the unit; the last one stays.
+		units:   []string,
+		// How many looks see the old verdict, and what comes then.
+		old:     int,
+		then:    []string,
+		merged:  bool,
+		asked:   int,
+		minutes: f64,
+	}
+	cases := []Case {
+		{{"active"}, 16, {"pending", "success"}, true, 0, 17},
+		{{"activating"}, 16, {"success"}, true, 0, 16},
+		{{"active"}, 3, {"pending", "failure"}, false, 0, 4},
+		// It ended as red as the one before, after 12 minutes.
+		{{"active", "active", "active", "inactive"}, 1, {"failure"}, false, 0, 12},
+		// It ended well between the look at the status and the one at the unit.
+		{{"active", "active", "active", "inactive"}, 13, {"success"}, true, 0, 12},
+		// The gate that a yes started, 15 minutes without a status.
+		{{"inactive", "active"}, 15, {"pending", "success"}, true, 1, 16},
+	}
+	base := context.allocator
+	for c in cases {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		states := make([dynamic]string)
+		for _ in 0 ..< c.old {
+			append(&states, "failure")
+		}
+		append(&states, ..c.then)
+		gate_statuses(m, NEW_SHA, ..states[:])
+		units := make([dynamic]ru.Run_Result)
+		for unit in c.units {
+			append(&units, answer(e.w, 0 if unit == "active" else 3, join(unit, "\n"), ""))
+		}
+		answer_seq(e.w, "", IS_ACTIVE, ..units[:])
+		if c.asked > 0 {
+			append(&e.w.lines, "y")
+		}
+		append(&e.w.lines, "n")
+		start := e.w.clock
+		testing.expect_value(t, ru.merge(&e.r), c.merged)
+		testing.expect_value(t, minutes_since(e.w, start), c.minutes)
+		testing.expect_value(t, strings.count(output(e.w), RUN_AGAIN), c.asked)
+		testing.expect_value(t, count(e.w, "systemd-run"), c.asked)
+		testing.expect_value(t, count(e.w, "gh pr merge"), 1 if c.merged else 0)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
 @(test)
 a_dead_gate_is_started_again :: proc(t: ^testing.T) {
+	// No gate holds the lock.
+	begin_cache(NO_CACHE)
+	defer end_cache()
 	Case :: struct {
 		pushed:   bool,
 		unit:     string,

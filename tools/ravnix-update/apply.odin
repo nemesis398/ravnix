@@ -20,8 +20,9 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 // its branch away. The run is one pass, and another one each time a stop sets
 // again: that one goes on from the state the stop saved. When it was fresh that
 // stopped, its question comes again, because Claude may have committed on the
-// branch since; a no resumes that branch. Each pass has a log of its own. The
-// status is the exit status, that of the last pass.
+// branch since; a no resumes that branch, and the end of input ends the run with
+// the state kept. Each pass has a log of its own. The status is the exit status,
+// that of the last pass.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	lock, status := take_run_lock(dir)
 	if lock == nil {
@@ -56,9 +57,11 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		progress = {last_answer = hnow(hooks)},
 	}
 	drop := fresh && found
-	if drop && !ask_fresh(&r) {
-		say(&r, "ravnix-update: nothing changed; run it without --fresh to resume\n")
-		return EXIT_OK
+	if drop {
+		if yes, _ := ask_fresh(&r); !yes {
+			say(&r, "ravnix-update: nothing changed; run it without --fresh to resume\n")
+			return EXIT_OK
+		}
 	}
 	resuming := found && st.step != .Preflight
 	if !resuming && !drop {
@@ -79,7 +82,13 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 			return status
 		}
 		r.again = false
-		drop = drop && ask_fresh(&r)
+		if drop {
+			answered: bool
+			if drop, answered = ask_fresh(&r); !answered {
+				say(&r, "ravnix-update: no answer, so the state is kept; run it without --fresh to resume\n")
+				return status
+			}
+		}
 		// As in a new run: what preflight refused before any step is no resume,
 		// so a private main that leads is refused again, not pushed.
 		resuming = r.state.step != .Preflight
@@ -199,8 +208,9 @@ new_log :: proc(r: ^Runner) -> string {
 	}
 }
 
-// ask_fresh asks whether the last run is thrown away.
-ask_fresh :: proc(r: ^Runner) -> bool {
+// ask_fresh asks whether the last run is thrown away. Not answered is the end
+// of input, which is no yes either.
+ask_fresh :: proc(r: ^Runner) -> (yes, answered: bool) {
 	return ask_yes(r, fresh_question(r.state), "answer whether to start over")
 }
 
@@ -212,11 +222,11 @@ fresh_question :: proc(st: State) -> string {
 }
 
 // ask_yes asks question, with note in its notification; only y or yes is a
-// yes.
-ask_yes :: proc(r: ^Runner, question, note: string) -> bool {
+// yes. Not answered is the end of input.
+ask_yes :: proc(r: ^Runner, question, note: string) -> (yes, answered: bool) {
 	answer, got := prompt(r, question, note)
 	a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
-	return got && (a == "y" || a == "yes")
+	return got && (a == "y" || a == "yes"), got
 }
 
 // drop_last_run deletes the last run's bump branch, here and on GitHub
@@ -262,7 +272,7 @@ ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
 	if note := rescue_note(r.cfg.rescue_stamp, r.cfg.second_disk, hnow(r.hooks)); note != "" {
 		say(r, note)
 	}
-	if !ask_yes(r, "Update the systems now? [y/N] ", "the update is ready, answer whether to switch the systems now") {
+	if yes, _ := ask_yes(r, "Update the systems now? [y/N] ", "the update is ready, answer whether to switch the systems now"); !yes {
 		say(r, "ravnix-update: the systems stay as they are\n")
 		return EXIT_OK
 	}

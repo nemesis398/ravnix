@@ -131,13 +131,20 @@ When a run comes to the gate without a push, because the tip of the branch is
 the one pushed before, it first looks at how that gate ended:
 
 - Red: it asks `The gate was red on <commit> and nothing has changed since. Run
-  it again? [Y/n]`. On a yes the gate starts again, and the old verdict on
-  GitHub is ignored until another state was seen, for 10 minutes at most. On a
-  no, or at the end of input, the run stops.
-- Pending, but the gate's unit no longer runs: that gate has died, and it is
-  started again without a question, once.
+  it again? [Y/n]`. On a yes the gate starts again. On a no, or at the end of
+  input, the run stops.
+- Red, but the gate's unit runs: a new gate is at work whose first status did
+  not reach GitHub. The run waits for it without a question.
+- Pending, but the gate's unit does not run and nobody holds the lock of the
+  gates (`ravnix/gate/lock` in the cache directory): that gate has died, and it
+  is started again without a question, once. While somebody holds the lock, the
+  run waits: a gate run by hand (`scripts/gate-run.sh`) has no unit. The lock
+  does not say whose gate holds it, so the run also waits for the gate of
+  another branch before it starts its own again.
 
-The 90 minutes then count from that start. The merge still needs a green status
+An old red verdict on GitHub is ignored until another state was seen, for 10
+minutes and for as long as the gate's unit runs. When a gate is started here,
+the 90 minutes count from that start. The merge still needs a green status
 on the pushed commit.
 
 A stop takes back the files the tool itself wrote
@@ -148,7 +155,8 @@ When preflight refused a run before any step, neither the next run nor the
 same run going on is a resume: a private `main` that is ahead is refused again.
 `--fresh` asks, then drops the branch, if it is still there, and the state;
 when that fails and the run goes on, it asks again, because Claude may have
-committed on the branch since. A no then resumes that branch.
+committed on the branch since. A no or Enter then resumes that branch; the end
+of input ends the run and keeps the state.
 
 ## Exit statuses
 
@@ -175,8 +183,6 @@ input that moved.
   or a PIN first"), since the config names no per-command prompt.
 - On a resume without a new push the gate's 90 minutes count from the resume,
   and so does the time on the line.
-- A gate that runs in a terminal (`scripts/gate-run.sh`) has no unit, so a
-  resume takes it for dead and starts a second one, which waits for the first.
 - At 80 columns the names of the running checks are often cut.
 - The live line does not move while `claude` or an apply command runs, since
   they have the terminal.

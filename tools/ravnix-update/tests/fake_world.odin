@@ -5,6 +5,7 @@ package ravnix_update_tests
 import "base:runtime"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:time"
 import ru ".."
@@ -44,7 +45,29 @@ Fake_World :: struct {
 	git:     ^Git_World,
 }
 
+// NO_CACHE is the cache directory of the tests. It does not exist, so no gate
+// holds the lock there, and none of them reads the lock of this machine.
+NO_CACHE :: "/nonexistent/ravnix-update-tests"
+
+@(private = "file")
+cache_away: sync.Once
+@(private = "file")
+cache_turn: sync.Mutex
+
+// begin_cache makes dir the cache directory until end_cache. The environment
+// belongs to all tests, so one that depends on the gate's lock waits its turn.
+begin_cache :: proc(dir: string) {
+	sync.lock(&cache_turn)
+	os.set_env("XDG_CACHE_HOME", dir)
+}
+
+end_cache :: proc() {
+	os.set_env("XDG_CACHE_HOME", NO_CACHE)
+	sync.unlock(&cache_turn)
+}
+
 fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
+	sync.once_do(&cache_away, proc() {os.set_env("XDG_CACHE_HOME", NO_CACHE)})
 	w := new(Fake_World, a)
 	w.a = a
 	w.calls = make([dynamic]string, a)

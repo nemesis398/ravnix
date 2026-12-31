@@ -459,6 +459,40 @@ going_on_after_a_failed_fresh_asks_again :: proc(t: ^testing.T) {
 	testing.expect_value(t, pins(e.w), "1")
 }
 
+// Nobody answered, so nobody chose the branch. Enter is an answer.
+@(test)
+end_of_input_at_the_second_fresh_question_ends_the_run :: proc(t: ^testing.T) {
+	base := context.allocator
+	for enter in ([]bool{false, true}) {
+		context.allocator = base
+		e := waiting_env(t, HOUR)
+		context.allocator = e.a
+		g := e.w.git
+		append(&g.fails, Fail{prefix = "git branch -D"})
+		append(&e.w.lines, "y", "y", "y")
+		if enter {
+			append(&e.w.lines, "")
+		}
+		before, _, _ := ru.load_state(e.dir)
+		testing.expect_value(t, run_of(e, true), 0 if enter else 1)
+		out := output(e.w)
+		testing.expect_value(t, strings.count(out, "Throw away the branch " + BUMP), 2)
+		testing.expect_value(t, strings.contains(out, "resuming at Merge on " + BUMP), enter)
+		testing.expect_value(t, count(e.w, "gh pr merge"), 1 if enter else 0)
+		if !enter {
+			testing.expect_value(t, count(e.w, "git branch -D"), 1)
+			testing.expect_value(t, must_git(e.w, g.ravnix, "rev-parse", BUMP), before.pushed_sha)
+			st, found, _ := ru.load_state(e.dir)
+			testing.expect(t, found)
+			testing.expect_value(t, st.step, ru.Step.Merge)
+			testing.expect_value(t, st.branch, BUMP)
+			testing.expect_value(t, st.pushed_sha, before.pushed_sha)
+		}
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
 @(test)
 the_lock_holds_between_two_passes :: proc(t: ^testing.T) {
 	e := git_env(t)
