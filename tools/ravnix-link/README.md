@@ -43,7 +43,7 @@ On the laptop:
 Options:
   --socket PATH   --state DIR   --vault DIR   --git PATH   --ravnix-notify PATH
   --xdg-open PATH   --notify-send PATH   --obsidian PATH   --systemd-run PATH
-  --forward PATH
+  --forward PATH   --sync PATH
 ```
 
 `ravnix-link --help` prints the whole text. The socket defaults to
@@ -201,6 +201,55 @@ it waits for.
   and a notification for the laptop is queued. The same request sent
   again, as a laptop that did not get the answer sends it, gets the
   outcome it had and runs nothing twice.
+- **`--sync PROGRAM`.** The server's: a program that syncs the vault here,
+  run without arguments (`run_program`, `die_with_parent`, at most 3
+  minutes, `Config.sync_timeout_ms` another value). Exit 0 means the vault
+  here now has what the sync server had when the program started. With it,
+  a commit from the laptop whose sums do not all match the vault here is
+  not waited for 15 minutes:
+
+  | State | What happens |
+  | --- | --- |
+  | all sums match | commit at once; the sync is not run |
+  | they differ, the request is younger than `SYNC_GRACE` | it waits |
+  | they differ, older than `SYNC_GRACE` | run the sync; on success commit what is there |
+  | the sync fails or times out | it keeps waiting, with no time limit (`SYNC_WAIT` does not apply); `status` shows why |
+  | git finds nothing to commit, a differing path has a commit since the request | done, naming the commits |
+  | git finds nothing to commit, a differing path has none, younger than `SYNC_WAIT` | it keeps waiting; the next flush syncs and tries again |
+  | git finds nothing to commit, a differing path has none, from `SYNC_WAIT` on | fails as "never arrived" |
+
+  `SYNC_GRACE` is a minute. Only `deliver` and the `flush` command run the
+  sync: `open`, `notify`, `obsidian` and `vault-commit` on the server deliver
+  through `submit`, which flushes with the sync switched off, so a commit
+  that would need it keeps waiting instead of holding the command for the
+  sync's time limit. A `flush` keeps the start time of its last successful
+  sync and reuses it for every request at least `SYNC_GRACE` older than that
+  start, so one sync serves all waiting commits. A failing sync is reported
+  at most once per `flush`; the time and the first line of the failure go to
+  the state file `sync-failure`, which `status` shows under a commit that
+  waits for the sync, and a later successful sync removes it. It writes no
+  record: a `Retry` record would switch the stale check off. The clock is
+  read again after a sync, so the first attempt's time and the next retry
+  are not too early.
+
+  Before git runs, the paths whose sums differ are taken as the list git is
+  about to see. When git then finds nothing to commit and the list after
+  its run is another one (a file arrived meanwhile), the commit runs again,
+  at most three times in one step; when the list is the same, that list is
+  judged. With `--sync`, a commit git makes while some of those paths still
+  differ is reported and its `Done` record says that they are not as the
+  laptop wrote them, naming them. When git finds nothing to commit and sums
+  differ, each path of that list is looked for a commit since the request
+  with
+  `git --literal-pathspecs -C VAULT log --no-show-signature -1 --format=%h --since=<created> -- PATH`.
+  The output is standard output and error together, so a warning or a
+  signature line may be in it: a commit is the first line that is nothing
+  but 4 to 64 hex characters, and no such line means no commit. If every
+  path has one, the request is done and its record's `error` names the
+  commits; if one has none and the request is younger than `SYNC_WAIT`, it
+  keeps waiting and its record is written back with `attempts = 0` so the
+  next flush syncs and tries again; from `SYNC_WAIT` on it fails as "never
+  arrived".
 
 ## On the laptop
 
@@ -425,7 +474,7 @@ agent there:
 
 ## Tests and bench
 
-`ravnix-link-tests` runs 121 tests. The protocol: every kind round-trips with
+`ravnix-link-tests` runs 135 tests. The protocol: every kind round-trips with
 spaces, umlauts and an en dash in its paths; a 10 MB body, a line of 64 KiB
 and one byte, NUL, control characters, invalid UTF-8, lone surrogates,
 unknown keys and kinds, a key twice, deep nesting, trailing bytes, bad IDs
@@ -534,6 +583,15 @@ checks of a queue, without a socket or a program to run.
 
 Findings that are not fixed, so nobody mistakes them for covered.
 
+- If the newest upload of a file takes longer than `SYNC_GRACE`, the
+  request is reported done with older text: no other commit is needed when
+  the server's copy holds an older uncommitted text, since git commits that
+  one; and another commit that touches the same file commits its version
+  instead, while the newest text waits for the next commit.
+- An open or a notification queued behind a commit waits in the delivery
+  while that commit's sync runs.
+- While an Obsidian operation still holds a commit after a successful sync,
+  each later flush runs the sync again.
 - The wait for the sync sees paths, not contents. A note that is at its
   new path and gone from the old one counts as synced, even when an edit
   made on the laptop after the operation has not come yet; and when the

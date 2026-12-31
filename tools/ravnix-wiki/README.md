@@ -13,6 +13,7 @@ The steps, in their order:
 | `hubs` | a block at the end of each hub: its notes, one line each |
 | `topics` | `Topics/NAME.md` for each subject the vault names: the notes near it in meaning ([The topic pages](#the-topic-pages)) |
 | `check` | writes nothing: warns of what stays wrong, a red vault and failing embeddings ([The step check](#the-step-check)) |
+| `leftovers` | writes no note: commits the files that nobody committed, and lists in the log which notes changed without a line there ([The step leftovers](#the-step-leftovers)) |
 
 Two more steps run only when they are named, so the nightly run leaves them out:
 
@@ -25,7 +26,7 @@ Two commands are no steps: `refresh` keeps a search index of the vault up to dat
 and `search` asks it ([The search](#the-search)).
 
 ```
-ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
+ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] [--leftovers FILE] run [--dry-run] [STEP...]
 ravnix-wiki --vault DIR --search FILE refresh [--index-only]
 ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
 ravnix-wiki --vault DIR steps
@@ -39,6 +40,7 @@ ravnix-wiki --help
 | `--commit PROGRAM` | what commits, called as `PROGRAM MESSAGE PATH...`; default `vault-commit` from `PATH` |
 | `--digest FILE` | the configuration of the two digest steps (below); without it they fail |
 | `--search FILE` | the configuration of `refresh` and `search` (below); without it they fail, and so does `topics` once the vault names a subject. The step `check` does nothing without it |
+| `--leftovers FILE` | the configuration of the step `leftovers` (below); without it the run leaves that step out, and its log line does not name it |
 | `--index-only` | `refresh` updates the index and does nothing after it ([below](#refresh---index-only)) |
 | `--dry-run` | the steps run and nothing they would write is written; only the log line is |
 | `STEP...` | only these steps, in the tool's own order; without a name, all but the two digest steps |
@@ -52,7 +54,7 @@ ravnix-wiki --help
 | `Index.md` | a step |
 | `Topics/NAME.md`, directly in that folder | a step |
 | one block in a hub, `AREA/…/NAME/NAME.md`, between its two markers | a step |
-| `Log/Log YYYY-MM-DD – night.md` of today | the run itself, never a step |
+| `Log/Log YYYY-MM-DD – night.md` of today | the run itself, and the step `leftovers` for its list; no other step |
 
 The list is in the code and no option widens it; which folders are areas, and
 which of them are closed, the vault says (below). Any other path is refused
@@ -339,6 +341,112 @@ tag or comment from it. It can hold the names and words of notes, and from the l
 they reach the search index and the digest's model. A check that did not work (it did not
 start, took longer than two minutes, or failed without a `SUMMARY` line) fails the step
 with the reason, as for `refresh`.
+
+## The step `leftovers`
+
+Programs that may write into the vault but have no access to git leave notes that
+nobody commits. This step, the last of the night, commits them and says which notes
+changed without a line in the log. It is off without `--leftovers`
+(`ravnix.wiki.leftovers.enable`), and needs git, with the repository at the vault's
+top. Without git, or in a vault that is no repository, the step fails with
+the reason in the log line, and the other steps and their commit go on.
+
+**It commits** each file that `git status` shows as changed or new when all of this
+holds. The message is `chore(wiki): notes without a commit`, and the commit goes
+through the same program, with the same limits, as [the run's own](#the-commit).
+The version in the work tree is committed, whatever is staged of the file.
+
+- It is a note, a canvas, a base, a picture (`png`, `jpg`, `jpeg`, `webp`, `svg`,
+  `gif`, `avif`, `bmp`) or a `pdf`. Sound and film are left out: git would keep every
+  version for good.
+- Nobody touched it for `hours`, by its modification time. Right before the commit
+  the step looks again and leaves out a file that is different by then. One with a time
+  in the future waits until that time has passed.
+- No part of its path starts with a dot, it is no symlink, and git does not ignore it.
+- It is no conflicted copy of the file sync, and git has no open merge conflict in it.
+- The run itself did not write it: that goes into the run's own commit.
+- It has at most 20 MiB, so that one big PDF cannot block a push.
+- Nobody took it out of git (`git rm --cached`) without a commit since: one here would
+  undo that.
+
+A deletion, a conflicted copy and a bigger file are never committed, only listed. One
+file that git refuses fails the whole call, so such a file is left out with a warning: one
+whose name holds a control character or is no UTF-8, one that cannot be opened for
+reading, and one behind a symlink in the place of a folder. A tracked file behind such a
+symlink counts as deleted, as in `git status`.
+
+**When the commit program refuses a call** all the same, for a filter that fails or a
+hook that rejects one note, the step tries both halves of its files on their own, and so
+on down to the files that are refused alone. Each of those is left out with a warning
+that names it, and the rest is committed:
+
+```
+Warning: `Kitchen/Rye.md` is left out of the commit: vault-commit exited with status 1, and what git staged of it stays staged.
+```
+
+One such file among 200 takes 17 calls. After 32 calls for one batch of at most 200
+files, the rest waits for the next night, and the step fails with their number. It also
+fails when files were refused and none at all went through, since then the cause is
+hardly the files. After a call that does not finish or cannot start it makes no other.
+With many refused files spread over a batch, the 32 calls can run out before any file is
+committed, so a night can end without a commit, and it says so in the log.
+
+`vault-commit` stages the files first and leaves them staged when git refuses the commit.
+The step does not undo that, since it cannot do so without a race against others who
+stage something, and writes nothing in git itself. The next night finds such a file
+again, and commits it once nothing refuses it. Until then a commit that names no files
+takes it along, a `vault-commit` call without paths as well as a `git commit` by hand.
+
+**It lists** the notes that changed since the last night, in a commit since then or in its
+own, and that no log note links. All writers' log notes count, from the day of the last
+night on and `hours` earlier, by a link to the note's name or path; lines of this tool do
+not. Then come, each when it is new, the conflicted copies, the refused files, the files
+that are too big, the deletions that no commit has, and the deletions that a commit made
+since the last night, whether the log names them or not:
+
+```markdown
+- 03:30 [[Bread]]: changed, and no log line names it. Source: ravnix-wiki (leftovers).
+- 03:30 and 4 more. Source: ravnix-wiki (leftovers).
+- 03:30 `Kitchen/Fig.md`: its commit was refused, and what git staged of it stays staged. Source: ravnix-wiki (leftovers).
+- 03:30 `Files/Scan.pdf`: left out of the commit, its 31.4 MiB are more than 20. Source: ravnix-wiki (leftovers).
+- 03:30 `Kitchen/Rye.md`: deleted, and no commit says so. Source: ravnix-wiki (leftovers).
+- 03:30 `Kitchen/Oats.md`: deleted in a commit since the last night. Source: ravnix-wiki (leftovers).
+- 03:30 and 6 more, deleted in a commit. Source: ravnix-wiki (leftovers).
+```
+
+Each of the six kinds has a limit of its own: 30 lines, and then one that counts the
+rest, with the kind behind the number for all but the changed notes. So a folder of notes
+that a commit deleted hides no conflicted copy.
+
+The changed notes leave out `Index.md`, `Topics/`, `Log/`, the folders in `unlisted`,
+notes with `generated:` in their frontmatter, and notes in which only a generated block
+changed: the lines from `<!-- NAME:begin -->` to `<!-- NAME:end -->`, whatever the name,
+and empty lines. The deletions leave out what programs clean up themselves: `Topics/`, the
+folders in `unlisted`, and notes that had `generated:` in their last version. A deletion
+in `Log/` is listed.
+
+**A move in a commit is no loss.** Its new path is a change like any other, and the old
+one gives no line. It is a move when git finds the two at least 80% alike, or when one
+lost file and one new file, and no other lost or new one, have the same name. Git's own
+limit is 50%, and there two short notes from one template pass for each other, so the
+loss of one would not be told. What moves into a folder whose name starts with a dot
+counts as deleted.
+
+`leftovers-from` in the state directory holds the time of the last run, the commit it saw,
+and a mark for each thing it told or only counted, so a second run in the same night, and
+a commit that waits in the queue, tell nothing twice. Without that file, or with one that
+cannot be used, the last night ended 24 hours ago. The file is written after the list, so
+a list that cannot be written comes again. When the step failed to commit, it keeps the
+old time, so the next night still knows the log lines of the files that waited, but for at
+most 7 days: with a failure in every night, an old log line would otherwise answer for
+each later change. A file that waits keeps its mark, also while it is too young for the
+commit. A dry run prints what it would commit and log, and keeps the file as it is.
+
+| Key | Is |
+| --- | --- |
+| `hours` (6) | how long a file must have been left alone, 1 to 720 |
+| `unlisted` | folders, as paths in the vault, whose notes are committed and listed neither as changed nor as deleted; may be missing |
+| `git` | optional; the program, for the tests |
 
 ## The digest
 
@@ -724,6 +832,7 @@ description: "What the wiki's scripts wrote on their own that day."
 | a dry run with nothing to write | `dry run, nothing to write. Source: ravnix-wiki.` |
 | skipped a file | `` `Index.md` skipped: a conflicted copy is beside it. `` goes before `Source:` |
 | a step failed | `step index failed: REASON.` goes before `Source:` |
+| listed notes for the step `leftovers` | lines of their own, before this one ([above](#the-step-leftovers)) |
 | nothing written, skipped or failed | no line, and no commit but for files an earlier run left |
 
 The names in the brackets after `Source: ravnix-wiki` are the steps that ran;
@@ -797,6 +906,23 @@ names it. Tests pass their own list of steps to `run`.
 
 ## Findings
 
+- **A commit that waits in the queue takes the file as it is then.** `vault-commit` reads
+  the files when its turn comes, so a note that someone edits between the step
+  `leftovers` and the unlocking of the key goes into the commit as it is at that moment,
+  half written or not. The next commit has the rest. **Open in `ravnix-link`:** a tracked
+  note that is deleted or renamed in that time goes into the commit as a removal, since
+  `vault-commit` takes the removal of a path that is gone and does not know that the file
+  was there when the commit was asked for. `leftovers` lists that removal on the next
+  night, and does not prevent it.
+- **Each refused call stays in `ravnix-link status`** as a failed commit until
+  `ravnix-link dismiss`. A file that is refused every night adds up to 9 of them a night,
+  so the cause should be mended soon after the warning.
+- **A failing filter can stop `git status` itself.** That happens for a tracked file with a
+  required filter when it was changed and kept its size: git runs the filter to compare
+  the two, and gives up. The step then fails with git's words and commits nothing that night.
+- **The modification time is the one of the file's origin.** The file sync sets it, so a
+  note written long ago on a computer that was offline counts as old as soon as it
+  arrives.
 - **qmd embed exits 0 with passages left out.** One passage longer than the
   server's window fails the whole batch of 32, again in every run, and new notes in
   that batch stay without an embedding. Drawings hold such passages and are left out;

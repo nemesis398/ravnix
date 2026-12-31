@@ -1,6 +1,6 @@
 #!/bin/sh
 # The programs the tests stand in for: xdg-open, notify-send, obsidian, git,
-# ravnix-notify and the laptop's forward. Each is a symlink to this file in
+# ravnix-notify, the laptop's forward and the server's sync. Each is a symlink to this file in
 # a test's bin directory, beside a case.sh that says what the program does
 # in that test.
 # Every run is recorded in the directory's log: the program's name and its

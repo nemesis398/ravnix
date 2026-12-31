@@ -3,7 +3,10 @@
 //
 // "commit" appends its arguments to commit-log, one per line, ending each
 // call with "--". Marker files in the fixture directory make it fail, print to
-// both streams, check its environment or read its standard input.
+// both streams, check its environment or read its standard input, or write into
+// the file that commit-edit names, as someone who works on it meanwhile.
+// commit-refuse holds a text, and a call with it in an argument fails.
+// With commit-git it commits as vault-commit does, and fails when git does.
 //
 // "rbw", "notify" and "curl" are the programs of the digest (fake_rbw,
 // fake_notify, fake_curl), "qmd" and "check" those of the search (fake_qmd,
@@ -60,6 +63,19 @@ fake_commit :: proc "contextless" () {
 	strings.write_string(&b, "--\n")
 	_ = os.write_entire_file(log_path, strings.to_string(b))
 
+	if path, edits := text_in(dir, "commit-edit"); edits {
+		_ = os.write_entire_file(path, "Half a no")
+	}
+	if text, refuses := text_in(dir, "commit-refuse"); refuses {
+		for a in args[1:] {
+			if strings.contains(a, text) {
+				os.exit(1)
+			}
+		}
+	}
+	if _, uses_git := text_in(dir, "commit-git"); uses_git {
+		os.exit(0 if git_commits(dir, args[1], args[2:]) else 1)
+	}
 	if os.exists(strings.concatenate({dir, "/commit-output"}, context.allocator)) {
 		_, _ = os.write(os.stdout, transmute([]u8)string("commit stdout\n"))
 		_, _ = os.write(os.stderr, transmute([]u8)string("commit stderr\n"))
@@ -84,6 +100,27 @@ fake_commit :: proc "contextless" () {
 		os.exit(1)
 	}
 	os.exit(0)
+}
+
+// git_commits stages the paths and commits them, in two calls of git, so a
+// refused commit leaves them staged.
+git_commits :: proc(dir, message: string, paths: []string) -> bool {
+	for words in ([][]string{{"add", "-A", "--"}, {"commit", "-q", "-m", message, "--"}}) {
+		command := make([dynamic]string, context.allocator)
+		append(&command, wiki.GIT, "--literal-pathspecs", "-C", in_dir(dir, "vault"))
+		append(&command, "-c", "user.name=Alice", "-c", "user.email=alice@example.org", "-c", "commit.gpgSign=false")
+		append(&command, ..words)
+		append(&command, ..paths)
+		process, err := os.process_start({command = command[:]})
+		if err != nil {
+			return false
+		}
+		state, werr := os.process_wait(process)
+		if werr != nil || !state.success {
+			return false
+		}
+	}
+	return true
 }
 
 in_dir :: proc(dir, name: string) -> string {

@@ -7,13 +7,14 @@ import "core:os"
 import "core:strings"
 import "core:sys/linux"
 import "core:sys/posix"
+import "core:time"
 
 EX_USAGE :: 64
 EX_TEMPFAIL :: 75
 EX_CONFIG :: 78
 LOCK_WAIT_MS :: 60_000
 
-USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] run [--dry-run] [STEP...]
+USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--digest FILE] [--search FILE] [--leftovers FILE] run [--dry-run] [STEP...]
        ravnix-wiki --vault DIR --search FILE refresh [--index-only]
        ravnix-wiki --vault DIR --search FILE search [-n NUMBER] [-c COLLECTION]... [--json] [--] QUESTION...
        ravnix-wiki --vault DIR steps
@@ -28,6 +29,8 @@ USAGE :: `usage: ravnix-wiki --vault DIR [--state DIR] [--commit PROGRAM] [--dig
                    which run only when they are named
   --search FILE    the configuration of refresh and search; the step topics
                    takes the embedding server from it
+  --leftovers FILE the configuration of the step leftovers, which does nothing
+                   without it
   --dry-run        run the steps and write only the log line
   --index-only     refresh qmd's index and do nothing after it: no step index,
                    no commit, no check
@@ -43,6 +46,7 @@ Environment :: struct {
 	quiet:        bool, // a run of refresh: see Run
 	day:          string, // YYYY-MM-DD
 	time:         string, // HH:MM
+	now:          i64, // the same moment in seconds since 1970, 0: the clock's
 }
 
 Command :: enum {
@@ -61,6 +65,7 @@ Parsed :: struct {
 	commit_given: bool,
 	digest:       string,
 	search:       string,
+	leftovers:    string,
 	question:     Question,
 	dry_run:      bool,
 	index_only:   bool,
@@ -82,7 +87,7 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 	vault_val := ""
 	state_val := ""
 	commit_val := ""
-	vault_given, state_given, commit_given, digest_given, search_given := false, false, false, false, false
+	vault_given, state_given, commit_given, digest_given, search_given, leftovers_given := false, false, false, false, false, false
 	for ; i < len(args); i += 1 {
 		arg := args[i]
 		if arg == "-h" || arg == "--help" {
@@ -102,6 +107,8 @@ parse_args :: proc(args: []string, steps: []Step, out, errf: ^os.File) -> (p: Pa
 			value, given = &p.digest, &digest_given
 		case "--search":
 			value, given = &p.search, &search_given
+		case "--leftovers":
+			value, given = &p.leftovers, &leftovers_given
 		}
 		if value != nil {
 			if given^ {
@@ -283,8 +290,10 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 		quiet          = env.quiet,
 		digest_file    = p.digest,
 		search_file    = p.search,
+		leftovers_file = p.leftovers,
 		day            = env.day,
 		time           = env.time,
+		now            = env.now if env.now != 0 else time.time_to_unix(time.now()),
 		out            = out,
 		errf           = errf,
 		steps_ran      = make([dynamic]string, 0, len(steps), context.allocator),
@@ -330,6 +339,9 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 	told_elsewhere := r.dry_run && len(selected) > 0
 	for si in selected {
 		s := steps[si]
+		if s.on != nil && !s.on(&r) {
+			continue
+		}
 		told_elsewhere &&= s.named
 		append(&r.steps_ran, s.name)
 		reason := one_line(&r, s.run(&r))
@@ -350,7 +362,7 @@ run :: proc(args: []string, env: Environment, steps: []Step, stdout, stderr: ^os
 	line_written := false
 	if (content != "" || r.dry_run) && !told_elsewhere {
 		line := fmt.tprintf("%s %s", r.time, content)
-		status, lwhy := write_log_line(&r, line)
+		status, lwhy := write_log_lines(&r, line)
 		switch status {
 		case .Written:
 			line_written = true

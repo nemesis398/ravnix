@@ -91,10 +91,10 @@ Log_Write :: enum {
 	Failed,
 }
 
-// write_log_line appends one line (without the leading "- ") to today's log
+// write_log_lines appends lines (without the leading "- ") to today's log
 // note, making the note when missing. A conflicted copy beside it returns
 // Conflict and writes nothing.
-write_log_line :: proc(r: ^Run, line: string) -> (Log_Write, string) {
+write_log_lines :: proc(r: ^Run, lines: ..string) -> (Log_Write, string) {
 	t, conflict, why := open_target(r, log_note_path(r.day))
 	defer close_target(t)
 	if why != "" {
@@ -105,7 +105,15 @@ write_log_line :: proc(r: ^Run, line: string) -> (Log_Write, string) {
 	}
 	before := t.text if t.exists else log_header(r.day)
 	newline := "" if before == "" || strings.has_suffix(before, "\n") else "\n"
-	if why = replace_target(r, &t, strings.concatenate({before, newline, "- ", line, "\n"})); why != "" {
+	b := strings.builder_make()
+	strings.write_string(&b, before)
+	strings.write_string(&b, newline)
+	for line in lines {
+		strings.write_string(&b, "- ")
+		strings.write_string(&b, line)
+		strings.write_byte(&b, '\n')
+	}
+	if why = replace_target(r, &t, strings.to_string(b)); why != "" {
 		return .Failed, why
 	}
 	return .Written, ""

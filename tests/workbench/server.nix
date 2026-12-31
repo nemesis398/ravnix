@@ -287,6 +287,7 @@ pkgs.testers.runNixOSTest (
         import json
         import re
         import shlex
+        import time
 
         USER = "${user.username}"
         HOME = "/home/" + USER
@@ -489,6 +490,45 @@ pkgs.testers.runNixOSTest (
                 assert "Error connecting to server" in out, out
                 for bad in ["Usage:", "--help", "xcb", "qt.qpa", "platform plugin", "display"]:
                     assert bad not in out, bad + " in:\n" + out
+
+        with subtest("the Nextcloud sync takes one folder as its argument and syncs only that folder"):
+            folder = ${builtins.toJSON (builtins.head me.ravnix.nextcloud.folders)}
+            as_user("rm -f ~/nextcloudcmd.log")
+            as_user("XDG_RUNTIME_DIR=/run/user/$(id -u) ravnix-nextcloud-sync " + shlex.quote(folder))
+            log = as_user("cat ~/nextcloudcmd.log").splitlines()
+            assert [i for i, l in enumerate(log) if l == "RUN"] == [0], log
+            args = [l[len("arg:"):] for l in log if l.startswith("arg:")]
+            assert args[args.index("--path") + 1] == folder, args
+            assert HOME + "/Nextcloud" + folder in args, args
+
+        with subtest("the Nextcloud sync refuses a folder that is not configured, before running anything"):
+            as_user("rm -f ~/nextcloudcmd.log ~/rbw.log")
+            code, out = as_user(
+                "XDG_RUNTIME_DIR=/run/user/$(id -u) ravnix-nextcloud-sync /NotConfigured 2>&1",
+                False,
+            )
+            assert code == 64, (code, out)
+            assert "/NotConfigured" in out, out
+            machine.fail("test -e " + HOME + "/nextcloudcmd.log")
+            machine.fail("test -e " + HOME + "/rbw.log")
+
+        with subtest("the Nextcloud sync waits for another run to release the lock"):
+            folder = ${builtins.toJSON (builtins.head me.ravnix.nextcloud.folders)}
+            as_user("rm -f ~/nextcloudcmd.log ~/lock-held ~/lock-released")
+            as_user(
+                "export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+                "(${pkgs.util-linux}/bin/flock -x \"$XDG_RUNTIME_DIR/ravnix-nextcloud-sync.lock\" -c "
+                "'touch " + HOME + "/lock-held; sleep 5; touch " + HOME + "/lock-released' "
+                ">/dev/null 2>&1 &)"
+            )
+            machine.wait_until_succeeds("test -e " + HOME + "/lock-held", timeout=20)
+            started = time.time()
+            as_user("XDG_RUNTIME_DIR=/run/user/$(id -u) ravnix-nextcloud-sync " + shlex.quote(folder))
+            waited = time.time() - started
+            assert waited >= 2, "the sync did not wait for the lock: %.1fs" % waited
+            machine.succeed("test -e " + HOME + "/lock-released")
+            log = as_user("cat ~/nextcloudcmd.log").splitlines()
+            assert [i for i, l in enumerate(log) if l == "RUN"] == [0], log
 
         with subtest("the calendar syncs from a CalDAV server into khal"):
             machine.wait_for_unit("radicale.service")

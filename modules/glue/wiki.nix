@@ -22,6 +22,9 @@
 #     leaves no line in the journal, systemd's own included.
 #     Its configuration names the embedding server, which the nightly run needs
 #     for the topic pages, once .ravnix-wiki.json names a subject.
+#   - The night's run ends with a step that commits what nobody committed
+#     (ravnix.wiki.leftovers). It asks git in the vault, which is why the vault
+#     here must be the repository, and commits through vault-commit too.
 #   - A run that fails, skips a file or finds the lock held shows as a failed
 #     unit, and the journal says why. An error that the vault's check finds
 #     after a refresh is in the journal too, and fails no unit; nor does an
@@ -73,10 +76,15 @@ let
     }
   );
 
+  # tools/ravnix-wiki/leftovers.odin reads this file.
+  leftoversFile = pkgs.writeText "ravnix-wiki-leftovers.json" (
+    builtins.toJSON { inherit (cfg.leftovers) hours unlisted; }
+  );
+
   command = pkgs.writeShellApplication {
     name = "ravnix-wiki";
     text = ''
-      exec ${lib.getExe pkgs.ravnix.ravnix-wiki} --vault ${lib.escapeShellArg (toString vault)}${lib.optionalString cfg.digest.enable " --digest ${digestFile}"}${lib.optionalString cfg.search.enable " --search ${searchFile}"} "$@"
+      exec ${lib.getExe pkgs.ravnix.ravnix-wiki} --vault ${lib.escapeShellArg (toString vault)}${lib.optionalString cfg.digest.enable " --digest ${digestFile}"}${lib.optionalString cfg.search.enable " --search ${searchFile}"}${lib.optionalString cfg.leftovers.enable " --leftovers ${leftoversFile}"} "$@"
     '';
   };
 
@@ -110,10 +118,12 @@ in
 
         home-manager.users.${user} = {
           home.packages = [ command ];
-          # The commit may wait for ten minutes (tools/ravnix-wiki/README.md).
-          systemd.user.services.ravnix-wiki =
-            service "Write the generated parts of the notes vault" "run"
-              "20min";
+          # A commit may wait for ten minutes (tools/ravnix-wiki/README.md), and
+          # the step leftovers makes one more, or several after a long pause or
+          # when one is refused.
+          systemd.user.services.ravnix-wiki = service "Write the generated parts of the notes vault" "run" (
+            if cfg.leftovers.enable then "45min" else "20min"
+          );
           systemd.user.timers.ravnix-wiki = {
             Unit.Description = "Write the generated parts of the notes vault at night";
             Timer = {
@@ -123,6 +133,15 @@ in
             Install.WantedBy = [ "timers.target" ];
           };
         };
+      })
+
+      (lib.mkIf cfg.leftovers.enable {
+        assertions = [
+          {
+            assertion = cfg.enable;
+            message = "ravnix.wiki.leftovers.enable needs ravnix.wiki.enable: set it too, or leave ravnix.wiki.leftovers.enable off.";
+          }
+        ];
       })
 
       (lib.mkIf cfg.digest.enable {

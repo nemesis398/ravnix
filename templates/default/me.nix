@@ -201,6 +201,17 @@
       enable = false;
       times = [ "03:30" ];
 
+      # One more step at the end of the night's run: it commits the notes,
+      # canvases, bases, pictures and PDFs that nobody committed and nobody
+      # touched for that many hours, and lists in the night's log note which
+      # notes changed without a line in the log. unlisted names folders whose
+      # notes a program writes, which are never listed.
+      leftovers = {
+        enable = false;
+        hours = 6;
+        unlisted = [ ];
+      };
+
       # One message a day to the room of a topic of matrix.rooms: a short
       # text by a language model about what the log notes say was done. The
       # lines of the log go to the model's server, Anthropic's unless
@@ -580,7 +591,8 @@
     # The server's terminal programs. Each is unset (null, or no account), and
     # its program is then installed without an account, until you set it. Where a password is
     # needed, the option names the Bitwarden item that holds it: rbw reads
-    # it when it is needed, and the password is in no flake.
+    # it when it is needed, and the password is in no flake. A sync whose
+    # password comes from the vault fails while the vault is locked.
     #
     # Your Nextcloud: muninn keeps a copy of the folders you name, synced
     # every few minutes without a window.
@@ -591,6 +603,13 @@
       # (Settings, Security, Create new app password).
       user = "alice";
       passwordItem = "Nextcloud - app password (server)";
+      # A file on the server with an app password of its own, which the sync
+      # reads instead of the item, so that it runs while the vault is locked
+      # ("/home/alice/.config/ravnix/nextcloud-password"). You write it; the
+      # option's description has the commands. And one with the push URL of an
+      # Uptime Kuma monitor, which gets a beat after each full sync.
+      passwordFile = null;
+      heartbeatFile = null;
       # Paths in the account; "/" is all of it. Each lands at the same path
       # under localRoot (null: Nextcloud in your home directory).
       folders = [
@@ -667,6 +686,9 @@
       carddavUrl = "https://cloud.example.org/remote.php/dav/";
       user = "alice";
       passwordItem = "Nextcloud - app password (server)";
+      # As in nextcloud above, each a file of its own or null.
+      passwordFile = null;
+      heartbeatFile = null;
       # The calendar khal puts a new event in, by its name on the server.
       defaultCalendar = "personal";
       # More calendars of the account that Thunderbird shows and never writes
