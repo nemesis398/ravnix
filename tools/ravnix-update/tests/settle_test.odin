@@ -3,6 +3,8 @@
 // (git_world.odin).
 package ravnix_update_tests
 
+import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -255,6 +257,98 @@ another_conflict_leaves_the_branch_as_it_was :: proc(t: ^testing.T) {
 		expect_stop(t, e, "stopped at Preflight", "fix.nix", BUMP)
 		testing.expect_value(t, must_git(e.w, g.ravnix, "rev-parse", BUMP), tip)
 		testing.expect_value(t, head_of(e.w), BUMP)
+		testing.expect_value(t, changes(e.w, g.ravnix), "")
+		testing.expect(t, run_git(e.w, g.ravnix, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").exit_code != 0)
+		testing.expect_value(t, count(e.w, "nix"), 0)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+baseline :: proc(count: int) -> string {
+	return fmt.aprintf("{{\"instructions\": %d}}\n", count)
+}
+
+// record_on_bump commits a baseline on BUMP, as Baselines does, and goes back
+// to main.
+record_on_bump :: proc(w: ^Fake_World, file: string, count: int) {
+	must_git(w, w.git.ravnix, "checkout", "-q", BUMP)
+	commit_file(w, w.git.ravnix, file, baseline(count), "perf(tools): record the baselines")
+	must_git(w, w.git.ravnix, "checkout", "-q", "main")
+}
+
+@(test)
+a_baseline_conflict_takes_mains_baseline :: proc(t: ^testing.T) {
+	base := context.allocator
+	for lock_too in ([]bool{false, true}) {
+		context.allocator = base
+		e := waiting_env(t, HOUR)
+		context.allocator = e.a
+		record_on_bump(e.w, "tools/a/bench/baseline.json", 5)
+		others_push(e.w, "ravnix", "tools/a/bench/baseline.json", baseline(3))
+		if lock_too {
+			others_push(e.w, "ravnix", "flake.lock", mains_lock())
+		}
+		look :: proc(w: ^Fake_World) {
+			testing.expect_value(w.git.t, read(w, join(w.git.ravnix, "/tools/a/bench/baseline.json")), baseline(3))
+			testing.expect_value(w.git.t, changes(w, w.git.ravnix), "")
+		}
+		append(&e.w.git.during, During{prefix = "nix flake update nixpkgs", act = look})
+		expect_done(t, e)
+		testing.expect(t, e.w.git.during[0].done)
+		// Measured again after the bump.
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:tools/a/bench/baseline.json"), strings.trim_space(baseline(2)))
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), new_lock())
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// main dropped the tool whose baseline the branch recorded.
+@(test)
+a_baseline_gone_from_main_goes :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	GONE :: "tools/c/bench/baseline.json"
+	other := join(g.root, "/other-ravnix")
+	_ = os.make_directory_all(join(other, "/tools/c/bench"))
+	others_push(e.w, "ravnix", GONE, baseline(1))
+	must_git(e.w, g.ravnix, "pull", "-q", "--ff-only", "origin", "main")
+	must_git(e.w, g.ravnix, "checkout", "-q", BUMP)
+	must_git(e.w, g.ravnix, "merge", "-q", "--no-edit", "main")
+	record_on_bump(e.w, GONE, 5)
+	must_git(e.w, other, "rm", "-q", GONE)
+	must_git(e.w, other, "commit", "-q", "-m", "feat: drop c")
+	must_git(e.w, other, "push", "-q", "origin", "main")
+	others_push(e.w, "ravnix", "flake.lock", mains_lock())
+	expect_done(t, e)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "ls-tree", "-r", "--name-only", "main", "--", "tools/c"), "")
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+}
+
+@(test)
+a_baseline_and_another_conflict_is_taken_back :: proc(t: ^testing.T) {
+	base := context.allocator
+	// The second one only looks like a baseline of a tool.
+	for file in ([]string{"fix.nix", "tools/a/b/bench/baseline.json"}) {
+		context.allocator = base
+		e := waiting_env(t, HOUR)
+		context.allocator = e.a
+		g := e.w.git
+		other := join(g.root, "/other-ravnix")
+		for dir in ([]string{g.ravnix, other}) {
+			_ = os.make_directory_all(join(dir, "/tools/a/b/bench"))
+		}
+		record_on_bump(e.w, "tools/a/bench/baseline.json", 5)
+		record_on_bump(e.w, file, 6)
+		others_push(e.w, "ravnix", "tools/a/bench/baseline.json", baseline(3))
+		others_push(e.w, "ravnix", file, baseline(4))
+		tip := must_git(e.w, g.ravnix, "rev-parse", BUMP)
+		expect_stop(t, e, "stopped at Preflight", file, BUMP, "the merge was taken back")
+		testing.expect_value(t, must_git(e.w, g.ravnix, "rev-parse", BUMP), tip)
 		testing.expect_value(t, changes(e.w, g.ravnix), "")
 		testing.expect(t, run_git(e.w, g.ravnix, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").exit_code != 0)
 		testing.expect_value(t, count(e.w, "nix"), 0)

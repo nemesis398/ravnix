@@ -411,7 +411,7 @@ going_on_after_a_refused_first_run_pushes_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(e.w, "git push"), 0)
 }
 
-// --fresh was answered once: going on drops the branch, it does not resume it.
+// A second yes drops the branch, it does not resume it.
 @(test)
 goes_on_with_a_failed_fresh :: proc(t: ^testing.T) {
 	e := git_env(t)
@@ -422,15 +422,41 @@ goes_on_with_a_failed_fresh :: proc(t: ^testing.T) {
 	must_git(e.w, g.ravnix, "checkout", "-q", "-b", BUMP)
 	commit_file(e.w, g.ravnix, "flake.nix", "{ old = true; }\n", "fix: of the last run")
 	append(&g.fails, Fail{prefix = "git branch -D"})
-	append(&e.w.lines, "y", "y", "y")
+	append(&e.w.lines, "y", "y", "y", "y")
 	testing.expect_value(t, run_of(e, true), 0)
 	out := output(e.w)
-	testing.expect_value(t, strings.count(out, "Throw away"), 1)
+	testing.expect_value(t, strings.count(out, "Throw away"), 2)
 	testing.expect(t, !strings.contains(out, "resuming"), out)
 	testing.expect_value(t, count(e.w, "git branch -D"), 2)
 	testing.expect_value(t, must_git(e.w, g.ravnix, "branch", "--format=%(refname:short)"), "main")
 	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.nix"), "{ }")
 	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), new_lock())
+}
+
+// Claude may have committed on the branch since the first yes.
+@(test)
+going_on_after_a_failed_fresh_asks_again :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	fix :: proc(w: ^Fake_World) {
+		must_git(w, w.git.ravnix, "checkout", "-q", BUMP)
+		commit_file(w, w.git.ravnix, "claude.nix", "{ }\n", "fix: by Claude")
+		must_git(w, w.git.ravnix, "checkout", "-q", "main")
+	}
+	append(&g.fails, Fail{prefix = "git branch -D"})
+	append(&g.during, During{prefix = "claude", act = fix})
+	// Start over, Claude, go on, and no second start.
+	append(&e.w.lines, "y", "y", "y", "n")
+	testing.expect_value(t, run_of(e, true), 0)
+	out := output(e.w)
+	testing.expect_value(t, strings.count(out, "Throw away the branch " + BUMP), 2)
+	testing.expect(t, strings.contains(out, "resuming at Merge on " + BUMP), out)
+	testing.expect_value(t, count(e.w, "git branch -D"), 1)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:claude.nix"), "{ }")
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+	testing.expect_value(t, pins(e.w), "1")
 }
 
 @(test)

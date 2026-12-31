@@ -18,8 +18,9 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 // end. A state past Preflight found there is a resume (a first run that
 // preflight refused is not one). Fresh asks before it throws that state and
 // its branch away. The run is one pass, and another one each time a stop sets
-// again: that one goes on from the state the stop saved. Each pass has a log
-// of its own. The status is the exit status, that of the last pass.
+// again: that one goes on from the state the stop saved. When it was fresh that
+// stopped, its question comes again, because Claude may have committed on the
+// branch since; a no resumes that branch. Each pass has a log of its own. The status is the exit status, that of the last pass.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	lock, status := take_run_lock(dir)
 	if lock == nil {
@@ -54,7 +55,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		progress = {last_answer = hnow(hooks)},
 	}
 	drop := fresh && found
-	if drop && !ask_yes(&r, fresh_question(st), "answer whether to start over") {
+	if drop && !ask_fresh(&r) {
 		say(&r, "ravnix-update: nothing changed; run it without --fresh to resume\n")
 		return EXIT_OK
 	}
@@ -77,6 +78,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 			return status
 		}
 		r.again = false
+		drop = drop && ask_fresh(&r)
 		// As in a new run: what preflight refused before any step is no resume,
 		// so a private main that leads is refused again, not pushed.
 		resuming = r.state.step != .Preflight
@@ -194,6 +196,11 @@ new_log :: proc(r: ^Runner) -> string {
 		// One that cannot be made is no reason to stop (log_line).
 		return path
 	}
+}
+
+// ask_fresh asks whether the last run is thrown away.
+ask_fresh :: proc(r: ^Runner) -> bool {
+	return ask_yes(r, fresh_question(r.state), "answer whether to start over")
 }
 
 fresh_question :: proc(st: State) -> string {

@@ -4,8 +4,9 @@
 // starts (scripts/README.md, "The detached gate"); when none has posted a
 // status 10 minutes after the push, it is started here, once, as the same
 // transient unit pre-push would have used, with the environment pre-push
-// forwards to it. Once GitHub took the merge, the state says so at once, and
-// a resume only brings main up.
+// forwards to it. A run that pushed nothing starts it again when the gate of
+// the last run died, or was red and the user wants it once more. Once GitHub
+// took the merge, the state says so at once, and a resume only brings main up.
 package ravnix_update
 
 import "core:fmt"
@@ -214,6 +215,12 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool
 // shows how far the gate is; without a terminal there is one line a minute.
 // How long the gate took is kept for the next run when this run pushed sha
 // and saw its gate at work: one that is green at the first look ran before.
+//
+// Without a push the gate of an earlier run is what the first look finds. A
+// red one runs again if the user says so. Its verdict stays on GitHub until
+// the new gate posts, so it is ignored until another state was seen, for 10
+// minutes at most. A pending one whose unit no longer runs has died and is
+// started again without a question. The timeout then counts from that start.
 wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> bool {
 	timeout := r.cfg.gate_timeout_minutes
 	start := hnow(r.hooks)
@@ -223,6 +230,10 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> 
 	endpoint := strings.concatenate({"repos/{owner}/{repo}/commits/", sha, "/status"}, context.temp_allocator)
 	query := fmt.tprintf(`.statuses[] | select(.context=="%s") | .state`, GATE_CONTEXT)
 	started_by_hand := false
+	// The status was read before; the verdict that is ignored, "" for none;
+	// the unit was gone while the status was pending.
+	looked, dead := false, false
+	old := ""
 	gate_start := pushed
 	seen_at_work := false
 	hint := ""
@@ -232,6 +243,12 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> 
 	for {
 		res, ok := step_run(r, "look at the gate's status", gh(dir, "api", endpoint, "--jq", query))
 		state := strings.trim_space(string(res.stdout)) if ok else ""
+		first := ok && !looked
+		looked |= ok
+		if (state != "" && state != old) || time.diff(start, hnow(r.hooks)) >= GATE_GRACE {
+			old = ""
+		}
+		again := false
 		switch state {
 		case "success":
 			if pushed_now && seen_at_work {
@@ -239,15 +256,52 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> 
 			}
 			return true
 		case "failure", "error":
+			if state == old {
+				break
+			}
+			if first && !pushed_now && ask_gate_again(r, short) {
+				again = start_gate(r, dir, sha, unit, fmt.tprintf("running the gate of %s again", short))
+				if again {
+					old = strings.clone(state, context.temp_allocator)
+					break
+				}
+			}
 			journal, _ := step_run(r, "read the gate's journal", {argv = {"journalctl", "--user", "-u", unit, "--no-pager", "-o", "cat", "-n", fmt.tprintf("%d", ERROR_TAIL)}})
 			stop(r, .Merge, fmt.tprintf("the gate failed on %s (%s is %s); its log: journalctl --user -u %s; scripts/gate-run.sh %s repeats it if it failed for a passing reason", short, GATE_CONTEXT, state, unit, sha), journal)
 			return false
+		case "pending":
+			if pushed_now || started_by_hand {
+				break
+			}
+			if !dead {
+				if !gate_is_gone(r, unit) {
+					break
+				}
+				// A gate posts its result before it ends: look once more.
+				dead = true
+				continue
+			}
+			started_by_hand = true
+			again = start_gate(r, dir, sha, unit, fmt.tprintf("%s on %s is pending, but its gate no longer runs", GATE_CONTEXT, short))
 		}
 		now := hnow(r.hooks)
+		if again {
+			started_by_hand = true
+			start = now
+			deadline = time.time_add(start, time.Duration(timeout) * time.Minute)
+			// The live line reads the unit's journal from here on, without
+			// what the old gate wrote.
+			r.state.pushed_at = time.to_unix_seconds(now)
+			keep_state(r)
+		}
+		if old != "" || again {
+			// What was read is the old gate's.
+			state = ""
+		}
 		if ok && state == "" && !started_by_hand && time.diff(pushed, now) >= GATE_GRACE {
 			started_by_hand = true
 			gate_start = now
-			start_gate(r, dir, sha, unit)
+			start_gate(r, dir, sha, unit, fmt.tprintf("no %s on %s 10 minutes after the push", GATE_CONTEXT, short))
 		}
 		if time.diff(now, deadline) <= 0 {
 			stop(
@@ -269,6 +323,25 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> 
 	}
 }
 
+// ask_gate_again asks whether a gate that was red before this run, on the
+// commit short, runs once more.
+ask_gate_again :: proc(r: ^Runner, short: string) -> bool {
+	return ask_unless_no(
+		r,
+		fmt.tprintf("The gate was red on %s and nothing has changed since. Run it again? [Y/n] ", short),
+		fmt.tprintf("the gate was red on %s, answer whether to run it again", short),
+	)
+}
+
+// gate_is_gone is whether systemd says that unit does not run. No answer is
+// not a yes. A unit that ended is unloaded (--collect), and then it is
+// inactive too.
+gate_is_gone :: proc(r: ^Runner, unit: string) -> bool {
+	res, _ := step_run(r, "look for the gate's unit", {argv = {"systemctl", "--user", "is-active", unit}})
+	state := strings.trim_space(string(res.stdout))
+	return state == "inactive" || state == "failed"
+}
+
 // GATE_ENV is what pre-push forwards to the gate's unit when it is set
 // (.githooks/pre-push); systemd-run takes each value from this process.
 GATE_ENV :: [?]string{"PATH", "RAVNIX_CHECK_JOBS", "RAVNIX_CHECK_REMOTE", "XDG_CACHE_HOME", "XDG_STATE_HOME", "RAVNIX_GATE_REPO"}
@@ -276,10 +349,10 @@ GATE_ENV :: [?]string{"PATH", "RAVNIX_CHECK_JOBS", "RAVNIX_CHECK_REMOTE", "XDG_C
 // start_gate starts scripts/gate-run.sh on sha as the transient user unit
 // pre-push would have started, with the environment pre-push forwards. A
 // RAVNIX_GATE_REPO that is not set is left to gate-run.sh, which then posts
-// to the checkout's own repository. A start that fails is said; the wait
-// goes on, and its timeout ends it.
-start_gate :: proc(r: ^Runner, dir, sha, unit: string) {
-	say(r, fmt.tprintf("ravnix-update: no %s on %s 10 minutes after the push; starting the gate as %s\n", GATE_CONTEXT, short_sha(sha), unit))
+// to the checkout's own repository. why is said first. False is a start that
+// failed, which is said too.
+start_gate :: proc(r: ^Runner, dir, sha, unit, why: string) -> bool {
+	say(r, fmt.tprintf("ravnix-update: %s; starting the gate as %s\n", why, unit))
 	script, _ := filepath.join({dir, "scripts", "gate-run.sh"}, context.temp_allocator)
 	argv := make([dynamic]string, context.temp_allocator)
 	append(&argv, "systemd-run", "--user", "--quiet", "--collect", "--property=Type=exec", "--unit", unit)
@@ -293,7 +366,9 @@ start_gate :: proc(r: ^Runner, dir, sha, unit: string) {
 		argv = argv[:],
 		dir  = dir,
 	}
-	if _, ok := step_run(r, "start the gate", cmd); !ok {
+	_, ok := step_run(r, "start the gate", cmd)
+	if !ok {
 		say(r, fmt.tprintf("ravnix-update: the gate did not start; run it with: scripts/gate-run.sh %s\n", sha))
 	}
+	return ok
 }

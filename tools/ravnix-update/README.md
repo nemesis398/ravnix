@@ -104,11 +104,26 @@ A resume first looks for its bump branch. When the checkout is not on it:
   branch, the pull request and `--fresh`.
 
 Then the branch takes in what `origin/main` has and it lacks, in a merge
-commit, and the local `main` is brought up too. A conflict in `flake.lock`
-alone takes the file of `main`; with any other conflict the merge is taken back
-and the run stops. The inputs are updated again when `main` moved, when the
-run stood at Bump, and when a new run begins more than 24 hours after they were
-last updated (`bumped_at` in the state).
+commit, and the local `main` is brought up too. A conflict in files that the
+tool records itself (`flake.lock` and `tools/*/bench/baseline.json`) takes them
+as `main` has them, since they are written again right after; with one other
+file in conflict the merge is taken back and the run stops. The inputs are
+updated again when `main` moved, when the run stood at Bump, and when a new run
+begins more than 24 hours after they were last updated (`bumped_at` in the
+state).
+
+When a run comes to the gate without a push, because the tip of the branch is
+the one pushed before, it first looks at how that gate ended:
+
+- Red: it asks `The gate was red on <commit> and nothing has changed since. Run
+  it again? [Y/n]`. On a yes the gate starts again, and the old verdict on
+  GitHub is ignored until another state was seen, for 10 minutes at most. On a
+  no, or at the end of input, the run stops.
+- Pending, but the gate's unit no longer runs: that gate has died, and it is
+  started again without a question, once.
+
+The 90 minutes then count from that start. The merge still needs a green status
+on the pushed commit.
 
 A stop takes back the files the tool itself wrote
 (`flake.lock`, the baselines) before it offers Claude; a resume never does,
@@ -117,7 +132,8 @@ since the edit could be Claude's.
 When preflight refused a run before any step, neither the next run nor the
 same run going on is a resume: a private `main` that is ahead is refused again.
 `--fresh` asks, then drops the branch, if it is still there, and the state;
-when that fails and the run goes on, it drops them without asking again.
+when that fails and the run goes on, it asks again, because Claude may have
+committed on the branch since. A no then resumes that branch.
 
 ## Exit statuses
 
@@ -144,6 +160,8 @@ input that moved.
   or a PIN first"), since the config names no per-command prompt.
 - On a resume without a new push the gate's 90 minutes count from the resume,
   and so does the time on the line.
+- A gate that runs in a terminal (`scripts/gate-run.sh`) has no unit, so a
+  resume takes it for dead and starts a second one, which waits for the first.
 - At 80 columns the names of the running checks are often cut.
 - The live line does not move while `claude` or an apply command runs, since
   they have the terminal.
@@ -158,8 +176,6 @@ input that moved.
 - A bump that was never pushed shares its name with one of the same day that
   was merged: when the checkout is not on it, the resume finds that merge,
   sees commits that `main` lacks and stops.
-- When `main` recorded a baseline that the bump branch recorded too, the merge
-  of `main` conflicts in more than `flake.lock`, and the run stops.
 - `find_or_open_pr` takes any failure of `gh pr view` for "no PR". Then
   `gh pr create` refuses, so the run ends in a stop.
 - `hread_line` reads one byte at a time on purpose: reading ahead would

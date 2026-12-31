@@ -163,8 +163,9 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 }
 
 // merge_main merges origin/main into the checked-out bump branch. A conflict
-// in flake.lock alone takes main's file, because the inputs are updated next
-// anyway. After any other failure the merge is taken back, and it is a stop.
+// in nothing but files that the tool records takes them as main has them,
+// because Bump and Baselines come next and write them again. After any other
+// failure the merge is taken back, and it is a stop.
 merge_main :: proc(r: ^Runner, dir, branch: string) -> bool {
 	merge := git(dir, "merge", "--no-edit", "origin/main")
 	// A merge commit is signed.
@@ -176,8 +177,8 @@ merge_main :: proc(r: ^Runner, dir, branch: string) -> bool {
 	what := fmt.tprintf("cannot merge origin/main into %s in %s", branch, dir)
 	cres, _ := step_run(r, "list the conflicts", git(dir, "diff", "--name-only", "--diff-filter=U"))
 	files := strings.fields(string(cres.stdout), context.temp_allocator)
-	if slice.equal(files, []string{"flake.lock"}) {
-		if res, ok = step_run(r, "take main's lock", git(dir, "checkout", "origin/main", "--", "flake.lock")); ok {
+	if len(files) > 0 && slice.all_of_proc(files, is_recorded) {
+		if res, ok = take_mains(r, dir, files); ok {
 			// strip: git notes the conflict in the message as a comment.
 			if res, ok = step_run(r, "commit the merge", git(dir, "commit", "--no-edit", "--cleanup=strip")); ok {
 				return true
@@ -196,6 +197,43 @@ merge_main :: proc(r: ^Runner, dir, branch: string) -> bool {
 	}
 	stop(r, .Preflight, what, res)
 	return false
+}
+
+// is_recorded is whether the tool itself writes file: the lock (Bump), or the
+// baseline of a tool's bench (Baselines).
+is_recorded :: proc(file: string) -> bool {
+	parts := strings.split(file, "/", context.temp_allocator)
+	return file == "flake.lock" || (len(parts) == 4 && parts[0] == "tools" && parts[2] == "bench" && parts[3] == "baseline.json")
+}
+
+// take_mains settles the conflicts in files as origin/main has them: a file
+// that main no longer has goes. res is the answer of the last command.
+take_mains :: proc(r: ^Runner, dir: string, files: []string) -> (res: Run_Result, ok: bool) {
+	list := make([dynamic]string, context.temp_allocator)
+	append(&list, "ls-tree", "-r", "--name-only", "origin/main", "--")
+	append(&list, ..files)
+	if res, ok = step_run(r, "look for the files in main", git(dir, ..list[:])); !ok {
+		return
+	}
+	kept := strings.fields(string(res.stdout), context.temp_allocator)
+	take := make([dynamic]string, context.temp_allocator)
+	append(&take, "checkout", "origin/main", "--")
+	drop := make([dynamic]string, context.temp_allocator)
+	append(&drop, "rm", "--quiet", "--")
+	for file in files {
+		append(&take if slice.contains(kept, file) else &drop, file)
+	}
+	if len(take) > 3 {
+		if res, ok = step_run(r, "take main's files", git(dir, ..take[:])); !ok {
+			return
+		}
+	}
+	if len(drop) > 3 {
+		if res, ok = step_run(r, "drop what main dropped", git(dir, ..drop[:])); !ok {
+			return
+		}
+	}
+	return res, true
 }
 
 // resume_step sets where a resume goes on, once preflight went through and

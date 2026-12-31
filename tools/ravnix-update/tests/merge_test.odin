@@ -347,3 +347,172 @@ merged_pr_of_an_older_tip_is_not_this_merge :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(e.w, "gh pr create"), 1)
 	testing.expect_value(t, count(e.w, "gh pr merge 12 --merge --match-head-commit " + NEW_SHA), 1)
 }
+
+RUN_AGAIN :: "The gate was red on abcdef012345 and nothing has changed since. Run it again? [Y/n] "
+IS_ACTIVE :: "systemctl --user is-active " + GATE_UNIT
+
+// pushed_env is a resume whose tip was pushed an hour ago, with pull request
+// 7 open.
+pushed_env :: proc(t: ^testing.T) -> (^Env, ^Merge_World) {
+	e, m := merge_env(t)
+	e.r.state.pushed_sha = NEW_SHA
+	e.r.state.pushed_at = time.to_unix_seconds(e.w.clock) - 3600
+	e.r.state.pr = 7
+	answer_at(e.w, RAVNIX, PR_VIEW, 0, "7 OPEN " + NEW_SHA + "\n")
+	return e, m
+}
+
+@(test)
+a_red_gate_runs_again_on_an_unchanged_tip :: proc(t: ^testing.T) {
+	base := context.allocator
+	for verdict in ([]string{"failure", "error"}) {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		gate_statuses(m, NEW_SHA, verdict, "pending", "success")
+		append(&e.w.lines, "")
+		// The minutes of the new gate count from its start, not from the question.
+		e.w.thinks = 3 * time.Hour
+		testing.expect(t, ru.merge(&e.r), output(e.w))
+		testing.expect_value(t, strings.count(output(e.w), RUN_AGAIN), 1)
+		testing.expect_value(t, count(e.w, "systemd-run --user "), 1)
+		testing.expect_value(t, count_with(e.w, "--unit " + GATE_UNIT), 1)
+		testing.expect_value(t, count_with(e.w, "/src/ravnix/scripts/gate-run.sh " + NEW_SHA), 1)
+		testing.expect_value(t, count(e.w, "git push"), 0)
+		testing.expect_value(t, count(e.w, "claude"), 0)
+		testing.expect_value(t, count(e.w, "gh pr merge 7 --merge --match-head-commit " + NEW_SHA), 1)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+the_old_verdict_is_not_taken_for_the_new_one :: proc(t: ^testing.T) {
+	Case :: struct {
+		statuses: []string,
+		merged:   bool,
+		minutes:  f64,
+	}
+	cases := []Case {
+		{{"failure", "failure", "failure", "pending", "success"}, true, 4},
+		// Another state was seen: the next failure is the new gate's.
+		{{"failure", "pending", "failure"}, false, 2},
+		{{"failure", "error"}, false, 1},
+		// No sign of the new gate: the verdict stands after 10 minutes.
+		{{"failure"}, false, 10},
+	}
+	base := context.allocator
+	for c in cases {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		gate_statuses(m, NEW_SHA, ..c.statuses)
+		append(&e.w.lines, "y", "n")
+		start := e.w.clock
+		testing.expect_value(t, ru.merge(&e.r), c.merged)
+		testing.expect_value(t, minutes_since(e.w, start), c.minutes)
+		testing.expect_value(t, strings.count(output(e.w), RUN_AGAIN), 1)
+		testing.expect_value(t, count(e.w, "systemd-run"), 1)
+		testing.expect_value(t, count(e.w, "gh pr merge"), 1 if c.merged else 0)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+no_keeps_the_red_gate_a_stop :: proc(t: ^testing.T) {
+	base := context.allocator
+	for end_of_input in ([]bool{false, true}) {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		gate_statuses(m, NEW_SHA, "failure", "success")
+		e.w.answers["journalctl"] = answer(e.w, 0, "check.sh: flake failed\n", "")
+		if !end_of_input {
+			append(&e.w.lines, "n", "n")
+		}
+		testing.expect(t, !ru.merge(&e.r))
+		out := output(e.w)
+		testing.expect_value(t, strings.count(out, RUN_AGAIN), 1)
+		testing.expect(t, strings.contains(out, "stopped at Merge: the gate failed on abcdef012345"), out)
+		testing.expect(t, strings.contains(out, "check.sh: flake failed\n"), out)
+		testing.expect_value(t, count(e.w, "systemd-run"), 0)
+		testing.expect_value(t, count(e.w, "gh pr merge"), 0)
+		saved, _, _ := ru.load_state(e.dir)
+		testing.expect_value(t, saved.step, ru.Step.Merge)
+		testing.expect_value(t, saved.pushed_sha, NEW_SHA)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// Nothing to wait for when the new gate does not start.
+@(test)
+a_red_gate_that_cannot_start_is_a_stop :: proc(t: ^testing.T) {
+	e, m := pushed_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	gate_statuses(m, NEW_SHA, "failure")
+	e.w.answers["systemd-run"] = answer(e.w, 1, "", "Failed to connect to bus\n")
+	append(&e.w.lines, "y", "n")
+	start := e.w.clock
+	testing.expect(t, !ru.merge(&e.r))
+	testing.expect_value(t, minutes_since(e.w, start), 0)
+	testing.expect(t, strings.contains(output(e.w), "the gate did not start"))
+	testing.expect(t, strings.contains(output(e.w), "stopped at Merge: the gate failed"))
+}
+
+@(test)
+a_moved_tip_asks_nothing :: proc(t: ^testing.T) {
+	e, m := pushed_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.r.state.pushed_sha = OLD_SHA
+	gate_statuses(m, OLD_SHA, "failure")
+	gate_statuses(m, NEW_SHA, "failure")
+	append(&e.w.lines, "n")
+	testing.expect(t, !ru.merge(&e.r))
+	testing.expect_value(t, count(e.w, "git push -u origin " + BUMP), 1)
+	testing.expect(t, !strings.contains(output(e.w), "Run it again?"))
+	testing.expect(t, strings.contains(output(e.w), "stopped at Merge: the gate failed"))
+	testing.expect_value(t, count(e.w, "systemd-run"), 0)
+}
+
+@(test)
+a_dead_gate_is_started_again :: proc(t: ^testing.T) {
+	Case :: struct {
+		pushed:   bool,
+		unit:     string,
+		statuses: []string,
+		starts:   int,
+	}
+	cases := []Case {
+		{true, "inactive", {"pending", "pending", "pending", "pending", "success"}, 1},
+		{true, "failed", {"pending", "pending", "success"}, 1},
+		{true, "active", {"pending", "pending", "success"}, 0},
+		{true, "activating", {"pending", "pending", "success"}, 0},
+		// No answer from systemd says nothing.
+		{true, "", {"pending", "pending", "success"}, 0},
+		// The gate ended well between the two looks.
+		{true, "inactive", {"pending", "success"}, 0},
+		{false, "inactive", {"pending", "pending", "success"}, 0},
+	}
+	base := context.allocator
+	for c in cases {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		if !c.pushed {
+			e.r.state.pushed_sha = OLD_SHA
+		}
+		gate_statuses(m, NEW_SHA, ..c.statuses)
+		answer_at(e.w, "", IS_ACTIVE, 0 if c.unit == "active" else 3, join(c.unit, "\n"))
+		testing.expect(t, ru.merge(&e.r), output(e.w))
+		testing.expect_value(t, count(e.w, "systemd-run"), c.starts)
+		testing.expect_value(t, count_with(e.w, "/src/ravnix/scripts/gate-run.sh " + NEW_SHA), c.starts)
+		testing.expect(t, !strings.contains(output(e.w), "[Y/n]"), output(e.w))
+		testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+		context.allocator = base
+		env_destroy(e)
+	}
+}

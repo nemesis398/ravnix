@@ -37,6 +37,8 @@ Fake_World :: struct {
 	ticks:   int,
 	// How long each command takes besides.
 	run_time: time.Duration,
+	// How long the user takes for each answer.
+	thinks:  time.Duration,
 	// Set: git is real, and the programs around it act on its repositories
 	// (git_world.odin).
 	git:     ^Git_World,
@@ -159,6 +161,7 @@ world_sleep :: proc(data: rawptr, d: time.Duration) {
 
 world_read_line :: proc(data: rawptr) -> (string, bool) {
 	w := (^Fake_World)(data)
+	w.clock = time.time_add(w.clock, w.thinks)
 	if len(w.lines) == 0 {
 		return "", false
 	}
