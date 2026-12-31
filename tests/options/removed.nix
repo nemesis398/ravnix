@@ -30,6 +30,17 @@ let
       setting.ravnix.matrix.userId = "@alice:example.org";
       says = "iamb";
     };
+    "ravnix.nixBuilder" = {
+      setting.ravnix.nixBuilder = {
+        sshUser = "nix-builder";
+        maxJobs = 4;
+      };
+      says = "nix-builder from ravnix.services";
+    };
+    "ravnix.nixCache" = {
+      setting.ravnix.nixCache.publicKey = "cache.example.org-1:none";
+      says = "nix-cache from ravnix.services";
+    };
     "ravnix.scripts.agentDoctor.normsFile" = {
       setting.ravnix.scripts.agentDoctor.normsFile = null;
       says = "agent-doctor";

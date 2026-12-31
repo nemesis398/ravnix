@@ -324,7 +324,7 @@ update, set the two tags in the compose file to the version that runs now;
 nothing has to be deployed again for that. Never deploy an older tag than the
 one that runs, because the database does not go back (Rollback). The VM test
 of `ravnix-paperless-setup` runs nixpkgs' version, which can be another one.
-Postgres and Redis move by hand within their major versions. On the server:
+Postgres and Redis move by hand within their major versions. On the NAS:
 
 1. Take a database dump beside the export, so the off-site copy holds one
    from before the update:

@@ -84,7 +84,7 @@
 # update of Paperless (README.md, Update), not with nixpkgs, and it is the
 # same for the webserver and the exporter
 # (tests/deploy/paperless-compose.nix). At deploy time pin the registry
-# images' digests after their tags in the server's copy, as
+# images' digests after their tags in the NAS's copy, as
 # `docker image inspect -f '{{index .RepoDigests 0}}' IMAGE` prints them
 # (README.md, Deploy, step 8).
 name: paperless
