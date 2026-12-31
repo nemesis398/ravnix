@@ -361,7 +361,7 @@ no_ends_the_run_and_keeps_the_state :: proc(t: ^testing.T) {
 	e := stop_env(t)
 	defer env_destroy(e)
 	context.allocator = e.a
-	append(&e.w.lines, "y", "n")
+	append(&e.w.lines, "2", "n")
 	expect_stopped_at_build(t, e, 1)
 	expect_in_order(t, e.w, "stopped at Build", "$ claude ", GO_ON)
 }
@@ -371,7 +371,7 @@ end_of_input_after_claude_keeps_the_state :: proc(t: ^testing.T) {
 	e := stop_env(t)
 	defer env_destroy(e)
 	context.allocator = e.a
-	append(&e.w.lines, "y")
+	append(&e.w.lines, "2")
 	expect_stopped_at_build(t, e, 1)
 	expect_in_order(t, e.w, "$ claude ", GO_ON)
 }
@@ -381,7 +381,7 @@ without_claude_nothing_more_is_asked :: proc(t: ^testing.T) {
 	e := stop_env(t)
 	defer env_destroy(e)
 	context.allocator = e.a
-	append(&e.w.lines, "n", "y")
+	append(&e.w.lines, "3", "y")
 	expect_stopped_at_build(t, e, 0)
 	testing.expect_value(t, len(e.w.lines), 1)
 	testing.expect(t, !strings.contains(output(e.w), GO_ON), output(e.w))

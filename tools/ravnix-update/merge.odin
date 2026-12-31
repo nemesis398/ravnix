@@ -154,8 +154,9 @@ push_branch :: proc(r: ^Runner, dir, branch, sha, remote: string) -> bool {
 }
 
 // bring_main_up checks main out, fast-forwards it to the merge, drops the
-// bump branch here and on GitHub, and sets the state to Pin. The one on GitHub
-// stays when somebody pushed commits to it that main lacks.
+// bump branch here and on GitHub, and sets the state to Pin; it waits no longer
+// if it did. The one on GitHub stays when somebody pushed commits to it that
+// main lacks.
 bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res: Run_Result
 	ok: bool
@@ -186,6 +187,7 @@ bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	} else if !gone_on_github(r, dir, branch) {
 		say(r, fmt.tprintf("ravnix-update: the merged branch %s stays on GitHub, because it has commits that main lacks\n", branch))
 	}
+	end_aside(r, branch)
 	forget_branch(&r.state)
 	r.state.step = .Pin
 	keep_state(r)

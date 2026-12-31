@@ -24,6 +24,11 @@ Runner :: struct {
 	again: bool,
 	// When the run began, its first pass: the age of a bump counts from here.
 	began: time.Time,
+	// settle or catch_up runs: a stop in preflight is about the bump then, and
+	// may set it aside.
+	settling:  bool,
+	// The user wants the bump that waits to wait on: this run makes none.
+	skip_bump: bool,
 }
 
 // log_line adds text to the run's log, in memory and in its file.
@@ -204,6 +209,8 @@ claude_prompt :: proc(r: ^Runner, step: Step, what: string) -> string {
 // leaves the state at the step it had: that is where a resume stands, and it
 // must be on disk before the question, at which the tool may be killed. The
 // step's line is over: nothing draws on the question, or on Claude's screen.
+// While the bump can be set aside (aside.odin), the question has that answer
+// too, and it sets again as well.
 stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 	r.progress.active = false
 	if step != .Preflight {
@@ -213,7 +220,16 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
 	}
 	say(r, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, what, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
-	if !ask_unless_no(r, "Start Claude Code to fix this? [Y/n] ", fmt.tprintf("stopped at %v: %s", step, what)) {
+	note := fmt.tprintf("stopped at %v: %s", step, what)
+	if can_set_aside(r, step) {
+		switch ask_choice(r, note) {
+		case 1:
+			set_aside(r, what)
+			return EXIT_STOP
+		case 3:
+			return EXIT_STOP
+		}
+	} else if !ask_unless_no(r, "Start Claude Code to fix this? [Y/n] ", note) {
 		return EXIT_STOP
 	}
 	// The log has the command without the prompt, which it would repeat.

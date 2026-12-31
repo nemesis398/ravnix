@@ -403,7 +403,7 @@ a_long_fix_does_not_bump_again :: proc(t: ^testing.T) {
 	}
 	append(&e.w.git.fails, Fail{prefix = HOST_BUILD})
 	append(&e.w.git.during, During{prefix = "claude", act = sleep_on_it})
-	append(&e.w.lines, "y", "y")
+	append(&e.w.lines, "2", "y")
 	expect_done(t, e)
 	testing.expect_value(t, count(e.w, "claude"), 1)
 	testing.expect_value(t, count(e.w, "nix flake update nixpkgs"), 1)
@@ -422,7 +422,7 @@ main_merged_by_claude_bumps_again :: proc(t: ^testing.T) {
 	}
 	append(&e.w.git.fails, Fail{prefix = HOST_BUILD})
 	append(&e.w.git.during, During{prefix = "claude", act = take_main})
-	append(&e.w.lines, "y", "y")
+	append(&e.w.lines, "2", "y")
 	expect_done(t, e)
 	testing.expect_value(t, count(e.w, "nix flake update nixpkgs"), 2)
 	testing.expect_value(t, count(e.w, "git merge --no-edit"), 0)

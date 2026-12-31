@@ -22,7 +22,8 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 // stopped, its question comes again, because Claude may have committed on the
 // branch since; a no resumes that branch, and the end of input ends the run with
 // the state kept. Each pass has a log of its own. The status is the exit status,
-// that of the last pass.
+// that of the last pass. A run without a state asks first about a bump that
+// waits (aside.odin); a damaged file of one ends the run, and stays.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	lock, status := take_run_lock(dir)
 	if lock == nil {
@@ -44,6 +45,11 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		hwrite(hooks, fmt.tprintf("ravnix-update: %s; move it away to start over\n", err))
 		return EXIT_STOP
 	}
+	_, waits, aerr := load_aside(dir)
+	if aerr != "" {
+		hwrite(hooks, fmt.tprintf("ravnix-update: %s; it says which new inputs wait. Repair it, or move it away to go on without them; their branch stays\n", aerr))
+		return EXIT_STOP
+	}
 	log := strings.builder_make()
 	defer strings.builder_destroy(&log)
 	r := Runner {
@@ -56,7 +62,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		// The start counts as an answer: whoever started it still looks.
 		progress = {last_answer = hnow(hooks)},
 	}
-	drop := fresh && found
+	drop := fresh && (found || waits)
 	if drop {
 		if yes, _ := ask_fresh(&r); !yes {
 			say(&r, "ravnix-update: nothing changed; run it without --fresh to resume\n")
@@ -75,6 +81,12 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 				// Answered and done: a later pass resumes what starts here.
 				drop, resuming = false, false
 				r.state = {log = r.state.log}
+			}
+			if !resuming && !r.skip_bump {
+				if !take_up_aside(&r) {
+					return EXIT_STOP
+				}
+				resuming = r.state.step != .Preflight
 			}
 			status = run_pass(&r, resuming)
 		}
@@ -106,21 +118,31 @@ run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 		say(r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
 	}
 	progress_begin(r, .Preflight, "checking ravnix")
-	if resuming && !(take_back_written(r) && undo_cut_merge(r) && settle(r)) {
-		return EXIT_STOP
+	if resuming {
+		if !take_back_written(r) || !undo_cut_merge(r) {
+			return EXIT_STOP
+		}
+		r.settling = true
+		settled := settle(r)
+		r.settling = false
+		if !settled {
+			return EXIT_STOP
+		}
 	}
 	if !preflight(r, resuming) {
 		return EXIT_STOP
 	}
 	if resuming {
+		r.settling = true
 		moved, ok := catch_up(r)
+		r.settling = false
 		if !ok || !resume_step(r, moved) {
 			return EXIT_STOP
 		}
 	}
 	progress_end(r, "both checkouts clean, main up to date")
 	if r.state.step == .Preflight {
-		r.state.step = .Bump
+		r.state.step = .Pin if r.skip_bump else .Bump
 	}
 	keep_state(r)
 	for {
@@ -131,7 +153,7 @@ run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 		case .Preflight:
 			ok = true
 		case .Bump:
-			ok = bump(r)
+			ok = bump(r) && leave_unchanged(r)
 		case .Baselines:
 			ok = record_baselines(r)
 		case .Build:
@@ -147,7 +169,7 @@ run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 		case .Pin:
 			ok = pin(r)
 		case .Ask:
-			if ask_and_apply(r, r.state.summary) != EXIT_OK {
+			if ask_and_apply(r, strings.concatenate({r.state.summary, inputs_note(r)}, context.temp_allocator)) != EXIT_OK {
 				return EXIT_STOP
 			}
 			if !clear_state(r.dir) {
@@ -212,10 +234,25 @@ new_log :: proc(r: ^Runner) -> string {
 // ask_fresh asks whether the last run is thrown away. Not answered is the end
 // of input, which is no yes either.
 ask_fresh :: proc(r: ^Runner) -> (yes, answered: bool) {
-	return ask_yes(r, fresh_question(r.state), "answer whether to start over")
+	aside, waits := waiting(r)
+	return ask_yes(r, fresh_question(r.state, aside, waits), "answer whether to start over")
 }
 
-fresh_question :: proc(st: State) -> string {
+// fresh_question names all that a yes throws away: the bump that waits too,
+// when the last run is not on its branch.
+fresh_question :: proc(st: State, aside: Aside, waits: bool) -> string {
+	if waits && aside.state.branch != st.branch {
+		b := strings.builder_make(context.temp_allocator)
+		fmt.sbprintf(&b, "Throw away the branch %s, which waits since %s (%s), and ", aside.state.branch, day_of(aside.at), aside.what)
+		if st.branch != "" {
+			fmt.sbprintf(&b, "the branch %s and ", st.branch)
+		}
+		if st.branch != "" || st.step != .Preflight {
+			fmt.sbprintf(&b, "the state of the last run (at %v), and ", st.step)
+		}
+		strings.write_string(&b, "start over? [y/N] ")
+		return strings.to_string(b)
+	}
 	if st.branch != "" {
 		return fmt.tprintf("Throw away the branch %s and the state of the last run (at %v), and start over? [y/N] ", st.branch, st.step)
 	}
@@ -230,38 +267,52 @@ ask_yes :: proc(r: ^Runner, question, note: string) -> (yes, answered: bool) {
 	return got && (a == "y" || a == "yes"), got
 }
 
-// drop_last_run deletes the last run's bump branch, here and on GitHub
-// where it was pushed, and its state. One that is gone already is fine. A
-// failure here is a stop that keeps the branch in the state. False is a stop.
+// drop_last_run deletes the last run's bump branch and the one that waits, here
+// and on GitHub where they were pushed, with the state and the file of the bump
+// that waits. One that is gone already is fine. A failure here is a stop that
+// keeps what names the branch. False is a stop.
 drop_last_run :: proc(r: ^Runner) -> bool {
-	dir := r.cfg.ravnix_checkout
-	branch := r.state.branch
-	// The pin's lock too, which has no branch in ravnix.
-	if !take_back_written(r) {
+	// The pin's lock too, which has no branch in ravnix. And nobody leaves a
+	// branch in the middle of a merge.
+	if !take_back_written(r) || !undo_cut_merge(r) {
 		return false
 	}
-	if branch != "" {
-		// Nobody leaves a branch in the middle of a merge.
-		if !undo_cut_merge(r) {
+	st := r.state
+	if st.branch != "" && !drop_branch(r, st.branch, st.pushed_sha != "") {
+		return false
+	}
+	if aside, waits := waiting(r); waits {
+		if aside.state.branch != st.branch && !drop_branch(r, aside.state.branch, aside.state.pushed_sha != "") {
 			return false
 		}
-		if res, ok := step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
-			stop(r, .Preflight, fmt.tprintf("cannot go back to main in %s to drop %s", dir, branch), res)
+		if !clear_aside(r.dir) {
+			say(r, fmt.tprintf("ravnix-update: cannot remove %s in %s\n", ASIDE_FILE, r.dir))
 			return false
-		}
-		if has_branch(r, dir, branch) {
-			if res, ok := step_run(r, "drop the old bump branch", git(dir, "branch", "-D", branch)); !ok {
-				stop(r, .Preflight, fmt.tprintf("cannot delete the branch %s in %s", branch, dir), res)
-				return false
-			}
-		}
-		if r.state.pushed_sha != "" {
-			drop_remote_branch(r, dir, branch, "branch")
 		}
 	}
 	if !clear_state(r.dir) {
 		say(r, fmt.tprintf("ravnix-update: cannot remove the state in %s\n", r.dir))
 		return false
+	}
+	return true
+}
+
+// drop_branch deletes a bump branch from main, here and, when it was pushed, on
+// GitHub. False is a stop.
+drop_branch :: proc(r: ^Runner, branch: string, pushed: bool) -> bool {
+	dir := r.cfg.ravnix_checkout
+	if res, ok := step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
+		stop(r, .Preflight, fmt.tprintf("cannot go back to main in %s to drop %s", dir, branch), res)
+		return false
+	}
+	if has_branch(r, dir, branch) {
+		if res, ok := step_run(r, "drop the old bump branch", git(dir, "branch", "-D", branch)); !ok {
+			stop(r, .Preflight, fmt.tprintf("cannot delete the branch %s in %s", branch, dir), res)
+			return false
+		}
+	}
+	if pushed {
+		drop_remote_branch(r, dir, branch, "branch")
 	}
 	return true
 }

@@ -26,7 +26,7 @@ bump :: proc(r: ^Runner) -> bool {
 	branch := r.state.branch
 	if branch == "" {
 		y, m, d := date_now(r)
-		branch = fmt.aprintf("%s%04d-%02d-%02d", BUMP_BRANCH_PREFIX, y, m, d)
+		branch = free_branch(r, dir, fmt.tprintf("%s%04d-%02d-%02d", BUMP_BRANCH_PREFIX, y, m, d))
 		if res, ok := step_run(r, "make the bump branch", git(dir, "checkout", "-b", branch)); !ok {
 			stop(r, .Bump, fmt.tprintf("cannot make the branch %s in %s", branch, dir), res)
 			return false
@@ -75,6 +75,7 @@ bump :: proc(r: ^Runner) -> bool {
 			stop(r, .Bump, "cannot go back to main", res)
 			return false
 		}
+		end_aside(r, branch)
 		forget_branch(&r.state)
 		r.state.step = .Pin
 		// An empty branch left behind is untidy, not wrong.
@@ -122,6 +123,18 @@ bump :: proc(r: ^Runner) -> bool {
 	r.state.bumped_at = time.to_unix_seconds(hnow(r.hooks))
 	progress_end(r, moved_text(changes))
 	return true
+}
+
+// free_branch is name, or name with the first number from 2 on that no local
+// branch has: one of the same day may still wait, or have been left behind.
+free_branch :: proc(r: ^Runner, dir, name: string) -> string {
+	res, _ := step_run(r, "look for branches of that name", git(dir, "for-each-ref", "--format=%(refname)", strings.concatenate({"refs/heads/", name, "*"}, context.temp_allocator)))
+	taken := strings.fields(string(res.stdout), context.temp_allocator)
+	free := name
+	for n := 2; slice.contains(taken, strings.concatenate({"refs/heads/", free}, context.temp_allocator)); n += 1 {
+		free = fmt.tprintf("%s-%d", name, n)
+	}
+	return strings.clone(free)
 }
 
 // moved_text is the moved inputs for the line of the step: each as name,

@@ -317,16 +317,16 @@ refused_resume_keeps_its_step_on_disk :: proc(t: ^testing.T) {
 		testing.expect_value(w.git.t, st.branch, BUMP)
 	}
 	append(&g.during, During{prefix = "claude", act = look})
-	append(&e.w.lines, "y")
+	append(&e.w.lines, "2")
 	expect_stop(t, e, "stopped at Preflight", "is on main, it must be on " + BUMP)
 	testing.expect(t, g.during[0].done)
 }
 
 @(test)
 claude_is_told_where_a_fix_goes :: proc(t: ^testing.T) {
-	told :: proc(t: ^testing.T, e: ^Env, fail: string, texts: ..string, loc := #caller_location) {
+	told :: proc(t: ^testing.T, e: ^Env, fail, yes: string, texts: ..string, loc := #caller_location) {
 		append(&e.w.git.fails, Fail{prefix = fail})
-		append(&e.w.lines, "y")
+		append(&e.w.lines, yes)
 		expect_stop(t, e, "stopped at", loc = loc)
 		prompt := e.w.calls[len(e.w.calls) - 1]
 		testing.expect(t, strings.has_prefix(prompt, "claude "), prompt, loc = loc)
@@ -341,12 +341,12 @@ claude_is_told_where_a_fix_goes :: proc(t: ^testing.T) {
 	ravnix := join("the ravnix checkout ", g.ravnix)
 	private := join("the private checkout ", g.private)
 	// Before the merge each fix has its own branch.
-	told(t, e, "nix build --no-link --print-out-paths --override-input", ravnix, private, "A fix in ravnix goes on the branch " + TODAY_BRANCH, "a fix in the private flake goes on its main")
+	told(t, e, "nix build --no-link --print-out-paths --override-input", "2", ravnix, private, "A fix in ravnix goes on the branch " + TODAY_BRANCH, "a fix in the private flake goes on its main")
 	// Merged, but not yet back on main: the branch is spent.
-	told(t, e, "git checkout main", ravnix, private, "commit the fix on the main of the private flake", "ravnix's main takes no commit")
+	told(t, e, "git checkout main", "y", ravnix, private, "commit the fix on the main of the private flake", "ravnix's main takes no commit")
 	testing.expect(t, !strings.contains(e.w.calls[len(e.w.calls) - 1], "goes on the branch"))
 	// No branch any more.
-	told(t, e, "nix build --no-link .#nixosConfigurations", ravnix, private, "commit the fix on the main of the private flake", "ravnix's main takes no commit")
+	told(t, e, "nix build --no-link .#nixosConfigurations", "y", ravnix, private, "commit the fix on the main of the private flake", "ravnix's main takes no commit")
 }
 
 @(test)
@@ -383,7 +383,7 @@ goes_on_after_claude :: proc(t: ^testing.T) {
 	}
 	append(&g.fails, Fail{prefix = HOST_BUILD})
 	append(&g.during, During{prefix = "claude", act = fix})
-	append(&e.w.lines, "y", "y")
+	append(&e.w.lines, "2", "y")
 	expect_done(t, e)
 	testing.expect_value(t, count(e.w, "claude"), 1)
 	testing.expect_value(t, count_in(e.w, g.ravnix, "git symbolic-ref --short HEAD"), 2)
@@ -513,7 +513,7 @@ the_lock_holds_between_two_passes :: proc(t: ^testing.T) {
 	}
 	append(&g.fails, Fail{prefix = HOST_BUILD})
 	append(&g.during, During{prefix = "claude", act = locked_with_claude})
-	append(&e.w.lines, "y", "y")
+	append(&e.w.lines, "2", "y")
 	expect_done(t, e)
 	testing.expect_value(t, len(g.during), 2)
 	for d in g.during {
@@ -528,7 +528,7 @@ each_pass_has_its_own_log :: proc(t: ^testing.T) {
 	defer env_destroy(e)
 	context.allocator = e.a
 	append(&e.w.git.fails, Fail{prefix = HOST_BUILD}, Fail{prefix = HOST_BUILD})
-	append(&e.w.lines, "", "", "", "")
+	append(&e.w.lines, "2", "", "2", "")
 	expect_done(t, e)
 	testing.expect_value(t, count(e.w, "claude"), 2)
 	told := make([dynamic]string)
@@ -565,7 +565,7 @@ claude_is_told_to_leave_the_gate :: proc(t: ^testing.T) {
 	defer env_destroy(e)
 	context.allocator = e.a
 	append(&e.w.git.fails, Fail{prefix = HOST_BUILD})
-	append(&e.w.lines, "y")
+	append(&e.w.lines, "2")
 	expect_stop(t, e, "stopped at Build")
 	prompt := e.w.calls[len(e.w.calls) - 1]
 	for text in ([]string{"Test only the checks that failed", "Do not run the full gate", "do not push", "tell the user to close this session"}) {

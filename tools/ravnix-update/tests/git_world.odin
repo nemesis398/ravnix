@@ -38,6 +38,8 @@ Git_World :: struct {
 	// What GitHub says of the branch's pull request, number 12 (OPEN, CLOSED,
 	// MERGED); "" is none.
 	pr:      string,
+	// What the gate says of every commit; "" is success.
+	gate:    string,
 	fails:   [dynamic]Fail,
 	during:  [dynamic]During,
 }
@@ -238,7 +240,7 @@ git_world_gh :: proc(w: ^Fake_World, cmd: ru.Cmd, line: string) -> ru.Run_Result
 		}
 		must_git(w, other, "push", "-q", "origin", "--delete", last[strings.index(last, "refs/heads/"):])
 	case:
-		return answer(w, 0, "success\n", "")
+		return answer(w, 0, join(w.git.gate if w.git.gate != "" else "success", "\n"), "")
 	}
 	return {}
 }

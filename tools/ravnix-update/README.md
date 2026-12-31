@@ -23,7 +23,8 @@ input a run exits 64 before anything runs.
    their remotes, and nothing else runs (it asks before it touches the key).
 2. Bump: a branch `chore/bump-inputs-YYYY-MM-DD`, `nix flake update` of the
    inputs; an unchanged lock deletes a branch that has no commit of its own
-   and goes on to the pin ("nothing new").
+   and goes on to the pin ("nothing new"). A name that a local branch has
+   already gets `-2`, `-3` and so on.
 3. Baselines: each `*-bench` check is measured again on the new nixpkgs and
    its baseline committed when it moved.
 4. Build: each host is built against the branch (`--override-input ravnix
@@ -34,7 +35,8 @@ input a run exits 64 before anything runs.
 6. Pin: the private flake is locked on the merged ravnix and pushed.
 7. Ask and apply: `Update the systems now? [y/N]`, then each apply command,
    each after a `Next:` line that waits for Enter and says what the command
-   asks for. Before the question it says when the rescue system on the second
+   asks for. Before the question it says how old the nixpkgs of ravnix's `main`
+   is and which new inputs wait, and when the rescue system on the second
    disk is older than 90 days, or that there is none on a laptop with
    `ravnix.laptop.secondDisk` (`secondDisk` in the config).
    `ravnix-second-disk install-rescue` installs it
@@ -94,6 +96,50 @@ resume, from preflight, with the lock kept unless `main` moved; it stops and
 asks again as often as something fails. On a no, or at the end of input, the run
 ends. Claude is told to test only what failed and to leave the full gate and the
 push to the tool.
+
+At a stop in Bump, Baselines, Build or Merge the new inputs are the problem, and
+the systems can do without them. As long as nothing is merged, the question is:
+
+```
+1  Keep the current package versions today, and update only what is already merged
+2  Start Claude Code to fix this
+3  Stop here
+Your choice [1]:
+```
+
+It is the same when a resume cannot settle its bump branch, or `main` cannot be
+merged into it (below). The checkout must be clean and on the bump branch or on
+`main`; otherwise the first question comes. Enter is 1, and the end of input is
+3.
+
+### Without the new inputs
+
+Answer 1 sets the bump aside: the tool writes `aside.json` beside the state,
+checks out `main` and goes on at the pin. The branch and its pull request stay
+as they are. `aside.json` holds the state at the stop (`state`), the text of the
+stop (`what`), its time (`at`) and the commit of the branch (`tip`). Before the
+last question the run says what waits:
+
+```
+nixpkgs is 15 days old. The new inputs wait on <branch> since <date>: <what>
+```
+
+The next run that has nothing to resume asks `New inputs wait since <date>
+(<what>). Try them again now? [Y/n]`. On a no it makes no bump and goes to the
+pin. At the end of input it ends and changes nothing. On a yes it resumes the
+bump at step 2: `main` is merged into the branch and the inputs are updated
+again. When neither brought a new commit, what failed would fail again, so the
+bump is set aside again without a question and the gate is not repeated.
+
+The file goes away once the bump is merged, by the tool or by somebody else,
+when it turns out to be empty, and with `--fresh`. A Ctrl-C while the bump is set
+aside loses nothing: until the state is saved the next run resumes the bump,
+and after that the bump waits. A file that cannot be read, or that names no
+branch, stops every run until it is repaired or moved away; the tool never
+deletes it. When the branch that waits is gone and was not merged, the resume
+says so and offers the three answers again; `--fresh` ends it.
+
+### The state and the resume
 
 The step, branch, pull request and pushed commit are kept in `state.json` under
 `$XDG_STATE_HOME/ravnix/update/`. The log is `run-<UTC>.log` there, a new one
@@ -172,7 +218,8 @@ since the edit could be Claude's.
 
 When preflight refused a run before any step, neither the next run nor the
 same run going on is a resume: a private `main` that is ahead is refused again.
-`--fresh` asks, then drops the branch, if it is still there, and the state;
+`--fresh` asks, then drops the branch, if it is still there, and the state, and
+also a bump that waits, whose branch, day and reason the question names;
 when that fails and the run goes on, it asks again, because Claude may have
 committed on the branch since. A no or Enter then resumes that branch; the end
 of input ends the run and keeps the state.
@@ -194,6 +241,14 @@ input that moved.
 
 ## Not fixed
 
+- A bump that waits is only tried again when it has a new commit. A gate that
+  failed for a passing reason, or a fix in the private flake alone, does not
+  count: commit something on the branch, or wait for newer inputs.
+- When private `main` holds a fix that only works with the new inputs and the
+  bump is set aside, a host does not build at the pin, and nothing is pushed.
+  Later runs resume at the pin and do not ask about the bump. Take the fix back
+  by hand (`git revert`), or repair it for both.
+- A run that has a state to resume does not ask about a bump that waits.
 - Apply commands are split at spaces and run without a shell: no quotes, no
   pipes.
 - A failing apply command offers Claude with an empty error tail.

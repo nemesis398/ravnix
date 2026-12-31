@@ -75,17 +75,19 @@ load_state :: proc(dir: string, allocator := context.allocator) -> (st: State, f
 	return st, true, ""
 }
 
-// save_state writes the state beside its file and moves it over, so a
-// reader, or a crash, never sees half of it.
+// save_state writes the state of dir, making dir.
 save_state :: proc(dir: string, st: State) -> bool {
-	data, merr := json.marshal(st, {pretty = true, use_enum_names = true}, context.temp_allocator)
-	if merr != nil {
-		return false
-	}
+	data, err := json.marshal(st, {pretty = true, use_enum_names = true}, context.temp_allocator)
+	return err == nil && write_whole(dir, STATE_FILE, data)
+}
+
+// write_whole writes data beside the file name in dir and moves it over, so a
+// reader, or a crash, never sees half of it.
+write_whole :: proc(dir, name: string, data: []byte) -> bool {
 	if e := os.make_directory_all(dir); e != nil && e != os.General_Error.Exist {
 		return false
 	}
-	path, _ := filepath.join({dir, STATE_FILE}, context.temp_allocator)
+	path, _ := filepath.join({dir, name}, context.temp_allocator)
 	tmp := fmt.tprintf("%s.tmp", path)
 	if os.write_entire_file(tmp, data) != nil {
 		_ = os.remove(tmp)
