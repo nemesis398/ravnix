@@ -47,13 +47,19 @@ let
   ];
 
   stubPacketTracer = _final: prev: {
-    cisco-packet-tracer_9 = prev.runCommand "cisco-packet-tracer-stub" { } ''
-      mkdir -p $out/bin $out/share/applications
-      printf '#!/bin/sh\n' > $out/bin/packettracer9
-      chmod +x $out/bin/packettracer9
-      printf '[Desktop Entry]\nType=Application\nName=Packet Tracer\nExec=packettracer9\n' \
-        > $out/share/applications/cisco-packet-tracer-9.desktop
-    '';
+    # Overridable, because the module picks the version.
+    cisco-packet-tracer_9 = lib.makeOverridable (
+      {
+        version ? "9.2.0",
+      }:
+      prev.runCommand "cisco-packet-tracer-stub" { } ''
+        mkdir -p $out/bin $out/share/applications
+        printf '#!/bin/sh\n' > $out/bin/packettracer9
+        chmod +x $out/bin/packettracer9
+        printf '[Desktop Entry]\nType=Application\nName=Packet Tracer\nExec=packettracer9\n' \
+          > $out/share/applications/cisco-packet-tracer-9.desktop
+      ''
+    ) { };
   };
 
   mkHost =
@@ -524,7 +530,7 @@ let
 
   # Packet Tracer as nixpkgs has it: a requireFile of Cisco's .deb. The name and
   # hash are what the user adds to the store by hand.
-  realPacketTracer = pkgs.cisco-packet-tracer_9.src.src;
+  realPacketTracer = (pkgs.cisco-packet-tracer_9.override { version = "9.0.1"; }).src.src;
 in
 pkgs.runCommand "desktop-apps"
   {
