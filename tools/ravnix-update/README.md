@@ -93,7 +93,10 @@ GitHub already merged goes on to the pin. A resume at the last question goes
 back to the pin when the private `main` is ahead, so a fix made after a failed
 switch is pushed.
 
-A resume first looks for its bump branch. When the checkout is not on it:
+A resume first looks for its bump branch. When the checkout is on it, the branch
+was pushed and `origin/main` has all its commits, the resume asks GitHub: a
+merged pull request goes on after the merge, and no answer is a stop. When the
+checkout is not on it:
 
 - Its pull request is merged, whoever merged it and at whatever commit: the run
   goes on after the merge. A local branch must hold nothing that `origin/main`
@@ -107,10 +110,22 @@ Then the branch takes in what `origin/main` has and it lacks, in a merge
 commit, and the local `main` is brought up too. A conflict in files that the
 tool records itself (`flake.lock` and `tools/*/bench/baseline.json`) takes them
 as `main` has them, since they are written again right after; with one other
-file in conflict the merge is taken back and the run stops. The inputs are
-updated again when `main` moved, when the run stood at Bump, and when a new run
-begins more than 24 hours after they were last updated (`bumped_at` in the
-state).
+file in conflict the merge is taken back and the run stops. It also stops, and
+names the input, when `flake.lock` is in conflict and the branch moved an input
+that is not in `inputs`, since nobody would move that one again. A Ctrl-C while
+the merge waits for its signature leaves it under way; the state says so
+(`merging`), and the next run takes it back first. A merge without that mark is
+left alone.
+
+The inputs are updated again when `main` moved, when the run stood at Bump, and
+when a new run begins more than 24 hours after they were last updated
+(`bumped_at` in the state).
+
+After the merge the branch is deleted, here and on GitHub. When somebody pushed
+commits to it that `main` lacks, the one on GitHub stays, and the tool says so.
+Before the tool opens a pull request for a tip it has pushed before, it asks
+whether GitHub still has the branch, and pushes it again when it is gone. That
+push starts a new gate, so a red verdict from before is ignored as below.
 
 When a run comes to the gate without a push, because the tip of the branch is
 the one pushed before, it first looks at how that gate ended:
@@ -176,7 +191,9 @@ input that moved.
 - A bump that was never pushed shares its name with one of the same day that
   was merged: when the checkout is not on it, the resume finds that merge,
   sees commits that `main` lacks and stops.
-- `find_or_open_pr` takes any failure of `gh pr view` for "no PR". Then
-  `gh pr create` refuses, so the run ends in a stop.
+- An input of an input that the branch moved alone (`nix flake update a/b`) is
+  not seen when `flake.lock` is in conflict: `main`'s lock takes its place.
+- `find_pr` takes any failure of `gh pr view` for "no PR". Then `gh pr create`
+  refuses, so the run ends in a stop.
 - `hread_line` reads one byte at a time on purpose: reading ahead would
   swallow input meant for `claude` and the apply commands.

@@ -260,6 +260,8 @@ another_conflict_leaves_the_branch_as_it_was :: proc(t: ^testing.T) {
 		testing.expect_value(t, changes(e.w, g.ravnix), "")
 		testing.expect(t, run_git(e.w, g.ravnix, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").exit_code != 0)
 		testing.expect_value(t, count(e.w, "nix"), 0)
+		st, _, _ := ru.load_state(e.dir)
+		testing.expect_value(t, st.merging, false)
 		context.allocator = base
 		env_destroy(e)
 	}
@@ -460,4 +462,310 @@ a_fix_after_a_failed_switch_is_pushed :: proc(t: ^testing.T) {
 	testing.expect_value(t, remote_git(e.w, "private", "show", "main:huginn.nix"), "{ fixed = true; }")
 	expect_in_order(t, e.w, "$ update-huginn", "$ claude ", "$ git push origin main", "Update the systems now? [y/N]", "$ update-huginn", "$ update-muninn --verbose")
 	testing.expect_value(t, len(e.w.lines), 0)
+}
+
+on_bump :: proc(w: ^Fake_World) {
+	must_git(w, w.git.ravnix, "checkout", "-q", BUMP)
+}
+
+// merge_the_tip merges what was pushed of BUMP into the remote's main, and
+// leaves the branch there.
+merge_the_tip :: proc(w: ^Fake_World) {
+	other := join(w.git.root, "/other-ravnix")
+	must_git(w, other, "fetch", "-q", "origin")
+	must_git(w, other, "merge", "-q", "--no-ff", "-m", "Merge pull request 12", "origin/" + BUMP)
+	must_git(w, other, "push", "-q", "origin", "main")
+	w.git.pr = "MERGED"
+}
+
+// Every stop leaves the checkout on the branch. Merged by somebody else, or by
+// a run that died before it could save the merge.
+@(test)
+a_merge_seen_from_the_branch_goes_on_to_the_pin :: proc(t: ^testing.T) {
+	base := context.allocator
+	for died in ([]bool{false, true}) {
+		context.allocator = base
+		e := waiting_env(t, 48 * HOUR)
+		context.allocator = e.a
+		g := e.w.git
+		on_bump(e.w)
+		if died {
+			merge_the_tip(e.w)
+		} else {
+			merge_elsewhere(e.w)
+		}
+		expect_done(t, e)
+		testing.expect_value(t, count(e.w, "gh pr view 12 "), 1)
+		testing.expect_value(t, count(e.w, "gh pr create") + count(e.w, "gh pr merge"), 0)
+		testing.expect_value(t, count(e.w, "nix flake update nixpkgs") + count(e.w, HOST_BUILD), 0)
+		testing.expect_value(t, must_git(e.w, g.ravnix, "rev-parse", "main"), remote_git(e.w, "ravnix", "rev-parse", "main"))
+		testing.expect_value(t, must_git(e.w, g.ravnix, "branch", "--format=%(refname:short)"), "main")
+		testing.expect_value(t, remote_git(e.w, "ravnix", "branch", "--format=%(refname:short)"), "main")
+		testing.expect_value(t, pins(e.w), "1")
+		expect_nothing_by_hand(t, e)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+no_answer_about_a_branch_in_main_is_a_stop :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	on_bump(e.w)
+	merge_the_tip(e.w)
+	append(&e.w.git.fails, Fail{prefix = "gh pr view"})
+	expect_stop(t, e, "stopped at Preflight", "GitHub does not say", BUMP, "pull request 12", "--fresh")
+	st, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, st.merged, false)
+	testing.expect_value(t, st.step, ru.Step.Merge)
+	testing.expect_value(t, count(e.w, "nix"), 0)
+	expect_done(t, e)
+	testing.expect_value(t, count(e.w, "nix flake update nixpkgs"), 0)
+	testing.expect_value(t, pins(e.w), "1")
+}
+
+// A new branch has no commit of its own either.
+@(test)
+an_unpushed_branch_is_not_asked_about :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	must_git(e.w, e.w.git.ravnix, "checkout", "-q", "-b", BUMP)
+	save_of(t, e, {step = .Bump, branch = BUMP})
+	look :: proc(w: ^Fake_World) {
+		testing.expect_value(w.git.t, count(w, "gh"), 0)
+	}
+	append(&e.w.git.during, During{prefix = "nix flake update nixpkgs", act = look})
+	expect_done(t, e)
+	testing.expect(t, e.w.git.during[0].done)
+}
+
+@(test)
+a_remote_branch_with_more_commits_stays :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	on_bump(e.w)
+	// After the merge, before the tool fetches it.
+	push_late :: proc(w: ^Fake_World) {
+		other := join(w.git.root, "/other-ravnix")
+		must_git(w, other, "fetch", "-q", "origin")
+		must_git(w, other, "checkout", "-q", "-B", BUMP, "origin/" + BUMP)
+		commit_file(w, other, "late.nix", "{ }\n", "fix: too late")
+		must_git(w, other, "push", "-q", "origin", BUMP)
+		must_git(w, other, "checkout", "-q", "main")
+	}
+	append(&e.w.git.during, During{prefix = "git checkout main", act = push_late})
+	expect_done(t, e)
+	testing.expect(t, e.w.git.during[0].done)
+	testing.expect(t, strings.contains(output(e.w), BUMP + " stays on GitHub"), output(e.w))
+	testing.expect_value(t, count(e.w, "gh api -X DELETE"), 0)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", BUMP + ":late.nix"), "{ }")
+	testing.expect_value(t, must_git(e.w, e.w.git.ravnix, "branch", "--format=%(refname:short)"), "main")
+	testing.expect_value(t, pins(e.w), "1")
+}
+
+// Its commits are not in main, but there is no branch left to keep.
+@(test)
+a_squashed_branch_that_is_gone_is_not_said_to_stay :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	other := join(e.w.git.root, "/other-ravnix")
+	must_git(e.w, other, "fetch", "-q", "origin")
+	must_git(e.w, other, "merge", "-q", "--squash", "origin/" + BUMP)
+	must_git(e.w, other, "commit", "-q", "-m", "build: the bump (#12)")
+	must_git(e.w, other, "push", "-q", "origin", "main")
+	must_git(e.w, other, "push", "-q", "origin", "--delete", BUMP)
+	e.w.git.pr = "MERGED"
+	drop_local(e.w)
+	expect_done(t, e)
+	testing.expect(t, !strings.contains(output(e.w), "stays"), output(e.w))
+	testing.expect_value(t, pins(e.w), "1")
+}
+
+merge_under_way :: proc(w: ^Fake_World) -> bool {
+	return run_git(w, w.git.ravnix, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").exit_code == 0
+}
+
+// cut_off_env is BUMP with a merge of main that nobody committed: it waits for
+// its signature, or stands in a conflict.
+cut_off_env :: proc(t: ^testing.T, conflict, mark: bool) -> ^Env {
+	e := waiting_env(t, HOUR)
+	context.allocator = e.a
+	on_bump(e.w)
+	others_push(e.w, "ravnix", "flake.nix", "{ moved = true; }\n")
+	if conflict {
+		others_push(e.w, "ravnix", "flake.lock", mains_lock())
+	}
+	must_git(e.w, e.w.git.ravnix, "fetch", "-q", "origin")
+	run_git(e.w, e.w.git.ravnix, "merge", "--no-commit", "--no-ff", "origin/main")
+	testing.expect(t, merge_under_way(e.w))
+	st, _, _ := ru.load_state(e.dir)
+	st.step = .Bump
+	st.merging = mark
+	save_of(t, e, st)
+	return e
+}
+
+@(test)
+a_merge_cut_off_by_ctrl_c_is_taken_back :: proc(t: ^testing.T) {
+	base := context.allocator
+	for conflict in ([]bool{false, true}) {
+		context.allocator = base
+		e := cut_off_env(t, conflict, true)
+		context.allocator = e.a
+		g := e.w.git
+		// The next merge can be cut off as well.
+		marked :: proc(w: ^Fake_World) {
+			st, _, _ := ru.load_state(state_dir_of(w))
+			testing.expect_value(w.git.t, st.merging, true)
+			testing.expect(w.git.t, !merge_under_way(w))
+			testing.expect_value(w.git.t, changes(w, w.git.ravnix), "")
+		}
+		cleared :: proc(w: ^Fake_World) {
+			st, _, _ := ru.load_state(state_dir_of(w))
+			testing.expect_value(w.git.t, st.merging, false)
+		}
+		append(&g.during, During{prefix = "git merge --no-edit origin/main", act = marked}, During{prefix = "nix flake update nixpkgs", act = cleared})
+		expect_done(t, e)
+		testing.expect(t, g.during[0].done && g.during[1].done)
+		testing.expect_value(t, count(e.w, "git merge --abort"), 1)
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.nix"), "{ moved = true; }")
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+		testing.expect_value(t, pins(e.w), "1")
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+fresh_takes_back_a_merge_cut_off :: proc(t: ^testing.T) {
+	e := cut_off_env(t, true, true)
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.w.git.pr = ""
+	append(&e.w.lines, "y")
+	testing.expect_value(t, run_of(e, true), 0)
+	testing.expect(t, !strings.contains(output(e.w), "stopped"), output(e.w))
+	testing.expect_value(t, must_git(e.w, e.w.git.ravnix, "branch", "--format=%(refname:short)"), "main")
+	testing.expect_value(t, remote_git(e.w, "ravnix", "ls-tree", "--name-only", "main", "--", "fix.nix"), "")
+	testing.expect_value(t, pins(e.w), "1")
+}
+
+// The run was cut off before the merge began, or after its commit.
+@(test)
+a_mark_without_a_merge_takes_nothing_back :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	on_bump(e.w)
+	st, _, _ := ru.load_state(e.dir)
+	st.merging = true
+	save_of(t, e, st)
+	look :: proc(w: ^Fake_World) {
+		st, _, _ := ru.load_state(state_dir_of(w))
+		testing.expect_value(w.git.t, st.merging, false)
+	}
+	append(&e.w.git.during, During{prefix = "git fetch origin", act = look})
+	expect_done(t, e)
+	testing.expect(t, e.w.git.during[0].done)
+	testing.expect_value(t, count(e.w, "git merge --abort"), 0)
+}
+
+// Without the mark it could be Claude's, and with it on another branch it is
+// not the tool's either.
+@(test)
+a_merge_of_claudes_is_left_alone :: proc(t: ^testing.T) {
+	base := context.allocator
+	for elsewhere in ([]bool{false, true}) {
+		context.allocator = base
+		e := cut_off_env(t, false, elsewhere)
+		context.allocator = e.a
+		g := e.w.git
+		if elsewhere {
+			must_git(e.w, g.ravnix, "merge", "--abort")
+			must_git(e.w, g.ravnix, "checkout", "-q", "-b", "feat/other")
+			must_git(e.w, g.ravnix, "merge", "-q", "--no-commit", "--no-ff", "origin/main")
+		}
+		expect_stop(t, e, "stopped at Preflight")
+		testing.expect(t, merge_under_way(e.w))
+		testing.expect_value(t, changes(e.w, g.ravnix), "M  flake.nix")
+		testing.expect_value(t, count(e.w, "git merge --abort"), 0)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// The tip has not moved: the baselines are recorded already.
+@(test)
+a_branch_deleted_on_github_is_pushed_again :: proc(t: ^testing.T) {
+	base := context.allocator
+	for gone in ([]bool{true, false}) {
+		context.allocator = base
+		e := waiting_env(t, HOUR)
+		context.allocator = e.a
+		g := e.w.git
+		record_on_bump(e.w, "tools/a/bench/baseline.json", 2)
+		record_on_bump(e.w, "tools/b/bench/baseline.json", 2)
+		on_bump(e.w)
+		must_git(e.w, g.ravnix, "push", "-q", "origin", BUMP)
+		tip := must_git(e.w, g.ravnix, "rev-parse", BUMP)
+		st, _, _ := ru.load_state(e.dir)
+		st.pushed_sha = tip
+		save_of(t, e, st)
+		g.pr = "CLOSED"
+		if gone {
+			must_git(e.w, join(g.root, "/other-ravnix"), "push", "-q", "origin", "--delete", BUMP)
+		}
+		expect_done(t, e)
+		testing.expect_value(t, count(e.w, "git push -u origin " + BUMP), 1 if gone else 0)
+		testing.expect_value(t, count(e.w, "gh pr create"), 1)
+		testing.expect_value(t, count(e.w, join("gh pr merge 12 --merge --match-head-commit ", tip)), 1)
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+		testing.expect_value(t, pins(e.w), "1")
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+WITHOUT_DISKO := [?]string{"nixpkgs", "home-manager", "catppuccin"}
+
+disko_moved_lock :: proc(nixpkgs: string) -> string {
+	return lock_json(nixpkgs, "fffffff2222222222222222222222222222222ff", "ccccccc", "eeeeeee", DAY_OLD, DAY_NEW)
+}
+
+@(test)
+an_input_the_tool_does_not_update_stops_the_merge :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	e.r.cfg.inputs = WITHOUT_DISKO[:]
+	on_bump(e.w)
+	commit_file(e.w, g.ravnix, "flake.lock", disko_moved_lock("9999999333333333333333333333333333333399"), "fix: a newer disko")
+	others_push(e.w, "ravnix", "flake.lock", mains_lock())
+	tip := must_git(e.w, g.ravnix, "rev-parse", BUMP)
+	expect_stop(t, e, "stopped at Preflight", "disko", BUMP, "the merge was taken back")
+	testing.expect(t, !strings.contains(output(e.w), "nixpkgs"), output(e.w))
+	testing.expect_value(t, must_git(e.w, g.ravnix, "rev-parse", BUMP), tip)
+	testing.expect_value(t, changes(e.w, g.ravnix), "")
+	testing.expect(t, !merge_under_way(e.w))
+	testing.expect_value(t, count(e.w, "nix"), 0)
+}
+
+// main moved it, not the branch: nothing is lost with main's lock.
+@(test)
+an_input_that_main_moved_is_no_reason_to_stop :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.r.cfg.inputs = WITHOUT_DISKO[:]
+	e.w.git.moves = false
+	lock := disko_moved_lock("8888888444444444444444444444444444444488")
+	others_push(e.w, "ravnix", "flake.lock", lock)
+	expect_done(t, e)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), lock)
 }

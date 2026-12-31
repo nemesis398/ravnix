@@ -11,6 +11,8 @@ OLD_SHA :: "1111111111111111111111111111111111111111"
 NEW_SHA :: "abcdef0123456789abcdef0123456789abcdef01"
 GATE_UNIT :: "ravnix-gate-abcdef012345"
 PR_VIEW :: "gh pr view " + BUMP + " --json number,state,headRefOid --jq \"\\(.number) \\(.state) \\(.headRefOid)\""
+// The branches on GitHub whose names begin with BUMP.
+REFS :: "gh api repos/{owner}/{repo}/git/matching-refs/heads/" + BUMP + " --jq .[].ref"
 
 // Merge_World is the fake world with the gate's status in time: each look
 // at a commit's status takes the next answer of its list, and the last one
@@ -72,6 +74,7 @@ merge_env :: proc(t: ^testing.T) -> (^Env, ^Merge_World) {
 	answer_at(e.w, RAVNIX, "git remote get-url origin", 0, "https://github.com/o/ravnix.git\n")
 	answer_at(e.w, RAVNIX, PR_VIEW, 1, "", "no pull requests found\n")
 	answer_at(e.w, RAVNIX, "gh pr create --base main --head " + BUMP + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
+	answer_at(e.w, RAVNIX, REFS, 0, "refs/heads/" + BUMP + "\n")
 	return e, m
 }
 
@@ -512,6 +515,68 @@ a_dead_gate_is_started_again :: proc(t: ^testing.T) {
 		testing.expect_value(t, count_with(e.w, "/src/ravnix/scripts/gate-run.sh " + NEW_SHA), c.starts)
 		testing.expect(t, !strings.contains(output(e.w), "[Y/n]"), output(e.w))
 		testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// The pull request was closed: a new one needs the branch on GitHub.
+@(test)
+a_closed_pull_request_looks_for_the_branch :: proc(t: ^testing.T) {
+	Case :: struct {
+		code:   int,
+		refs:   string,
+		pushes: int,
+	}
+	cases := []Case {
+		{0, "", 1},
+		// Another branch whose name only begins the same.
+		{0, "refs/heads/" + BUMP + "-2\n", 1},
+		{0, "refs/heads/" + BUMP + "\nrefs/heads/" + BUMP + "-2\n", 0},
+		// No answer says nothing.
+		{1, "", 0},
+	}
+	base := context.allocator
+	for c in cases {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		answer_at(e.w, RAVNIX, PR_VIEW, 0, "7 CLOSED " + NEW_SHA + "\n")
+		answer_at(e.w, RAVNIX, REFS, c.code, c.refs)
+		gate_statuses(m, NEW_SHA, "success")
+		testing.expect(t, ru.merge(&e.r), output(e.w))
+		testing.expect_value(t, count(e.w, "git push -u origin " + BUMP), c.pushes)
+		testing.expect_value(t, count(e.w, "gh pr create"), 1)
+		testing.expect(t, index_of(e.w, RAVNIX, "git push") < index_of(e.w, RAVNIX, "gh pr create"))
+		testing.expect_value(t, count(e.w, "gh pr merge 12 --merge --match-head-commit " + NEW_SHA), 1)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// The second push has started a gate, so nothing is asked and none is started
+// here. A verdict that stays red is a stop in the end.
+@(test)
+a_second_push_ignores_the_old_verdict :: proc(t: ^testing.T) {
+	base := context.allocator
+	for stays in ([]bool{false, true}) {
+		context.allocator = base
+		e, m := pushed_env(t)
+		context.allocator = e.a
+		answer_at(e.w, RAVNIX, PR_VIEW, 0, "7 CLOSED " + NEW_SHA + "\n")
+		answer_at(e.w, RAVNIX, REFS, 0, "")
+		if stays {
+			gate_statuses(m, NEW_SHA, "failure")
+		} else {
+			gate_statuses(m, NEW_SHA, "failure", "failure", "pending", "success")
+		}
+		start := e.w.clock
+		testing.expect_value(t, ru.merge(&e.r), !stays)
+		testing.expect_value(t, minutes_since(e.w, start), 10 if stays else 3)
+		testing.expect_value(t, count(e.w, "git push"), 1)
+		testing.expect_value(t, count(e.w, "systemd-run"), 0)
+		testing.expect(t, !strings.contains(output(e.w), RUN_AGAIN), output(e.w))
+		testing.expect_value(t, count(e.w, "gh pr merge"), 0 if stays else 1)
 		context.allocator = base
 		env_destroy(e)
 	}

@@ -82,7 +82,9 @@ merge :: proc(r: ^Runner) -> bool {
 
 // merge_pr pushes the branch's tip, finds or opens its pull request, waits
 // for the gate and merges, and marks the state merged at once. A pull
-// request GitHub merged already at the pushed tip counts as this merge.
+// request GitHub merged already at the pushed tip counts as this merge. A
+// branch that was deleted on GitHub since its push is pushed again before a
+// pull request is opened.
 merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res, ok := step_run(r, "find the branch's tip", git(dir, "rev-parse", strings.concatenate({"refs/heads/", branch}, context.temp_allocator)))
 	sha := strings.trim_space(string(res.stdout))
@@ -96,29 +98,30 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	// committed since moves the tip, and then the new tip is pushed and
 	// waited on.
 	pushed := r.state.pushed_sha != sha
-	if pushed {
-		progress_text(r, "pushing the branch")
-		key_line(r, "push of the bump branch", remote)
-		if res, ok = step_run(r, "push the bump branch", git(dir, "push", "-u", "origin", branch)); !ok {
-			stop(r, .Merge, fmt.tprintf("git push -u origin %s fails", branch), res)
-			return false
-		}
-		r.state.pushed_sha = strings.clone(sha)
-		r.state.pushed_at = time.to_unix_seconds(hnow(r.hooks))
-		keep_state(r)
-	}
-
-	merged, found := find_or_open_pr(r, dir, branch)
-	if !found {
+	if pushed && !push_branch(r, dir, branch, sha, remote) {
 		return false
 	}
+
+	merged, open := find_pr(r, dir, branch)
 	if merged {
 		say(r, fmt.tprintf("ravnix-update: pull request %d of %s is merged already\n", r.state.pr, short))
 		r.state.merged = true
 		keep_state(r)
 		return true
 	}
-	if !wait_for_gate(r, dir, sha, short, pushed) {
+	again := false
+	if !open {
+		if again = !pushed && gone_on_github(r, dir, branch); again {
+			say(r, fmt.tprintf("ravnix-update: the branch %s is gone on GitHub; it is pushed again\n", branch))
+			if !push_branch(r, dir, branch, sha, remote) {
+				return false
+			}
+		}
+		if !open_pr(r, dir, branch) {
+			return false
+		}
+	}
+	if !wait_for_gate(r, dir, sha, short, pushed || again, again) {
 		return false
 	}
 
@@ -134,8 +137,24 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	return true
 }
 
+// push_branch pushes the branch, whose tip is sha, and keeps that in the state.
+// pre-push starts the gate. False is a stop.
+push_branch :: proc(r: ^Runner, dir, branch, sha, remote: string) -> bool {
+	progress_text(r, "pushing the branch")
+	key_line(r, "push of the bump branch", remote)
+	if res, ok := step_run(r, "push the bump branch", git(dir, "push", "-u", "origin", branch)); !ok {
+		stop(r, .Merge, fmt.tprintf("git push -u origin %s fails", branch), res)
+		return false
+	}
+	r.state.pushed_sha = strings.clone(sha)
+	r.state.pushed_at = time.to_unix_seconds(hnow(r.hooks))
+	keep_state(r)
+	return true
+}
+
 // bring_main_up checks main out, fast-forwards it to the merge, drops the
-// bump branch here and on GitHub, and sets the state to Pin.
+// bump branch here and on GitHub, and sets the state to Pin. The one on GitHub
+// stays when somebody pushed commits to it that main lacks.
 bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res: Run_Result
 	ok: bool
@@ -159,18 +178,23 @@ bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 			say(r, fmt.tprintf("ravnix-update: the merged branch %s stays in %s; delete it by hand\n", branch, dir))
 		}
 	}
-	drop_remote_branch(r, dir, branch, "merged branch")
+	// As the fetch has just seen it.
+	remote_ref := strings.concatenate({"refs/remotes/origin/", branch}, context.temp_allocator)
+	if _, ok = step_run(r, "look for the remote branch in main", git(dir, "merge-base", "--is-ancestor", remote_ref, "origin/main")); ok {
+		drop_remote_branch(r, dir, branch, "merged branch")
+	} else if !gone_on_github(r, dir, branch) {
+		say(r, fmt.tprintf("ravnix-update: the merged branch %s stays on GitHub, because it has commits that main lacks\n", branch))
+	}
 	forget_branch(&r.state)
 	r.state.step = .Pin
 	keep_state(r)
 	return true
 }
 
-// find_or_open_pr keeps the branch's open pull request, or opens one with
-// the bump commit's subject and body. Merged is true when the branch's pull
-// request is merged at the pushed tip: a merge GitHub took before the state
-// could say so. Found false is a stop.
-find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool) {
+// find_pr looks for the branch's pull request and keeps the number of one that
+// is open, or merged at the pushed tip: a merge GitHub took before the state
+// could say so. Any other one is neither.
+find_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, open: bool) {
 	progress_text(r, "looking for the pull request")
 	res, ok := step_run(r, "find the pull request", gh(dir, "pr", "view", branch, "--json", "number,state,headRefOid", "--jq", `"\(.number) \(.state) \(.headRefOid)"`))
 	if ok {
@@ -178,20 +202,25 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool
 		words := strings.fields(strings.trim_space(string(res.stdout)), context.temp_allocator)
 		if len(words) == 3 {
 			n, nok := strconv.parse_int(words[0], 10)
-			open := words[1] == "OPEN"
-			done := words[1] == "MERGED" && r.state.pushed_sha != "" && words[2] == r.state.pushed_sha
-			if nok && n > 0 && (open || done) {
+			open = nok && n > 0 && words[1] == "OPEN"
+			merged = nok && n > 0 && words[1] == "MERGED" && r.state.pushed_sha != "" && words[2] == r.state.pushed_sha
+			if open || merged {
 				r.state.pr = n
 				keep_state(r)
-				return done, true
 			}
 		}
 	}
+	return
+}
+
+// open_pr opens a pull request with the bump commit's subject and body. False
+// is a stop.
+open_pr :: proc(r: ^Runner, dir, branch: string) -> bool {
 	progress_text(r, "opening the pull request")
-	res, ok = step_run(r, "open the pull request", gh(dir, "pr", "create", "--base", "main", "--head", branch, "--fill-first"))
+	res, ok := step_run(r, "open the pull request", gh(dir, "pr", "create", "--base", "main", "--head", branch, "--fill-first"))
 	if !ok {
 		stop(r, .Merge, fmt.tprintf("gh pr create fails for %s", branch), res)
-		return false, false
+		return false
 	}
 	// gh prints the pull request's URL, .../pull/N.
 	url := strings.trim_space(string(res.stdout))
@@ -205,7 +234,7 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool
 		}
 	}
 	keep_state(r)
-	return false, true
+	return true
 }
 
 // wait_for_gate looks at the gate's status on sha each minute until it is
@@ -221,7 +250,9 @@ find_or_open_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, found: bool
 // the new gate posts, so it is ignored until another state was seen, for 10
 // minutes at most. A pending one whose unit no longer runs has died and is
 // started again without a question. The timeout then counts from that start.
-wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> bool {
+// When sha was pushed_before as well, the push of now has started another gate,
+// and a red verdict of the first look is ignored in the same way.
+wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_before: bool) -> bool {
 	timeout := r.cfg.gate_timeout_minutes
 	start := hnow(r.hooks)
 	deadline := time.time_add(start, time.Duration(timeout) * time.Minute)
@@ -257,6 +288,10 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now: bool) -> 
 			return true
 		case "failure", "error":
 			if state == old {
+				break
+			}
+			if first && pushed_before {
+				old = strings.clone(state, context.temp_allocator)
 				break
 			}
 			if first && !pushed_now && ask_gate_again(r, short) {

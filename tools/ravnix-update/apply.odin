@@ -20,7 +20,8 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 // its branch away. The run is one pass, and another one each time a stop sets
 // again: that one goes on from the state the stop saved. When it was fresh that
 // stopped, its question comes again, because Claude may have committed on the
-// branch since; a no resumes that branch. Each pass has a log of its own. The status is the exit status, that of the last pass.
+// branch since; a no resumes that branch. Each pass has a log of its own. The
+// status is the exit status, that of the last pass.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	lock, status := take_run_lock(dir)
 	if lock == nil {
@@ -87,15 +88,15 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 }
 
 // run_pass runs the steps from preflight on, until the run is done or a step
-// stops. When resuming, the bump branch is settled first and takes main in,
-// preflight lets the private main lead, and the run goes on where resume_step
-// says. The status is the exit status.
+// stops. When resuming, a merge of main that was cut off is taken back, the bump
+// branch is settled and takes main in, preflight lets the private main lead, and
+// the run goes on where resume_step says. The status is the exit status.
 run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 	if resuming {
 		say(r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
 	}
 	progress_begin(r, .Preflight, "checking ravnix")
-	if resuming && !settle(r) {
+	if resuming && !(undo_cut_merge(r) && settle(r)) {
 		return EXIT_STOP
 	}
 	if !preflight(r, resuming) {
@@ -219,12 +220,16 @@ ask_yes :: proc(r: ^Runner, question, note: string) -> bool {
 }
 
 // drop_last_run deletes the last run's bump branch, here and on GitHub
-// where it was pushed, and its state. One that is gone already is fine. A failure here is a stop that keeps
-// the old state as it was. False is a stop.
+// where it was pushed, and its state. One that is gone already is fine. A
+// failure here is a stop that keeps the branch in the state. False is a stop.
 drop_last_run :: proc(r: ^Runner) -> bool {
 	dir := r.cfg.ravnix_checkout
 	branch := r.state.branch
 	if branch != "" {
+		// Nobody leaves a branch in the middle of a merge.
+		if !undo_cut_merge(r) {
+			return false
+		}
 		if res, ok := step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
 			stop(r, .Preflight, fmt.tprintf("cannot go back to main in %s to drop %s", dir, branch), res)
 			return false

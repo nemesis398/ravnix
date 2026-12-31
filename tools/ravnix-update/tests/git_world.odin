@@ -219,12 +219,19 @@ git_world_gh :: proc(w: ^Fake_World, cmd: ru.Cmd, line: string) -> ru.Run_Result
 	case strings.has_prefix(line, "gh pr view "):
 		return answer(w, 1, "", "no pull requests found\n")
 	case strings.has_prefix(line, "gh pr create "):
+		for arg, i in cmd.argv {
+			if arg == "--head" && remote_git(w, "ravnix", "for-each-ref", join("refs/heads/", cmd.argv[i + 1])) == "" {
+				return answer(w, 1, "", "pull request create failed: Head ref must be a branch\n")
+			}
+		}
 		return answer(w, 0, "https://forge.example/o/ravnix/pull/12\n", "")
 	case strings.has_prefix(line, "gh pr merge "):
 		must_git(w, other, "pull", "-q", "--ff-only", "origin", "main")
 		must_git(w, other, "fetch", "-q", "origin")
 		must_git(w, other, "merge", "-q", "--no-ff", "-m", "Merge pull request 12", last)
 		must_git(w, other, "push", "-q", "origin", "main")
+	case strings.contains(line, "/git/matching-refs/"):
+		return answer(w, 0, join(remote_git(w, "ravnix", "for-each-ref", "--format=%(refname)", join("refs/", cmd.argv[2][strings.index(cmd.argv[2], "heads/"):])), "\n"), "")
 	case strings.has_prefix(line, "gh api -X DELETE "):
 		if remote_git(w, "ravnix", "for-each-ref", last[strings.index(last, "refs/heads/"):]) == "" {
 			return answer(w, 1, "", "gh: Reference does not exist (HTTP 422)\n")

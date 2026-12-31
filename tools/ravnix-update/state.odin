@@ -34,6 +34,9 @@ State :: struct {
 	// merged is set once GitHub took the merge of pr, so a resume only
 	// brings main up.
 	merged:     bool,
+	// merging is set while main is merged into branch: a merge that a Ctrl-C
+	// left under way is then this tool's, and a resume takes it back.
+	merging:    bool,
 	// The summary of step 4 as it was printed, for step 7 to show again,
 	// also after a resume.
 	summary:    string,

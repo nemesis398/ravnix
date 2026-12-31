@@ -10,12 +10,13 @@ import "core:strings"
 import "core:time"
 
 BUMP_MAX_AGE :: i64(24 * 60 * 60)
+NO_ANSWER :: "GitHub does not say whether the bump branch is merged"
 
 // settle finds out what became of the state's bump branch when the checkout
-// is not on it. A merge on GitHub, whatever commit it took, counts as this
-// run's own, as long as main holds what a local branch still has. A branch
-// that is not merged is checked out again from a clean main. Everything else
-// is a stop, and then it is false.
+// is not on it; when it is, catch_up asks after the fetch. A merge on GitHub,
+// whatever commit it took, counts as this run's own, as long as main holds what
+// a local branch still has. A branch that is not merged is checked out again
+// from a clean main. Everything else is a stop, and then it is false.
 settle :: proc(r: ^Runner) -> bool {
 	dir, branch := r.cfg.ravnix_checkout, r.state.branch
 	if branch == "" || r.state.merged {
@@ -29,12 +30,13 @@ settle :: proc(r: ^Runner) -> bool {
 	progress_text(r, "looking for the bump branch")
 	number, fate, res, answered := ask_for_pr(r, dir, branch)
 	if !answered {
-		return unsettled(r, "GitHub does not say whether the bump branch is merged", res)
+		return unsettled(r, NO_ANSWER, res)
 	}
 	exists := has_branch(r, dir, branch)
 	if fate == "MERGED" {
-		r.state.pr = number
 		if exists {
+			// The stops here name it.
+			r.state.pr = number
 			key_line(r, "fetch of the merged main", remote_url(r, dir))
 			if fres, ok := step_run(r, "fetch the merge", git(dir, "fetch", "origin")); !ok {
 				return unsettled(r, "git fetch origin fails", fres)
@@ -43,10 +45,7 @@ settle :: proc(r: ^Runner) -> bool {
 				return unsettled(r, fmt.tprintf("the pull request is merged, but the branch in %s has commits that origin/main lacks", dir), ares)
 			}
 		}
-		say(r, fmt.tprintf("ravnix-update: pull request %d of %s was merged meanwhile; going on after the merge\n", number, branch))
-		r.state.merged = true
-		r.state.step = .Merge
-		keep_state(r)
+		merged_meanwhile(r, number)
 		return true
 	}
 	place := fmt.tprintf("the ravnix checkout %s is on %s, it must be on %s", dir, on, branch)
@@ -65,8 +64,19 @@ settle :: proc(r: ^Runner) -> bool {
 	return true
 }
 
-// unsettled is the stop of settle: what is wrong, which branch and pull
-// request it is about, and the way out. It is always false.
+// merged_meanwhile takes the merge of pull request number for this run's own:
+// what is left is to bring main up.
+merged_meanwhile :: proc(r: ^Runner, number: int) {
+	say(r, fmt.tprintf("ravnix-update: pull request %d of %s was merged meanwhile; going on after the merge\n", number, r.state.branch))
+	r.state.pr = number
+	r.state.merged = true
+	r.state.step = .Merge
+	keep_state(r)
+}
+
+// unsettled is the stop of a branch whose fate is not clear: what is wrong,
+// which branch and pull request it is about, and the way out. It is always
+// false.
 unsettled :: proc(r: ^Runner, what: string, res: Run_Result) -> bool {
 	pr := fmt.tprintf("pull request %d", r.state.pr) if r.state.pr > 0 else "no known pull request"
 	stop(r, .Preflight, fmt.tprintf("%s (branch %s, %s); ravnix-update --fresh starts over without it", what, r.state.branch, pr), res)
@@ -98,6 +108,15 @@ has_branch :: proc(r: ^Runner, dir, branch: string) -> bool {
 	return ok
 }
 
+// gone_on_github is whether GitHub says that it has no branch of that name. No
+// answer is not a yes. GitHub lists every branch whose name begins like this.
+gone_on_github :: proc(r: ^Runner, dir, branch: string) -> bool {
+	refs := strings.concatenate({"repos/{owner}/{repo}/git/matching-refs/heads/", branch}, context.temp_allocator)
+	res, ok := step_run(r, "look for the branch on GitHub", gh(dir, "api", refs, "--jq", ".[].ref"))
+	found := strings.fields(string(res.stdout), context.temp_allocator)
+	return ok && !slice.contains(found, strings.concatenate({"refs/heads/", branch}, context.temp_allocator))
+}
+
 // drop_remote_branch deletes branch on GitHub. One that stays is said, as
 // kind; one that is gone already is fine.
 drop_remote_branch :: proc(r: ^Runner, dir, branch, kind: string) {
@@ -117,22 +136,72 @@ forget_branch :: proc(st: ^State) {
 	st.pushed_at = 0
 	st.bumped_at = 0
 	st.merged = false
+	st.merging = false
+}
+
+// undo_merge takes back the merge that is under way in dir. begun is false when
+// there is none.
+undo_merge :: proc(r: ^Runner, dir: string) -> (begun, undone: bool, res: Run_Result) {
+	if _, begun = step_run(r, "look for the merge", git(dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")); begun {
+		res, undone = step_run(r, "take back the merge", git(dir, "merge", "--abort"))
+	}
+	return
+}
+
+// undo_cut_merge takes back the merge of main that a Ctrl-C, at its signature,
+// left under way in the bump branch. Without the mark in the state, or on
+// another branch, a merge is somebody else's and stays. The mark goes in any
+// case: a later merge is not the tool's. False is a stop.
+undo_cut_merge :: proc(r: ^Runner) -> bool {
+	if !r.state.merging {
+		return true
+	}
+	dir := r.cfg.ravnix_checkout
+	head, _ := step_run(r, "find the branch", git(dir, "symbolic-ref", "HEAD"))
+	begun, undone: bool
+	res: Run_Result
+	if strings.trim_space(string(head.stdout)) == strings.concatenate({"refs/heads/", r.state.branch}, context.temp_allocator) {
+		begun, undone, res = undo_merge(r, dir)
+	}
+	r.state.merging = false
+	keep_state(r)
+	if begun && !undone {
+		stop(r, .Preflight, fmt.tprintf("the last run was cut off while it merged main into %s; cannot take back the merge, run git merge --abort in %s", r.state.branch, dir), res)
+		return false
+	}
+	if begun {
+		say(r, fmt.tprintf("ravnix-update: the last run was cut off while it merged main into %s; the merge was taken back\n", r.state.branch))
+	}
+	return true
 }
 
 // catch_up brings origin/main, which preflight has fetched, into the open
 // bump branch that is checked out, and the local main up to it, because Bump
-// and Baselines compare with the local one. moved is whether main was ahead of
-// either; then the state is at Bump, saved before anything is merged, so a
-// Ctrl-C in between does not skip the new bump. ok is false at a stop.
+// and Baselines compare with the local one. A branch that was pushed and has
+// nothing that main lacks may be merged: GitHub is asked, and then the run goes
+// on after the merge. moved is whether main was ahead of either; then the state
+// is at Bump, saved before anything is merged, so a Ctrl-C in between does not
+// skip the new bump, and with the mark that the merge is the tool's. ok is
+// false at a stop.
 catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 	dir, branch := r.cfg.ravnix_checkout, r.state.branch
 	if branch == "" || r.state.merged {
 		return false, true
 	}
-	_, lacks, res, counted := left_right(r, dir, branch, "origin/main")
+	has, lacks, res, counted := left_right(r, dir, branch, "origin/main")
 	if !counted {
 		stop(r, .Preflight, fmt.tprintf("cannot compare %s with origin/main in %s", branch, dir), res)
 		return false, false
+	}
+	if has == 0 && r.state.pushed_sha != "" {
+		number, fate, pres, answered := ask_for_pr(r, dir, branch)
+		if !answered {
+			return false, unsettled(r, NO_ANSWER, pres)
+		}
+		if fate == "MERGED" {
+			merged_meanwhile(r, number)
+			return false, true
+		}
 	}
 	own, behind, mres, mcounted := left_right(r, dir, "main", "origin/main")
 	if !mcounted {
@@ -145,12 +214,15 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 		return false, true
 	}
 	r.state.step = .Bump
+	r.state.merging = lacks > 0
 	keep_state(r)
 	if lacks > 0 {
 		progress_text(r, "merging main into the bump branch")
 		if !merge_main(r, dir, branch) {
 			return true, false
 		}
+		r.state.merging = false
+		keep_state(r)
 	}
 	if stale {
 		if bres, bok := step_run(r, "bring main up", git(dir, "branch", "-f", "main", "origin/main")); !bok {
@@ -164,8 +236,9 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 
 // merge_main merges origin/main into the checked-out bump branch. A conflict
 // in nothing but files that the tool records takes them as main has them,
-// because Bump and Baselines come next and write them again. After any other
-// failure the merge is taken back, and it is a stop.
+// because Bump and Baselines come next and write them again; the lock only when
+// Bump does write again what the branch moved in it. After any other failure
+// the merge is taken back, and it is a stop.
 merge_main :: proc(r: ^Runner, dir, branch: string) -> bool {
 	merge := git(dir, "merge", "--no-edit", "origin/main")
 	// A merge commit is signed.
@@ -177,26 +250,70 @@ merge_main :: proc(r: ^Runner, dir, branch: string) -> bool {
 	what := fmt.tprintf("cannot merge origin/main into %s in %s", branch, dir)
 	cres, _ := step_run(r, "list the conflicts", git(dir, "diff", "--name-only", "--diff-filter=U"))
 	files := strings.fields(string(cres.stdout), context.temp_allocator)
-	if len(files) > 0 && slice.all_of_proc(files, is_recorded) {
+	switch {
+	case len(files) == 0:
+	case !slice.all_of_proc(files, is_recorded):
+		what = fmt.tprintf("%s: conflicts in %s", what, and_list(files))
+	case:
+		if slice.contains(files, "flake.lock") {
+			if why, lres := lock_must_stay(r, dir); why != "" {
+				what = fmt.tprintf("%s: a conflict in flake.lock, and %s", what, why)
+				if !succeeded(lres) {
+					res = lres
+				}
+				break
+			}
+		}
 		if res, ok = take_mains(r, dir, files); ok {
 			// strip: git notes the conflict in the message as a comment.
 			if res, ok = step_run(r, "commit the merge", git(dir, "commit", "--no-edit", "--cleanup=strip")); ok {
 				return true
 			}
 		}
-	} else if len(files) > 0 {
-		what = fmt.tprintf("%s: conflicts in %s", what, and_list(files))
 	}
 	// None is under way when git refused before it began.
-	if _, begun := step_run(r, "look for the merge", git(dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")); begun {
-		if _, undone := step_run(r, "take back the merge", git(dir, "merge", "--abort")); undone {
-			what = fmt.tprintf("%s; the merge was taken back", what)
-		} else {
-			what = fmt.tprintf("%s; cannot take back the merge, run git merge --abort there", what)
-		}
+	if begun, undone, _ := undo_merge(r, dir); undone {
+		what = fmt.tprintf("%s; the merge was taken back", what)
+	} else if begun {
+		what = fmt.tprintf("%s; cannot take back the merge, run git merge --abort there", what)
 	}
+	// Claude may begin one of its own after the stop.
+	r.state.merging = false
 	stop(r, .Preflight, what, res)
 	return false
+}
+
+// lock_must_stay says why the lock of the checked-out bump branch cannot give
+// way to main's: since the two went apart the branch moved an input that Bump
+// does not update, or the locks cannot be compared, and then res is the command
+// that failed. "" is no reason.
+lock_must_stay :: proc(r: ^Runner, dir: string) -> (why: string, res: Run_Result) {
+	ok: bool
+	if res, ok = step_run(r, "find where the branch left main", git(dir, "merge-base", "HEAD", "origin/main")); !ok {
+		return "git merge-base fails", res
+	}
+	base := strings.trim_space(string(res.stdout))
+	if res, ok = step_run(r, "read the lock the branch began with", git(dir, "show", strings.concatenate({base, ":flake.lock"}, context.temp_allocator))); !ok {
+		return "the lock that the branch began with cannot be read", res
+	}
+	old := res.stdout
+	if res, ok = step_run(r, "read the branch's lock", git(dir, "show", "HEAD:flake.lock")); !ok {
+		return "the branch's lock cannot be read", res
+	}
+	changes, err := lock_diff(old, res.stdout, context.temp_allocator)
+	if err != "" {
+		return fmt.tprintf("the locks cannot be compared: %s", err), res
+	}
+	others := make([dynamic]string, context.temp_allocator)
+	for c in changes {
+		if !slice.contains(r.cfg.inputs, c.name) {
+			append(&others, c.name)
+		}
+	}
+	if len(others) == 0 {
+		return "", res
+	}
+	return fmt.tprintf("the branch moved %s, which ravnix-update does not update", and_list(others[:])), res
 }
 
 // is_recorded is whether the tool itself writes file: the lock (Bump), or the
