@@ -51,7 +51,7 @@
       "source": {
         "source": "github",
         "repo": "nemesis398/journal",
-        "ref": "v0.6.1"
+        "ref": "v0.7.0"
       },
       "description": "Session notes: the noteworthy work of a session, under fixed sections."
     },
