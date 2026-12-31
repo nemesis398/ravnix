@@ -658,6 +658,21 @@ run 2026-W33 "" plain_base
 if   has_not "^WARN  *base returns zero rows: ./Stale.base"; then bad "the empty base has to be named"
 else ok "$CASE"; fi
 
+accepted_empty_base() { plain_base; echo 'empty-base Stale.base' >> "$SB/vault-check.baseline"; }
+accepted_broken_base() {
+  broken_hub_base; echo 'empty-base Broken.base' >> "$SB/vault-check.baseline"
+}
+
+CASE="a base the baseline accepts as empty is not reported"
+run 2026-W33 "" accepted_empty_base
+if   has "base returns zero rows"; then bad "the baseline accepts Stale.base as empty"
+else ok "$CASE"; fi
+
+CASE="a base the baseline accepts as empty is still reported when it breaks"
+run 2026-W33 "" accepted_broken_base
+if   has_not "^WARN  *base:query failed for ./Broken.base"; then bad "accepting zero rows must not hide an error"
+else ok "$CASE"; fi
+
 CASE="a broken base that filters on this.file is still reported"
 run 2026-W33 "" broken_hub_base
 if   has_not "^WARN  *base:query failed for ./Broken.base"; then bad "the CLI's error has to be shown"

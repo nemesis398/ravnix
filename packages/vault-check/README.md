@@ -25,7 +25,8 @@ file lands in the world-readable Nix store, so it holds note names only.
 - the vault and the baseline are resolved as above; the user's vault path and
   the stow-symlink lookup are gone;
 - zero rows are not reported for a base that filters on `this.file`, which the
-  command line cannot answer;
+  command line cannot answer, nor for one the baseline names in an
+  `empty-base` line;
 - `markdownlint-cli2` is one of the package's tools, for the memory lint;
 - comments that named the user are neutral.
 
