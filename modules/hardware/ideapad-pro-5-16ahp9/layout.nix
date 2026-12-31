@@ -25,10 +25,15 @@
 #     only ways out are another keyboard, or the power button and the generation
 #     before in the boot menu.
 #
-# A start that finds no keyboard ends with an error, so the restart tries again:
-# at boot before the keyboard is there, or when its node cannot be read yet. 15
-# starts are about half a minute; a keyboard that takes longer stays German
-# until the next start of the service, with a reset-failed before it.
+# At boot the kernel has the keyboard long before udev lets the group input read
+# its node, and a kanata that starts in between finds no keyboard. So
+# laptop-layout-keyboard.service waits for udev first, and the login screen with
+# it, for 10 s at most.
+#
+# A start that finds no keyboard all the same ends with an error, so the restart
+# tries again. 15 starts are about half a minute; a keyboard that takes longer
+# stays German until the next start of the service, with a reset-failed before
+# it.
 #
 # One that goes away while kanata runs is taken again when it comes back, but
 # not always. In three cases kanata 1.12 stays up without the keyboard, which
@@ -80,9 +85,21 @@ in
   config = lib.mkIf (config.ravnix.laptop.keyboardLayout == "colemak-dh") {
     hardware.uinput.enable = true;
 
+    systemd.services.laptop-layout-keyboard = {
+      description = "Wait until udev is done with the built-in keyboard";
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        # The -: without the keyboard kanata starts too, and tries again itself.
+        ExecStart = "-${config.systemd.package}/bin/udevadm wait --timeout=10 /dev/input/by-path/platform-i8042-serio-0-event-kbd";
+      };
+    };
+
     systemd.services.laptop-layout = {
       description = "Colemak-DH on the built-in keyboard (kanata)";
       wantedBy = [ "multi-user.target" ];
+      wants = [ "laptop-layout-keyboard.service" ];
+      after = [ "laptop-layout-keyboard.service" ];
       before = [ "greetd.service" ];
       startLimitBurst = 15;
       startLimitIntervalSec = 300;

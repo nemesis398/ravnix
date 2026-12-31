@@ -232,6 +232,9 @@ with subtest("the login screen gets the layout, before any login"):
     started = int(prop("ExecMainStartTimestampMonotonic"))
     greeter = int(prop("ExecMainStartTimestampMonotonic", "greetd"))
     assert 0 < started <= greeter, f"kanata started at {started}, the greeter at {greeter}"
+    # The first start had the keyboard, although udev was slow with it.
+    machine.succeed("test -e /run/slow-keyboard")
+    assert prop("NRestarts") == "0", f"kanata was started again {prop('NRestarts')} times"
     machine.wait_until_tty_matches("1", "Username")
     for place in "ertuio":
         machine.send_key(place)
