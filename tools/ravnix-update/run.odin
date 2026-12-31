@@ -1,7 +1,7 @@
 // How a step runs a program and what a stop does: the command and its whole
 // output go to the log, a failure ends the run with the step named, its
 // last lines and the log's path, and offers to hand the problem to Claude
-// Code.
+// Code, after which the run can go on.
 package ravnix_update
 
 import "core:fmt"
@@ -16,9 +16,11 @@ Runner :: struct {
 	state: State,
 	// The live line and the last answer (progress.odin).
 	progress: Progress,
-	// The state directory, and the log of this run (also in state.log's file).
+	// The state directory, and the log of this pass (also in state.log's file).
 	dir:   string,
 	log:   ^strings.Builder,
+	// The pass has ended, and the run goes on with another one (run_in).
+	again: bool,
 }
 
 // log_line adds text to the run's log, in memory and in its file.
@@ -145,15 +147,18 @@ claude_prompt :: proc(r: ^Runner, step: Step, what: string) -> string {
 	} else {
 		strings.write_string(&b, "There is no open bump branch: commit the fix on the main of the private flake; ravnix's main takes no commit. ")
 	}
-	strings.write_string(&b, "Then I run ravnix-update again to resume.")
+	strings.write_string(&b, "Test only the checks that failed, and build a host only if your fix touches it. ")
+	strings.write_string(&b, "Do not run the full gate (scripts/check.sh without --fast, scripts/gate-run.sh) and do not push: ravnix-update does both. ")
+	strings.write_string(&b, "When you are done, tell the user to close this session; the update then goes on by itself.")
 	return strings.to_string(b)
 }
 
-// stop ends the run at step: it says what failed, saves the state and
-// offers Claude Code. The status is 1. A refusal of preflight leaves the
-// state at the step it had: that is where a resume stands, and it must be
-// on disk before the question, at which the tool may be killed. The step's
-// line is over: nothing draws on the question, or on Claude's screen.
+// stop ends the pass at step: it says what failed, saves the state and
+// offers Claude Code. Once Claude has ended it asks whether the run goes on,
+// and a yes sets again. The status is 1 either way. A refusal of preflight
+// leaves the state at the step it had: that is where a resume stands, and it
+// must be on disk before the question, at which the tool may be killed. The
+// step's line is over: nothing draws on the question, or on Claude's screen.
 stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 	r.progress.active = false
 	if step != .Preflight {
@@ -163,14 +168,22 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
 	}
 	say(r, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, what, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
-	answer, got := prompt(r, "Start Claude Code to fix this? [Y/n] ", fmt.tprintf("stopped at %v: %s", step, what))
-	if got {
-		a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
-		if a == "" || a == "y" || a == "yes" {
-			interactive(r.hooks, {argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, what)}, dir = r.cfg.ravnix_checkout})
-		}
+	if !ask_unless_no(r, "Start Claude Code to fix this? [Y/n] ", fmt.tprintf("stopped at %v: %s", step, what)) {
+		return EXIT_STOP
 	}
+	interactive(r.hooks, {argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, what)}, dir = r.cfg.ravnix_checkout})
+	// Whoever closed the session still looks: no notification.
+	r.progress.last_answer = hnow(r.hooks)
+	r.again = ask_unless_no(r, "Go on with the update? [Y/n] ", "")
 	return EXIT_STOP
+}
+
+// ask_unless_no asks question, with note in its notification. Enter, y and
+// yes are a yes; anything else is a no, and so is the end of input.
+ask_unless_no :: proc(r: ^Runner, question, note: string) -> bool {
+	answer, got := prompt(r, question, note)
+	a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
+	return got && (a == "" || a == "y" || a == "yes")
 }
 
 // interactive runs cmd on the user's terminal. Under test it is the run

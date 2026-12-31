@@ -77,16 +77,28 @@ logged.
 ## A stop and the resume
 
 A failing step stops the run with status 1, shows the last 30 lines of the
-error and offers `Start Claude Code to fix this? [Y/n]`. The step, branch,
-pull request and pushed commit are kept in `state.json` under
-`$XDG_STATE_HOME/ravnix/update/`, each run's log is `run-<UTC>.log` there.
-The next run resumes: a branch that is not merged yet starts again at the
-baselines (fix commits stay), a resume at Bump updates the inputs again on the
-same branch, and one that GitHub already merged goes on to the pin. A stop
-takes back the files the tool itself wrote (`flake.lock`, the baselines)
-before it offers Claude; a resume never does, since the edit could be
-Claude's. A run that preflight refused before any step is not a resume.
-`--fresh` asks, then drops the branch and the state.
+error and offers `Start Claude Code to fix this? [Y/n]`. When the session has
+ended, it asks `Go on with the update? [Y/n]`. On a yes the same run goes on
+as a resume, from preflight, with the lock kept; it stops and asks again as
+often as something fails. On a no, or at the end of input, the run ends.
+Claude is told to test only what failed and to leave the full gate and the
+push to the tool.
+
+The step, branch, pull request and pushed commit are kept in `state.json`
+under `$XDG_STATE_HOME/ravnix/update/`. The log is `run-<UTC>.log` there, a
+new one each time the run goes on (`run-<UTC>-2.log` when two begin in the
+same second). The next run resumes in the same way: a branch that is not
+merged yet starts again at the baselines (fix commits stay), a resume at Bump
+updates the inputs again on the same branch, and one that GitHub already
+merged goes on to the pin. A stop takes back the files the tool itself wrote
+(`flake.lock`, the baselines) before it offers Claude; a resume never does,
+since the edit could be Claude's.
+
+When preflight refused a run before any step, the next run is not a
+resume. The same run going on after Claude is one: commits on the private
+`main` are then built and pushed at the pin, also those that were there before.
+`--fresh` asks, then drops the branch and the state; when that fails and the
+run goes on, it drops them without asking again.
 
 ## Exit statuses
 
@@ -122,9 +134,9 @@ input that moved.
   push failed for another reason and the remote then moves, nothing is reset.
   Private `main` and its remote went apart and need a rebase by hand.
 - After an apply command failed, a fix that Claude commits on the private
-  `main` is not pushed: the resume asks again and does not go back to the pin.
-  Push it by hand, or the next fresh run refuses with "main is N commits
-  ahead".
+  `main` is not pushed: the resume, also in the same run, asks again and does
+  not go back to the pin. Push it by hand, or the next fresh run refuses with
+  "main is N commits ahead".
 - On "nothing new", a Ctrl-C between going back to `main` and the next save
   leaves the bump branch in the state, and the resume refuses; `--fresh` gets
   out of it.

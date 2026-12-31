@@ -3,6 +3,7 @@
 package ravnix_update_tests
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import ru ".."
@@ -362,4 +363,154 @@ commits_take_only_their_own_files :: proc(t: ^testing.T) {
 	expect_done(t, e)
 	testing.expect_value(t, must_git(e.w, g.ravnix, "log", "--all", "--format=%s", "--", "notes.txt"), "")
 	testing.expect_value(t, changes(e.w, g.ravnix), "A  notes.txt")
+}
+
+HOST_BUILD :: "nix build --no-link --print-out-paths --override-input"
+
+// state_dir_of is the state directory of the run in w (git_env).
+state_dir_of :: proc(w: ^Fake_World) -> string {
+	return w.git.root[:len(w.git.root) - len("/repos")]
+}
+
+@(test)
+goes_on_after_claude :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	fix :: proc(w: ^Fake_World) {
+		commit_file(w, w.git.ravnix, "flake.nix", "{ fixed = true; }\n", "fix: what broke")
+	}
+	append(&g.fails, Fail{prefix = HOST_BUILD})
+	append(&g.during, During{prefix = "claude", act = fix})
+	append(&e.w.lines, "y", "y")
+	expect_done(t, e)
+	testing.expect_value(t, count(e.w, "claude"), 1)
+	testing.expect_value(t, count_in(e.w, g.ravnix, "git symbolic-ref --short HEAD"), 2)
+	testing.expect_value(t, count(e.w, "nix flake update nixpkgs"), 1)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.nix"), "{ fixed = true; }")
+	testing.expect_value(t, pins(e.w), "1")
+	_, found, _ := ru.load_state(e.dir)
+	testing.expect(t, !found)
+}
+
+// Claude is told not to push, so a fix on the private main after a refused
+// first run is the tool's to push.
+@(test)
+goes_on_after_a_refused_first_run :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	edit_huginn(e.w)
+	commit :: proc(w: ^Fake_World) {
+		must_git(w, w.git.private, "commit", "-q", "-m", "feat: edit huginn", "--", "huginn.nix")
+	}
+	append(&e.w.git.during, During{prefix = "claude", act = commit})
+	append(&e.w.lines, "y", "y")
+	expect_done(t, e)
+	testing.expect_value(t, remote_git(e.w, "private", "show", "main:huginn.nix"), "{ edited = true; }")
+	testing.expect_value(t, pins(e.w), "1")
+}
+
+// --fresh was answered once: going on drops the branch, it does not resume it.
+@(test)
+goes_on_with_a_failed_fresh :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	save_of(t, e, {step = .Merge, branch = BUMP})
+	must_git(e.w, g.ravnix, "checkout", "-q", "-b", BUMP)
+	commit_file(e.w, g.ravnix, "flake.nix", "{ old = true; }\n", "fix: of the last run")
+	append(&g.fails, Fail{prefix = "git branch -D"})
+	append(&e.w.lines, "y", "y", "y")
+	testing.expect_value(t, run_of(e, true), 0)
+	out := output(e.w)
+	testing.expect_value(t, strings.count(out, "Throw away"), 1)
+	testing.expect(t, !strings.contains(out, "resuming"), out)
+	testing.expect_value(t, count(e.w, "git branch -D"), 2)
+	testing.expect_value(t, must_git(e.w, g.ravnix, "branch", "--format=%(refname:short)"), "main")
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.nix"), "{ }")
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), new_lock())
+}
+
+@(test)
+the_lock_holds_between_two_passes :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	locked :: proc(w: ^Fake_World) {
+		held, status := ru.take_run_lock(state_dir_of(w))
+		testing.expect_value(w.git.t, status, 75)
+		if held != nil {
+			os.close(held)
+		}
+	}
+	locked_with_claude :: proc(w: ^Fake_World) {
+		locked(w)
+		// The next pass begins with this command.
+		append(&w.git.during, During{prefix = "git symbolic-ref", act = locked})
+	}
+	append(&g.fails, Fail{prefix = HOST_BUILD})
+	append(&g.during, During{prefix = "claude", act = locked_with_claude})
+	append(&e.w.lines, "y", "y")
+	expect_done(t, e)
+	testing.expect_value(t, len(g.during), 2)
+	for d in g.during {
+		testing.expectf(t, d.done, "%s did not run", d.prefix)
+	}
+}
+
+// The clock of the fake world stands still: all passes begin in one second.
+@(test)
+each_pass_has_its_own_log :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	append(&e.w.git.fails, Fail{prefix = HOST_BUILD}, Fail{prefix = HOST_BUILD})
+	append(&e.w.lines, "", "", "", "")
+	expect_done(t, e)
+	testing.expect_value(t, count(e.w, "claude"), 2)
+	told := make([dynamic]string)
+	for c in e.w.calls {
+		if !strings.has_prefix(c, "claude ") {
+			continue
+		}
+		rest := c[strings.index(c, "Read the log ") + len("Read the log "):]
+		append(&told, rest[:strings.index(rest, ",")])
+	}
+	if len(told) != 2 {
+		return
+	}
+	testing.expect(t, told[0] != told[1], told[0])
+	for path in told {
+		text := read(e.w, path)
+		testing.expect_value(t, strings.count(text, "it failed"), 1)
+		testing.expect_value(t, strings.count(text, "(fetch, in "), 2)
+	}
+	files, err := os.read_all_directory_by_path(e.dir, e.a)
+	testing.expect_value(t, err, nil)
+	logs := 0
+	for f in files {
+		if strings.has_prefix(f.name, "run-") {
+			logs += 1
+		}
+	}
+	testing.expect_value(t, logs, 3)
+}
+
+@(test)
+claude_is_told_to_leave_the_gate :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	append(&e.w.git.fails, Fail{prefix = HOST_BUILD})
+	append(&e.w.lines, "y")
+	expect_stop(t, e, "stopped at Build")
+	prompt := e.w.calls[len(e.w.calls) - 1]
+	for text in ([]string{"Test only the checks that failed", "Do not run the full gate", "do not push", "tell the user to close this session"}) {
+		testing.expectf(t, strings.contains(prompt, text), "%q is not in: %s", text, prompt)
+	}
+	testing.expect(t, !strings.contains(prompt, "ravnix-update again"), prompt)
 }

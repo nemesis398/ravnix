@@ -14,12 +14,12 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 	return run_in(cfg, hooks, fresh, state_dir(context.temp_allocator))
 }
 
-// run_in runs the steps with the state and the lock in dir. A state past
-// Preflight found there is a resume (a first run that preflight refused is
-// not one): preflight lets the private main lead, and the run goes on at
-// its step, with the baselines and the build done again while the
-// branch is not merged (a fix since may move them). Fresh asks before it
-// throws that state and its branch away. The status is the exit status.
+// run_in is the run with the state and the lock in dir, which it keeps to the
+// end. A state past Preflight found there is a resume (a first run that
+// preflight refused is not one). Fresh asks before it throws that state and
+// its branch away. The run is one pass, and another one each time a stop sets
+// again: that one resumes from the state the stop saved. Each pass has a log
+// of its own. The status is the exit status, that of the last pass.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	lock, status := take_run_lock(dir)
 	if lock == nil {
@@ -52,66 +52,85 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		// The start counts as an answer: whoever started it still looks.
 		progress = {last_answer = hnow(hooks)},
 	}
-	if fresh && found {
-		if !ask_yes(&r, fresh_question(st), "answer whether to start over") {
-			say(&r, "ravnix-update: nothing changed; run it without --fresh to resume\n")
-			return EXIT_OK
-		}
-		r.state.log = log_path(&r)
-		if !drop_last_run(&r) {
-			return EXIT_STOP
-		}
-		found = false
+	drop := fresh && found
+	if drop && !ask_yes(&r, fresh_question(st), "answer whether to start over") {
+		say(&r, "ravnix-update: nothing changed; run it without --fresh to resume\n")
+		return EXIT_OK
 	}
-	resuming := found && r.state.step != .Preflight
-	if !resuming {
+	resuming := found && st.step != .Preflight
+	if !resuming && !drop {
 		r.state = {}
 	}
-	r.state.log = log_path(&r)
-	if resuming {
-		say(&r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
+	for {
+		r.state.log = new_log(&r)
+		status = EXIT_STOP
+		if !drop || drop_last_run(&r) {
+			if drop {
+				// Answered and done: a later pass resumes what starts here.
+				drop, resuming = false, false
+				r.state = {log = r.state.log}
+			}
+			status = run_pass(&r, resuming)
+		}
+		if !r.again {
+			return status
+		}
+		r.again = false
+		resuming = true
+		strings.builder_reset(&log)
 	}
-	progress_begin(&r, .Preflight, "checking ravnix")
-	if !preflight(&r, resuming) {
+}
+
+// run_pass runs the steps from preflight on, until the run is done or a step
+// stops. When resuming, preflight lets the private main lead, and the run
+// goes on at its step, with the baselines and the build done again while the
+// branch is not merged (a fix since may move them). The status is the exit
+// status.
+run_pass :: proc(r: ^Runner, resuming: bool) -> int {
+	if resuming {
+		say(r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
+	}
+	progress_begin(r, .Preflight, "checking ravnix")
+	if !preflight(r, resuming) {
 		return EXIT_STOP
 	}
-	progress_end(&r, "both checkouts clean, main up to date")
+	progress_end(r, "both checkouts clean, main up to date")
 	switch {
 	case r.state.step == .Preflight:
 		r.state.step = .Bump
 	case resuming && r.state.branch != "" && !r.state.merged && (r.state.step == .Build || r.state.step == .Merge):
 		r.state.step = .Baselines
 	}
-	keep_state(&r)
+	keep_state(r)
 	for {
 		cur := r.state.step
 		ok := false
-		begin_step(&r, cur)
+		begin_step(r, cur)
 		switch cur {
 		case .Preflight:
 			ok = true
 		case .Bump:
-			ok = bump(&r)
+			ok = bump(r)
 		case .Baselines:
-			ok = record_baselines(&r)
+			ok = record_baselines(r)
 		case .Build:
 			s: Summary
-			s, ok = build_hosts(&r)
+			s, ok = build_hosts(r)
 			if ok {
 				text := summary_text(s)
 				r.state.summary = strings.clone(text)
-				say(&r, text)
+				say(r, text)
 			}
 		case .Merge:
-			ok = merge(&r)
+			ok = merge(r)
 		case .Pin:
-			ok = pin(&r)
+			ok = pin(r)
 		case .Ask:
-			if ask_and_apply(&r, r.state.summary) != EXIT_OK {
+			if ask_and_apply(r, r.state.summary) != EXIT_OK {
 				return EXIT_STOP
 			}
-			if !clear_state(dir) {
-				say(&r, fmt.tprintf("ravnix-update: done, but cannot remove the state in %s; remove it before the next run\n", dir))
+			if !clear_state(r.dir) {
+				say(r, fmt.tprintf("ravnix-update: done, but cannot remove the state in %s; remove it before the next run\n", r.dir))
 			}
 			return EXIT_OK
 		}
@@ -123,7 +142,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		if r.state.step == cur {
 			r.state.step = Step(int(cur) + 1)
 		}
-		keep_state(&r)
+		keep_state(r)
 	}
 }
 
@@ -145,14 +164,28 @@ begin_step :: proc(r: ^Runner, step: Step) {
 	}
 }
 
-// log_path is this run's log in the state directory, by the UTC time.
-log_path :: proc(r: ^Runner) -> string {
+// new_log makes the log of a pass in the state directory, named by the UTC
+// time, and returns its path. A name that is taken, by a pass that began in
+// the same second, gets a number.
+new_log :: proc(r: ^Runner) -> string {
 	now := hnow(r.hooks)
 	y, m, d := time.date(now)
 	hh, mm, ss := time.clock(now)
-	name := fmt.tprintf("run-%04d%02d%02dT%02d%02d%02dZ.log", y, int(m), d, hh, mm, ss)
-	path, _ := filepath.join({r.dir, name})
-	return path
+	stem := fmt.tprintf("run-%04d%02d%02dT%02d%02d%02dZ", y, int(m), d, hh, mm, ss)
+	for n := 1; ; n += 1 {
+		name := fmt.tprintf("%s.log", stem) if n == 1 else fmt.tprintf("%s-%d.log", stem, n)
+		path, _ := filepath.join({r.dir, name})
+		f, err := os.open(path, {.Write, .Create, .Excl}, {.Read_User, .Write_User})
+		if err == os.General_Error.Exist {
+			delete(path)
+			continue
+		}
+		if err == nil {
+			_ = os.close(f)
+		}
+		// One that cannot be made is no reason to stop (log_line).
+		return path
+	}
 }
 
 fresh_question :: proc(st: State) -> string {

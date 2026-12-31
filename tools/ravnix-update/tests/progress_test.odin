@@ -137,12 +137,12 @@ say_breaks_the_live_line :: proc(t: ^testing.T) {
 	// by the notification nor by Claude nor by a late tick.
 	later(e, time.Minute)
 	e.w.ticks = 3
-	append(&e.w.lines, "y")
+	append(&e.w.lines, "y", "n")
 	testing.expect_value(t, ru.stop(&e.r, .Build, "huginn does not build", answer(e.w, 1, "", "boom\n")), 1)
 	ru.progress_tick(&e.r)
 	out := output(e.w)
 	testing.expect(t, strings.contains(out, "\x1b[K\nravnix-update: stopped at Build: huginn does not build"), out)
-	testing.expect(t, strings.has_suffix(out, "Start Claude Code to fix this? [Y/n] "), out)
+	testing.expect(t, strings.has_suffix(out, "Start Claude Code to fix this? [Y/n] Go on with the update? [Y/n] "), out)
 	testing.expect_value(t, count(e.w, "notify-send"), 1)
 	testing.expect_value(t, count(e.w, "claude"), 1)
 }
