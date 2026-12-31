@@ -127,7 +127,8 @@ let
     else
       lib.optional (sc.Type or "" != "oneshot") "${name}: the secrets unit is not a oneshot"
       ++ lib.optional (
-        sc.ExecStart or "" != "/run/wrappers/bin/gnome-keyring-daemon --start --components=secrets"
+        sc.ExecStart or ""
+        != "${pkgs.gnome-keyring}/bin/gnome-keyring-daemon --start --components=secrets"
       ) "${name}: the secrets unit runs ${sc.ExecStart or "nothing"}"
       ++ lib.optional (
         !(sc.RemainAfterExit or false)
