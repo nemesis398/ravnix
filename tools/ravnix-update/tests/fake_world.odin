@@ -5,6 +5,7 @@ package ravnix_update_tests
 import "base:runtime"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:time"
 import ru ".."
@@ -37,12 +38,36 @@ Fake_World :: struct {
 	ticks:   int,
 	// How long each command takes besides.
 	run_time: time.Duration,
+	// How long the user takes for each answer.
+	thinks:  time.Duration,
 	// Set: git is real, and the programs around it act on its repositories
 	// (git_world.odin).
 	git:     ^Git_World,
 }
 
+// NO_CACHE is the cache directory of the tests. It does not exist, so no gate
+// holds the lock there, and none of them reads the lock of this machine.
+NO_CACHE :: "/nonexistent/ravnix-update-tests"
+
+@(private = "file")
+cache_away: sync.Once
+@(private = "file")
+cache_turn: sync.Mutex
+
+// begin_cache makes dir the cache directory until end_cache. The environment
+// belongs to all tests, so one that depends on the gate's lock waits its turn.
+begin_cache :: proc(dir: string) {
+	sync.lock(&cache_turn)
+	os.set_env("XDG_CACHE_HOME", dir)
+}
+
+end_cache :: proc() {
+	os.set_env("XDG_CACHE_HOME", NO_CACHE)
+	sync.unlock(&cache_turn)
+}
+
 fake_world :: proc(a: runtime.Allocator) -> ^Fake_World {
+	sync.once_do(&cache_away, proc() {os.set_env("XDG_CACHE_HOME", NO_CACHE)})
 	w := new(Fake_World, a)
 	w.a = a
 	w.calls = make([dynamic]string, a)
@@ -159,6 +184,7 @@ world_sleep :: proc(data: rawptr, d: time.Duration) {
 
 world_read_line :: proc(data: rawptr) -> (string, bool) {
 	w := (^Fake_World)(data)
+	w.clock = time.time_add(w.clock, w.thinks)
 	if len(w.lines) == 0 {
 		return "", false
 	}

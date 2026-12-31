@@ -2,6 +2,7 @@
 package ravnix_update_tests
 
 import "core:mem/virtual"
+import "core:strings"
 import "core:testing"
 import ru ".."
 
@@ -80,4 +81,18 @@ defaults_inputs_and_timeout :: proc(t: ^testing.T) {
 	testing.expect_value(t, cfg.inputs[3], "catppuccin")
 	testing.expect_value(t, cfg.gate_timeout_minutes, 90)
 	testing.expect_value(t, len(cfg.apply_commands), 0)
+}
+
+// The running system's update.json is older than the tool.
+@(test)
+a_config_without_an_unlock_command_has_rbw :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	start := `{"ravnixCheckout":"/a","privateCheckout":"/b","hosts":["h"]`
+	for c in ([]struct {
+			tail, want: string,
+		}{{`}`, "rbw unlock"}, {`,"unlockCommand":[]}`, ""}, {`,"unlockCommand":["x","y"]}`, "x y"}}) {
+		cfg, err := ru.parse_config(transmute([]byte)strings.concatenate({start, c.tail}))
+		testing.expect_value(t, err, "")
+		testing.expect_value(t, strings.join(cfg.unlock_command, " "), c.want)
+	}
 }

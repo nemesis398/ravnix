@@ -28,9 +28,22 @@ State :: struct {
 	pr:         int,
 	pushed_sha: string,
 	pushed_at:  i64,
+	// When bump last updated the inputs on branch, in seconds since 1970.
+	// 0, as in the state of an older tool, counts as long ago.
+	bumped_at:  i64,
 	// merged is set once GitHub took the merge of pr, so a resume only
 	// brings main up.
 	merged:     bool,
+	// merging is set while main is merged into branch: a merge that a Ctrl-C
+	// left under way is then this tool's, and a resume takes it back.
+	merging:    bool,
+	// The files the tool is about to write, saved before the first write and
+	// empty once they are committed, found unchanged or taken back: what a
+	// Ctrl-C leaves changed is then this tool's, and a resume takes it back.
+	writing:    []string,
+	// The pin commits this tool made on the private main and has not pushed:
+	// only the others are asked about before a push.
+	pins:       []string,
 	// The summary of step 4 as it was printed, for step 7 to show again,
 	// also after a resume.
 	summary:    string,
@@ -65,17 +78,19 @@ load_state :: proc(dir: string, allocator := context.allocator) -> (st: State, f
 	return st, true, ""
 }
 
-// save_state writes the state beside its file and moves it over, so a
-// reader, or a crash, never sees half of it.
+// save_state writes the state of dir, making dir.
 save_state :: proc(dir: string, st: State) -> bool {
-	data, merr := json.marshal(st, {pretty = true, use_enum_names = true}, context.temp_allocator)
-	if merr != nil {
-		return false
-	}
+	data, err := json.marshal(st, {pretty = true, use_enum_names = true}, context.temp_allocator)
+	return err == nil && write_whole(dir, STATE_FILE, data)
+}
+
+// write_whole writes data beside the file name in dir and moves it over, so a
+// reader, or a crash, never sees half of it.
+write_whole :: proc(dir, name: string, data: []byte) -> bool {
 	if e := os.make_directory_all(dir); e != nil && e != os.General_Error.Exist {
 		return false
 	}
-	path, _ := filepath.join({dir, STATE_FILE}, context.temp_allocator)
+	path, _ := filepath.join({dir, name}, context.temp_allocator)
 	tmp := fmt.tprintf("%s.tmp", path)
 	if os.write_entire_file(tmp, data) != nil {
 		_ = os.remove(tmp)

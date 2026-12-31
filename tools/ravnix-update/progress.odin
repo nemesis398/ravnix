@@ -212,9 +212,11 @@ say :: proc(r: ^Runner, text: string) {
 
 // prompt says text and reads the answer; false is the end of input. When the
 // last answer is 30 seconds or more ago, a notification with note calls the
-// user to it.
+// user to it. The log gets the question and how long its answer took, so
+// waiting for the user can be told from work.
 prompt :: proc(r: ^Runner, text, note: string) -> (string, bool) {
 	say(r, text)
+	start := log_start(r, "?", strings.trim_space(text))
 	if time.diff(r.progress.last_answer, hnow(r.hooks)) >= NOTIFY_AFTER {
 		notify(r, note)
 	}
@@ -224,6 +226,7 @@ prompt :: proc(r: ^Runner, text, note: string) -> (string, bool) {
 		hwrite(r.hooks, "\n")
 	}
 	r.progress.last_answer = hnow(r.hooks)
+	log_end(r, start, "answered")
 	return answer, got
 }
 

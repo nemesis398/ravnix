@@ -35,6 +35,18 @@ Git_World :: struct {
 	env:     []string,
 	// The inputs have something new.
 	moves:   bool,
+	// What GitHub says of the branch's pull request, number 12 (OPEN, CLOSED,
+	// MERGED); "" is none.
+	pr:      string,
+	// The branch of that pull request, "" for any name; and its head commit, ""
+	// for where the branch stands on the remote.
+	pr_branch: string,
+	pr_head:   string,
+	// What the gate says of every commit; "" is success.
+	gate:    string,
+	// How many commits of main GitHub says that a commit lacks; "" counts them
+	// on the remote.
+	behind:  string,
 	fails:   [dynamic]Fail,
 	during:  [dynamic]During,
 }
@@ -61,7 +73,8 @@ run_git :: proc(w: ^Fake_World, dir: string, args: ..string) -> ru.Run_Result {
 	argv := make([]string, len(args) + 1, w.a)
 	argv[0] = "git"
 	copy(argv[1:], args)
-	return ru.run_child(argv, nil, time.Minute, 1 << 20, w.a, dir, w.git.env)
+	// Far more than git needs: a machine short of memory stands still for minutes.
+	return ru.run_child(argv, nil, 10 * time.Minute, 1 << 20, w.a, dir, w.git.env)
 }
 
 // must_git runs git for the test itself and returns what it printed; a
@@ -209,19 +222,46 @@ git_world_gh :: proc(w: ^Fake_World, cmd: ru.Cmd, line: string) -> ru.Run_Result
 	other := join(w.git.root, "/other-ravnix")
 	last := cmd.argv[len(cmd.argv) - 1]
 	switch {
+	case strings.has_prefix(line, "gh pr view ") && w.git.pr != "" && (cmd.argv[3] == "12" || w.git.pr_branch == "" || cmd.argv[3] == w.git.pr_branch):
+		head := ""
+		if strings.contains(line, "headRefOid") {
+			head = w.git.pr_head
+			if head == "" {
+				name := w.git.pr_branch if w.git.pr_branch != "" else cmd.argv[3]
+				head = remote_git(w, "ravnix", "for-each-ref", "--format=%(objectname)", join("refs/heads/", name))
+			}
+			head = join(" ", head if head != "" else OLD_SHA)
+		}
+		return answer(w, 0, join("12 ", w.git.pr, head, "\n"), "")
 	case strings.has_prefix(line, "gh pr view "):
 		return answer(w, 1, "", "no pull requests found\n")
 	case strings.has_prefix(line, "gh pr create "):
+		for arg, i in cmd.argv {
+			if arg == "--head" && remote_git(w, "ravnix", "for-each-ref", join("refs/heads/", cmd.argv[i + 1])) == "" {
+				return answer(w, 1, "", "pull request create failed: Head ref must be a branch\n")
+			}
+		}
 		return answer(w, 0, "https://forge.example/o/ravnix/pull/12\n", "")
 	case strings.has_prefix(line, "gh pr merge "):
 		must_git(w, other, "pull", "-q", "--ff-only", "origin", "main")
 		must_git(w, other, "fetch", "-q", "origin")
 		must_git(w, other, "merge", "-q", "--no-ff", "-m", "Merge pull request 12", last)
 		must_git(w, other, "push", "-q", "origin", "main")
+	case strings.has_prefix(line, "gh api repos/{owner}/{repo}/compare/main..."):
+		if w.git.behind != "" {
+			return answer(w, 0, join(w.git.behind, "\n"), "")
+		}
+		sha := cmd.argv[2][strings.index(cmd.argv[2], "...") + 3:]
+		return answer(w, 0, join(remote_git(w, "ravnix", "rev-list", "--count", join(sha, "..main")), "\n"), "")
+	case strings.contains(line, "/git/matching-refs/"):
+		return answer(w, 0, join(remote_git(w, "ravnix", "for-each-ref", "--format=%(refname)", join("refs/", cmd.argv[2][strings.index(cmd.argv[2], "heads/"):])), "\n"), "")
 	case strings.has_prefix(line, "gh api -X DELETE "):
+		if remote_git(w, "ravnix", "for-each-ref", last[strings.index(last, "refs/heads/"):]) == "" {
+			return answer(w, 1, "", "gh: Reference does not exist (HTTP 422)\n")
+		}
 		must_git(w, other, "push", "-q", "origin", "--delete", last[strings.index(last, "refs/heads/"):])
 	case:
-		return answer(w, 0, "success\n", "")
+		return answer(w, 0, join(w.git.gate if w.git.gate != "" else "success", "\n"), "")
 	}
 	return {}
 }

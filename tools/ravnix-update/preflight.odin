@@ -126,27 +126,19 @@ bring_up :: proc(r: ^Runner, c: Checkout) -> bool {
 		return true
 	}
 	upstream := fmt.tprintf("%s/main", remote)
-	res, ok = step_run(r, "compare main", git(c.path, "rev-list", "--left-right", "--count", fmt.tprintf("main...%s", upstream)))
-	ahead, behind: int
-	counted := false
-	if ok {
-		fields := strings.fields(string(res.stdout), context.temp_allocator)
-		if len(fields) == 2 {
-			a, aok := strconv.parse_int(fields[0], 10)
-			b, bok := strconv.parse_int(fields[1], 10)
-			ahead, behind, counted = a, b, aok && bok
-		}
-	}
+	ahead, behind, cres, counted := left_right(r, c.path, "main", upstream)
 	if !counted {
-		stop(r, .Preflight, fmt.tprintf("cannot compare main with %s in the %s checkout %s", upstream, c.name, c.path), res)
+		stop(r, .Preflight, fmt.tprintf("cannot compare main with %s in the %s checkout %s", upstream, c.name, c.path), cres)
 		return false
 	}
 	switch {
 	case ahead > 0 && behind > 0:
-		stop(r, .Preflight, fmt.tprintf("main and %s went apart in the %s checkout %s (%d and %d commits)", upstream, c.name, c.path, ahead, behind), res)
+		// Only the private main gets commits of its own that are pushed later.
+		way_out := fmt.tprintf("rebase it onto %s", upstream) if c.name == "private" else ""
+		stop(r, .Preflight, fmt.tprintf("main and %s went apart in the %s checkout %s (%d and %d commits)", upstream, c.name, c.path, ahead, behind), cres, way_out)
 		return false
 	case ahead > 0 && !c.may_lead:
-		stop(r, .Preflight, fmt.tprintf("main is %d commits ahead of %s in the %s checkout %s; push or drop them", ahead, upstream, c.name, c.path), res)
+		stop(r, .Preflight, fmt.tprintf("main is %d commits ahead of %s in the %s checkout %s; push or drop them", ahead, upstream, c.name, c.path), cres)
 		return false
 	case behind > 0:
 		res, ok = step_run(r, "fast-forward main", git(c.path, "merge", "--ff-only", upstream))
@@ -156,4 +148,20 @@ bring_up :: proc(r: ^Runner, c: Checkout) -> bool {
 		}
 	}
 	return true
+}
+
+// left_right counts the commits that only a has and those that only b has.
+left_right :: proc(r: ^Runner, dir, a, b: string) -> (ahead, behind: int, res: Run_Result, ok: bool) {
+	res, ok = step_run(r, fmt.tprintf("compare %s", a), git(dir, "rev-list", "--left-right", "--count", strings.concatenate({a, "...", b}, context.temp_allocator)))
+	if !ok {
+		return
+	}
+	fields := strings.fields(string(res.stdout), context.temp_allocator)
+	if len(fields) != 2 {
+		return 0, 0, res, false
+	}
+	aok, bok: bool
+	ahead, aok = strconv.parse_int(fields[0], 10)
+	behind, bok = strconv.parse_int(fields[1], 10)
+	return ahead, behind, res, aok && bok
 }

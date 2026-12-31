@@ -4,6 +4,7 @@ package ravnix_update_tests
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
+import "core:slice"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -59,11 +60,13 @@ state_round_trips :: proc(t: ^testing.T) {
 	_, found, _ := ru.load_state(e.dir)
 	testing.expect(t, !found)
 	want := ru.State{step = .Pin, branch = "chore/bump-inputs-2026-12-11", pr = 7, pushed_sha = "abc123", pushed_at = 1_800_000_000, log = "/x/run.log"}
+	want.writing = slice.clone([]string{"flake.lock"})
 	testing.expect(t, ru.save_state(e.dir, want))
 	got, ok, err := ru.load_state(e.dir)
 	testing.expect_value(t, err, "")
 	testing.expect(t, ok)
-	testing.expect_value(t, got, want)
+	// A State with a slice has no ==, so the two are compared as printed.
+	testing.expect_value(t, fmt.tprintf("%v", got), fmt.tprintf("%v", want))
 }
 
 @(test)

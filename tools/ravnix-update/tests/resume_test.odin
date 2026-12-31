@@ -40,6 +40,8 @@ run_env :: proc(t: ^testing.T, ravnix_branch: string) -> ^Env {
 	w.answers["nix"] = answer(w, 0, "/nix/store/aaaa-host\n", "")
 	w.answers["gh"] = answer(w, 0, "success\n", "")
 	answer_at(w, RAVNIX, "git symbolic-ref --short HEAD", 0, strings.concatenate({ravnix_branch, "\n"}, e.a))
+	answer_at(w, RAVNIX, "git symbolic-ref HEAD", 0, strings.concatenate({"refs/heads/", ravnix_branch, "\n"}, e.a))
+	answer_at(w, RAVNIX, "git rev-list --left-right --count " + BUMP + "...origin/main", 0, "2\t0\n")
 	answer_at(w, PRIVATE, "git symbolic-ref --short HEAD", 0, "main\n")
 	answer_at(w, RAVNIX, "git remote get-url origin", 0, "git@github.com:o/ravnix.git\n")
 	answer_at(w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
@@ -56,6 +58,7 @@ run_env :: proc(t: ^testing.T, ravnix_branch: string) -> ^Env {
 	answer_at(w, RAVNIX, "gh pr create --base main --head " + BUMP + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
 	answer_at(w, RAVNIX, "gh pr create --base main --head " + TODAY_BRANCH + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
 	answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
+	answer_at(w, PRIVATE, "git rev-parse refs/heads/main", 0, PRIVATE_TIP + "\n")
 	answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, " M flake.lock\n")
 	answer_at(w, RAVNIX, "git rev-list --count main.." + BUMP, 0, "0\n")
 	answer_at(w, RAVNIX, "git rev-list --count main.." + TODAY_BRANCH, 0, "0\n")
@@ -105,7 +108,7 @@ full_run_against_fakes :: proc(t: ^testing.T) {
 		"$ nix flake update ravnix",
 		"$ nix build --no-link .#nixosConfigurations.huginn",
 		"$ git commit -m " + PIN_SUBJECT,
-		"$ git push origin main",
+		"$ " + PIN_PUSH,
 		"huginn: kernel",
 		"Update the systems now? [y/N]",
 		"$ update-huginn",
@@ -125,7 +128,7 @@ resume_redoes_baselines_and_keeps_fix_commits :: proc(t: ^testing.T) {
 	e := run_env(t, BUMP)
 	defer env_destroy(e)
 	context.allocator = e.a
-	save_of(t, e, {step = .Build, branch = BUMP, pushed_sha = OLD_SHA, pushed_at = 1_799_999_000, log = "old.log"})
+	save_of(t, e, {step = .Build, branch = BUMP, pushed_sha = OLD_SHA, pushed_at = 1_799_999_000, bumped_at = 1_799_999_000, log = "old.log"})
 	append(&e.w.lines, "")
 	testing.expect_value(t, run_of(e), 0)
 	testing.expect_value(t, count(e.w, "git checkout -b"), 0)
@@ -327,4 +330,76 @@ a_resume_starts_at_its_step :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, strings.contains(out, "[1/7] Preflight"), out)
 	testing.expect(t, strings.contains(out, "[6/7] Pin"), out)
+}
+
+GO_ON :: "Go on with the update? [Y/n] "
+
+// stop_env is a run that stands at Build and stops there once.
+stop_env :: proc(t: ^testing.T) -> ^Env {
+	e := run_env(t, BUMP)
+	context.allocator = e.a
+	save_of(t, e, {step = .Build, branch = BUMP})
+	answer_at(e.w, PRIVATE, HUGINN_BUILD, 1, "", "it failed\n")
+	return e
+}
+
+HUGINN_BUILD :: "nix build --no-link --print-out-paths " + OVERRIDE + " /src/private#nixosConfigurations.huginn.config.system.build.toplevel"
+
+// expect_stopped_at_build runs the tool once and wants the state to stand at
+// Build, after one preflight and the Claude sessions given.
+expect_stopped_at_build :: proc(t: ^testing.T, e: ^Env, claudes: int, loc := #caller_location) {
+	testing.expect_value(t, run_of(e), 1, loc)
+	testing.expect_value(t, count(e.w, "claude"), claudes, loc)
+	testing.expect_value(t, count_in(e.w, RAVNIX, "git symbolic-ref --short HEAD"), 1, loc)
+	st, found, _ := ru.load_state(e.dir)
+	testing.expect(t, found, loc = loc)
+	testing.expect_value(t, st.step, ru.Step.Build, loc)
+	testing.expect_value(t, st.branch, BUMP, loc)
+}
+
+@(test)
+no_ends_the_run_and_keeps_the_state :: proc(t: ^testing.T) {
+	e := stop_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	append(&e.w.lines, "2", "n")
+	expect_stopped_at_build(t, e, 1)
+	expect_in_order(t, e.w, "stopped at Build", "$ claude ", GO_ON)
+}
+
+@(test)
+end_of_input_after_claude_keeps_the_state :: proc(t: ^testing.T) {
+	e := stop_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	append(&e.w.lines, "2")
+	expect_stopped_at_build(t, e, 1)
+	expect_in_order(t, e.w, "$ claude ", GO_ON)
+}
+
+@(test)
+without_claude_nothing_more_is_asked :: proc(t: ^testing.T) {
+	e := stop_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	append(&e.w.lines, "3", "y")
+	expect_stopped_at_build(t, e, 0)
+	testing.expect_value(t, len(e.w.lines), 1)
+	testing.expect(t, !strings.contains(output(e.w), GO_ON), output(e.w))
+}
+
+@(test)
+goes_on_after_a_failed_apply :: proc(t: ^testing.T) {
+	e := run_env(t, "main")
+	defer env_destroy(e)
+	context.allocator = e.a
+	save_of(t, e, {step = .Ask, summary = SAVED_SUMMARY})
+	answer_seq(e.w, "", "update-huginn", answer(e.w, 2, "", ""), answer(e.w, 0, "", ""))
+	// Update, Enter, Claude, go on, update, Enter, Enter.
+	append(&e.w.lines, "y", "", "y", "", "y", "", "")
+	testing.expect_value(t, run_of(e), 0)
+	expect_in_order(t, e.w, "$ update-huginn", "$ claude ", GO_ON, "Update the systems now? [y/N]", "$ update-huginn", "$ update-muninn --verbose")
+	testing.expect_value(t, len(e.w.lines), 0)
+	_, found, _ := ru.load_state(e.dir)
+	testing.expect(t, !found)
 }

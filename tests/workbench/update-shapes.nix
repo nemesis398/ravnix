@@ -64,6 +64,10 @@ let
       };
     }
   ];
+  noUnlock = host [
+    full
+    { ravnix.update.unlockCommand = [ ]; }
+  ];
   noPrivate = host [
     {
       ravnix.update = {
@@ -127,6 +131,16 @@ let
         && j.gateTimeoutMinutes == 90
       )
       "the config file does not carry the options and their defaults: ${builtins.toJSON (json on)}"
+    ]
+    [
+      (
+        (json on).unlockCommand == [
+          "rbw"
+          "unlock"
+        ]
+        && (json noUnlock).unlockCommand == [ ]
+      )
+      "unlockCommand is not rbw unlock by default, or cannot be emptied"
     ]
     [
       (
