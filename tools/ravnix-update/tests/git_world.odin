@@ -73,7 +73,8 @@ run_git :: proc(w: ^Fake_World, dir: string, args: ..string) -> ru.Run_Result {
 	argv := make([]string, len(args) + 1, w.a)
 	argv[0] = "git"
 	copy(argv[1:], args)
-	return ru.run_child(argv, nil, time.Minute, 1 << 20, w.a, dir, w.git.env)
+	// Far more than git needs: a machine short of memory stands still for minutes.
+	return ru.run_child(argv, nil, 10 * time.Minute, 1 << 20, w.a, dir, w.git.env)
 }
 
 // must_git runs git for the test itself and returns what it printed; a

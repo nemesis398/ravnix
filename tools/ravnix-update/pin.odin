@@ -67,7 +67,7 @@ pin :: proc(r: ^Runner) -> bool {
 			stop_taking_back(r, .Pin, "cannot commit flake.lock in the private checkout", res, private, "flake.lock")
 			return false
 		}
-		keep_pin(r)
+		keep_pin(r, subject)
 		done_writing(r)
 		tip, listed := may_push(r)
 		if !listed {
@@ -115,11 +115,13 @@ pin :: proc(r: ^Runner) -> bool {
 	return false
 }
 
-// keep_pin notes the commit just made on the private main as this tool's own,
-// for done_writing to save.
-keep_pin :: proc(r: ^Runner) {
-	tip, _ := branch_tip(r, r.cfg.private_checkout, "main")
-	if tip == "" {
+// keep_pin notes the pin commit just made as this tool's own, for done_writing
+// to save. It is the one checked out, with the pin's subject: the tip of main may
+// be somebody else's by now. One that is not noted is asked about.
+keep_pin :: proc(r: ^Runner, subject: string) {
+	res, ok := step_run(r, "find the pin commit", git(r.cfg.private_checkout, "log", "-1", "--format=%H %s"))
+	tip, _, title := strings.partition(strings.trim_space(string(res.stdout)), " ")
+	if !ok || title != subject {
 		return
 	}
 	own := make([]string, len(r.state.pins) + 1)

@@ -5,6 +5,7 @@ package ravnix_update_tests
 
 import "core:strings"
 import "core:testing"
+import ru ".."
 
 GATE_LOOK :: "gh api repos/{owner}/{repo}/commits/"
 COMPARE :: "gh api repos/{owner}/{repo}/compare/main..."
@@ -324,4 +325,70 @@ a_commit_made_at_the_key_line_is_not_pushed :: proc(t: ^testing.T) {
 		context.allocator = base
 		env_destroy(e)
 	}
+}
+
+// The same by hand in the local main, which nobody pushed: GitHub's main still
+// lacks the bump, so it is not overtaken and waits on.
+@(test)
+an_unpushed_main_overtakes_nothing :: proc(t: ^testing.T) {
+	e := aside_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	g.moves = false
+	g.gate = "failure"
+	must_git(e.w, g.ravnix, "merge", "-q", "--squash", BUMP)
+	must_git(e.w, g.ravnix, "commit", "-q", "-m", "feat: the same by hand")
+	// Try them again, and not when nothing is newer.
+	append(&e.w.lines, "", "")
+	expect_done(t, e)
+	expect_says(t, e, "Nothing is newer", "The new inputs wait on " + BUMP)
+	expect_says_not(t, e, "nothing new: main has all")
+	testing.expect_value(t, aside_of(t, e).state.branch, BUMP)
+}
+
+// Only a stop at the merge uses the green gate. A host that failed to build on
+// that tip would fail again, and newer inputs may fix it.
+@(test)
+a_green_tip_whose_host_failed_gets_newer_inputs :: proc(t: ^testing.T) {
+	base := context.allocator
+	for taken_up in ([]bool{false, true}) {
+		context.allocator = base
+		e := aside_env(t) if taken_up else waiting_env(t, 48 * HOUR)
+		context.allocator = e.a
+		if taken_up {
+			aside := aside_of(t, e)
+			aside.state.step = .Build
+			save_aside_of(t, e, aside)
+			append(&e.w.lines, "")
+		} else {
+			st, _, _ := ru.load_state(e.dir)
+			st.step = .Build
+			save_of(t, e, st)
+		}
+		expect_done(t, e)
+		expect_says_not(t, e, "the gate is green on what is pushed")
+		testing.expect_value(t, count(e.w, "nix flake update nixpkgs"), 1)
+		testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// Somebody commits on the private main and leaves for another branch while the
+// hosts build: the pin lands there, and main's tip is not the tool's.
+@(test)
+a_foreign_tip_is_not_taken_for_the_pin :: proc(t: ^testing.T) {
+	e := git_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	save_of(t, e, {step = .Pin})
+	before := remote_git(e.w, "private", "rev-parse", "main")
+	leaves :: proc(w: ^Fake_World) {
+		commit_file(w, w.git.private, "theirs.nix", "{ }\n", "feat: theirs")
+		must_git(w, w.git.private, "checkout", "-q", "-b", "elsewhere")
+	}
+	append(&e.w.git.during, During{prefix = "nix build --no-link .#nixosConfigurations", act = leaves})
+	expect_stop(t, e, "feat: theirs", PUSH_TOO, "nothing is pushed")
+	testing.expect_value(t, remote_git(e.w, "private", "rev-parse", "main"), before)
 }

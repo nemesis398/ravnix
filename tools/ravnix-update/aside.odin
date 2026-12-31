@@ -237,7 +237,8 @@ take_up_aside :: proc(r: ^Runner) -> bool {
 
 // leave_overtaken ends a bump that main has overtaken: after Bump both hold the
 // same files, so there is nothing to build or merge, whatever commits the branch
-// has of its own. It no longer waits either. The branch stays, since only its
+// has of its own. That is the main on GitHub: a local one may hold the same
+// without a push. It no longer waits either. The branch stays, since only its
 // commits are not in main, and its open pull request is named. False is a stop.
 leave_overtaken :: proc(r: ^Runner) -> bool {
 	dir, branch := r.cfg.ravnix_checkout, r.state.branch
@@ -245,7 +246,7 @@ leave_overtaken :: proc(r: ^Runner) -> bool {
 		return true
 	}
 	branch_tree := strings.concatenate({branch_ref(branch), "^{tree}"}, context.temp_allocator)
-	tres, _ := step_run(r, "compare the branch with main", git(dir, "rev-parse", "refs/heads/main^{tree}", branch_tree))
+	tres, _ := step_run(r, "compare the branch with main", git(dir, "rev-parse", "refs/remotes/origin/main^{tree}", branch_tree))
 	trees := strings.fields(string(tres.stdout), context.temp_allocator)
 	if len(trees) != 2 || trees[0] != trees[1] {
 		return true

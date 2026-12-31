@@ -194,16 +194,16 @@ left alone.
 
 The inputs are updated again when `main` moved, when the run stood at Bump, and
 when a new run begins more than 24 hours after they were last updated
-(`bumped_at` in the state). A green gate is used, however old the bump is: when
-the tip of the branch is the pushed commit, `ravnix/gate` is green on it and
-`main` has not moved, the inputs stay, the hosts are built for the summary, and
-the run goes on to the merge.
+(`bumped_at` in the state). After a stop at the merge a green gate is used,
+however old the bump is: when the tip of the branch is the pushed commit,
+`ravnix/gate` is green on it and `main` has not moved, the inputs stay, the hosts
+are built for the summary, and the run goes on to the merge.
 
-When the branch and `main` hold the same files after the inputs are updated,
-`main` has overtaken the bump, and there is nothing new, even if the branch has
-commits of its own. Nothing is built or pushed, a bump that waits no longer
-waits, and the run goes on to the pin. The branch stays. When its pull request is
-open, the tool names it, to be closed by hand.
+When the branch and `origin/main` hold the same files after the inputs are
+updated, `main` has overtaken the bump, and there is nothing new, even if the
+branch has commits of its own. Nothing is built or pushed, a bump that waits no
+longer waits, and the run goes on to the pin. The branch stays. When its pull
+request is open, the tool names it, to be closed by hand.
 
 A Ctrl-C between the tool's write of `flake.lock` or of a baseline and its
 commit, also at the unlock line, leaves the file changed. The state names these
