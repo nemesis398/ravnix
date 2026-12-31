@@ -181,8 +181,8 @@ undo_cut_merge :: proc(r: ^Runner) -> bool {
 // nothing that main lacks may be merged: GitHub is asked, and then the run goes
 // on after the merge. moved is whether main was ahead of either; then the state
 // is at Bump, saved before anything is merged, so a Ctrl-C in between does not
-// skip the new bump, and with the mark that the merge is the tool's. ok is
-// false at a stop.
+// skip the new bump; merge_main adds the mark that the merge is the tool's. ok
+// is false at a stop.
 catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 	dir, branch := r.cfg.ravnix_checkout, r.state.branch
 	if branch == "" || r.state.merged {
@@ -214,7 +214,6 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 		return false, true
 	}
 	r.state.step = .Bump
-	r.state.merging = lacks > 0
 	keep_state(r)
 	if lacks > 0 {
 		progress_text(r, "merging main into the bump branch")
@@ -240,6 +239,13 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 // Bump does write again what the branch moved in it. After any other failure
 // the merge is taken back, and it is a stop.
 merge_main :: proc(r: ^Runner, dir, branch: string) -> bool {
+	// One look covers both commits, the merge and the one after a conflict.
+	// The mark comes after it: at a stop here no merge has begun.
+	if !unlock_to_sign(r, .Preflight, dir) {
+		return false
+	}
+	r.state.merging = true
+	keep_state(r)
 	merge := git(dir, "merge", "--no-edit", "origin/main")
 	// A merge commit is signed.
 	merge.may_ask = true

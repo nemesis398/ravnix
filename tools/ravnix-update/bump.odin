@@ -108,6 +108,9 @@ bump :: proc(r: ^Runner) -> bool {
 	if slice.contains(names, "nixpkgs") {
 		subject = fmt.tprintf("%s to nixpkgs %s of %s", subject, short_rev(nixpkgs.rev), day_of(nixpkgs.date))
 	}
+	if !unlock_to_sign(r, .Bump, dir, "flake.lock") {
+		return false
+	}
 	if res, cok := step_run(r, "commit the lock", git(dir, "commit", "-m", subject, "-m", strings.trim_right(strings.to_string(body), "\n"), "--", "flake.lock")); !cok {
 		stop_taking_back(r, .Bump, "cannot commit flake.lock", res, dir, "flake.lock")
 		return false
@@ -248,6 +251,9 @@ record_baselines :: proc(r: ^Runner) -> bool {
 	commit := make([dynamic]string, context.temp_allocator)
 	append(&commit, "commit", "-m", subject, "-m", body, "--")
 	append(&commit, ..moved[:])
+	if !unlock_to_sign(r, .Baselines, dir, ..installed[:]) {
+		return false
+	}
 	if cres, cok := step_run(r, "commit the baselines", git(dir, ..commit[:])); !cok {
 		stop_taking_back(r, .Baselines, "cannot commit the baselines", cres, dir, ..installed[:])
 		return false

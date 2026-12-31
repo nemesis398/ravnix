@@ -12,6 +12,8 @@ DEFAULT_RESCUE_STAMP :: "/var/lib/ravnix/rescue-installed"
 
 @(rodata)
 DEFAULT_INPUTS := [?]string{"nixpkgs", "home-manager", "disko", "catppuccin"}
+@(rodata)
+DEFAULT_UNLOCK := [?]string{"rbw", "unlock"}
 
 Config :: struct {
 	ravnix_checkout:      string `json:"ravnixCheckout"`,
@@ -22,12 +24,17 @@ Config :: struct {
 	gate_timeout_minutes: int `json:"gateTimeoutMinutes"`,
 	rescue_stamp:         string `json:"rescueStamp"`,
 	second_disk:          bool `json:"secondDisk"`,
+	// Unlocks the vault whose SSH agent signs (unlock.odin). Empty: the tool
+	// only checks.
+	unlock_command:       []string `json:"unlockCommand"`,
 }
 
 // parse_config reads the config from JSON. The error is "" when it is fine.
 // Everything the config holds is allocated with allocator; free it by
 // freeing the allocator (an arena), the defaults are static.
 parse_config :: proc(data: []byte, allocator := context.allocator) -> (cfg: Config, err: string) {
+	// A config without the key keeps this; an empty list replaces it.
+	cfg.unlock_command = DEFAULT_UNLOCK[:]
 	if uerr := json.unmarshal(data, &cfg, allocator = allocator); uerr != nil {
 		return {}, fmt.aprintf("bad JSON: %v", uerr, allocator = allocator)
 	}

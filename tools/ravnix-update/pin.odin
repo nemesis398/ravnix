@@ -57,6 +57,9 @@ pin :: proc(r: ^Runner) -> bool {
 			stop_taking_back(r, .Pin, serr, {}, private, "flake.lock")
 			return false
 		}
+		if !unlock_to_sign(r, .Pin, private, "flake.lock") {
+			return false
+		}
 		if res, ok := step_run(r, "commit the pin", git(private, "commit", "-m", subject, "--", "flake.lock")); !ok {
 			stop_taking_back(r, .Pin, "cannot commit flake.lock in the private checkout", res, private, "flake.lock")
 			return false

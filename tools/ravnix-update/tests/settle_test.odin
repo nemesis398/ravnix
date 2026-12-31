@@ -769,3 +769,24 @@ an_input_that_main_moved_is_no_reason_to_stop :: proc(t: ^testing.T) {
 	expect_done(t, e)
 	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:flake.lock"), lock)
 }
+
+// A vault that stays locked stops the run before the merge begins, so the
+// state must not say that the tool has a merge under way.
+@(test)
+a_locked_vault_stops_before_the_merge :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	others_push(e.w, "ravnix", "flake.nix", "{ moved = true; }\n")
+	on_bump(e.w)
+	must_git(e.w, g.ravnix, "config", "commit.gpgsign", "true")
+	must_git(e.w, g.ravnix, "config", "gpg.format", "ssh")
+	must_git(e.w, g.ravnix, "config", "user.signingkey", "key::" + KEY)
+	testing.expect_value(t, run_of(e), 1)
+	testing.expect(t, strings.contains(output(e.w), "the signing key is not in the SSH agent"), output(e.w))
+	testing.expect_value(t, count(e.w, "git merge --no-edit"), 0)
+	st, _, _ := ru.load_state(e.dir)
+	testing.expect_value(t, st.merging, false)
+	testing.expect_value(t, st.step, ru.Step.Bump)
+}

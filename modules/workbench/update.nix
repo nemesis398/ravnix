@@ -78,6 +78,20 @@ in
       '';
     };
 
+    unlockCommand = mkOption {
+      type = types.listOf types.str;
+      default = [
+        "rbw"
+        "unlock"
+      ];
+      description = ''
+        The command that unlocks the vault whose SSH agent signs your
+        commits, one word each (no shell). The tool runs it on the terminal
+        before a signed commit when the agent does not hold the signing key.
+        Empty: it only checks, and stops when the key is missing.
+      '';
+    };
+
     gateTimeoutMinutes = mkOption {
       type = types.ints.positive;
       default = 90;
@@ -109,6 +123,7 @@ in
         inputs
         applyCommands
         gateTimeoutMinutes
+        unlockCommand
         ;
       # The disk that has a rescue system. A server may read the same me.nix.
       secondDisk = config.ravnix.shape == "laptop" && config.ravnix.laptop.secondDisk != null;

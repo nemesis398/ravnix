@@ -11,7 +11,7 @@ ravnix-update --check-config FILE
 
 `--config` defaults to `/etc/ravnix/update.json`, which
 `modules/workbench/update.nix` writes (`ravnixCheckout`, `privateCheckout`,
-`hosts`, `inputs`, `applyCommands`, `gateTimeoutMinutes`; see the options
+`hosts`, `inputs`, `applyCommands`, `gateTimeoutMinutes`, `unlockCommand`; see the options
 `ravnix.update.*`; the server module and the laptop both import it).
 `--check-config FILE` parses a config and exits 0, or 64
 with the error; it needs no terminal (the module's check uses it). Without a
@@ -42,6 +42,17 @@ terminal on standard input a run exits 64 before anything runs.
    the installation is in `/var/lib/ravnix/rescue-installed` (`rescueStamp`
    in the config).
 
+## The vault
+
+The bump, the baselines, the merge of `main` into the branch and the pin are
+commits. When the checkout signs them over SSH (`commit.gpgsign` true and
+`gpg.format` ssh), the tool first looks for `user.signingkey` in `ssh-add -L`.
+A locked vault cannot unlock itself for git, so when the key is missing the tool
+asks `Next: unlock the vault for the signature. Press Enter, then type the
+master password`, runs `unlockCommand` (`rbw unlock` by default) on the
+terminal and looks again. A key that is still missing, or an empty
+`unlockCommand`, stops the run before the commit; run `ai-unlock` and go on.
+
 ## What it shows
 
 Each of the first six steps has one line, which is redrawn in place about once
@@ -61,7 +72,7 @@ output is no terminal, or `TERM` is `dumb`, each step writes a plain line when
 it begins and when it ends, and the wait for the gate one line a minute.
 
 The line stands still while a command runs that may ask a question on the
-terminal: every `git fetch`, `git push` and `git commit` (an SSH key's PIN or
+terminal: the unlock command, every `git fetch`, `git push` and `git commit` (an SSH key's PIN or
 passphrase, an unknown host), `nix flake update ravnix` in the private checkout
 and the first `nix eval` of the private flake in step 4. The line is ended
 with a newline first, so the question has a row of its own, and it is drawn
@@ -70,7 +81,7 @@ measurements and the builds keep ticking.
 
 A notification (`notify-send`, which the module installs) calls you when the
 tool waits for an answer and your last one is 30 seconds or more ago: before a
-touch of the key, at a stop, at the final question, and before an apply
+touch of the key, before the unlock of the vault, at a stop, at the final question, and before an apply
 command. It stays until you dismiss it. One that cannot be sent is only
 logged.
 
@@ -187,7 +198,10 @@ input that moved.
 - The live line does not move while `claude` or an apply command runs, since
   they have the terminal.
 - A Ctrl-C after nix has written a lock leaves `flake.lock` changed; the next
-  run refuses and names the file.
+  run refuses and names the file. The same holds for a Ctrl-C at the unlock
+  line, also for the baselines.
+- The vault is only looked at for SSH signing. With `gpg.format` openpgp, or
+  with `gpg.ssh.defaultKeyCommand` and no `user.signingkey`, nothing is checked.
 - When a commit of somebody else sits under the pin and the remote moved, or a
   push failed for another reason and the remote then moves, nothing is reset.
   Private `main` and its remote went apart and need a rebase by hand.
