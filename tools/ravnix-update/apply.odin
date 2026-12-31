@@ -98,8 +98,9 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 
 // run_pass runs the steps from preflight on, until the run is done or a step
 // stops. When resuming, files that were cut off while written and a merge of
-// main that was cut off are taken back, the bump branch is settled and takes main in, preflight lets the private main lead, and
-// the run goes on where resume_step says. The status is the exit status.
+// main that was cut off are taken back, the bump branch is settled and takes
+// main in, preflight lets the private main lead, and the run goes on where
+// resume_step says. The status is the exit status.
 run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 	if resuming {
 		say(r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
@@ -292,9 +293,7 @@ ask_and_apply :: proc(r: ^Runner, summary: string) -> int {
 		// The command asks on the terminal (sudo, a passphrase, a PIN) and
 		// may need a touch; the line comes before each of them.
 		_, _ = prompt(r, fmt.tprintf("Next: %s. Press Enter to start it. It may ask for a password or a PIN, then touch the key when it blinks: ", command), key_note(command))
-		log_line(r, fmt.tprintf("$ %s  (apply, on the terminal)\n", command))
-		code := interactive(r.hooks, {argv = argv})
-		log_line(r, fmt.tprintf("-> exit %d\n", code))
+		code := logged_interactive(r, {argv = argv}, fmt.tprintf("%s  (apply, on the terminal)", command))
 		if code != 0 {
 			what := fmt.tprintf("%s fails (exit %d)", command, code)
 			if rest := r.cfg.apply_commands[i + 1:]; len(rest) > 0 {

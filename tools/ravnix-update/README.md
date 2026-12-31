@@ -95,14 +95,16 @@ asks again as often as something fails. On a no, or at the end of input, the run
 ends. Claude is told to test only what failed and to leave the full gate and the
 push to the tool.
 
-The step, branch, pull request and pushed commit are kept in `state.json`
-under `$XDG_STATE_HOME/ravnix/update/`. The log is `run-<UTC>.log` there, a
-new one each time the run goes on (`run-<UTC>-2.log` when two begin in the
-same second). The next run resumes in the same way: a branch that is not
-merged yet starts again at the baselines (fix commits stay), and one that
-GitHub already merged goes on to the pin. A resume at the last question goes
-back to the pin when the private `main` is ahead, so a fix made after a failed
-switch is pushed.
+The step, branch, pull request and pushed commit are kept in `state.json` under
+`$XDG_STATE_HOME/ravnix/update/`. The log is `run-<UTC>.log` there, a new one
+each time the run goes on (`run-<UTC>-2.log` when two begin in the same second).
+In it a command starts with `[HH:MM:SSZ] $` and ends with `-> exit N (S s)`; a
+question starts with `[HH:MM:SSZ] ?` and ends with `-> answered (S s)`, also at
+the end of input. The next run resumes in the same way: a branch that is not
+merged yet starts again at the baselines (fix commits stay), and one that GitHub
+already merged goes on to the pin. A resume at the last question goes back to
+the pin when the private `main` is ahead, so a fix made after a failed switch is
+pushed.
 
 A resume first looks for its bump branch. When the checkout is on it, the branch
 was pushed and `origin/main` has all its commits, the resume asks GitHub: a

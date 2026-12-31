@@ -26,8 +26,7 @@ unlock_to_sign :: proc(r: ^Runner, step: Step, dir: string, files: ..string) -> 
 			// Not step_run: rbw asks only when its standard input is the
 			// terminal, and hrun gives a pipe.
 			cmd := Cmd{argv = r.cfg.unlock_command, dir = dir, may_ask = true}
-			log_line(r, fmt.tprintf("$ %s  (unlock the vault, in %s)\n", strings.join(cmd.argv, " ", context.temp_allocator), dir))
-			log_line(r, fmt.tprintf("-> exit %d\n", interactive(r.hooks, cmd)))
+			logged_interactive(r, cmd, fmt.tprintf("%s  (unlock the vault, in %s)", strings.join(cmd.argv, " ", context.temp_allocator), dir))
 			res, held = agent_holds(r, dir, key)
 		}
 	}

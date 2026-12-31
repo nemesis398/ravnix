@@ -2,6 +2,7 @@
 package ravnix_update_tests
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -365,4 +366,61 @@ a_command_that_may_ask_draws_nothing :: proc(t: ^testing.T) {
 	_, ok = ru.step_run(&f.r, "ask", {argv = {"ssh-ask"}, may_ask = true})
 	testing.expect(t, !ok)
 	testing.expect_value(t, len(f.w.out), before)
+}
+
+@(test)
+a_command_is_logged_with_time_and_length :: proc(t: ^testing.T) {
+	e := live_env(t, 0)
+	defer env_destroy(e)
+	context.allocator = e.a
+	// The clock of the fake world starts at 08:00:00 UTC.
+	e.w.run_time = 75 * time.Second
+	e.w.answers["nix"] = answer(e.w, 2, "", "broken\n")
+	_, _ = ru.step_run(&e.r, "build huginn", {argv = {"nix", "build"}})
+	expect_logged(t, e, "[08:00:00Z] $ nix build  (build huginn, in .)\nbroken\n-> exit 2 (75 s)\n")
+
+	// The commands on the terminal: Claude, an apply command and the unlock.
+	strings.builder_reset(&e.log)
+	append(&e.w.lines, "y", "n")
+	_ = ru.stop(&e.r, .Build, "huginn does not build", {})
+	expect_logged(t, e, "Z] $ claude --add-dir ", "-> exit 0 (75 s)\n")
+
+	strings.builder_reset(&e.log)
+	e.r.cfg.apply_commands = APPLY[:1]
+	append(&e.w.lines, "y", "")
+	testing.expect_value(t, ru.ask_and_apply(&e.r, ""), 0)
+	expect_logged(t, e, "Z] $ update-huginn  (apply, on the terminal)\n-> exit 0 (75 s)\n")
+
+	strings.builder_reset(&e.log)
+	signing(e, RAVNIX)
+	locked_until_unlocked(e)
+	append(&e.w.lines, "")
+	testing.expect(t, ru.unlock_to_sign(&e.r, .Bump, RAVNIX))
+	expect_logged(t, e, "Z] $ rbw unlock  (unlock the vault, in " + RAVNIX + ")\n-> exit 0 (75 s)\n")
+}
+
+@(test)
+a_question_is_logged_with_its_wait :: proc(t: ^testing.T) {
+	e := live_env(t, 0)
+	defer env_destroy(e)
+	context.allocator = e.a
+	e.w.thinks = 42 * time.Second
+	append(&e.w.lines, "y")
+	_, _ = ru.prompt(&e.r, "Go on? [Y/n] ", "a question")
+	expect_logged(t, e, "[08:00:00Z] ? Go on? [Y/n]\n", "-> answered (42 s)\n")
+	data, _ := os.read_entire_file(e.r.state.log, e.a)
+	testing.expect_value(t, string(data), strings.to_string(e.log))
+}
+
+// expect_logged wants each text in the log, in this order.
+expect_logged :: proc(t: ^testing.T, e: ^Env, texts: ..string, loc := #caller_location) {
+	rest := strings.to_string(e.log)
+	for text in texts {
+		i := strings.index(rest, text)
+		testing.expectf(t, i >= 0, "%q is not in the log: %q", text, strings.to_string(e.log), loc = loc)
+		if i < 0 {
+			return
+		}
+		rest = rest[i + len(text):]
+	}
 }

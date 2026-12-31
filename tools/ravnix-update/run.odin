@@ -42,6 +42,21 @@ log_line :: proc(r: ^Runner, text: string) {
 	_ = os.close(f)
 }
 
+// log_start adds an entry to the log, stamped with the UTC time, and returns
+// that time for log_end. mark says what it is: $ a command, ? a question.
+log_start :: proc(r: ^Runner, mark, what: string) -> time.Time {
+	now := hnow(r.hooks)
+	hh, mm, ss := time.clock(now)
+	log_line(r, fmt.tprintf("[%02d:%02d:%02dZ] %s %s\n", hh, mm, ss, mark, what))
+	return now
+}
+
+// log_end adds how the entry begun at start ended, and how long it took.
+log_end :: proc(r: ^Runner, start: time.Time, how: string) {
+	seconds := max(int(time.duration_seconds(time.diff(start, hnow(r.hooks)))), 0)
+	log_line(r, fmt.tprintf("-> %s (%d s)\n", how, seconds))
+}
+
 // output_of is what a program printed: its standard output, then its
 // standard error, and why it did not run or finish.
 output_of :: proc(res: Run_Result) -> string {
@@ -88,7 +103,7 @@ succeeded :: proc(res: Run_Result) -> bool {
 // step_run runs cmd for the step, logging it and everything it printed, and
 // moves the live line while it runs. ok is false when it failed.
 step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bool) {
-	log_line(r, fmt.tprintf("$ %s  (%s, in %s)\n", strings.join(cmd.argv, " ", context.temp_allocator), what, cmd.dir if cmd.dir != "" else "."))
+	start := log_start(r, "$", fmt.tprintf("%s  (%s, in %s)", strings.join(cmd.argv, " ", context.temp_allocator), what, cmd.dir if cmd.dir != "" else "."))
 	ticking := cmd
 	if cmd.may_ask {
 		// The line stands still: a tick would erase the question. It ends
@@ -101,7 +116,7 @@ step_run :: proc(r: ^Runner, what: string, cmd: Cmd) -> (res: Run_Result, ok: bo
 	}
 	res = hrun(r.hooks, ticking)
 	log_line(r, output_of(res))
-	log_line(r, fmt.tprintf("-> exit %d\n", res.exit_code))
+	log_end(r, start, fmt.tprintf("exit %d", res.exit_code))
 	ok = succeeded(res)
 	if cmd.may_ask && !ok && hcolumns(r.hooks) > 0 {
 		// A question nobody answered may stand there without a newline.
@@ -201,7 +216,9 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 	if !ask_unless_no(r, "Start Claude Code to fix this? [Y/n] ", fmt.tprintf("stopped at %v: %s", step, what)) {
 		return EXIT_STOP
 	}
-	interactive(r.hooks, {argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, what)}, dir = r.cfg.ravnix_checkout})
+	// The log has the command without the prompt, which it would repeat.
+	claude := Cmd{argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, what)}, dir = r.cfg.ravnix_checkout}
+	logged_interactive(r, claude, fmt.tprintf("claude --add-dir %s  (fix the stop at %v, on the terminal, in %s)", r.cfg.private_checkout, step, claude.dir))
 	// Whoever closed the session still looks: no notification.
 	r.progress.last_answer = hnow(r.hooks)
 	r.again = ask_unless_no(r, "Go on with the update? [Y/n] ", "")
@@ -214,6 +231,15 @@ ask_unless_no :: proc(r: ^Runner, question, note: string) -> bool {
 	answer, got := prompt(r, question, note)
 	a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
 	return got && (a == "" || a == "y" || a == "yes")
+}
+
+// logged_interactive is interactive for a run: the log gets line, with the
+// time, and how the command ended.
+logged_interactive :: proc(r: ^Runner, cmd: Cmd, line: string) -> int {
+	start := log_start(r, "$", line)
+	code := interactive(r.hooks, cmd)
+	log_end(r, start, fmt.tprintf("exit %d", code))
+	return code
 }
 
 // interactive runs cmd on the user's terminal. Under test it is the run
