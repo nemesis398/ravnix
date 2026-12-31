@@ -113,8 +113,8 @@ let
     # The version modules/common/rbw.md reviewed: a nixpkgs bump to another
     # one fails here until its diff is read and recorded there.
     ++ check (
-      h.programs.rbw.package.version or "" == "1.20.0"
-    ) "${name}: programs.rbw.package is not rbw 1.20.0, the version modules/common/rbw.md reviewed"
+      h.programs.rbw.package.version or "" == "1.24.0"
+    ) "${name}: programs.rbw.package is not rbw 1.24.0, the version modules/common/rbw.md reviewed"
     # Built from the fork, not from upstream rbw (doy/rbw#385).
     ++ check (lib.hasInfix "TimotheFCN/rbw-ng" (
       h.programs.rbw.package.src.url or ""

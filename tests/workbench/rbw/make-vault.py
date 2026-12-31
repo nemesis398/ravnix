@@ -1,5 +1,5 @@
-# A stand-in for Bitwarden: rbw's local copy of a vault, written the way rbw
-# 1.15 writes it (src/db.rs), for a test to put where rbw keeps its cache.
+# A stand-in for Bitwarden: rbw's local copy of a vault, written the way
+# rbw-ng 1.24 reads it (src/db.rs), for a test to put where rbw keeps its cache.
 # `rbw unlock` and `rbw get` read only this file and never ask the server
 # (modules/common/bash/secrets.bash says why), so the real rbw and its real
 # agent run on it in a VM with no network: the master password, the items and
@@ -52,6 +52,24 @@ def encrypt(key, plaintext, label):
     return f"2.{b64(iv)}|{b64(ct)}|{b64(tag)}"
 
 
+def fingerprint(value):
+    """What rbw-ng's agent knows an encrypted value by (src/cipherstring.rs)."""
+    iv, ct, _ = value.removeprefix("2.").split("|")
+    return hashlib.sha256(b"\x02" + base64.b64decode(iv) + base64.b64decode(ct)).digest()
+
+
+def known_mac(vault_key, values):
+    """rbw-ng's MAC of a vault without entries that ask for the master password
+    again, organizations or attachments (src/bin/rbw-agent/reprompt.rs): under
+    an HKDF-expanded vault MAC key, the number of such entries (none, 8 bytes),
+    then each value's fingerprint, sorted, with a 0 for "opens without asking"."""
+    key = HKDFExpand(
+        algorithm=hashes.SHA256(), length=32, info=b"rbw-ng known vault values"
+    ).derive(vault_key[32:])
+    message = bytes(8) + b"".join(f + b"\0" for f in sorted(map(fingerprint, values)))
+    return base64.b64encode(hmac.new(key, message, hashlib.sha256).digest()).decode()
+
+
 def main(spec_path, out):
     spec = json.load(open(spec_path))
     email = spec["email"].strip().lower()
@@ -66,8 +84,13 @@ def main(spec_path, out):
 
     os.makedirs(out, exist_ok=True)
     entries = []
+    values = []
     for n, item in enumerate(spec["items"]):
-        e = lambda value, field: encrypt(vault_key, value.encode(), f"{n}/{field}")
+
+        def e(value, field):
+            values.append(encrypt(vault_key, value.encode(), f"{n}/{field}"))
+            return values[-1]
+
         if "login" in item:
             data = {
                 "Login": {
@@ -133,22 +156,10 @@ def main(spec_path, out):
         "protected_private_key": encrypt(vault_key, seeded("rsa", 48), "private-key"),
         "protected_org_keys": {},
         "entries": entries,
-        # rbw-ng's agent syncs before it decrypts anything from a database
-        # without its MAC of the entries that ask for the master password
-        # again (src/bin/rbw-agent/reprompt.rs). The stand-in has no such
-        # entry and no server to sync from, so it carries the MAC of none:
-        # HMAC-SHA256 of nothing under an HKDF-expanded vault MAC key.
-        "reprompt_mac": base64.b64encode(
-            hmac.new(
-                HKDFExpand(
-                    algorithm=hashes.SHA256(),
-                    length=32,
-                    info=b"rbw-ng master password reprompt",
-                ).derive(vault_key[32:]),
-                b"",
-                hashlib.sha256,
-            ).digest()
-        ).decode(),
+        # rbw-ng's agent decrypts only values it can place in the vault it last
+        # synced, and syncs first when the local copy lacks its MAC of them.
+        # The stand-in has no server to sync from, so it carries that MAC.
+        "known_mac": known_mac(vault_key, values),
     }
     with open(os.path.join(out, "db.json"), "w") as f:
         json.dump(db, f)
