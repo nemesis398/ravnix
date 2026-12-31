@@ -29,7 +29,6 @@ in
     ./user.nix
     ./hosts.nix
     ./services.nix
-    ./nix.nix
     ./laptop.nix
     ./second-disk.nix
     ./link.nix

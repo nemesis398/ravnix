@@ -189,7 +189,7 @@ let
 
       secretsFile = mkOption {
         # A string, not a path: a path would copy the secrets into the
-        # store. No whitespace, as with the Nix builder's key.
+        # store. No whitespace.
         type = types.strMatching "/[^[:space:]]+";
         default = "/var/lib/ravnix/backup-secrets";
         description = ''
@@ -231,8 +231,7 @@ let
           at each timer and says so.
 
           This is a deliberate exception to "secrets come from the password
-          manager at runtime through rbw", the same as the Nix builder's key
-          (ravnix.nixBuilder.sshKey): the backup runs unattended, for
+          manager at runtime through rbw": the backup runs unattended, for
           example on muninn while rbw is locked, so the secrets have to be
           on disk. Whoever is root on the host can read them, and with them
           add to the host's repository and read it, not delete from it.

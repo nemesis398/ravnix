@@ -15,6 +15,9 @@ let
       "The quick AI popup is gone: remove the setting, and the sector of your radial menu that runs sway-ask if there is one.";
     "matrix.userId" =
       "iamb is gone, and nothing else used your own account: remove the setting. The bots and their rooms stay.";
+    "nixBuilder" =
+      "The remote Nix builder is gone: remove the setting, and nix-builder from ravnix.services.";
+    "nixCache" = "The Nix cache is gone: remove the setting, and nix-cache from ravnix.services.";
     "scripts.agentDoctor.normsFile" = "agent-doctor is gone: remove the setting.";
   };
   pathOf = lib.splitString ".";
