@@ -359,6 +359,11 @@ else
   # A base that filters on this.file shows the notes around the one it is
   # embedded in. base:query has no such note, so it returns zero rows whatever
   # the vault holds, and the count says nothing. An error still does.
+  #
+  # A base whose first view is a queue is empty whenever the queue is done. The
+  # baseline accepts those by path, one `empty-base` line each. An error still
+  # warns.
+  empty_ok=$(baseline_get empty-base)
   while IFS= read -r -d '' b; do
     out=$(obsidian base:query path="${b#./}" format=paths </dev/null 2>/dev/null)
     if [[ "$out" == Error:* ]]; then
@@ -366,6 +371,7 @@ else
     else
       rows=$(printf '%s' "$out" | grep -c .)
       [ "$rows" -eq 0 ] && ! grep -q 'this\.file' "$b" &&
+        ! grep -Fxq -- "${b#./}" <<< "$empty_ok" &&
         warn "base returns zero rows: $b"
     fi
   done < <(find . -name '*.base' -not -path '*/.*/*' -print0)
