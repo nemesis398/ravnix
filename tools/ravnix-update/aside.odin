@@ -138,12 +138,11 @@ can_set_aside :: proc(r: ^Runner, step: Step) -> bool {
 	if aside, waits := waiting(r); waits && aside.state.branch != branch {
 		return false
 	}
-	res, ok := step_run(r, "find the branch", git(dir, "symbolic-ref", "HEAD"))
-	on := strings.trim_space(string(res.stdout))
-	if !ok || (on != "refs/heads/main" && on != strings.concatenate({"refs/heads/", branch}, context.temp_allocator)) {
+	on, on_a_branch := head_ref(r, dir)
+	if !on_a_branch || (on != "refs/heads/main" && on != branch_ref(branch)) {
 		return false
 	}
-	res, ok = step_run(r, "look for changes", git(dir, "status", "--porcelain", "--untracked-files=no"))
+	res, ok := step_run(r, "look for changes", git(dir, "status", "--porcelain", "--untracked-files=no"))
 	return ok && len(res.stdout) == 0
 }
 
@@ -168,12 +167,6 @@ ask_choice :: proc(r: ^Runner, note: string) -> int {
 	}
 }
 
-// branch_tip is the commit of the local branch, "" when it cannot be read.
-branch_tip :: proc(r: ^Runner, branch: string) -> string {
-	res, ok := step_run(r, "find the branch's tip", git(r.cfg.ravnix_checkout, "rev-parse", strings.concatenate({"refs/heads/", branch}, context.temp_allocator)))
-	return strings.trim_space(string(res.stdout)) if ok else ""
-}
-
 // set_aside lets the bump wait, for what stopped it, and makes the run go on at
 // the pin from a clean main. The branch and its pull request are not touched.
 // The state gives up the branch last: a Ctrl-C before that leaves a run that
@@ -181,7 +174,8 @@ branch_tip :: proc(r: ^Runner, branch: string) -> string {
 // the state too.
 set_aside :: proc(r: ^Runner, what: string) -> bool {
 	dir, branch := r.cfg.ravnix_checkout, r.state.branch
-	aside := Aside{state = r.state, what = what, at = time.to_unix_seconds(hnow(r.hooks)), tip = branch_tip(r, branch)}
+	tip, _ := branch_tip(r, dir, branch)
+	aside := Aside{state = r.state, what = what, at = time.to_unix_seconds(hnow(r.hooks)), tip = tip}
 	if !save_aside(r.dir, aside) {
 		say(r, fmt.tprintf("ravnix-update: cannot write %s in %s, so nothing is set aside\n", ASIDE_FILE, r.dir))
 		return false
@@ -214,24 +208,23 @@ take_up_aside :: proc(r: ^Runner) -> bool {
 		return true
 	}
 	question := fmt.tprintf("New inputs wait since %s (%s). Try them again now? [Y/n] ", day_of(aside.at), aside.what)
-	answer, got := prompt(r, question, "answer whether to try the new inputs again")
-	if !got {
+	yes, answered := ask_unless_no(r, question, "answer whether to try the new inputs again")
+	if !answered {
 		say(r, "ravnix-update: no answer, so nothing changed; the new inputs still wait\n")
 		return false
 	}
-	switch strings.to_lower(strings.trim_space(answer), context.temp_allocator) {
-	case "", "y", "yes":
-		if !take_back_written(r) {
-			return false
-		}
-		log := r.state.log
-		r.state = aside.state
-		r.state.step = .Bump
-		r.state.log = log
-		keep_state(r)
-	case:
+	if !yes {
 		r.skip_bump = true
+		return true
 	}
+	if !take_back_written(r) {
+		return false
+	}
+	log := r.state.log
+	r.state = aside.state
+	r.state.step = .Bump
+	r.state.log = log
+	keep_state(r)
 	return true
 }
 
@@ -246,7 +239,10 @@ leave_unchanged :: proc(r: ^Runner) -> bool {
 		return true
 	}
 	aside, waits := waiting_on(r, branch)
-	if !waits || aside.tip == "" || branch_tip(r, branch) != aside.tip {
+	if !waits || aside.tip == "" {
+		return true
+	}
+	if tip, _ := branch_tip(r, dir, branch); tip != aside.tip {
 		return true
 	}
 	question := fmt.tprintf("Nothing is newer than what failed on %s. Try it again all the same? [y/N] ", day_of(aside.at))

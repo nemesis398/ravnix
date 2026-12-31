@@ -24,8 +24,8 @@ settle :: proc(r: ^Runner) -> bool {
 	if branch == "" || r.state.merged {
 		return true
 	}
-	head, on_a_branch := step_run(r, "find the branch", git(dir, "symbolic-ref", "HEAD"))
-	on := strings.trim_prefix(strings.trim_space(string(head.stdout)), "refs/heads/") if on_a_branch else "no branch"
+	head, on_a_branch := head_ref(r, dir)
+	on := strings.trim_prefix(head, "refs/heads/") if on_a_branch else "no branch"
 	if on == branch {
 		return true
 	}
@@ -48,7 +48,7 @@ settle :: proc(r: ^Runner) -> bool {
 			if fres, ok := step_run(r, "fetch the merge", git(dir, "fetch", "origin")); !ok {
 				return unsettled(r, "git fetch origin fails", fres)
 			}
-			if ares, ok := step_run(r, "look for the branch in main", git(dir, "merge-base", "--is-ancestor", strings.concatenate({"refs/heads/", branch}, context.temp_allocator), "origin/main")); !ok {
+			if ares, ok := step_run(r, "look for the branch in main", git(dir, "merge-base", "--is-ancestor", branch_ref(branch), "origin/main")); !ok {
 				return unsettled(r, fmt.tprintf("the pull request is merged, but the branch in %s has commits that origin/main lacks", dir), ares)
 			}
 		}
@@ -90,6 +90,22 @@ unsettled :: proc(r: ^Runner, what: string, res: Run_Result) -> bool {
 	return false
 }
 
+// view_pr asks gh for the pull request that name, a branch or a number, leads
+// to; ran is false when gh failed. number is 0, and state and head are "", when
+// the answer does not name one.
+view_pr :: proc(r: ^Runner, dir, name: string) -> (number: int, state, head: string, res: Run_Result, ran: bool) {
+	res, ran = step_run(r, "find the pull request", gh(dir, "pr", "view", name, "--json", "number,state,headRefOid", "--jq", `"\(.number) \(.state) \(.headRefOid)"`))
+	// One line: number, state and head commit.
+	words := strings.fields(string(res.stdout), context.temp_allocator)
+	if !ran || len(words) != 3 {
+		return
+	}
+	if n, ok := strconv.parse_int(words[0], 10); ok && n > 0 {
+		number, state, head = n, words[1], words[2]
+	}
+	return
+}
+
 // ask_for_pr asks GitHub for the pull request of branch, by its number when
 // the state has one: OPEN, CLOSED or MERGED, and "" when the branch has none.
 // Without a number the name may lead to an older pull request, of a branch that
@@ -98,26 +114,44 @@ unsettled :: proc(r: ^Runner, what: string, res: Run_Result) -> bool {
 // nothing.
 ask_for_pr :: proc(r: ^Runner, dir, branch: string) -> (number: int, fate: string, res: Run_Result, answered: bool) {
 	name := fmt.tprintf("%d", r.state.pr) if r.state.pr > 0 else branch
-	ok: bool
-	res, ok = step_run(r, "find the pull request", gh(dir, "pr", "view", name, "--json", "number,state,headRefOid", "--jq", `"\(.number) \(.state) \(.headRefOid)"`))
-	if !ok {
+	head: string
+	ran: bool
+	number, fate, head, res, ran = view_pr(r, dir, name)
+	if !ran {
 		none := r.state.pr == 0 && strings.contains(output_of(res), "no pull requests found")
 		return 0, "", res, none
 	}
-	words := strings.fields(string(res.stdout), context.temp_allocator)
-	if len(words) != 3 {
-		return 0, "", res, false
-	}
-	number, ok = strconv.parse_int(words[0], 10)
-	if ok && number > 0 && words[1] == "MERGED" && r.state.pr == 0 && words[2] != r.state.pushed_sha {
+	if fate == "MERGED" && r.state.pr == 0 && head != r.state.pushed_sha {
 		return 0, "", res, true
 	}
-	return number, words[1], res, ok && number > 0
+	return number, fate, res, number > 0
+}
+
+// branch_ref is the full ref of the local branch.
+branch_ref :: proc(branch: string) -> string {
+	return strings.concatenate({"refs/heads/", branch}, context.temp_allocator)
+}
+
+// head_ref is the ref that dir has checked out; ok is false on none.
+head_ref :: proc(r: ^Runner, dir: string) -> (ref: string, ok: bool) {
+	res: Run_Result
+	res, ok = step_run(r, "find the branch", git(dir, "symbolic-ref", "HEAD"))
+	return strings.trim_space(string(res.stdout)), ok
+}
+
+// branch_tip is the commit of the local branch, "" when it cannot be read.
+branch_tip :: proc(r: ^Runner, dir, branch: string) -> (tip: string, res: Run_Result) {
+	ok: bool
+	res, ok = step_run(r, "find the branch's tip", git(dir, "rev-parse", branch_ref(branch)))
+	if ok {
+		tip = strings.trim_space(string(res.stdout))
+	}
+	return
 }
 
 // has_branch is whether dir has a local branch of that name.
 has_branch :: proc(r: ^Runner, dir, branch: string) -> bool {
-	_, ok := step_run(r, "look for the branch", git(dir, "show-ref", "--verify", "--quiet", strings.concatenate({"refs/heads/", branch}, context.temp_allocator)))
+	_, ok := step_run(r, "look for the branch", git(dir, "show-ref", "--verify", "--quiet", branch_ref(branch)))
 	return ok
 }
 
@@ -127,7 +161,7 @@ gone_on_github :: proc(r: ^Runner, dir, branch: string) -> bool {
 	refs := strings.concatenate({"repos/{owner}/{repo}/git/matching-refs/heads/", branch}, context.temp_allocator)
 	res, ok := step_run(r, "look for the branch on GitHub", gh(dir, "api", refs, "--jq", ".[].ref"))
 	found := strings.fields(string(res.stdout), context.temp_allocator)
-	return ok && !slice.contains(found, strings.concatenate({"refs/heads/", branch}, context.temp_allocator))
+	return ok && !slice.contains(found, branch_ref(branch))
 }
 
 // drop_remote_branch deletes branch on GitHub. One that stays is said, as
@@ -170,10 +204,10 @@ undo_cut_merge :: proc(r: ^Runner) -> bool {
 		return true
 	}
 	dir := r.cfg.ravnix_checkout
-	head, _ := step_run(r, "find the branch", git(dir, "symbolic-ref", "HEAD"))
+	head, _ := head_ref(r, dir)
 	begun, undone: bool
 	res: Run_Result
-	if strings.trim_space(string(head.stdout)) == strings.concatenate({"refs/heads/", r.state.branch}, context.temp_allocator) {
+	if head == branch_ref(r.state.branch) {
 		begun, undone, res = undo_merge(r, dir)
 	}
 	r.state.merging = false
@@ -201,8 +235,8 @@ take_back_written :: proc(r: ^Runner) -> bool {
 	if r.state.step == .Pin {
 		dir = r.cfg.private_checkout
 	} else {
-		head, _ := step_run(r, "find the branch", git(dir, "symbolic-ref", "HEAD"))
-		if strings.trim_space(string(head.stdout)) != strings.concatenate({"refs/heads/", r.state.branch}, context.temp_allocator) {
+		head, _ := head_ref(r, dir)
+		if head != branch_ref(r.state.branch) {
 			done_writing(r)
 			return true
 		}
@@ -248,9 +282,8 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 	if branch == "" || r.state.merged {
 		return false, true
 	}
-	has, lacks, res, counted := left_right(r, dir, branch, "origin/main")
+	has, lacks, counted := against_origin(r, dir, branch)
 	if !counted {
-		stop(r, .Preflight, fmt.tprintf("cannot compare %s with origin/main in %s", branch, dir), res)
 		return false, false
 	}
 	if has == 0 && r.state.pushed_sha != "" {
@@ -263,9 +296,8 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 			return false, true
 		}
 	}
-	own, behind, mres, mcounted := left_right(r, dir, "main", "origin/main")
+	own, behind, mcounted := against_origin(r, dir, "main")
 	if !mcounted {
-		stop(r, .Preflight, fmt.tprintf("cannot compare main with origin/main in %s", dir), mres)
 		return false, false
 	}
 	// A local main with commits of its own is not an ancestor: it stays.
@@ -291,6 +323,17 @@ catch_up :: proc(r: ^Runner) -> (moved, ok: bool) {
 	}
 	say(r, fmt.tprintf("ravnix-update: main moved since the bump; %s has it now, and the inputs are updated again\n", branch))
 	return true, true
+}
+
+// against_origin is left_right of branch and origin/main; a count that fails is
+// a stop.
+against_origin :: proc(r: ^Runner, dir, branch: string) -> (ahead, behind: int, ok: bool) {
+	res: Run_Result
+	ahead, behind, res, ok = left_right(r, dir, branch, "origin/main")
+	if !ok {
+		stop(r, .Preflight, fmt.tprintf("cannot compare %s with origin/main in %s", branch, dir), res)
+	}
+	return
 }
 
 // merge_main merges origin/main into the checked-out bump branch. A conflict
@@ -441,9 +484,8 @@ resume_step :: proc(r: ^Runner, moved: bool) -> bool {
 		}
 	case st.step == .Ask:
 		private := r.cfg.private_checkout
-		ahead, _, res, counted := left_right(r, private, "main", "origin/main")
+		ahead, _, counted := against_origin(r, private, "main")
 		if !counted {
-			stop(r, .Preflight, fmt.tprintf("cannot compare main with origin/main in %s", private), res)
 			return false
 		}
 		if ahead > 0 {

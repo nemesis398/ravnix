@@ -36,8 +36,7 @@ gate_unit :: proc(sha: string) -> string {
 	return fmt.tprintf("ravnix-gate-%s", short_sha(sha))
 }
 
-// keep_state saves the state, so a resume finds the push and the pull
-// request; a failure is said and changes nothing else.
+// keep_state saves the state, so a resume finds what is done; a failure is said and changes nothing else.
 keep_state :: proc(r: ^Runner) {
 	if !save_state(r.dir, r.state) {
 		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
@@ -87,9 +86,8 @@ merge :: proc(r: ^Runner) -> bool {
 // branch that was deleted on GitHub since its push is pushed again before a
 // pull request is opened.
 merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
-	res, ok := step_run(r, "find the branch's tip", git(dir, "rev-parse", strings.concatenate({"refs/heads/", branch}, context.temp_allocator)))
-	sha := strings.trim_space(string(res.stdout))
-	if !ok || sha == "" {
+	sha, res := branch_tip(r, dir, branch)
+	if sha == "" {
 		stop(r, .Merge, fmt.tprintf("cannot read the tip of %s in %s", branch, dir), res)
 		return false
 	}
@@ -128,6 +126,7 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 
 	progress_text(r, "merging")
 	pr := fmt.tprintf("%d", r.state.pr) if r.state.pr > 0 else branch
+	ok: bool
 	if res, ok = step_run(r, "merge the pull request", gh(dir, "pr", "merge", pr, "--merge", "--match-head-commit", sha)); !ok {
 		stop(r, .Merge, fmt.tprintf("gh pr merge %s fails", pr), res)
 		return false
@@ -154,8 +153,8 @@ push_branch :: proc(r: ^Runner, dir, branch, sha, remote: string) -> bool {
 }
 
 // bring_main_up checks main out, fast-forwards it to the merge, drops the
-// bump branch here and on GitHub, and sets the state to Pin; it waits no longer
-// if it did. The one on GitHub stays when somebody pushed commits to it that
+// bump branch here and on GitHub, and sets the state to Pin; a bump of it that
+// was set aside waits no longer. The one on GitHub stays when somebody pushed commits to it that
 // main lacks.
 bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res: Run_Result
@@ -199,19 +198,12 @@ bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 // could say so. Any other one is neither.
 find_pr :: proc(r: ^Runner, dir, branch: string) -> (merged, open: bool) {
 	progress_text(r, "looking for the pull request")
-	res, ok := step_run(r, "find the pull request", gh(dir, "pr", "view", branch, "--json", "number,state,headRefOid", "--jq", `"\(.number) \(.state) \(.headRefOid)"`))
-	if ok {
-		// One line: number, state and head commit.
-		words := strings.fields(strings.trim_space(string(res.stdout)), context.temp_allocator)
-		if len(words) == 3 {
-			n, nok := strconv.parse_int(words[0], 10)
-			open = nok && n > 0 && words[1] == "OPEN"
-			merged = nok && n > 0 && words[1] == "MERGED" && r.state.pushed_sha != "" && words[2] == r.state.pushed_sha
-			if open || merged {
-				r.state.pr = n
-				keep_state(r)
-			}
-		}
+	number, state, head, _, _ := view_pr(r, dir, branch)
+	open = state == "OPEN"
+	merged = state == "MERGED" && r.state.pushed_sha != "" && head == r.state.pushed_sha
+	if open || merged {
+		r.state.pr = number
+		keep_state(r)
 	}
 	return
 }
@@ -380,11 +372,12 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 // ask_gate_again asks whether a gate that was red before this run, on the
 // commit short, runs once more.
 ask_gate_again :: proc(r: ^Runner, short: string) -> bool {
-	return ask_unless_no(
+	yes, _ := ask_unless_no(
 		r,
 		fmt.tprintf("The gate was red on %s and nothing has changed since. Run it again? [Y/n] ", short),
 		fmt.tprintf("the gate was red on %s, answer whether to run it again", short),
 	)
+	return yes
 }
 
 // unit_state is what systemd calls the state of unit, "" for no answer. A unit

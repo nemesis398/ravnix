@@ -218,9 +218,7 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result, hint := "") 
 	if step != .Preflight {
 		r.state.step = step
 	}
-	if !save_state(r.dir, r.state) {
-		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
-	}
+	keep_state(r)
 	say(r, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, full, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
 	note := fmt.tprintf("stopped at %v: %s", step, full)
 	if can_set_aside(r, step) {
@@ -231,7 +229,7 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result, hint := "") 
 		case 3:
 			return EXIT_STOP
 		}
-	} else if !ask_unless_no(r, "Start Claude Code to fix this? [Y/n] ", note) {
+	} else if yes, _ := ask_unless_no(r, "Start Claude Code to fix this? [Y/n] ", note); !yes {
 		return EXIT_STOP
 	}
 	// The log has the command without the prompt, which it would repeat.
@@ -239,16 +237,17 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result, hint := "") 
 	logged_interactive(r, claude, fmt.tprintf("claude --add-dir %s  (fix the stop at %v, on the terminal, in %s)", r.cfg.private_checkout, step, claude.dir))
 	// Whoever closed the session still looks: no notification.
 	r.progress.last_answer = hnow(r.hooks)
-	r.again = ask_unless_no(r, "Go on with the update? [Y/n] ", "")
+	r.again, _ = ask_unless_no(r, "Go on with the update? [Y/n] ", "")
 	return EXIT_STOP
 }
 
 // ask_unless_no asks question, with note in its notification. Enter, y and
-// yes are a yes; anything else is a no, and so is the end of input.
-ask_unless_no :: proc(r: ^Runner, question, note: string) -> bool {
+// yes are a yes; anything else is a no, and so is the end of input, which is
+// not answered.
+ask_unless_no :: proc(r: ^Runner, question, note: string) -> (yes, answered: bool) {
 	answer, got := prompt(r, question, note)
 	a := strings.to_lower(strings.trim_space(answer), context.temp_allocator)
-	return got && (a == "" || a == "y" || a == "yes")
+	return got && (a == "" || a == "y" || a == "yes"), got
 }
 
 // logged_interactive is interactive for a run: the log gets line, with the
