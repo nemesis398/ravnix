@@ -18,7 +18,7 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 // end. A state past Preflight found there is a resume (a first run that
 // preflight refused is not one). Fresh asks before it throws that state and
 // its branch away. The run is one pass, and another one each time a stop sets
-// again: that one resumes from the state the stop saved. Each pass has a log
+// again: that one goes on from the state the stop saved. Each pass has a log
 // of its own. The status is the exit status, that of the last pass.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	lock, status := take_run_lock(dir)
@@ -76,7 +76,9 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 			return status
 		}
 		r.again = false
-		resuming = true
+		// As in a new run: what preflight refused before any step is no resume,
+		// so a private main that leads is refused again, not pushed.
+		resuming = r.state.step != .Preflight
 		strings.builder_reset(&log)
 	}
 }

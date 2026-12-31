@@ -94,9 +94,8 @@ merged goes on to the pin. A stop takes back the files the tool itself wrote
 (`flake.lock`, the baselines) before it offers Claude; a resume never does,
 since the edit could be Claude's.
 
-When preflight refused a run before any step, the next run is not a
-resume. The same run going on after Claude is one: commits on the private
-`main` are then built and pushed at the pin, also those that were there before.
+When preflight refused a run before any step, neither the next run nor the
+same run going on is a resume: a private `main` that is ahead is refused again.
 `--fresh` asks, then drops the branch and the state; when that fails and the
 run goes on, it drops them without asking again.
 

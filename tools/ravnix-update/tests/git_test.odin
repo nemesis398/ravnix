@@ -394,10 +394,10 @@ goes_on_after_claude :: proc(t: ^testing.T) {
 	testing.expect(t, !found)
 }
 
-// Claude is told not to push, so a fix on the private main after a refused
-// first run is the tool's to push.
+// The private checkout is shared, so what leads there may be somebody else's:
+// going on after a refused first run is refused again, as a new run would be.
 @(test)
-goes_on_after_a_refused_first_run :: proc(t: ^testing.T) {
+going_on_after_a_refused_first_run_pushes_nothing :: proc(t: ^testing.T) {
 	e := git_env(t)
 	defer env_destroy(e)
 	context.allocator = e.a
@@ -406,10 +406,9 @@ goes_on_after_a_refused_first_run :: proc(t: ^testing.T) {
 		must_git(w, w.git.private, "commit", "-q", "-m", "feat: edit huginn", "--", "huginn.nix")
 	}
 	append(&e.w.git.during, During{prefix = "claude", act = commit})
-	append(&e.w.lines, "y", "y")
-	expect_done(t, e)
-	testing.expect_value(t, remote_git(e.w, "private", "show", "main:huginn.nix"), "{ edited = true; }")
-	testing.expect_value(t, pins(e.w), "1")
+	append(&e.w.lines, "y", "y", "n")
+	expect_stop(t, e, "stopped at Preflight", "main is 1 commits ahead")
+	testing.expect_value(t, count(e.w, "git push"), 0)
 }
 
 // --fresh was answered once: going on drops the branch, it does not resume it.
