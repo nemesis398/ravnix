@@ -462,18 +462,24 @@ take_mains :: proc(r: ^Runner, dir: string, files: []string) -> (res: Run_Result
 	return res, true
 }
 
-// resume_step sets where a resume goes on, once preflight went through and
-// main has moved or not. An open branch goes back to Bump when main moved, or
-// when its inputs were updated more than a day before this run began (a later
-// pass of the same run is no reason), and else to Baselines when it stood
-// after them, since a fix may move them. A resume at Ask goes back to Pin
-// when the private main leads: a fix made after a failed switch. False is a
-// stop.
+// resume_step sets where a resume goes on, once preflight went through and main
+// has moved or not. An open branch goes back to Bump when main moved, or when
+// its inputs were updated more than a day before this run began (a later pass
+// of the same run is no reason), and else to Baselines when it stood after
+// them, since a fix may move them. A green gate on the tip is used, however old
+// the bump is: while main has not moved, the inputs stay, and the hosts are
+// built for the summary before the merge. A resume at Ask goes back to Pin when
+// the private main leads: a fix made after a failed switch. False is a stop.
 resume_step :: proc(r: ^Runner, moved: bool) -> bool {
 	st := &r.state
 	switch {
 	case st.branch != "" && !st.merged:
 		old := time.to_unix_seconds(r.began) - st.bumped_at > BUMP_MAX_AGE
+		if !moved && (old || st.step == .Bump) && gate_is_green(r) {
+			say(r, "ravnix-update: the gate is green on what is pushed, so the inputs are not updated again\n")
+			st.step = .Build
+			break
+		}
 		if old && !moved && st.step != .Bump {
 			say(r, "ravnix-update: the bump is older than a day; the inputs are updated again\n")
 		}
@@ -493,4 +499,18 @@ resume_step :: proc(r: ^Runner, moved: bool) -> bool {
 		}
 	}
 	return true
+}
+
+// gate_is_green is whether the tip of the bump branch is the pushed commit and
+// the gate passed on it. No answer is not a yes.
+gate_is_green :: proc(r: ^Runner) -> bool {
+	dir := r.cfg.ravnix_checkout
+	if r.state.pushed_sha == "" {
+		return false
+	}
+	if tip, _ := branch_tip(r, dir, r.state.branch); tip != r.state.pushed_sha {
+		return false
+	}
+	state, _, _ := gate_status(r, dir, r.state.pushed_sha)
+	return state == "success"
 }

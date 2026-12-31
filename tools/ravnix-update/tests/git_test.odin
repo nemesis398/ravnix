@@ -222,6 +222,7 @@ private_main_ahead_is_built_before_its_push :: proc(t: ^testing.T) {
 	expect_stop(t, e, "stopped at Pin", "muninn does not build")
 	testing.expect(t, !strings.contains(output(e.w), "taken back"), output(e.w))
 	testing.expect_value(t, remote_git(e.w, "private", "rev-parse", "main"), before)
+	append(&e.w.lines, "y")
 	expect_done(t, e)
 	testing.expect_value(t, remote_git(e.w, "private", "rev-parse", "main"), must_git(e.w, g.private, "rev-parse", "main"))
 	testing.expect(t, remote_git(e.w, "private", "rev-parse", "main") != before)

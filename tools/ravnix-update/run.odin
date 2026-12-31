@@ -29,6 +29,9 @@ Runner :: struct {
 	settling:  bool,
 	// The user wants the bump that waits to wait on: this run makes none.
 	skip_bump: bool,
+	// The gated tip that main has left behind, for which this run went on with
+	// another pass (go_again).
+	overtaken: string,
 }
 
 // log_line adds text to the run's log, in memory and in its file.

@@ -308,7 +308,10 @@ an_unchanged_bump_does_not_repeat_the_gate :: proc(t: ^testing.T) {
 	expect_done(t, e)
 	expect_says(t, e, TAKE_UP, "resuming at Bump on " + BUMP, "nothing new since it was set aside")
 	expect_says_not(t, e, "Your choice", "The gate was red")
-	testing.expect_value(t, count(e.w, "gh api"), 0)
+	// One look: a green gate would be used.
+	testing.expect_value(t, count(e.w, "gh api"), 1)
+	testing.expect_value(t, count(e.w, GATE_LOOK), 1)
+	testing.expect_value(t, count(e.w, "systemd-run") + count(e.w, "git push -u"), 0)
 	testing.expect_value(t, count(e.w, HOST_BUILD), 0)
 	testing.expect_value(t, count(e.w, "nix flake update nixpkgs"), 1)
 	testing.expect_value(t, pins(e.w), "1")
@@ -364,6 +367,7 @@ enter_sets_an_unchanged_bump_aside_again :: proc(t: ^testing.T) {
 		e := aside_env(t)
 		context.allocator = e.a
 		e.w.git.moves = false
+		e.w.git.gate = "failure"
 		before := aside_of(t, e)
 		append(&e.w.lines, "", typed)
 		expect_done(t, e)
@@ -424,8 +428,9 @@ a_state_at_the_pin_asks_about_the_bump :: proc(t: ^testing.T) {
 			testing.expect_value(t, st.step, ru.Step.Pin)
 			testing.expect_value(t, aside_of(t, e).what, WHY)
 		} else {
-			append(&e.w.lines, typed)
+			append(&e.w.lines, typed, "y")
 			expect_done(t, e)
+			expect_says(t, e, "fix: for the new inputs", PUSH_TOO)
 			testing.expect_value(t, strings.count(output(e.w), "Try them again now?"), 1)
 			testing.expect_value(t, remote_git(e.w, "private", "show", "main:huginn.nix"), "{ new = true; }")
 			testing.expect_value(t, pins(e.w), "1")

@@ -5,8 +5,10 @@
 // status 10 minutes after the push, it is started here, once, as the same
 // transient unit pre-push would have used, with the environment pre-push
 // forwards to it. A run that pushed nothing starts it again when the gate of
-// the last run died, or was red and the user wants it once more. Once GitHub
-// took the merge, the state says so at once, and a resume only brings main up.
+// the last run died, or was red and the user wants it once more. What merges is
+// what was gated: when main moved while the gate ran, the run takes it in and
+// gates once more. Once GitHub took the merge, the state says so at once, and a
+// resume only brings main up.
 package ravnix_update
 
 import "core:fmt"
@@ -36,7 +38,8 @@ gate_unit :: proc(sha: string) -> string {
 	return fmt.tprintf("ravnix-gate-%s", short_sha(sha))
 }
 
-// keep_state saves the state, so a resume finds what is done; a failure is said and changes nothing else.
+// keep_state saves the state, so a resume finds what is done; a failure is said
+// and changes nothing else.
 keep_state :: proc(r: ^Runner) {
 	if !save_state(r.dir, r.state) {
 		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
@@ -81,7 +84,8 @@ merge :: proc(r: ^Runner) -> bool {
 }
 
 // merge_pr pushes the branch's tip, finds or opens its pull request, waits
-// for the gate and merges, and marks the state merged at once. A pull
+// for the gate and merges, and marks the state merged at once. It does not
+// merge a tip that lacks commits of main (go_again). A pull
 // request GitHub merged already at the pushed tip counts as this merge. A
 // branch that was deleted on GitHub since its push is pushed again before a
 // pull request is opened.
@@ -123,11 +127,20 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	if !wait_for_gate(r, dir, sha, short, pushed || again, again) {
 		return false
 	}
+	// No answer is no reason to stop: GitHub may still take the merge.
+	if behind := behind_main(r, dir, sha); behind > 0 {
+		go_again(r, sha, behind)
+		return false
+	}
 
 	progress_text(r, "merging")
 	pr := fmt.tprintf("%d", r.state.pr) if r.state.pr > 0 else branch
 	ok: bool
 	if res, ok = step_run(r, "merge the pull request", gh(dir, "pr", "merge", pr, "--merge", "--match-head-commit", sha)); !ok {
+		if behind := behind_main(r, dir, sha); behind > 0 {
+			go_again(r, sha, behind)
+			return false
+		}
 		stop(r, .Merge, fmt.tprintf("gh pr merge %s fails", pr), res)
 		return false
 	}
@@ -135,6 +148,31 @@ merge_pr :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	r.state.merged = true
 	keep_state(r)
 	return true
+}
+
+// behind_main is how many commits of main GitHub says that sha lacks, 0 when it
+// gives no answer.
+behind_main :: proc(r: ^Runner, dir, sha: string) -> int {
+	endpoint := strings.concatenate({"repos/{owner}/{repo}/compare/main...", sha}, context.temp_allocator)
+	res, ok := step_run(r, "look whether main moved", gh(dir, "api", endpoint, "--jq", ".behind_by"))
+	behind, is_number := strconv.parse_int(strings.trim_space(string(res.stdout)), 10)
+	return behind if ok && is_number else 0
+}
+
+// go_again ends the pass at a tip that main has left behind, and the run goes
+// on with another one, which takes main in, updates the inputs and gates once
+// more. That pass gives the branch a new tip; when it did not, the fetch brings
+// nothing of what GitHub sees, and one more pass would end here too: a stop.
+go_again :: proc(r: ^Runner, sha: string, behind: int) {
+	if r.overtaken == sha {
+		stop(r, .Merge, fmt.tprintf("GitHub says that %s lacks %d commits of main, but git fetch brings none", short_sha(sha), behind), {})
+		return
+	}
+	r.overtaken = strings.clone(sha)
+	progress_end(r, "main moved during the gate")
+	say(r, fmt.tprintf("ravnix-update: main moved during the gate (%d commits), and only what was gated may merge; going on with main taken in\n", behind))
+	keep_state(r)
+	r.again = true
 }
 
 // push_branch pushes the branch, whose tip is sha, and keeps that in the state.
@@ -154,8 +192,9 @@ push_branch :: proc(r: ^Runner, dir, branch, sha, remote: string) -> bool {
 
 // bring_main_up checks main out, fast-forwards it to the merge, drops the
 // bump branch here and on GitHub, and sets the state to Pin; a bump of it that
-// was set aside waits no longer. The one on GitHub stays when somebody pushed commits to it that
-// main lacks.
+// was set aside waits no longer. The one here stays when it got commits during
+// the gate, and the one on GitHub when somebody pushed commits to it that main
+// lacks.
 bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	res: Run_Result
 	ok: bool
@@ -176,7 +215,11 @@ bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 	// The branch is merged; one left behind is untidy, not wrong.
 	if has_branch(r, dir, branch) {
 		if _, ok = step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !ok {
-			say(r, fmt.tprintf("ravnix-update: the merged branch %s stays in %s; delete it by hand\n", branch, dir))
+			if late, _, counted := count_commits(r, dir, fmt.tprintf("main..%s", branch)); counted && late > 0 {
+				say(r, fmt.tprintf("ravnix-update: the branch %s stays in %s, because it holds %d commits that main lacks; they are not in the merge\n", branch, dir, late))
+			} else {
+				say(r, fmt.tprintf("ravnix-update: the merged branch %s stays in %s; delete it by hand\n", branch, dir))
+			}
 		}
 	}
 	// As the fetch has just seen it.
@@ -232,6 +275,18 @@ open_pr :: proc(r: ^Runner, dir, branch: string) -> bool {
 	return true
 }
 
+// gate_status is the state of the gate's status on sha, "" for none; ok is false
+// when GitHub gives no answer.
+gate_status :: proc(r: ^Runner, dir, sha: string) -> (state: string, res: Run_Result, ok: bool) {
+	endpoint := strings.concatenate({"repos/{owner}/{repo}/commits/", sha, "/status"}, context.temp_allocator)
+	query := fmt.tprintf(`.statuses[] | select(.context=="%s") | .state`, GATE_CONTEXT)
+	res, ok = step_run(r, "look at the gate's status", gh(dir, "api", endpoint, "--jq", query))
+	if ok {
+		state = strings.trim_space(string(res.stdout))
+	}
+	return
+}
+
 // wait_for_gate looks at the gate's status on sha each minute until it is
 // success, a failure (a stop with the gate's journal) or the configured
 // timeout (a stop). No status at all 10 minutes after the push means no
@@ -256,8 +311,6 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 	deadline := time.time_add(start, time.Duration(timeout) * time.Minute)
 	pushed := time.unix(r.state.pushed_at, 0)
 	unit := gate_unit(sha)
-	endpoint := strings.concatenate({"repos/{owner}/{repo}/commits/", sha, "/status"}, context.temp_allocator)
-	query := fmt.tprintf(`.statuses[] | select(.context=="%s") | .state`, GATE_CONTEXT)
 	started_by_hand := false
 	// The status was read before; the verdict that is ignored, "" for none;
 	// no gate was at work while the status was pending.
@@ -270,8 +323,7 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 		hint = fmt.tprintf("(last gate %d)", minutes)
 	}
 	for {
-		res, ok := step_run(r, "look at the gate's status", gh(dir, "api", endpoint, "--jq", query))
-		state := strings.trim_space(string(res.stdout)) if ok else ""
+		state, res, ok := gate_status(r, dir, sha)
 		first := ok && !looked
 		looked |= ok
 		if state != "" && state != old {

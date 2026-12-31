@@ -44,6 +44,9 @@ Git_World :: struct {
 	pr_head:   string,
 	// What the gate says of every commit; "" is success.
 	gate:    string,
+	// How many commits of main GitHub says that a commit lacks; "" counts them
+	// on the remote.
+	behind:  string,
 	fails:   [dynamic]Fail,
 	during:  [dynamic]During,
 }
@@ -243,6 +246,12 @@ git_world_gh :: proc(w: ^Fake_World, cmd: ru.Cmd, line: string) -> ru.Run_Result
 		must_git(w, other, "fetch", "-q", "origin")
 		must_git(w, other, "merge", "-q", "--no-ff", "-m", "Merge pull request 12", last)
 		must_git(w, other, "push", "-q", "origin", "main")
+	case strings.has_prefix(line, "gh api repos/{owner}/{repo}/compare/main..."):
+		if w.git.behind != "" {
+			return answer(w, 0, join(w.git.behind, "\n"), "")
+		}
+		sha := cmd.argv[2][strings.index(cmd.argv[2], "...") + 3:]
+		return answer(w, 0, join(remote_git(w, "ravnix", "rev-list", "--count", join(sha, "..main")), "\n"), "")
 	case strings.contains(line, "/git/matching-refs/"):
 		return answer(w, 0, join(remote_git(w, "ravnix", "for-each-ref", "--format=%(refname)", join("refs/", cmd.argv[2][strings.index(cmd.argv[2], "heads/"):])), "\n"), "")
 	case strings.has_prefix(line, "gh api -X DELETE "):

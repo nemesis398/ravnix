@@ -41,6 +41,9 @@ State :: struct {
 	// empty once they are committed, found unchanged or taken back: what a
 	// Ctrl-C leaves changed is then this tool's, and a resume takes it back.
 	writing:    []string,
+	// The pin commits this tool made on the private main and has not pushed:
+	// only the others are asked about before a push.
+	pins:       []string,
 	// The summary of step 4 as it was printed, for step 7 to show again,
 	// also after a resume.
 	summary:    string,

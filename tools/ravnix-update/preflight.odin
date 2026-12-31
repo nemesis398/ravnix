@@ -133,7 +133,9 @@ bring_up :: proc(r: ^Runner, c: Checkout) -> bool {
 	}
 	switch {
 	case ahead > 0 && behind > 0:
-		stop(r, .Preflight, fmt.tprintf("main and %s went apart in the %s checkout %s (%d and %d commits)", upstream, c.name, c.path, ahead, behind), cres)
+		// Only the private main gets commits of its own that are pushed later.
+		way_out := fmt.tprintf("rebase it onto %s", upstream) if c.name == "private" else ""
+		stop(r, .Preflight, fmt.tprintf("main and %s went apart in the %s checkout %s (%d and %d commits)", upstream, c.name, c.path, ahead, behind), cres, way_out)
 		return false
 	case ahead > 0 && !c.may_lead:
 		stop(r, .Preflight, fmt.tprintf("main is %d commits ahead of %s in the %s checkout %s; push or drop them", ahead, upstream, c.name, c.path), cres)

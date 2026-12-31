@@ -160,7 +160,7 @@ run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 		case .Preflight:
 			ok = true
 		case .Bump:
-			ok = bump(r) && leave_unchanged(r)
+			ok = bump(r) && leave_overtaken(r) && leave_unchanged(r)
 		case .Baselines:
 			ok = record_baselines(r)
 		case .Build:

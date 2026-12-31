@@ -1,7 +1,8 @@
 // Step 6: pin the private flake on the merged ravnix, build every host of
 // it and push its main. Muninn's Claude Code timer pushes to the same main
 // twice a day, so a refused push gets one more round: the tool drops its
-// own unpushed pin commit and pins again; nobody else's commit is touched.
+// own unpushed pin commit and pins again; nobody else's commit is touched, and
+// none is pushed before the user has seen it.
 package ravnix_update
 
 import "core:fmt"
@@ -66,7 +67,11 @@ pin :: proc(r: ^Runner) -> bool {
 			stop_taking_back(r, .Pin, "cannot commit flake.lock in the private checkout", res, private, "flake.lock")
 			return false
 		}
+		keep_pin(r)
 		done_writing(r)
+		if !may_push(r) {
+			return false
+		}
 		progress_text(r, "pushing")
 		key_line(r, "push of the pin", remote)
 		pres, pushed := step_run(r, "push main", git(private, "push", "origin", "main"))
@@ -109,6 +114,52 @@ pin :: proc(r: ^Runner) -> bool {
 	return false
 }
 
+// keep_pin notes the commit just made on the private main as this tool's own,
+// for done_writing to save.
+keep_pin :: proc(r: ^Runner) {
+	tip, _ := branch_tip(r, r.cfg.private_checkout, "main")
+	if tip == "" {
+		return
+	}
+	own := make([]string, len(r.state.pins) + 1)
+	copy(own, r.state.pins)
+	own[len(r.state.pins)] = strings.clone(tip)
+	r.state.pins = own
+}
+
+// may_push lists the commits that a push of the private main would bring to its
+// remote and that this tool did not make, a fix of Claude's among them, and asks
+// whether they go too. None is a yes without a question. Only a yes pushes;
+// anything else, and the end of input, is a stop, and then it is false.
+may_push :: proc(r: ^Runner) -> bool {
+	private := r.cfg.private_checkout
+	res, ok := step_run(r, "list what would be pushed", git(private, "log", "--reverse", "--format=%H %h %s", "origin/main..main"))
+	if !ok {
+		stop(r, .Pin, fmt.tprintf("cannot list the commits of main that origin/main lacks in %s, so nothing is pushed", private), res)
+		return false
+	}
+	list := strings.builder_make(context.temp_allocator)
+	others := 0
+	rest := string(res.stdout)
+	for line in strings.split_lines_iterator(&rest) {
+		sha, _, shown := strings.partition(line, " ")
+		if sha == "" || slice.contains(r.state.pins, sha) {
+			continue
+		}
+		others += 1
+		fmt.sbprintf(&list, "  %s\n", shown)
+	}
+	if others == 0 {
+		return true
+	}
+	say(r, fmt.tprintf("ravnix-update: the private main has %d commits that this tool did not make:\n%s", others, strings.to_string(list)))
+	if yes, _ := ask_yes(r, "Push these commits too? [y/N] ", "the private main has commits of others, answer whether to push them too"); yes {
+		return true
+	}
+	stop(r, .Pin, fmt.tprintf("the commits of others on main in %s were not confirmed, so nothing is pushed", private), {}, "push or drop them, or start ravnix-update again and answer y")
+	return false
+}
+
 // push_ahead pushes a private main that the lock left alone but that is
 // ahead of its remote: a fix Claude committed there during a stop. The
 // hosts are built first, as before any push. A refusal is a stop; nothing of
@@ -127,6 +178,9 @@ push_ahead :: proc(r: ^Runner, remote: string) -> (pushed: int, ok: bool) {
 	say(r, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, building and pushing them\n", ahead))
 	if failed, bres := build_private_hosts(r); failed != "" {
 		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres, waiting_hint(r))
+		return 0, false
+	}
+	if !may_push(r) {
 		return 0, false
 	}
 	progress_text(r, "pushing")

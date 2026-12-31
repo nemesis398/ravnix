@@ -128,11 +128,12 @@ The next run that has nothing to resume, or that resumes at the pin, asks `New
 inputs wait since <date> (<what>). Try them again now? [Y/n]`. On a no it makes
 no bump and goes to the pin. At the end of input it ends and changes nothing. On
 a yes it resumes the bump at step 2: `main` is merged into the branch and the
-inputs are updated again. When neither brought a new commit, it asks `Nothing is
-newer than what failed on <date>. Try it again all the same? [y/N]`. A yes is for
-a failure by chance, or a fix in the private flake alone. The run then goes on,
-and a red gate brings the question below. On a no, on Enter and at the end of
-input the bump is set aside again, and the gate is not repeated.
+inputs are updated again, unless the gate is green on it already (below). When
+neither brought a new commit, it asks `Nothing is newer than what failed on
+<date>. Try it again all the same? [y/N]`. A yes is for a failure by chance, or
+a fix in the private flake alone. The run then goes on, and a red gate brings
+the question below. On a no, on Enter and at the end of input the bump is set
+aside again, and the gate is not repeated.
 
 The private `main` may hold a fix that only works with the new inputs. Without
 them a host then does not build at the pin, and nothing is pushed. The stop names
@@ -140,14 +141,15 @@ both ways out: start `ravnix-update` again and try the new inputs, or revert tha
 commit.
 
 The file goes away once the bump is merged, by the tool or by somebody else,
-when it turns out to be empty, and with `--fresh`. After its fetch each run looks
-whether `origin/main` contains `tip`, so a merge ends the waiting after a no too;
-the local branch then stays, and the tool says so. A Ctrl-C while the bump is set
-aside loses nothing: until the state is saved the next run resumes the bump,
-and after that the bump waits. A file that cannot be read, or that names no
-branch, stops every run until it is repaired or moved away; the tool never
-deletes it. When the branch that waits is gone and was not merged, the resume
-says so and offers the three answers again; `--fresh` ends it.
+when it turns out to be empty or `main` has overtaken it, and with `--fresh`.
+After its fetch each run looks whether `origin/main` contains `tip`, so a merge
+ends the waiting after a no too; the local branch then stays, and the tool says
+so. A Ctrl-C while the bump is set aside loses nothing: until the state is saved
+the next run resumes the bump, and after that the bump waits. A file that cannot
+be read, or that names no branch, stops every run until it is repaired or moved
+away; the tool never deletes it. When the branch that waits is gone and was not
+merged, the resume says so and offers the three answers again; `--fresh` ends
+it.
 
 ### The state and the resume
 
@@ -192,7 +194,16 @@ left alone.
 
 The inputs are updated again when `main` moved, when the run stood at Bump, and
 when a new run begins more than 24 hours after they were last updated
-(`bumped_at` in the state).
+(`bumped_at` in the state). A green gate is used, however old the bump is: when
+the tip of the branch is the pushed commit, `ravnix/gate` is green on it and
+`main` has not moved, the inputs stay, the hosts are built for the summary, and
+the run goes on to the merge.
+
+When the branch and `main` hold the same files after the inputs are updated,
+`main` has overtaken the bump, and there is nothing new, even if the branch has
+commits of its own. Nothing is built or pushed, a bump that waits no longer
+waits, and the run goes on to the pin. The branch stays. When its pull request is
+open, the tool names it, to be closed by hand.
 
 A Ctrl-C between the tool's write of `flake.lock` or of a baseline and its
 commit, also at the unlock line, leaves the file changed. The state names these
@@ -202,8 +213,17 @@ is checked out. A change without that mark is left alone, since it could be
 Claude's. A stop takes back the files the tool itself wrote (`flake.lock`, the
 baselines) before it asks what to do.
 
+What merges is what was gated. After a green gate, and when GitHub refuses the
+merge, the tool asks GitHub whether `main` has commits that the gated tip lacks.
+If so, `main` moved during the gate, and the run goes on by itself with another
+pass: `main` is taken in, the inputs are updated, and the gate runs once more.
+When GitHub gives no answer, the merge is tried. When GitHub still sees such
+commits after that pass and `git fetch` brought none, the run stops.
+
 After the merge the branch is deleted, here and on GitHub. When somebody pushed
 commits to it that `main` lacks, the one on GitHub stays, and the tool says so.
+It is the same for a commit made on the local branch during the gate: it is not
+in the merge, and the branch stays.
 Before the tool opens a pull request for a tip it has pushed before, it asks
 whether GitHub still has the branch, and pushes it again when it is gone. That
 push starts a new gate, so a red verdict from before is ignored as below.
@@ -236,6 +256,15 @@ when that fails and the run goes on, it asks again, because Claude may have
 committed on the branch since. A no or Enter then resumes that branch; the end
 of input ends the run and keeps the state.
 
+### Commits of others in the private flake
+
+Before the pin pushes the private `main`, the tool lists the commits that go with
+it and that it did not make, a fix of Claude's among them, each with its short
+hash and subject, and asks `Push these commits too? [y/N]`. On a no, on Enter and
+at the end of input nothing is pushed, and the run stops at the pin. The tool's
+own pin commits are kept in the state until the run is done (`pins`), so a pin
+that was committed and not pushed is not asked about.
+
 ## Exit statuses
 
 0 done (also "nothing new" and declining `--fresh`), 1 a stop, 64 bad usage,
@@ -259,8 +288,12 @@ input that moved.
   pipes.
 - A failing apply command offers Claude with an empty error tail.
 - `push_ahead` stops on a refused push instead of retrying.
-- The apply key line is one text for every command ("it may ask for a password
-  or a PIN first"), since the config names no per-command prompt.
+- The apply key line is one text for every command ("It may ask for a password
+  or a PIN, then touch the key when it blinks"), since the config names no
+  per-command prompt.
+- A commit made on the private `main` after the question about the commits of
+  others, while the key line waits, goes with the push.
+- `main` can still move between the look at GitHub and the merge.
 - On a resume without a new push the gate's 90 minutes count from the resume,
   and so does the time on the line.
 - At 80 columns the names of the running checks are often cut.
@@ -270,7 +303,8 @@ input that moved.
   with `gpg.ssh.defaultKeyCommand` and no `user.signingkey`, nothing is checked.
 - When a commit of somebody else sits under the pin and the remote moved, or a
   push failed for another reason and the remote then moves, nothing is reset.
-  Private `main` and its remote went apart and need a rebase by hand.
+  Private `main` and its remote went apart, and the next run stops and says to
+  rebase it.
 - On "nothing new", a Ctrl-C between the deletion of the bump branch and the
   next save leaves the branch in the state, and the resume refuses; `--fresh`
   gets out of it.

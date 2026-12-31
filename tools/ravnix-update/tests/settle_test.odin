@@ -513,11 +513,11 @@ a_fix_after_a_failed_switch_is_pushed :: proc(t: ^testing.T) {
 	}
 	append(&g.fails, Fail{prefix = "update-huginn"})
 	append(&g.during, During{prefix = "claude", act = fix})
-	// Update, Enter, Claude, go on, update, Enter, Enter.
-	append(&e.w.lines, "y", "", "y", "y", "y", "", "")
+	// Update, Enter, Claude, go on, push, update, Enter, Enter.
+	append(&e.w.lines, "y", "", "y", "y", "y", "y", "", "")
 	expect_done(t, e)
 	testing.expect_value(t, remote_git(e.w, "private", "show", "main:huginn.nix"), "{ fixed = true; }")
-	expect_in_order(t, e.w, "$ update-huginn", "$ claude ", "$ git push origin main", "Update the systems now? [y/N]", "$ update-huginn", "$ update-muninn --verbose")
+	expect_in_order(t, e.w, "$ update-huginn", "$ claude ", "fix: the switch", PUSH_TOO, "$ git push origin main", "Update the systems now? [y/N]", "$ update-huginn", "$ update-muninn --verbose")
 	testing.expect_value(t, len(e.w.lines), 0)
 }
 

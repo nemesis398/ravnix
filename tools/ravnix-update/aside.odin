@@ -118,7 +118,8 @@ waiting_hint :: proc(r: ^Runner) -> string {
 
 // can_set_aside is whether a stop at step may set the bump aside: there is a
 // branch, nothing is merged, and the stop is about the bump. In preflight only
-// a stop of settle or catch_up is (r.settling). The checkout must be clean and
+// a stop of settle or catch_up is (r.settling), and in the merge one about a
+// green tip that main left behind is not. The checkout must be clean and
 // on the branch or on main, since main is checked out next, and another bump
 // that waits must not lose its file.
 can_set_aside :: proc(r: ^Runner, step: Step) -> bool {
@@ -127,7 +128,11 @@ can_set_aside :: proc(r: ^Runner, step: Step) -> bool {
 		return false
 	}
 	switch step {
-	case .Bump, .Baselines, .Build, .Merge:
+	case .Bump, .Baselines, .Build:
+	case .Merge:
+		if r.overtaken != "" && r.overtaken == r.state.pushed_sha {
+			return false
+		}
 	case .Preflight:
 		if !r.settling {
 			return false
@@ -192,9 +197,10 @@ set_aside :: proc(r: ^Runner, what: string) -> bool {
 }
 
 // leave_branch takes the bump out of the state, which then stands at the pin.
-// The summary goes too: it is about inputs that are not merged.
+// The summary goes too: it is about inputs that are not merged. The pins stay
+// known, as they are commits of the private main.
 leave_branch :: proc(r: ^Runner) {
-	r.state = {step = .Pin, log = r.state.log}
+	r.state = {step = .Pin, pins = r.state.pins, log = r.state.log}
 }
 
 // take_up_aside asks a run without a state, or with one at the pin, whether it
@@ -220,11 +226,47 @@ take_up_aside :: proc(r: ^Runner) -> bool {
 	if !take_back_written(r) {
 		return false
 	}
-	log := r.state.log
+	log, own := r.state.log, r.state.pins
 	r.state = aside.state
 	r.state.step = .Bump
+	r.state.pins = own
 	r.state.log = log
 	keep_state(r)
+	return true
+}
+
+// leave_overtaken ends a bump that main has overtaken: after Bump both hold the
+// same files, so there is nothing to build or merge, whatever commits the branch
+// has of its own. It no longer waits either. The branch stays, since only its
+// commits are not in main, and its open pull request is named. False is a stop.
+leave_overtaken :: proc(r: ^Runner) -> bool {
+	dir, branch := r.cfg.ravnix_checkout, r.state.branch
+	if branch == "" {
+		return true
+	}
+	branch_tree := strings.concatenate({branch_ref(branch), "^{tree}"}, context.temp_allocator)
+	tres, _ := step_run(r, "compare the branch with main", git(dir, "rev-parse", "refs/heads/main^{tree}", branch_tree))
+	trees := strings.fields(string(tres.stdout), context.temp_allocator)
+	if len(trees) != 2 || trees[0] != trees[1] {
+		return true
+	}
+	if res, ok := step_run(r, "back to main", git(dir, "checkout", "main")); !ok {
+		stop(r, .Bump, fmt.tprintf("cannot go back to main in %s", dir), res)
+		return false
+	}
+	left := ""
+	if r.state.pushed_sha != "" {
+		known := r.state.pr
+		number, state, _, _, ran := view_pr(r, dir, fmt.tprintf("%d", known) if known > 0 else branch)
+		if state == "OPEN" {
+			left = fmt.tprintf("; its pull request %d is still open, close it by hand", number)
+		} else if !ran && known > 0 {
+			left = fmt.tprintf("; its pull request %d may still be open, close it by hand then", known)
+		}
+	}
+	say(r, fmt.tprintf("ravnix-update: nothing new: main has all that %s holds. The branch stays in %s%s\n", branch, dir, left))
+	end_aside(r, branch)
+	leave_branch(r)
 	return true
 }
 
