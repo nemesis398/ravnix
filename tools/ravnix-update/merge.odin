@@ -313,7 +313,13 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 				}
 			}
 			journal, _ := step_run(r, "read the gate's journal", {argv = {"journalctl", "--user", "-u", unit, "--no-pager", "-o", "cat", "-n", fmt.tprintf("%d", ERROR_TAIL)}})
-			stop(r, .Merge, fmt.tprintf("the gate failed on %s (%s is %s); its log: journalctl --user -u %s; ravnix-update, started again, offers to repeat it if it failed for a passing reason", short, GATE_CONTEXT, state, unit), journal)
+			stop(
+				r,
+				.Merge,
+				fmt.tprintf("the gate failed on %s", short),
+				journal,
+				fmt.tprintf("%s is %s; its log: journalctl --user -u %s; ravnix-update, started again, offers to repeat it if it failed for a passing reason", GATE_CONTEXT, state, unit),
+			)
 			return false
 		case "pending":
 			if pushed_now || started_by_hand {
@@ -354,8 +360,9 @@ wait_for_gate :: proc(r: ^Runner, dir, sha, short: string, pushed_now, pushed_be
 			stop(
 				r,
 				.Merge,
-				fmt.tprintf("no result of %s on %s after %d minutes; watch it with journalctl --user -fu %s; ravnix-update, started again, waits for it again", GATE_CONTEXT, short, timeout, unit),
+				fmt.tprintf("no result of %s on %s after %d minutes", GATE_CONTEXT, short, timeout),
 				res,
+				fmt.tprintf("watch it with journalctl --user -fu %s; ravnix-update, started again, waits for it again", unit),
 			)
 			return false
 		}

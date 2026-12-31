@@ -12,11 +12,13 @@ import "core:time"
 BUMP_MAX_AGE :: i64(24 * 60 * 60)
 NO_ANSWER :: "GitHub does not say whether the bump branch is merged"
 
-// settle finds out what became of the state's bump branch when the checkout
-// is not on it; when it is, catch_up asks after the fetch. A merge on GitHub,
+// settle finds out what became of the state's bump branch when the checkout is
+// not on it; when it is, catch_up asks after the fetch. A merge on GitHub,
 // whatever commit it took, counts as this run's own, as long as main holds what
-// a local branch still has. A branch that is not merged is checked out again
-// from a clean main. Everything else is a stop, and then it is false.
+// a local branch still has. A branch that was never pushed is not asked about:
+// a pull request of its name is an older one's. A branch that is not merged is
+// checked out again from a clean main. Everything else is a stop, and then it
+// is false.
 settle :: proc(r: ^Runner) -> bool {
 	dir, branch := r.cfg.ravnix_checkout, r.state.branch
 	if branch == "" || r.state.merged {
@@ -28,9 +30,14 @@ settle :: proc(r: ^Runner) -> bool {
 		return true
 	}
 	progress_text(r, "looking for the bump branch")
-	number, fate, res, answered := ask_for_pr(r, dir, branch)
-	if !answered {
-		return unsettled(r, NO_ANSWER, res)
+	number: int
+	fate: string
+	res: Run_Result
+	if r.state.pushed_sha != "" {
+		answered: bool
+		if number, fate, res, answered = ask_for_pr(r, dir, branch); !answered {
+			return unsettled(r, NO_ANSWER, res)
+		}
 	}
 	exists := has_branch(r, dir, branch)
 	if fate == "MERGED" {
@@ -85,20 +92,26 @@ unsettled :: proc(r: ^Runner, what: string, res: Run_Result) -> bool {
 
 // ask_for_pr asks GitHub for the pull request of branch, by its number when
 // the state has one: OPEN, CLOSED or MERGED, and "" when the branch has none.
-// answered is false when GitHub gave no answer, which says nothing.
+// Without a number the name may lead to an older pull request, of a branch that
+// is merged and gone: MERGED counts only when its head is the pushed commit, and
+// is "" otherwise. answered is false when GitHub gave no answer, which says
+// nothing.
 ask_for_pr :: proc(r: ^Runner, dir, branch: string) -> (number: int, fate: string, res: Run_Result, answered: bool) {
 	name := fmt.tprintf("%d", r.state.pr) if r.state.pr > 0 else branch
 	ok: bool
-	res, ok = step_run(r, "find the pull request", gh(dir, "pr", "view", name, "--json", "number,state", "--jq", `"\(.number) \(.state)"`))
+	res, ok = step_run(r, "find the pull request", gh(dir, "pr", "view", name, "--json", "number,state,headRefOid", "--jq", `"\(.number) \(.state) \(.headRefOid)"`))
 	if !ok {
 		none := r.state.pr == 0 && strings.contains(output_of(res), "no pull requests found")
 		return 0, "", res, none
 	}
 	words := strings.fields(string(res.stdout), context.temp_allocator)
-	if len(words) != 2 {
+	if len(words) != 3 {
 		return 0, "", res, false
 	}
 	number, ok = strconv.parse_int(words[0], 10)
+	if ok && number > 0 && words[1] == "MERGED" && r.state.pr == 0 && words[2] != r.state.pushed_sha {
+		return 0, "", res, true
+	}
 	return number, words[1], res, ok && number > 0
 }
 

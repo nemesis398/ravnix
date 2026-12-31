@@ -210,8 +210,10 @@ claude_prompt :: proc(r: ^Runner, step: Step, what: string) -> string {
 // must be on disk before the question, at which the tool may be killed. The
 // step's line is over: nothing draws on the question, or on Claude's screen.
 // While the bump can be set aside (aside.odin), the question has that answer
-// too, and it sets again as well.
-stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
+// too, and it sets again as well. hint is what to do about it: it is said here
+// and to Claude, but it is no part of the reason that a bump set aside keeps.
+stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result, hint := "") -> int {
+	full := what if hint == "" else fmt.tprintf("%s; %s", what, hint)
 	r.progress.active = false
 	if step != .Preflight {
 		r.state.step = step
@@ -219,8 +221,8 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 	if !save_state(r.dir, r.state) {
 		say(r, fmt.tprintf("ravnix-update: cannot save the state in %s\n", r.dir))
 	}
-	say(r, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, what, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
-	note := fmt.tprintf("stopped at %v: %s", step, what)
+	say(r, fmt.tprintf("ravnix-update: stopped at %v: %s\n%s\nlog: %s\n", step, full, tail_lines(output_of(res), ERROR_TAIL), r.state.log))
+	note := fmt.tprintf("stopped at %v: %s", step, full)
 	if can_set_aside(r, step) {
 		switch ask_choice(r, note) {
 		case 1:
@@ -233,7 +235,7 @@ stop :: proc(r: ^Runner, step: Step, what: string, res: Run_Result) -> int {
 		return EXIT_STOP
 	}
 	// The log has the command without the prompt, which it would repeat.
-	claude := Cmd{argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, what)}, dir = r.cfg.ravnix_checkout}
+	claude := Cmd{argv = {"claude", "--add-dir", r.cfg.private_checkout, claude_prompt(r, step, full)}, dir = r.cfg.ravnix_checkout}
 	logged_interactive(r, claude, fmt.tprintf("claude --add-dir %s  (fix the stop at %v, on the terminal, in %s)", r.cfg.private_checkout, step, claude.dir))
 	// Whoever closed the session still looks: no notification.
 	r.progress.last_answer = hnow(r.hooks)

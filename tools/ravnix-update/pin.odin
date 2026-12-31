@@ -51,7 +51,7 @@ pin :: proc(r: ^Runner) -> bool {
 		}
 		if failed, res := build_private_hosts(r); failed != "" {
 			left := take_back(r, private, "flake.lock")
-			stop(r, .Pin, fmt.tprintf("%s does not build on the pinned ravnix%s", failed, left if left != "" else "; the pin was taken back; nix flake update ravnix brings it back"), res)
+			stop(r, .Pin, fmt.tprintf("%s does not build on the pinned ravnix%s", failed, left if left != "" else "; the pin was taken back; nix flake update ravnix brings it back"), res, waiting_hint(r))
 			return false
 		}
 		subject, rev, serr := pin_subject(r)
@@ -126,7 +126,7 @@ push_ahead :: proc(r: ^Runner, remote: string) -> (pushed: int, ok: bool) {
 	}
 	say(r, fmt.tprintf("ravnix-update: the private flake already pins this ravnix; its main is %d commits ahead, building and pushing them\n", ahead))
 	if failed, bres := build_private_hosts(r); failed != "" {
-		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres)
+		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres, waiting_hint(r))
 		return 0, false
 	}
 	progress_text(r, "pushing")

@@ -33,6 +33,7 @@ waiting_env :: proc(t: ^testing.T, age: i64) -> ^Env {
 	context.allocator = e.a
 	g := e.w.git
 	g.pr = "OPEN"
+	g.pr_branch = BUMP
 	must_git(e.w, g.ravnix, "checkout", "-q", "-b", BUMP)
 	commit_file(e.w, g.ravnix, "flake.lock", mid_lock(), "build(flake): bump")
 	commit_file(e.w, g.ravnix, "fix.nix", "{ fixed = true; }\n", "fix: what broke")
@@ -55,6 +56,7 @@ merge_elsewhere :: proc(w: ^Fake_World) {
 	must_git(w, other, "push", "-q", "origin", "main")
 	must_git(w, other, "push", "-q", "origin", "--delete", BUMP)
 	w.git.pr = "MERGED"
+	w.git.pr_head = must_git(w, other, "rev-parse", BUMP)
 }
 
 drop_local :: proc(w: ^Fake_World) {
@@ -100,13 +102,67 @@ a_merge_is_found_by_the_branchs_name :: proc(t: ^testing.T) {
 	e := waiting_env(t, HOUR)
 	defer env_destroy(e)
 	context.allocator = e.a
-	merge_elsewhere(e.w)
+	merge_the_tip(e.w)
 	drop_local(e.w)
-	save_of(t, e, {step = .Build, branch = BUMP, bumped_at = now_of(e.w)})
+	save_of(t, e, {step = .Build, branch = BUMP, pushed_sha = e.w.git.pr_head, bumped_at = now_of(e.w)})
 	expect_done(t, e)
 	testing.expect_value(t, count(e.w, "gh pr view " + BUMP + " "), 1)
 	testing.expect_value(t, count(e.w, HOST_BUILD), 0)
 	testing.expect_value(t, pins(e.w), "1")
+}
+
+// The first bump of the day is merged and its branch is gone, so the second one
+// has its name.
+@(test)
+a_second_bump_of_the_day_is_not_the_merged_one :: proc(t: ^testing.T) {
+	e := waiting_env(t, HOUR)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	g.pr = "MERGED"
+	g.pr_head = OLD_SHA
+	must_git(e.w, g.ravnix, "push", "-q", "origin", "--delete", BUMP)
+	save_of(t, e, {step = .Build, branch = BUMP, bumped_at = now_of(e.w)})
+	look :: proc(w: ^Fake_World) {
+		testing.expect_value(w.git.t, count(w, "gh"), 0)
+	}
+	append(&g.during, During{prefix = "git push", act = look})
+	expect_done(t, e)
+	testing.expect(t, g.during[0].done)
+	testing.expect_value(t, count(e.w, "git checkout " + BUMP), 1)
+	testing.expect_value(t, count(e.w, "gh pr create"), 1)
+	testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+}
+
+// Pushed, but the run died before it knew a number: the merged pull request of
+// that name may be an older one. Asked from main, and from a branch whose
+// commits main has.
+@(test)
+a_merged_number_needs_the_pushed_commit :: proc(t: ^testing.T) {
+	base := context.allocator
+	for in_main in ([]bool{false, true}) {
+		context.allocator = base
+		e := waiting_env(t, HOUR)
+		context.allocator = e.a
+		g := e.w.git
+		g.pr = "MERGED"
+		g.pr_head = OLD_SHA
+		st, _, _ := ru.load_state(e.dir)
+		st.pr = 0
+		save_of(t, e, st)
+		if in_main {
+			must_git(e.w, g.ravnix, "push", "-q", "origin", BUMP + ":main")
+			on_bump(e.w)
+		}
+		expect_done(t, e)
+		testing.expect(t, !strings.contains(output(e.w), "merged meanwhile"), output(e.w))
+		testing.expect_value(t, count(e.w, "gh pr create"), 1)
+		testing.expect_value(t, count(e.w, "gh pr merge"), 1)
+		testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+		context.allocator = base
+		env_destroy(e)
+	}
 }
 
 @(test)
@@ -477,6 +533,7 @@ merge_the_tip :: proc(w: ^Fake_World) {
 	must_git(w, other, "merge", "-q", "--no-ff", "-m", "Merge pull request 12", "origin/" + BUMP)
 	must_git(w, other, "push", "-q", "origin", "main")
 	w.git.pr = "MERGED"
+	w.git.pr_head = must_git(w, other, "rev-parse", "origin/" + BUMP)
 }
 
 // Every stop leaves the checkout on the branch. Merged by somebody else, or by

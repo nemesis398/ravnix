@@ -22,8 +22,9 @@ run :: proc(cfg: Config, hooks: Hooks, fresh: bool) -> int {
 // stopped, its question comes again, because Claude may have committed on the
 // branch since; a no resumes that branch, and the end of input ends the run with
 // the state kept. Each pass has a log of its own. The status is the exit status,
-// that of the last pass. A run without a state asks first about a bump that
-// waits (aside.odin); a damaged file of one ends the run, and stays.
+// that of the last pass. A run without a state, or with one at the pin, asks
+// first about a bump that waits (aside.odin); a damaged file of one ends the
+// run, and stays.
 run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	lock, status := take_run_lock(dir)
 	if lock == nil {
@@ -73,6 +74,9 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 	if !resuming && !drop {
 		r.state = {}
 	}
+	// Only the state that the run began with: one that reaches the pin in this
+	// run has just been asked about, or set aside.
+	at_pin := resuming && st.step == .Pin
 	for {
 		r.state.log = new_log(&r)
 		status = EXIT_STOP
@@ -82,13 +86,15 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 				drop, resuming = false, false
 				r.state = {log = r.state.log}
 			}
-			if !resuming && !r.skip_bump {
-				if !take_up_aside(&r) {
-					return EXIT_STOP
-				}
+			asked := true
+			if (!resuming || at_pin) && !r.skip_bump {
+				asked = take_up_aside(&r)
 				resuming = r.state.step != .Preflight
 			}
-			status = run_pass(&r, resuming)
+			if asked {
+				at_pin = false
+				status = run_pass(&r, resuming)
+			}
 		}
 		if !r.again {
 			return status
@@ -132,6 +138,7 @@ run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 	if !preflight(r, resuming) {
 		return EXIT_STOP
 	}
+	end_merged_aside(r)
 	if resuming {
 		r.settling = true
 		moved, ok := catch_up(r)

@@ -12,6 +12,8 @@ OLD_QUESTION :: "Start Claude Code to fix this? [Y/n] "
 WHY :: "the gate failed on Monday"
 TAKE_UP :: "New inputs wait since 2027-01-14 (" + WHY + "). Try them again now? [Y/n] "
 PIN_BUILD :: "nix build --no-link .#nixosConfigurations"
+UNCHANGED :: "Nothing is newer than what failed on 2027-01-14. Try it again all the same? [y/N] "
+NEEDS_THE_BUMP :: "a commit in the private flake may need the new inputs that wait on "
 
 aside_of :: proc(t: ^testing.T, e: ^Env, loc := #caller_location) -> ru.Aside {
 	aside, found, err := ru.load_aside(e.dir)
@@ -318,6 +320,208 @@ an_unchanged_bump_does_not_repeat_the_gate :: proc(t: ^testing.T) {
 	expect_no_state(t, e)
 }
 
+// The gate failed for a passing reason, or the fix is in the private flake.
+@(test)
+an_unchanged_bump_can_be_tried_again :: proc(t: ^testing.T) {
+	e := aside_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	g := e.w.git
+	g.moves = false
+	g.gate = "failure"
+	// The baselines are recorded, so the tip stays the one that was pushed.
+	on_bump(e.w)
+	for file in ([]string{"tools/a/bench/baseline.json", "tools/b/bench/baseline.json"}) {
+		commit_file(e.w, g.ravnix, file, "{\"instructions\": 2}\n", "perf(tools): record")
+	}
+	must_git(e.w, g.ravnix, "push", "-q", "origin", BUMP)
+	must_git(e.w, g.ravnix, "checkout", "-q", "main")
+	aside := aside_of(t, e)
+	aside.tip = tip_of(e.w, BUMP)
+	aside.state.pushed_sha = aside.tip
+	save_aside_of(t, e, aside)
+	passes :: proc(w: ^Fake_World) {
+		w.git.gate = "success"
+	}
+	append(&g.during, During{prefix = "systemd-run", act = passes})
+	// The bump, all the same, and the gate.
+	append(&e.w.lines, "", "y", "")
+	expect_done(t, e)
+	expect_in_order(t, e.w, TAKE_UP, UNCHANGED, "The gate was red on ", "$ systemd-run", "$ gh pr merge 12")
+	testing.expect_value(t, count(e.w, "git push -u origin " + BUMP), 0)
+	testing.expect_value(t, remote_git(e.w, "ravnix", "show", "main:fix.nix"), "{ fixed = true; }")
+	testing.expect_value(t, pins(e.w), "1")
+	expect_no_aside(t, e)
+	expect_no_state(t, e)
+}
+
+// The end of the input is an_unchanged_bump_does_not_repeat_the_gate.
+@(test)
+enter_sets_an_unchanged_bump_aside_again :: proc(t: ^testing.T) {
+	base := context.allocator
+	for typed in ([]string{"", "n"}) {
+		context.allocator = base
+		e := aside_env(t)
+		context.allocator = e.a
+		e.w.git.moves = false
+		before := aside_of(t, e)
+		append(&e.w.lines, "", typed)
+		expect_done(t, e)
+		expect_says(t, e, UNCHANGED, "nothing new since it was set aside")
+		testing.expect_value(t, len(e.w.lines), 0)
+		testing.expect_value(t, count(e.w, HOST_BUILD), 0)
+		testing.expect_value(t, count(e.w, "gh pr merge"), 0)
+		testing.expect_value(t, pins(e.w), "1")
+		after := aside_of(t, e)
+		testing.expect_value(t, after.at, before.at)
+		testing.expect_value(t, after.what, before.what)
+		testing.expect_value(t, after.tip, before.tip)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+a_bump_merged_elsewhere_waits_no_longer_after_a_no :: proc(t: ^testing.T) {
+	base := context.allocator
+	for at_pin in ([]bool{false, true}) {
+		context.allocator = base
+		e := aside_env(t)
+		context.allocator = e.a
+		merge_elsewhere(e.w)
+		if at_pin {
+			save_of(t, e, {step = .Pin})
+		}
+		append(&e.w.lines, "n")
+		expect_done(t, e)
+		expect_says(t, e, TAKE_UP, "no longer wait")
+		expect_says_not(t, e, "The new inputs wait on")
+		testing.expect_value(t, count(e.w, "gh"), 0)
+		testing.expect_value(t, count(e.w, "nix flake update nixpkgs"), 0)
+		testing.expect_value(t, pins(e.w), "1")
+		expect_no_aside(t, e)
+		expect_no_state(t, e)
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+@(test)
+a_state_at_the_pin_asks_about_the_bump :: proc(t: ^testing.T) {
+	base := context.allocator
+	for typed in ([]string{"", "n", "end"}) {
+		context.allocator = base
+		e := aside_env(t)
+		context.allocator = e.a
+		g := e.w.git
+		commit_file(e.w, g.private, "huginn.nix", "{ new = true; }\n", "fix: for the new inputs")
+		save_of(t, e, {step = .Pin})
+		if typed == "end" {
+			expect_stop(t, e, TAKE_UP)
+			testing.expect_value(t, len(e.w.calls), 0)
+			st, found, _ := ru.load_state(e.dir)
+			testing.expect(t, found)
+			testing.expect_value(t, st.step, ru.Step.Pin)
+			testing.expect_value(t, aside_of(t, e).what, WHY)
+		} else {
+			append(&e.w.lines, typed)
+			expect_done(t, e)
+			testing.expect_value(t, strings.count(output(e.w), "Try them again now?"), 1)
+			testing.expect_value(t, remote_git(e.w, "private", "show", "main:huginn.nix"), "{ new = true; }")
+			testing.expect_value(t, pins(e.w), "1")
+			expect_no_state(t, e)
+			if typed == "" {
+				expect_says(t, e, "resuming at Bump on " + BUMP)
+				testing.expect_value(t, count(e.w, "gh pr merge 12"), 1)
+				expect_no_aside(t, e)
+			} else {
+				expect_says(t, e, "resuming at Pin")
+				testing.expect_value(t, count(e.w, "gh"), 0)
+				testing.expect_value(t, aside_of(t, e).what, WHY)
+			}
+		}
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
+// The state at the pin may say that a Ctrl-C left the private lock changed. The
+// bump's state does not know that.
+@(test)
+a_pin_cut_off_is_taken_back_before_the_bump :: proc(t: ^testing.T) {
+	e := aside_env(t)
+	defer env_destroy(e)
+	context.allocator = e.a
+	put(e.w, join(e.w.git.private, "/flake.lock"), private_lock(NEW_SHA))
+	save_of(t, e, {step = .Pin, writing = {"flake.lock"}})
+	append(&e.w.lines, "")
+	expect_done(t, e)
+	expect_says(t, e, "taken back", "resuming at Bump on " + BUMP)
+	testing.expect_value(t, count(e.w, "gh pr merge 12"), 1)
+	testing.expect_value(t, pins(e.w), "1")
+	expect_no_aside(t, e)
+}
+
+@(test)
+the_pin_says_why_a_host_may_not_build :: proc(t: ^testing.T) {
+	base := context.allocator
+	for pinned in ([]bool{false, true}) {
+		for waits in ([]bool{true, false}) {
+			context.allocator = base
+			e := aside_env(t)
+			context.allocator = e.a
+			g := e.w.git
+			if pinned {
+				// The lock does not move, and main leads.
+				commit_file(e.w, g.private, "flake.lock", private_lock(remote_git(e.w, "ravnix", "rev-parse", "main")), "fix: pin by hand")
+			}
+			if waits {
+				append(&e.w.lines, "n")
+			} else {
+				testing.expect(t, ru.clear_aside(e.dir))
+			}
+			save_of(t, e, {step = .Pin})
+			append(&g.fails, Fail{prefix = PIN_BUILD})
+			expect_stop(t, e, "stopped at Pin", "does not build on the", OLD_QUESTION)
+			if waits {
+				expect_says(t, e, NEEDS_THE_BUMP + BUMP, "start ravnix-update again and try them", "revert that commit")
+			} else {
+				expect_says_not(t, e, NEEDS_THE_BUMP)
+			}
+			expect_says_not(t, e, "--fresh")
+			testing.expect_value(t, count_in(e.w, g.private, "git push"), 0)
+			context.allocator = base
+			env_destroy(e)
+		}
+	}
+}
+
+// The hints are for the stop, not for the days after it.
+@(test)
+the_reason_is_one_short_line :: proc(t: ^testing.T) {
+	base := context.allocator
+	for gate in ([]string{"failure", "pending"}) {
+		context.allocator = base
+		e := git_env(t)
+		context.allocator = e.a
+		e.w.git.gate = gate
+		append(&e.w.lines, "")
+		expect_done(t, e)
+		short := ru.short_sha(tip_of(e.w, TODAY_BRANCH))
+		why := join("the gate failed on ", short)
+		if gate == "pending" {
+			why = join("no result of ravnix/gate on ", short, " after 90 minutes")
+		}
+		testing.expect_value(t, aside_of(t, e).what, why)
+		expect_says(t, e, join("stopped at Merge: ", why, "; "), join("since 2027-01-15: ", why, "\n"))
+		testing.expect_value(t, strings.count(output(e.w), "journalctl --user"), 1)
+		testing.expect_value(t, strings.count(output(e.w), "started again"), 1)
+		expect_stop(t, e, join("New inputs wait since 2027-01-15 (", why, "). Try them again now? [Y/n] "))
+		context.allocator = base
+		env_destroy(e)
+	}
+}
+
 @(test)
 the_aside_goes_after_the_merge :: proc(t: ^testing.T) {
 	e := aside_env(t)
@@ -489,6 +693,7 @@ a_set_aside_cut_off_loses_nothing :: proc(t: ^testing.T) {
 		}
 		if done == 3 {
 			save_of(t, e, {step = .Pin})
+			append(&e.w.lines, "n")
 		}
 		expect_done(t, e)
 		testing.expect_value(t, pins(e.w), "1")

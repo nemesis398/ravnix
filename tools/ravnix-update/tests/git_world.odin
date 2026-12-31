@@ -38,6 +38,10 @@ Git_World :: struct {
 	// What GitHub says of the branch's pull request, number 12 (OPEN, CLOSED,
 	// MERGED); "" is none.
 	pr:      string,
+	// The branch of that pull request, "" for any name; and its head commit, ""
+	// for where the branch stands on the remote.
+	pr_branch: string,
+	pr_head:   string,
 	// What the gate says of every commit; "" is success.
 	gate:    string,
 	fails:   [dynamic]Fail,
@@ -214,9 +218,16 @@ git_world_gh :: proc(w: ^Fake_World, cmd: ru.Cmd, line: string) -> ru.Run_Result
 	other := join(w.git.root, "/other-ravnix")
 	last := cmd.argv[len(cmd.argv) - 1]
 	switch {
-	case strings.has_prefix(line, "gh pr view ") && w.git.pr != "":
-		// The merge step also asks for the head commit.
-		head := " " + OLD_SHA if strings.contains(line, "headRefOid") else ""
+	case strings.has_prefix(line, "gh pr view ") && w.git.pr != "" && (cmd.argv[3] == "12" || w.git.pr_branch == "" || cmd.argv[3] == w.git.pr_branch):
+		head := ""
+		if strings.contains(line, "headRefOid") {
+			head = w.git.pr_head
+			if head == "" {
+				name := w.git.pr_branch if w.git.pr_branch != "" else cmd.argv[3]
+				head = remote_git(w, "ravnix", "for-each-ref", "--format=%(objectname)", join("refs/heads/", name))
+			}
+			head = join(" ", head if head != "" else OLD_SHA)
+		}
 		return answer(w, 0, join("12 ", w.git.pr, head, "\n"), "")
 	case strings.has_prefix(line, "gh pr view "):
 		return answer(w, 1, "", "no pull requests found\n")

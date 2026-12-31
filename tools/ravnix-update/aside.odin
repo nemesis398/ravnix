@@ -83,6 +83,39 @@ end_aside :: proc(r: ^Runner, branch: string) {
 	}
 }
 
+// end_merged_aside ends the waiting of a bump that somebody merged: origin/main,
+// which preflight has fetched, contains the commit it stopped at. A branch that
+// never got a commit is in main too, but nothing of it was merged. The branch
+// itself stays, unless this run is about it and goes on after the merge.
+end_merged_aside :: proc(r: ^Runner) {
+	dir := r.cfg.ravnix_checkout
+	aside, waits := waiting(r)
+	if !waits || aside.tip == "" || (aside.state.bumped_at == 0 && aside.state.pushed_sha == "") {
+		return
+	}
+	if _, merged := step_run(r, "look for the waiting bump in main", git(dir, "merge-base", "--is-ancestor", aside.tip, "origin/main")); !merged {
+		return
+	}
+	branch := aside.state.branch
+	left := ""
+	if branch != r.state.branch && has_branch(r, dir, branch) {
+		left = fmt.tprintf("; the branch stays in %s, delete it by hand", dir)
+	}
+	say(r, fmt.tprintf("ravnix-update: main has the new inputs of %s now, so they no longer wait%s\n", branch, left))
+	end_aside(r, branch)
+}
+
+// waiting_hint is the hint of a host that does not build at the pin while a
+// bump waits, "" when none does: a fix for the new inputs may break without
+// them.
+waiting_hint :: proc(r: ^Runner) -> string {
+	aside, waits := waiting(r)
+	if !waits {
+		return ""
+	}
+	return fmt.tprintf("a commit in the private flake may need the new inputs that wait on %s: start ravnix-update again and try them, or revert that commit", aside.state.branch)
+}
+
 // can_set_aside is whether a stop at step may set the bump aside: there is a
 // branch, nothing is merged, and the stop is about the bump. In preflight only
 // a stop of settle or catch_up is (r.settling). The checkout must be clean and
@@ -170,10 +203,11 @@ leave_branch :: proc(r: ^Runner) {
 	r.state = {step = .Pin, log = r.state.log}
 }
 
-// take_up_aside asks a run without a state whether it tries the bump that waits
-// again. On a yes the state is that bump's, at Bump, so the run is a resume; on
-// a no the run goes to the pin without a bump. False is the end of input, which
-// changes nothing.
+// take_up_aside asks a run without a state, or with one at the pin, whether it
+// tries the bump that waits again. On a yes the state is that bump's, at Bump,
+// so the run is a resume; what a Ctrl-C at the pin left written is taken back
+// first, since only the old state knows it. On a no the run goes to the pin
+// without a bump. False is the end of input, which changes nothing, or a stop.
 take_up_aside :: proc(r: ^Runner) -> bool {
 	aside, waits := waiting(r)
 	if !waits {
@@ -187,6 +221,9 @@ take_up_aside :: proc(r: ^Runner) -> bool {
 	}
 	switch strings.to_lower(strings.trim_space(answer), context.temp_allocator) {
 	case "", "y", "yes":
+		if !take_back_written(r) {
+			return false
+		}
 		log := r.state.log
 		r.state = aside.state
 		r.state.step = .Bump
@@ -198,9 +235,11 @@ take_up_aside :: proc(r: ^Runner) -> bool {
 	return true
 }
 
-// leave_unchanged sets the bump aside again, without a question, when neither
-// main nor the inputs brought anything new to it: what failed would fail again.
-// The file stays as it is, with its day and its reason. False is a stop.
+// leave_unchanged asks whether the bump is tried again when neither main nor the
+// inputs brought anything new to it: what failed would fail again, unless it was
+// chance, or the fix is in the private flake. Only a yes goes on with it. Else
+// it is set aside again, and the file stays as it is, with its day and its
+// reason. False is a stop.
 leave_unchanged :: proc(r: ^Runner) -> bool {
 	dir, branch := r.cfg.ravnix_checkout, r.state.branch
 	if branch == "" {
@@ -208,6 +247,10 @@ leave_unchanged :: proc(r: ^Runner) -> bool {
 	}
 	aside, waits := waiting_on(r, branch)
 	if !waits || aside.tip == "" || branch_tip(r, branch) != aside.tip {
+		return true
+	}
+	question := fmt.tprintf("Nothing is newer than what failed on %s. Try it again all the same? [y/N] ", day_of(aside.at))
+	if yes, _ := ask_yes(r, question, "nothing is newer than what failed, answer whether to try it again"); yes {
 		return true
 	}
 	if res, ok := step_run(r, "back to main", git(dir, "checkout", "main")); !ok {

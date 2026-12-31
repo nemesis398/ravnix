@@ -124,15 +124,25 @@ last question the run says what waits:
 nixpkgs is 15 days old. The new inputs wait on <branch> since <date>: <what>
 ```
 
-The next run that has nothing to resume asks `New inputs wait since <date>
-(<what>). Try them again now? [Y/n]`. On a no it makes no bump and goes to the
-pin. At the end of input it ends and changes nothing. On a yes it resumes the
-bump at step 2: `main` is merged into the branch and the inputs are updated
-again. When neither brought a new commit, what failed would fail again, so the
-bump is set aside again without a question and the gate is not repeated.
+The next run that has nothing to resume, or that resumes at the pin, asks `New
+inputs wait since <date> (<what>). Try them again now? [Y/n]`. On a no it makes
+no bump and goes to the pin. At the end of input it ends and changes nothing. On
+a yes it resumes the bump at step 2: `main` is merged into the branch and the
+inputs are updated again. When neither brought a new commit, it asks `Nothing is
+newer than what failed on <date>. Try it again all the same? [y/N]`. A yes is for
+a failure by chance, or a fix in the private flake alone. The run then goes on,
+and a red gate brings the question below. On a no, on Enter and at the end of
+input the bump is set aside again, and the gate is not repeated.
+
+The private `main` may hold a fix that only works with the new inputs. Without
+them a host then does not build at the pin, and nothing is pushed. The stop names
+both ways out: start `ravnix-update` again and try the new inputs, or revert that
+commit.
 
 The file goes away once the bump is merged, by the tool or by somebody else,
-when it turns out to be empty, and with `--fresh`. A Ctrl-C while the bump is set
+when it turns out to be empty, and with `--fresh`. After its fetch each run looks
+whether `origin/main` contains `tip`, so a merge ends the waiting after a no too;
+the local branch then stays, and the tool says so. A Ctrl-C while the bump is set
 aside loses nothing: until the state is saved the next run resumes the bump,
 and after that the bump waits. A file that cannot be read, or that names no
 branch, stops every run until it is repaired or moved away; the tool never
@@ -152,10 +162,14 @@ already merged goes on to the pin. A resume at the last question goes back to
 the pin when the private `main` is ahead, so a fix made after a failed switch is
 pushed.
 
-A resume first looks for its bump branch. When the checkout is on it, the branch
-was pushed and `origin/main` has all its commits, the resume asks GitHub: a
-merged pull request goes on after the merge, and no answer is a stop. When the
-checkout is not on it:
+A resume first looks for its bump branch. It asks GitHub only about a branch that
+the tool pushed. When the state has no number for its pull request, a merged one
+of that name counts only if its head is the pushed commit: a bump of the same day
+that was merged before had the same name.
+
+When the checkout is on the branch, the branch was pushed and `origin/main` has
+all its commits, the resume asks GitHub: a merged pull request goes on after the
+merge, and no answer is a stop. When the checkout is not on it:
 
 - Its pull request is merged, whoever merged it and at whatever commit: the run
   goes on after the merge. A local branch must hold nothing that `origin/main`
@@ -241,14 +255,8 @@ input that moved.
 
 ## Not fixed
 
-- A bump that waits is only tried again when it has a new commit. A gate that
-  failed for a passing reason, or a fix in the private flake alone, does not
-  count: commit something on the branch, or wait for newer inputs.
-- When private `main` holds a fix that only works with the new inputs and the
-  bump is set aside, a host does not build at the pin, and nothing is pushed.
-  Later runs resume at the pin and do not ask about the bump. Take the fix back
-  by hand (`git revert`), or repair it for both.
-- A run that has a state to resume does not ask about a bump that waits.
+- A run that resumes another bump, or the last question, does not ask about a
+  bump that waits. The next run without such a state does.
 - Apply commands are split at spaces and run without a shell: no quotes, no
   pipes.
 - A failing apply command offers Claude with an empty error tail.
@@ -268,9 +276,6 @@ input that moved.
 - On "nothing new", a Ctrl-C between the deletion of the bump branch and the
   next save leaves the branch in the state, and the resume refuses; `--fresh`
   gets out of it.
-- A bump that was never pushed shares its name with one of the same day that
-  was merged: when the checkout is not on it, the resume finds that merge,
-  sees commits that `main` lacks and stops.
 - An input of an input that the branch moved alone (`nix flake update a/b`) is
   not seen when `flake.lock` is in conflict: `main`'s lock takes its place.
 - `find_pr` takes any failure of `gh pr view` for "no PR". Then `gh pr create`
