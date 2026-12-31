@@ -175,7 +175,7 @@ the_mark_goes_with_the_commit :: proc(t: ^testing.T) {
 		During{prefix = "git commit -m perf(tools)", act = both},
 		During{prefix = "git push -u origin", act = none},
 		During{prefix = "nix flake update ravnix", act = lock},
-		During{prefix = "git push origin main", act = none},
+		During{prefix = PUSH, act = none},
 	)
 	expect_done(t, e)
 	for d in g.during {

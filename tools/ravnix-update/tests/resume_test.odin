@@ -58,6 +58,7 @@ run_env :: proc(t: ^testing.T, ravnix_branch: string) -> ^Env {
 	answer_at(w, RAVNIX, "gh pr create --base main --head " + BUMP + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
 	answer_at(w, RAVNIX, "gh pr create --base main --head " + TODAY_BRANCH + " --fill-first", 0, "https://github.com/o/ravnix/pull/12\n")
 	answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
+	answer_at(w, PRIVATE, "git rev-parse refs/heads/main", 0, PRIVATE_TIP + "\n")
 	answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, " M flake.lock\n")
 	answer_at(w, RAVNIX, "git rev-list --count main.." + BUMP, 0, "0\n")
 	answer_at(w, RAVNIX, "git rev-list --count main.." + TODAY_BRANCH, 0, "0\n")
@@ -107,7 +108,7 @@ full_run_against_fakes :: proc(t: ^testing.T) {
 		"$ nix flake update ravnix",
 		"$ nix build --no-link .#nixosConfigurations.huginn",
 		"$ git commit -m " + PIN_SUBJECT,
-		"$ git push origin main",
+		"$ " + PIN_PUSH,
 		"huginn: kernel",
 		"Update the systems now? [y/N]",
 		"$ update-huginn",

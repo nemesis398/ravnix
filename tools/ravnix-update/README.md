@@ -263,7 +263,9 @@ it and that it did not make, a fix of Claude's among them, each with its short
 hash and subject, and asks `Push these commits too? [y/N]`. On a no, on Enter and
 at the end of input nothing is pushed, and the run stops at the pin. The tool's
 own pin commits are kept in the state until the run is done (`pins`), so a pin
-that was committed and not pushed is not asked about.
+that was committed and not pushed is not asked about. The push sends the commit
+of `main` that the list ends at, so a commit that another session makes after the
+list, while the key line waits, stays local.
 
 ## Exit statuses
 
@@ -291,8 +293,6 @@ input that moved.
 - The apply key line is one text for every command ("It may ask for a password
   or a PIN, then touch the key when it blinks"), since the config names no
   per-command prompt.
-- A commit made on the private `main` after the question about the commits of
-  others, while the key line waits, goes with the push.
 - `main` can still move between the look at GitHub and the merge.
 - On a resume without a new push the gate's 90 minutes count from the resume,
   and so does the time on the line.

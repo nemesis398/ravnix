@@ -155,7 +155,7 @@ foreign_commits_are_listed_before_the_push :: proc(t: ^testing.T) {
 	context.allocator = e.a
 	append(&e.w.lines, "y")
 	expect_done(t, e)
-	expect_in_order(t, e.w, "$ git commit", line, PUSH_TOO, "$ git push origin main")
+	expect_in_order(t, e.w, "$ git commit", line, PUSH_TOO, "$ " + PUSH)
 	testing.expect_value(t, len(e.w.lines), 0)
 	pin := must_git(e.w, e.w.git.private, "log", "-1", "--format=%h %s", "main")
 	testing.expect(t, strings.contains(pin, PIN_PREFIX), pin)
@@ -196,7 +196,7 @@ a_pin_that_was_not_pushed_is_the_tools_own :: proc(t: ^testing.T) {
 	defer env_destroy(e)
 	context.allocator = e.a
 	save_of(t, e, {step = .Pin})
-	append(&e.w.git.fails, Fail{prefix = "git push origin main"})
+	append(&e.w.git.fails, Fail{prefix = PUSH})
 	expect_stop(t, e, "stopped at Pin", "git push origin main fails")
 	testing.expect_value(t, pins(e.w), "0")
 	expect_done(t, e)
@@ -211,7 +211,7 @@ a_pin_that_was_not_pushed_is_known_after_a_bump :: proc(t: ^testing.T) {
 	defer env_destroy(e)
 	context.allocator = e.a
 	save_of(t, e, {step = .Pin})
-	append(&e.w.git.fails, Fail{prefix = "git push origin main"})
+	append(&e.w.git.fails, Fail{prefix = PUSH})
 	append(&e.w.lines, "n")
 	expect_stop(t, e, "git push origin main fails")
 	append(&e.w.lines, "")
@@ -289,4 +289,39 @@ a_private_main_that_went_apart_is_to_be_rebased :: proc(t: ^testing.T) {
 	context.allocator = e.a
 	timer_pushes(e.w)
 	expect_stop(t, e, "went apart in the private checkout", "rebase it onto origin/main")
+}
+
+// Another session commits on the private main while the key line of a push
+// waits: the push takes what was listed, the new commit stays local.
+@(test)
+a_commit_made_at_the_key_line_is_not_pushed :: proc(t: ^testing.T) {
+	late :: proc(w: ^Fake_World) {
+		commit_file(w, w.git.private, "late.nix", "{ }\n", "fix: at the key line")
+	}
+	base := context.allocator
+	// The push of the pin, then the push of a main that is only ahead.
+	for ahead in ([]bool{false, true}) {
+		context.allocator = base
+		e := git_env(t)
+		context.allocator = e.a
+		g := e.w.git
+		save_of(t, e, {step = .Pin})
+		if ahead {
+			expect_done(t, e)
+			commit_file(e.w, g.private, "huginn.nix", "{ new = true; }\n", "fix: the host")
+			save_of(t, e, {step = .Pin})
+			append(&e.w.lines, "y")
+		}
+		listed := ahead ? must_git(e.w, g.private, "rev-parse", "main") : ""
+		append(&g.during, During{prefix = PUSH, act = late})
+		expect_done(t, e)
+		if ahead {
+			testing.expect_value(t, remote_git(e.w, "private", "rev-parse", "main"), listed)
+		}
+		testing.expect_value(t, pins(e.w), "1")
+		testing.expect_value(t, remote_git(e.w, "private", "log", "--format=%s", "main", "--", "late.nix"), "")
+		testing.expect_value(t, must_git(e.w, g.private, "log", "--format=%s", "origin/main..main"), "fix: at the key line")
+		context.allocator = base
+		env_destroy(e)
+	}
 }

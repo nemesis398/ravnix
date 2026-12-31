@@ -10,6 +10,9 @@ import ru ".."
 
 PIN_PREFIX :: "chore(flake): pin ravnix"
 
+// How a push of the private main starts; the commit it sends follows.
+PUSH :: "git push origin "
+
 // expect_done runs the tool and wants it to go through.
 expect_done :: proc(t: ^testing.T, e: ^Env, loc := #caller_location) {
 	clear(&e.w.out)
@@ -60,7 +63,7 @@ private_edits_survive_the_retry :: proc(t: ^testing.T) {
 	context.allocator = e.a
 	g := e.w.git
 	save_of(t, e, {step = .Pin})
-	append(&g.during, During{prefix = "nix build", act = edit_huginn}, During{prefix = "git push origin main", act = timer_pushes})
+	append(&g.during, During{prefix = "nix build", act = edit_huginn}, During{prefix = PUSH, act = timer_pushes})
 	expect_done(t, e)
 	testing.expect_value(t, read(e.w, join(g.private, "/huginn.nix")), "{ edited = true; }\n")
 	testing.expect_value(t, pins(e.w), "1")
@@ -78,7 +81,7 @@ private_edit_is_no_moved_lock :: proc(t: ^testing.T) {
 	push_same_pin :: proc(w: ^Fake_World) {
 		others_push(w, "private", "flake.lock", read(w, join(w.git.private, "/flake.lock")))
 	}
-	append(&g.during, During{prefix = "nix build", act = edit_huginn}, During{prefix = "git push origin main", act = push_same_pin})
+	append(&g.during, During{prefix = "nix build", act = edit_huginn}, During{prefix = PUSH, act = push_same_pin})
 	expect_done(t, e)
 	testing.expect_value(t, changes(e.w, g.private), "M huginn.nix")
 	testing.expect_value(t, pins(e.w), "0")
@@ -95,7 +98,7 @@ edited_private_lock_is_never_reset :: proc(t: ^testing.T) {
 		put(w, join(w.git.private, "/flake.lock"), "edited\n")
 		timer_pushes(w)
 	}
-	append(&g.during, During{prefix = "git push origin main", act = edit_lock_then_timer})
+	append(&g.during, During{prefix = PUSH, act = edit_lock_then_timer})
 	expect_stop(t, e, "stopped at Pin", "cannot drop the pin commit")
 	testing.expect_value(t, read(e.w, join(g.private, "/flake.lock")), "edited\n")
 }
@@ -107,7 +110,7 @@ second_refused_push_drops_our_pin :: proc(t: ^testing.T) {
 	context.allocator = e.a
 	g := e.w.git
 	save_of(t, e, {step = .Pin})
-	append(&g.during, During{prefix = "git push origin main", act = timer_pushes}, During{prefix = "git push origin main", act = timer_pushes})
+	append(&g.during, During{prefix = PUSH, act = timer_pushes}, During{prefix = PUSH, act = timer_pushes})
 	expect_stop(t, e, "stopped at Pin", "moved again")
 	testing.expect_value(t, must_git(e.w, g.private, "rev-list", "--count", "origin/main..main"), "0")
 	testing.expect_value(t, changes(e.w, g.private), "")

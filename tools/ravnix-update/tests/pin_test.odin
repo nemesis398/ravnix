@@ -11,6 +11,9 @@ PIN_REV :: "1234567890abcdef1234567890abcdef12345678"
 PIN_SUBJECT :: "chore(flake): pin ravnix 1234567 of 2027-01-15"
 OLD_PIN_REV :: "0123456789abcdef0123456789abcdef01234567"
 BASE :: "base0000000000000000000000000000000000000"
+// The private main in the fakes, and the push of it.
+PRIVATE_TIP :: "tip0000000000000000000000000000000000000"
+PIN_PUSH :: PUSH + PRIVATE_TIP + ":main"
 
 pin_env :: proc(t: ^testing.T) -> ^Env {
 	e := env_make(t)
@@ -20,6 +23,7 @@ pin_env :: proc(t: ^testing.T) -> ^Env {
 	w := e.w
 	answer_at(w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
 	answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
+	answer_at(w, PRIVATE, "git rev-parse refs/heads/main", 0, PRIVATE_TIP + "\n")
 	answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, " M flake.lock\n")
 	answer_at(w, PRIVATE, "git rev-list --count origin/main..main", 0, "0\n")
 	answer_at(w, PRIVATE, "git show :flake.lock", 0, fmt.aprintf(`{{"nodes":{{"root":{{"inputs":{{"ravnix":"ravnix"}}}},"ravnix":{{"locked":{{"lastModified":1765324800,"rev":"%s","type":"github"}}}}}},"root":"root","version":7}}`, PIN_REV, allocator = e.a))
@@ -39,7 +43,7 @@ pin_updates_builds_commits_pushes :: proc(t: ^testing.T) {
 	build_huginn := index_of(e.w, PRIVATE, "nix build --no-link .#nixosConfigurations.huginn.config.system.build.toplevel")
 	build_muninn := index_of(e.w, PRIVATE, "nix build --no-link .#nixosConfigurations.muninn.config.system.build.toplevel")
 	commit := index_of(e.w, PRIVATE, "git commit -m " + PIN_SUBJECT)
-	push := index_of(e.w, PRIVATE, "git push origin main")
+	push := index_of(e.w, PRIVATE, PIN_PUSH)
 	testing.expect(t, update >= 0 && update < build_huginn && build_huginn < build_muninn && build_muninn < commit && commit < push)
 	testing.expect_value(t, count(e.w, "git push"), 1)
 	expect_asks(t, e.w, "nix flake update ravnix", true)
@@ -73,7 +77,7 @@ pin_nothing_to_pin :: proc(t: ^testing.T) {
 // moved on, and sets what the pin commit looks like to the checks.
 refuse_push :: proc(e: ^Env, ours: bool) {
 	w := e.w
-	answer_at(w, PRIVATE, "git push origin main", 1, "", " ! [rejected]        main -> main (fetch first)\n")
+	answer_at(w, PRIVATE, PIN_PUSH, 1, "", " ! [rejected]        main -> main (fetch first)\n")
 	subject := PIN_SUBJECT if ours else "fix(huginn): something Claude did"
 	parent := BASE if ours else "other00000000000000000000000000000000000"
 	answer_at(w, PRIVATE, "git log -1 --format=%s%n%P", 0, fmt.aprintf("%s\n%s\n", subject, parent, allocator = e.a))
@@ -123,9 +127,9 @@ pin_pushes_a_private_main_that_is_ahead :: proc(t: ^testing.T) {
 	append(&e.w.lines, "", "")
 	testing.expect(t, ru.pin(&e.r))
 	testing.expect_value(t, count(e.w, "git commit"), 0)
-	testing.expect_value(t, count(e.w, "git push origin main"), 1)
+	testing.expect_value(t, count(e.w, PIN_PUSH), 1)
 	line := trace_index(e.w, "Next: push of the private main on forge.example")
-	testing.expect(t, line >= 0 && line < trace_index(e.w, "$ git push origin main"))
+	testing.expect(t, line >= 0 && line < trace_index(e.w, "$ " + PIN_PUSH))
 	testing.expect_value(t, len(e.w.lines), 0)
 }
 
@@ -136,7 +140,7 @@ pin_ahead_push_refused_is_a_stop :: proc(t: ^testing.T) {
 	context.allocator = e.a
 	answer_at(e.w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, "")
 	answer_at(e.w, PRIVATE, "git rev-list --count origin/main..main", 0, "1\n")
-	answer_at(e.w, PRIVATE, "git push origin main", 1, "", " ! [rejected]        main -> main (fetch first)\n")
+	answer_at(e.w, PRIVATE, PIN_PUSH, 1, "", " ! [rejected]        main -> main (fetch first)\n")
 	append(&e.w.lines, "", "", "n")
 	testing.expect(t, !ru.pin(&e.r))
 	testing.expect_value(t, count(e.w, "git reset"), 0)
@@ -149,10 +153,10 @@ pin_second_push_goes_through :: proc(t: ^testing.T) {
 	defer env_destroy(e)
 	context.allocator = e.a
 	refuse_push(e, true)
-	answer_seq(e.w, PRIVATE, "git push origin main", answer(e.w, 1, "", " ! [rejected]        main -> main (fetch first)\n"), answer(e.w, 0, "", ""))
+	answer_seq(e.w, PRIVATE, PIN_PUSH, answer(e.w, 1, "", " ! [rejected]        main -> main (fetch first)\n"), answer(e.w, 0, "", ""))
 	append(&e.w.lines, "", "", "", "", "")
 	testing.expect(t, ru.pin(&e.r))
-	testing.expect_value(t, count(e.w, "git push origin main"), 2)
+	testing.expect_value(t, count(e.w, PIN_PUSH), 2)
 	testing.expect_value(t, count(e.w, "git reset --keep origin/main"), 1)
 	testing.expect_value(t, count(e.w, "git commit -m " + PIN_SUBJECT), 2)
 	testing.expect(t, !strings.contains(output(e.w), "stopped"))
@@ -226,6 +230,7 @@ pin_says_how_many_commits_it_pushed :: proc(t: ^testing.T) {
 		w := e.w
 		answer_at(w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
 		answer_at(w, PRIVATE, "git rev-parse origin/main", 0, BASE + "\n")
+	answer_at(w, PRIVATE, "git rev-parse refs/heads/main", 0, PRIVATE_TIP + "\n")
 		answer_at(w, PRIVATE, "git status --porcelain --untracked-files=no -- flake.lock", 0, "")
 		answer_at(w, PRIVATE, "git rev-list --count origin/main..main", 0, fmt.aprintf("%s\n", n))
 		answer_at(w, "", "ssh -O check -p 2222 git@forge.example", 255, "")

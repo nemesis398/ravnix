@@ -81,7 +81,7 @@ a_red_gate_can_be_set_aside :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(e.w, "gh pr merge"), 0)
 	testing.expect_value(t, count(e.w, "claude"), 0)
 	testing.expect_value(t, pins(e.w), "1")
-	expect_in_order(t, e.w, "Your choice [1]: ", "$ git push origin main", "The new inputs wait on " + TODAY_BRANCH, "Update the systems now? [y/N]", "$ update-huginn", "$ update-muninn --verbose")
+	expect_in_order(t, e.w, "Your choice [1]: ", "$ " + PUSH, "The new inputs wait on " + TODAY_BRANCH, "Update the systems now? [y/N]", "$ update-huginn", "$ update-muninn --verbose")
 	aside := aside_of(t, e)
 	testing.expect_value(t, aside.state.branch, TODAY_BRANCH)
 	testing.expect_value(t, aside.state.step, ru.Step.Merge)

@@ -69,12 +69,13 @@ pin :: proc(r: ^Runner) -> bool {
 		}
 		keep_pin(r)
 		done_writing(r)
-		if !may_push(r) {
+		tip, listed := may_push(r)
+		if !listed {
 			return false
 		}
 		progress_text(r, "pushing")
 		key_line(r, "push of the pin", remote)
-		pres, pushed := step_run(r, "push main", git(private, "push", "origin", "main"))
+		pres, pushed := step_run(r, "push main", push_main(private, tip))
 		if pushed {
 			progress_end(r, fmt.tprintf("ravnix %s pinned and pushed", short_rev(rev)))
 			return true
@@ -130,13 +131,22 @@ keep_pin :: proc(r: ^Runner) {
 // may_push lists the commits that a push of the private main would bring to its
 // remote and that this tool did not make, a fix of Claude's among them, and asks
 // whether they go too. None is a yes without a question. Only a yes pushes;
-// anything else, and the end of input, is a stop, and then it is false.
-may_push :: proc(r: ^Runner) -> bool {
+// anything else, and the end of input, is a stop, and then ok is false. tip is
+// the commit of main that the list ends at: the caller pushes that one, so a
+// commit made after the list stays local.
+may_push :: proc(r: ^Runner) -> (tip: string, ok: bool) {
 	private := r.cfg.private_checkout
-	res, ok := step_run(r, "list what would be pushed", git(private, "log", "--reverse", "--format=%H %h %s", "origin/main..main"))
-	if !ok {
+	found, tres := branch_tip(r, private, "main")
+	// An empty source in the refspec would delete the remote's main.
+	if found == "" {
+		stop(r, .Pin, fmt.tprintf("cannot read main in %s, so nothing is pushed", private), tres)
+		return "", false
+	}
+	tip = strings.clone(found, context.temp_allocator)
+	res, listed := step_run(r, "list what would be pushed", git(private, "log", "--reverse", "--format=%H %h %s", fmt.tprintf("origin/main..%s", tip)))
+	if !listed {
 		stop(r, .Pin, fmt.tprintf("cannot list the commits of main that origin/main lacks in %s, so nothing is pushed", private), res)
-		return false
+		return "", false
 	}
 	list := strings.builder_make(context.temp_allocator)
 	others := 0
@@ -150,14 +160,19 @@ may_push :: proc(r: ^Runner) -> bool {
 		fmt.sbprintf(&list, "  %s\n", shown)
 	}
 	if others == 0 {
-		return true
+		return tip, true
 	}
 	say(r, fmt.tprintf("ravnix-update: the private main has %d commits that this tool did not make:\n%s", others, strings.to_string(list)))
 	if yes, _ := ask_yes(r, "Push these commits too? [y/N] ", "the private main has commits of others, answer whether to push them too"); yes {
-		return true
+		return tip, true
 	}
 	stop(r, .Pin, fmt.tprintf("the commits of others on main in %s were not confirmed, so nothing is pushed", private), {}, "push or drop them, or start ravnix-update again and answer y")
-	return false
+	return "", false
+}
+
+// push_main pushes the commit tip, not the branch: main may have grown since.
+push_main :: proc(private, tip: string) -> Cmd {
+	return git(private, "push", "origin", fmt.tprintf("%s:main", tip))
 }
 
 // push_ahead pushes a private main that the lock left alone but that is
@@ -180,12 +195,13 @@ push_ahead :: proc(r: ^Runner, remote: string) -> (pushed: int, ok: bool) {
 		stop(r, .Pin, fmt.tprintf("%s does not build on the private main; its commits are not pushed", failed), bres, waiting_hint(r))
 		return 0, false
 	}
-	if !may_push(r) {
+	tip, listed := may_push(r)
+	if !listed {
 		return 0, false
 	}
 	progress_text(r, "pushing")
 	key_line(r, "push of the private main", remote)
-	if pres, pok := step_run(r, "push main", git(private, "push", "origin", "main")); !pok {
+	if pres, pok := step_run(r, "push main", push_main(private, tip)); !pok {
 		stop(r, .Pin, fmt.tprintf("git push origin main fails in %s; the commits stay, push them by hand", private), pres)
 		return 0, false
 	}
