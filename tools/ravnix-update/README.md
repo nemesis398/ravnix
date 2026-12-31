@@ -92,10 +92,10 @@ cannot be sent is only logged.
 A failing step stops the run with status 1, shows the last 30 lines of the error
 and offers `Start Claude Code to fix this? [Y/n]`. When the session has ended,
 it asks `Go on with the update? [Y/n]`. On a yes the same run goes on as a
-resume, from preflight, with the lock kept unless `main` moved; it stops and
-asks again as often as something fails. On a no, or at the end of input, the run
-ends. Claude is told to test only what failed and to leave the full gate and the
-push to the tool.
+resume, from preflight, with the bumped `flake.lock` kept unless `main` moved;
+it stops and asks again as often as something fails. On a no, or at the end of
+input, the run ends. Claude is told to test only what failed and to leave the
+full gate and the push to the tool.
 
 At a stop in Bump, Baselines, Build or Merge the new inputs are the problem, and
 the systems can do without them. As long as nothing is merged, the question is:
@@ -157,10 +157,10 @@ each time the run goes on (`run-<UTC>-2.log` when two begin in the same second).
 In it a command starts with `[HH:MM:SSZ] $` and ends with `-> exit N (S s)`; a
 question starts with `[HH:MM:SSZ] ?` and ends with `-> answered (S s)`, also at
 the end of input. The next run resumes in the same way: a branch that is not
-merged yet starts again at the baselines (fix commits stay), and one that GitHub
-already merged goes on to the pin. A resume at the last question goes back to
-the pin when the private `main` is ahead, so a fix made after a failed switch is
-pushed.
+merged yet goes on at the baselines at the latest (fix commits stay), or back at
+the inputs (below), and one that GitHub already merged goes on to the pin. A
+resume at the last question goes back to the pin when the private `main` is
+ahead, so a fix made after a failed switch is pushed.
 
 A resume first looks for its bump branch. It asks GitHub only about a branch that
 the tool pushed. When the state has no number for its pull request, a merged one
@@ -198,7 +198,9 @@ A Ctrl-C between the tool's write of `flake.lock` or of a baseline and its
 commit, also at the unlock line, leaves the file changed. The state names these
 files (`writing`), and the next run, or `--fresh`, takes them back first: the
 pin's lock in the private checkout, the others in ravnix while the bump branch
-is checked out. A change without that mark is left alone.
+is checked out. A change without that mark is left alone, since it could be
+Claude's. A stop takes back the files the tool itself wrote (`flake.lock`, the
+baselines) before it asks what to do.
 
 After the merge the branch is deleted, here and on GitHub. When somebody pushed
 commits to it that `main` lacks, the one on GitHub stays, and the tool says so.
@@ -225,10 +227,6 @@ An old red verdict on GitHub is ignored until another state was seen, for 10
 minutes and for as long as the gate's unit runs. When a gate is started here,
 the 90 minutes count from that start. The merge still needs a green status
 on the pushed commit.
-
-A stop takes back the files the tool itself wrote
-(`flake.lock`, the baselines) before it offers Claude; a resume never does,
-since the edit could be Claude's.
 
 When preflight refused a run before any step, neither the next run nor the
 same run going on is a resume: a private `main` that is ahead is refused again.
