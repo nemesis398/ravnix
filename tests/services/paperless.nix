@@ -1,6 +1,6 @@
 # ravnix-paperless-setup (packages/ravnix-paperless-setup) against a real
-# Paperless-ngx: the NixOS module at nixpkgs' version, the one whose number
-# the compose project's image takes (pkgs.paperless-ngx.version), with
+# Paperless-ngx: the NixOS module at nixpkgs' version, which may differ from
+# the one the compose project names, with
 # PostgreSQL, OCR in deu+eng, the household's filename format and a consume
 # folder of its own (the tool's --consume-root; on the NAS it is the
 # container's /usr/src/paperless/consume, the default), with one subfolder
