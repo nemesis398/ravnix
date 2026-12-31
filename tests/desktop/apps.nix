@@ -303,7 +303,7 @@ let
     "steam-unwrapped"
   ];
   unfreePacketTracer = [
-    "CiscoPacketTracer_901_Ubuntu_64bit.deb"
+    "CiscoPacketTracer_920_Ubuntu_64bit.deb"
     "cisco-packet-tracer"
   ];
   unfree = unfreeBase ++ unfreePacketTracer;
@@ -530,7 +530,7 @@ let
 
   # Packet Tracer as nixpkgs has it: a requireFile of Cisco's .deb. The name and
   # hash are what the user adds to the store by hand.
-  realPacketTracer = (pkgs.cisco-packet-tracer_9.override { version = "9.0.1"; }).src.src;
+  realPacketTracer = (pkgs.cisco-packet-tracer_9.override { version = "9.2.0"; }).src.src;
 in
 pkgs.runCommand "desktop-apps"
   {
@@ -547,10 +547,10 @@ pkgs.runCommand "desktop-apps"
       evalFailures
       ++ themeFailures
       ++ lib.optional (
-        realPacketTracer.name != "CiscoPacketTracer_901_Ubuntu_64bit.deb"
+        realPacketTracer.name != "CiscoPacketTracer_920_Ubuntu_64bit.deb"
       ) "Packet Tracer asks for ${realPacketTracer.name}"
       ++ lib.optional (
-        (realPacketTracer.outputHash or "") != "sha256-NoPdh+d5iFNyrpo1wabllNEvST5knnxpdAhynBRZR5s="
+        (realPacketTracer.outputHash or "") != "sha256-vAr2GLLZC164n7FGFi70WE8IvsdP1j7V6nCouh+dkB0="
       ) "Packet Tracer's hash changed: ${realPacketTracer.outputHash or "none"}"
     );
     inherit droppedPatterns;
