@@ -73,7 +73,7 @@ bump :: proc(r: ^Runner) -> bool {
 			stop(r, .Bump, "cannot go back to main", res)
 			return false
 		}
-		r.state.branch = ""
+		forget_branch(&r.state)
 		r.state.step = .Pin
 		// An empty branch left behind is untidy, not wrong.
 		if _, dok := step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !dok {
@@ -82,6 +82,7 @@ bump :: proc(r: ^Runner) -> bool {
 		return true
 	}
 	if string(old_res.stdout) == string(new_res.stdout) {
+		r.state.bumped_at = time.to_unix_seconds(hnow(r.hooks))
 		progress_end(r, "no newer lock")
 		say(r, fmt.tprintf("ravnix-update: no newer lock to commit; going on with the commits of %s\n", branch))
 		return true
@@ -111,6 +112,7 @@ bump :: proc(r: ^Runner) -> bool {
 		stop_taking_back(r, .Bump, "cannot commit flake.lock", res, dir, "flake.lock")
 		return false
 	}
+	r.state.bumped_at = time.to_unix_seconds(hnow(r.hooks))
 	progress_end(r, moved_text(changes))
 	return true
 }

@@ -7,6 +7,7 @@ package ravnix_update
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:time"
 
 ERROR_TAIL :: 30
 
@@ -21,6 +22,8 @@ Runner :: struct {
 	log:   ^strings.Builder,
 	// The pass has ended, and the run goes on with another one (run_in).
 	again: bool,
+	// When the run began, its first pass: the age of a bump counts from here.
+	began: time.Time,
 }
 
 // log_line adds text to the run's log, in memory and in its file.

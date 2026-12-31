@@ -40,6 +40,8 @@ run_env :: proc(t: ^testing.T, ravnix_branch: string) -> ^Env {
 	w.answers["nix"] = answer(w, 0, "/nix/store/aaaa-host\n", "")
 	w.answers["gh"] = answer(w, 0, "success\n", "")
 	answer_at(w, RAVNIX, "git symbolic-ref --short HEAD", 0, strings.concatenate({ravnix_branch, "\n"}, e.a))
+	answer_at(w, RAVNIX, "git symbolic-ref HEAD", 0, strings.concatenate({"refs/heads/", ravnix_branch, "\n"}, e.a))
+	answer_at(w, RAVNIX, "git rev-list --left-right --count " + BUMP + "...origin/main", 0, "2\t0\n")
 	answer_at(w, PRIVATE, "git symbolic-ref --short HEAD", 0, "main\n")
 	answer_at(w, RAVNIX, "git remote get-url origin", 0, "git@github.com:o/ravnix.git\n")
 	answer_at(w, PRIVATE, "git remote get-url origin", 0, "ssh://git@forge.example:2222/o/private.git\n")
@@ -125,7 +127,7 @@ resume_redoes_baselines_and_keeps_fix_commits :: proc(t: ^testing.T) {
 	e := run_env(t, BUMP)
 	defer env_destroy(e)
 	context.allocator = e.a
-	save_of(t, e, {step = .Build, branch = BUMP, pushed_sha = OLD_SHA, pushed_at = 1_799_999_000, log = "old.log"})
+	save_of(t, e, {step = .Build, branch = BUMP, pushed_sha = OLD_SHA, pushed_at = 1_799_999_000, bumped_at = 1_799_999_000, log = "old.log"})
 	append(&e.w.lines, "")
 	testing.expect_value(t, run_of(e), 0)
 	testing.expect_value(t, count(e.w, "git checkout -b"), 0)

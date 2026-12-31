@@ -49,6 +49,7 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 		state = st,
 		dir   = dir,
 		log   = &log,
+		began = hnow(hooks),
 		// The start counts as an answer: whoever started it still looks.
 		progress = {last_answer = hnow(hooks)},
 	}
@@ -84,24 +85,29 @@ run_in :: proc(cfg: Config, hooks: Hooks, fresh: bool, dir: string) -> int {
 }
 
 // run_pass runs the steps from preflight on, until the run is done or a step
-// stops. When resuming, preflight lets the private main lead, and the run
-// goes on at its step, with the baselines and the build done again while the
-// branch is not merged (a fix since may move them). The status is the exit
-// status.
+// stops. When resuming, the bump branch is settled first and takes main in,
+// preflight lets the private main lead, and the run goes on where resume_step
+// says. The status is the exit status.
 run_pass :: proc(r: ^Runner, resuming: bool) -> int {
 	if resuming {
 		say(r, fmt.tprintf("ravnix-update: resuming at %v%s\n", r.state.step, fmt.tprintf(" on %s", r.state.branch) if r.state.branch != "" else ""))
 	}
 	progress_begin(r, .Preflight, "checking ravnix")
+	if resuming && !settle(r) {
+		return EXIT_STOP
+	}
 	if !preflight(r, resuming) {
 		return EXIT_STOP
 	}
+	if resuming {
+		moved, ok := catch_up(r)
+		if !ok || !resume_step(r, moved) {
+			return EXIT_STOP
+		}
+	}
 	progress_end(r, "both checkouts clean, main up to date")
-	switch {
-	case r.state.step == .Preflight:
+	if r.state.step == .Preflight {
 		r.state.step = .Bump
-	case resuming && r.state.branch != "" && !r.state.merged && (r.state.step == .Build || r.state.step == .Merge):
-		r.state.step = .Baselines
 	}
 	keep_state(r)
 	for {
@@ -206,7 +212,7 @@ ask_yes :: proc(r: ^Runner, question, note: string) -> bool {
 }
 
 // drop_last_run deletes the last run's bump branch, here and on GitHub
-// where it was pushed, and its state. A failure here is a stop that keeps
+// where it was pushed, and its state. One that is gone already is fine. A failure here is a stop that keeps
 // the old state as it was. False is a stop.
 drop_last_run :: proc(r: ^Runner) -> bool {
 	dir := r.cfg.ravnix_checkout
@@ -216,15 +222,14 @@ drop_last_run :: proc(r: ^Runner) -> bool {
 			stop(r, .Preflight, fmt.tprintf("cannot go back to main in %s to drop %s", dir, branch), res)
 			return false
 		}
-		if res, ok := step_run(r, "drop the old bump branch", git(dir, "branch", "-D", branch)); !ok {
-			stop(r, .Preflight, fmt.tprintf("cannot delete the branch %s in %s", branch, dir), res)
-			return false
+		if has_branch(r, dir, branch) {
+			if res, ok := step_run(r, "drop the old bump branch", git(dir, "branch", "-D", branch)); !ok {
+				stop(r, .Preflight, fmt.tprintf("cannot delete the branch %s in %s", branch, dir), res)
+				return false
+			}
 		}
 		if r.state.pushed_sha != "" {
-			ref := strings.concatenate({"repos/{owner}/{repo}/git/refs/heads/", branch}, context.temp_allocator)
-			if _, ok := step_run(r, "drop the old remote bump branch", gh(dir, "api", "-X", "DELETE", ref)); !ok {
-				say(r, fmt.tprintf("ravnix-update: the branch %s stays on GitHub; delete it by hand\n", branch))
-			}
+			drop_remote_branch(r, dir, branch, "branch")
 		}
 	}
 	if !clear_state(r.dir) {

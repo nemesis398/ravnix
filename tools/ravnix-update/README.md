@@ -79,8 +79,8 @@ logged.
 A failing step stops the run with status 1, shows the last 30 lines of the
 error and offers `Start Claude Code to fix this? [Y/n]`. When the session has
 ended, it asks `Go on with the update? [Y/n]`. On a yes the same run goes on
-as a resume, from preflight, with the lock kept; it stops and asks again as
-often as something fails. On a no, or at the end of input, the run ends.
+as a resume, from preflight, with the lock kept unless `main` moved; it stops
+and asks again as often as something fails. On a no, or at the end of input, the run ends.
 Claude is told to test only what failed and to leave the full gate and the
 push to the tool.
 
@@ -88,16 +88,36 @@ The step, branch, pull request and pushed commit are kept in `state.json`
 under `$XDG_STATE_HOME/ravnix/update/`. The log is `run-<UTC>.log` there, a
 new one each time the run goes on (`run-<UTC>-2.log` when two begin in the
 same second). The next run resumes in the same way: a branch that is not
-merged yet starts again at the baselines (fix commits stay), a resume at Bump
-updates the inputs again on the same branch, and one that GitHub already
-merged goes on to the pin. A stop takes back the files the tool itself wrote
+merged yet starts again at the baselines (fix commits stay), and one that
+GitHub already merged goes on to the pin. A resume at the last question goes
+back to the pin when the private `main` is ahead, so a fix made after a failed
+switch is pushed.
+
+A resume first looks for its bump branch. When the checkout is not on it:
+
+- Its pull request is merged, whoever merged it and at whatever commit: the run
+  goes on after the merge. A local branch must hold nothing that `origin/main`
+  lacks.
+- It is not merged, and the checkout is clean and on `main`: the branch is
+  checked out.
+- Everything else, also no answer from GitHub, is a stop that names the
+  branch, the pull request and `--fresh`.
+
+Then the branch takes in what `origin/main` has and it lacks, in a merge
+commit, and the local `main` is brought up too. A conflict in `flake.lock`
+alone takes the file of `main`; with any other conflict the merge is taken back
+and the run stops. The inputs are updated again when `main` moved, when the
+run stood at Bump, and when a new run begins more than 24 hours after they were
+last updated (`bumped_at` in the state).
+
+A stop takes back the files the tool itself wrote
 (`flake.lock`, the baselines) before it offers Claude; a resume never does,
 since the edit could be Claude's.
 
 When preflight refused a run before any step, neither the next run nor the
 same run going on is a resume: a private `main` that is ahead is refused again.
-`--fresh` asks, then drops the branch and the state; when that fails and the
-run goes on, it drops them without asking again.
+`--fresh` asks, then drops the branch, if it is still there, and the state;
+when that fails and the run goes on, it drops them without asking again.
 
 ## Exit statuses
 
@@ -132,13 +152,14 @@ input that moved.
 - When a commit of somebody else sits under the pin and the remote moved, or a
   push failed for another reason and the remote then moves, nothing is reset.
   Private `main` and its remote went apart and need a rebase by hand.
-- After an apply command failed, a fix that Claude commits on the private
-  `main` is not pushed: the resume, also in the same run, asks again and does
-  not go back to the pin. Push it by hand, or the next fresh run refuses with
-  "main is N commits ahead".
-- On "nothing new", a Ctrl-C between going back to `main` and the next save
-  leaves the bump branch in the state, and the resume refuses; `--fresh` gets
-  out of it.
+- On "nothing new", a Ctrl-C between the deletion of the bump branch and the
+  next save leaves the branch in the state, and the resume refuses; `--fresh`
+  gets out of it.
+- A bump that was never pushed shares its name with one of the same day that
+  was merged: when the checkout is not on it, the resume finds that merge,
+  sees commits that `main` lacks and stops.
+- When `main` recorded a baseline that the bump branch recorded too, the merge
+  of `main` conflicts in more than `flake.lock`, and the run stops.
 - `find_or_open_pr` takes any failure of `gh pr view` for "no PR". Then
   `gh pr create` refuses, so the run ends in a stop.
 - `hread_line` reads one byte at a time on purpose: reading ahead would

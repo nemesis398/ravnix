@@ -153,18 +153,13 @@ bring_main_up :: proc(r: ^Runner, dir, branch, remote: string) -> bool {
 		return false
 	}
 	// The branch is merged; one left behind is untidy, not wrong.
-	if _, ok = step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !ok {
-		say(r, fmt.tprintf("ravnix-update: the merged branch %s stays in %s; delete it by hand\n", branch, dir))
+	if has_branch(r, dir, branch) {
+		if _, ok = step_run(r, "drop the bump branch", git(dir, "branch", "-d", branch)); !ok {
+			say(r, fmt.tprintf("ravnix-update: the merged branch %s stays in %s; delete it by hand\n", branch, dir))
+		}
 	}
-	ref := strings.concatenate({"repos/{owner}/{repo}/git/refs/heads/", branch}, context.temp_allocator)
-	if _, ok = step_run(r, "drop the remote bump branch", gh(dir, "api", "-X", "DELETE", ref)); !ok {
-		say(r, fmt.tprintf("ravnix-update: the merged branch %s stays on GitHub; delete it by hand\n", branch))
-	}
-	r.state.branch = ""
-	r.state.pr = 0
-	r.state.pushed_sha = ""
-	r.state.pushed_at = 0
-	r.state.merged = false
+	drop_remote_branch(r, dir, branch, "merged branch")
+	forget_branch(&r.state)
 	r.state.step = .Pin
 	keep_state(r)
 	return true

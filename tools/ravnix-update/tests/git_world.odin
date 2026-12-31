@@ -35,6 +35,9 @@ Git_World :: struct {
 	env:     []string,
 	// The inputs have something new.
 	moves:   bool,
+	// What GitHub says of the branch's pull request, number 12 (OPEN, CLOSED,
+	// MERGED); "" is none.
+	pr:      string,
 	fails:   [dynamic]Fail,
 	during:  [dynamic]During,
 }
@@ -209,6 +212,10 @@ git_world_gh :: proc(w: ^Fake_World, cmd: ru.Cmd, line: string) -> ru.Run_Result
 	other := join(w.git.root, "/other-ravnix")
 	last := cmd.argv[len(cmd.argv) - 1]
 	switch {
+	case strings.has_prefix(line, "gh pr view ") && w.git.pr != "":
+		// The merge step also asks for the head commit.
+		head := " " + OLD_SHA if strings.contains(line, "headRefOid") else ""
+		return answer(w, 0, join("12 ", w.git.pr, head, "\n"), "")
 	case strings.has_prefix(line, "gh pr view "):
 		return answer(w, 1, "", "no pull requests found\n")
 	case strings.has_prefix(line, "gh pr create "):
@@ -219,6 +226,9 @@ git_world_gh :: proc(w: ^Fake_World, cmd: ru.Cmd, line: string) -> ru.Run_Result
 		must_git(w, other, "merge", "-q", "--no-ff", "-m", "Merge pull request 12", last)
 		must_git(w, other, "push", "-q", "origin", "main")
 	case strings.has_prefix(line, "gh api -X DELETE "):
+		if remote_git(w, "ravnix", "for-each-ref", last[strings.index(last, "refs/heads/"):]) == "" {
+			return answer(w, 1, "", "gh: Reference does not exist (HTTP 422)\n")
+		}
 		must_git(w, other, "push", "-q", "origin", "--delete", last[strings.index(last, "refs/heads/"):])
 	case:
 		return answer(w, 0, "success\n", "")

@@ -28,6 +28,9 @@ State :: struct {
 	pr:         int,
 	pushed_sha: string,
 	pushed_at:  i64,
+	// When bump last updated the inputs on branch, in seconds since 1970.
+	// 0, as in the state of an older tool, counts as long ago.
+	bumped_at:  i64,
 	// merged is set once GitHub took the merge of pr, so a resume only
 	// brings main up.
 	merged:     bool,
