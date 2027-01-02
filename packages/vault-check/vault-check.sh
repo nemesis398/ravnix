@@ -214,13 +214,14 @@ fi
 #   (c) -size -1c means exactly zero bytes, so a note holding one newline or a
 #       bare "#" was missed although it is just as much a stub. "Stub" is now
 #       defined by content, not by a byte threshold nobody could justify.
+#   One grep lists them for all notes at once: a process for each note took
+#   five of the thirteen seconds a check needed. In bytes, as tr(1) counted.
 while IFS= read -r -d '' f; do
-  [ -n "$(tr -d '[:space:]#' < "$f")" ] && continue
   base=$(basename "$f" .md)
   hit=$(note_files "${link_exempt_find[@]}" -print0 \
         | xargs -0 -r grep -lF -e "[[$base]]" -e "[[$base|" -e "[[$base#" 2>/dev/null | head -1)
   [ -n "$hit" ] && warn "stub note with inbound links: $f"
-done < <(note_files -print0)
+done < <(note_files -print0 | LC_ALL=C xargs -0 -r grep -aLZ -e '[^[:space:]#]')
 
 # --- WARN: note count far below the recorded reference ---------------------
 # Wholesale note loss (a bad rewrite, a sync collision, a mis-aimed script)
